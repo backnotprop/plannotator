@@ -20,7 +20,7 @@ export interface MarksPlace {
   blocks: readonly Block[];
 }
 
-const articleOf = (scroll: HTMLElement) => scroll.querySelector<HTMLElement>('[data-doc-text-root]') ?? scroll;
+export const articleOf = (scroll: HTMLElement) => scroll.querySelector<HTMLElement>('[data-doc-text-root]') ?? scroll;
 
 /** Where the marks stand: left of the text, in the layer's own px. */
 export function gutterOf({ scroll, layer }: MarksPlace): number {
@@ -83,7 +83,7 @@ export interface Marks {
 }
 
 /** `wait`: newer text that has not gone in yet; its marks stay until it does. */
-export function markBlocks(place: MarksPlace, targets: readonly HTMLElement[], options: { wait?: boolean; onRead?: (block: HTMLElement) => void } = {}): Marks {
+export function markBlocks(place: MarksPlace, targets: readonly HTMLElement[], options: { wait?: boolean } = {}): Marks {
   const { scroll, layer } = place;
   let untick = () => {};
   let disposed = false;
@@ -132,7 +132,6 @@ export function markBlocks(place: MarksPlace, targets: readonly HTMLElement[], o
     marks.clear();
   };
   const read = (mark: Mark) => {
-    options.onRead?.(mark.block);
     mark.line.animate([{}, { opacity: 0 }], { duration: FADE_MS, easing: 'ease-out', fill: 'forwards' }).onfinish = () => {
       mark.line.remove();
       marks.delete(mark);

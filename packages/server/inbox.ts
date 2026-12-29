@@ -1892,7 +1892,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onEvents: outsideEdits((session, said) =>
       fileEdits.take(session, () => {
         const host = live.hostOf(session);
-        return host ? { host, name: live.labelOf(session) ?? inboxHostName(host) } : null;
+        return host ? { host, name: live.labelOf(session) ?? inboxHostName(host), cwd: live.workFolderOf(session) ?? undefined } : null;
       }, said),
     ),
     watched: outsideWatched,
@@ -1966,8 +1966,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const hit = store.attachment(id);
       return hit && !artifactMarkBook.removedFile(hit.message.thread_id, id) ? hit.attachment : null;
     },
+    resting: (id) => {
+      const thread = store.attachment(id)?.message.thread_id;
+      const launched = thread ? store.message(thread)?.launch : null;
+      const turn = launched ? runSteps.read(launched.id) : null;
+      if (turn) return turn.ended_at !== undefined;
+      const agent = thread ? threadAgents.now(thread) : null;
+      return !!agent && live.runStateOf(live.continuedBy(agent.session) ?? agent.session)?.busy === false;
+    },
   });
-  const fileEdits = createFileEdits((report) => fileLive.editing(report));
+  const fileEdits = createFileEdits(fileLive);
+  // A launched agent's turn ended, or it was stopped, whichever way its host says so.
+  runSteps.subscribe((steps) => void (steps.ended_at !== undefined && fileEdits.over(steps.launch_id)));
   const outsideWatchChanged = (): void => {
     fileLive.want([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("att_")));
     wantAntigravitySteps();
@@ -6816,6 +6826,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
+      if (body.busy === false) fileEdits.over(session);
       if (stepsFeedOf(host)) outsideSteps.sync();
       if (body.busy === false) alertHold.turnEnded(session);
       return json({ ok: true });
@@ -14070,6 +14081,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return !!wake && !!store.pendingRepliesFor(new Set([wake.session]), { tags: true }).get(wake.session)?.some((item) => item.id === wake.reply);
       },
       ownStepsWatched: () => outsideWatchChanged(),
+      ownFilesShown: (ids) => ids.forEach((id) => fileLive.again(id)),
       dataDir,
       serverSession,
       follows,

@@ -112,10 +112,10 @@ const ahead = new Map<string, number>();
 /** Now on the clock of the Inbox that keeps these steps (`machine`: a linked machine's; none: this Inbox's). */
 export const inboxNow = (machine: string | null = null): number => Date.now() - (ahead.get(farMachine(machine) ?? '') ?? 0);
 
-/** An open file's news (server inbox-file-live.ts): newer text on disk, or an agent editing it now. */
+/** A shown file's news (server inbox-file-live.ts): newer text on disk, and whether it is being worked on, for `left` ms yet. */
 export type FileNews =
-  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; first?: true }
-  | { state: 'editing'; agent: { host: string; name: string }; old?: string }
+  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; left?: number; first?: true }
+  | { state: 'working'; agent?: { host: string; name: string }; left: number; old?: string }
   | { state: 'still' };
 /** The files on screen, by their machine and attachment id: named to the Inbox with the steps, heard on the same event. */
 interface WatchedFile {
@@ -123,7 +123,7 @@ interface WatchedFile {
   id: string;
   listeners: Set<(news: FileNews) => void>;
   saved?: Extract<FileNews, { state: 'saved' }>;
-  editing?: FileNews;
+  working?: { news: Extract<FileNews, { state: 'working' }>; until: number };
 }
 const files = new Map<string, WatchedFile>();
 
@@ -134,8 +134,9 @@ export function watchFile(id: string, machine: string | null, listener: (news: F
   files.set(key, held);
   held.listeners.add(listener);
   // A second place that shows the file hears where it stands: the Inbox says that once.
-  if (held.saved) listener({ ...held.saved, first: true });
-  if (held.editing) listener(held.editing);
+  if (held.saved) listener({ ...held.saved, left: undefined, first: true });
+  const left = (held.working?.until ?? 0) - Date.now();
+  if (held.working && left > 0) listener({ ...held.working.news, left });
   watchSoon();
   return () => {
     held.listeners.delete(listener);
@@ -149,9 +150,11 @@ export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
     if (parsed.file && typeof parsed.launch_id === 'string') {
       const file = files.get(keyOf(parsed.launch_id, farMachine(typeof parsed.machine === 'string' ? parsed.machine : null)));
       if (!file) return;
-      if (parsed.file.state === 'saved') file.saved = parsed.file;
-      file.editing = parsed.file.state === 'editing' ? parsed.file : undefined;
-      for (const listener of [...file.listeners]) listener(parsed.file);
+      const news = parsed.file;
+      if (news.state === 'saved') file.saved = news;
+      if (news.state !== 'saved' || !news.first)
+        file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
+      for (const listener of [...file.listeners]) listener(news);
       return;
     }
     const steps = readInboxRunSteps(parsed);

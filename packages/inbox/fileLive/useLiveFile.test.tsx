@@ -1,6 +1,6 @@
 /**
- * An agent says it is done a moment before its save is on screen: its mark went out in between and came back with the
- * save. The mark now holds until that save has landed, and goes after a few seconds when none comes.
+ * The mark of a file being worked on: it went out between an edit and its save, stayed after the end, or ran for ever
+ * when the end never came (the line was down).
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -46,7 +46,6 @@ afterEach(() => {
 
 const said = (file: object) => act(async () => takeRunStepsFrame(JSON.stringify({ launch_id: attachment.id, file })));
 const pass = (ms: number) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
-const editing = () => document.querySelector('.ib-live-presence')!.hasAttribute('data-editing');
 const marked = () => document.querySelector('.ib-live-presence')!.hasAttribute('data-on');
 
 async function open() {
@@ -59,26 +58,31 @@ async function open() {
   });
 }
 
-test.skipIf(!hasDom)('the mark holds from the claim to its save', async () => {
+test.skipIf(!hasDom)('the mark holds through a save and goes at the end', async () => {
   await open();
-  await said({ state: 'editing', agent, old: 'They swap at ten.' });
-  await said({ state: 'still' });
-  await pass(500);
-  expect(editing()).toBe(true);
+  await said({ state: 'working', agent, left: 35_000, old: 'They swap at ten.' });
   disk = viewOf('They swap at ten. Then at noon.');
-  await said({ state: 'saved', sha256: disk.content_sha256, agent });
+  await said({ state: 'saved', sha256: disk.content_sha256, agent, left: 35_000 });
   await pass(200);
   expect(document.body.textContent).toContain('Then at noon.');
-  expect(editing()).toBe(false);
   expect(marked()).toBe(true);
+  await said({ state: 'still' });
+  expect(marked()).toBe(false);
 });
 
-test.skipIf(!hasDom)('a claim no save follows goes after a few seconds', async () => {
+test.skipIf(!hasDom)('an end that never came runs out in the window', async () => {
   await open();
-  await said({ state: 'editing', agent, old: 'They swap at ten.' });
-  await said({ state: 'still' });
-  await pass(2_700);
+  await said({ state: 'working', agent, left: 300, old: 'They swap at ten.' });
   expect(marked()).toBe(true);
-  await pass(500);
+  await pass(2_000);
+  expect(marked()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a save nobody works on brings its text and no mark', async () => {
+  await open();
+  disk = viewOf('They swap at nine.');
+  await said({ state: 'saved', sha256: disk.content_sha256 });
+  await pass(200);
+  expect(document.body.textContent).toContain('at nine.');
   expect(marked()).toBe(false);
 });

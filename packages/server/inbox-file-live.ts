@@ -16,8 +16,8 @@ const QUIET_MS = 80;
 const BUSY_MS = 1_000;
 /** A file that looks cut short (emptied, halved, its last line open) is read again after this before anyone is told. */
 const DOUBT_MS = 700;
-/** An edit nobody spoke of again for this long is over: its agent stopped. */
-const EDITING_MS = 20_000;
+/** A file is being worked on until this long after the last sign of it: an edit named, a save, a read. */
+const WORK_MS = 35_000;
 /** The disk's news of a save comes at most this long after it (measured: 52 ms), and an agent's word of it at most this long after that: any later, they are not the same edit. */
 const AUTHOR_MS = 150;
 
@@ -27,19 +27,23 @@ export interface FileLiveAgent {
 }
 export type FileLiveSaid =
   // `first`: what the file is as the watch starts, or said again; not a save that just happened.
-  | { state: "saved"; sha256: string; size: number; mtime: string; agent?: FileLiveAgent; first?: true }
-  | { state: "editing"; agent: FileLiveAgent; old?: string }
+  // `left`: worked on for that long yet (ms), by `agent` when known.
+  | { state: "saved"; sha256: string; size: number; mtime: string; agent?: FileLiveAgent; left?: number; first?: true }
+  | { state: "working"; agent?: FileLiveAgent; left: number; old?: string }
   | { state: "still" };
 export interface FileLiveFrame {
   launch_id: string;
   file: FileLiveSaid;
 }
-export interface FileEditReport {
+/** What an agent does with a file. `done`: that edit's call ended. */
+export interface FileWorkReport {
+  /** The session, launch or subagent. */
+  by: string;
   path: string;
   agent: FileLiveAgent;
+  does: "read" | "edit" | "done";
   /** The text the edit replaces, once the agent said it. */
   old?: string;
-  done?: boolean;
 }
 
 interface Watched {
@@ -49,8 +53,12 @@ interface Watched {
   timer: ReturnType<typeof setTimeout> | null;
   touchedAt: number | null;
   doubted: boolean;
-  editing: ReturnType<typeof setTimeout> | null;
-  author: { agent: FileLiveAgent; since: number; until: number } | null;
+  author: { by: string; agent: FileLiveAgent; since: number; until: number } | null;
+}
+
+/** Who works on a file, the last heard last; `null`: somebody, not known who. Kept with no window too: one that opens again shows it. */
+interface Work {
+  by: Map<string | null, { agent?: FileLiveAgent; until: number }>;
 }
 
 function isFile(known: string, said: string): boolean {
@@ -63,13 +71,62 @@ function isFile(known: string, said: string): boolean {
   }
 }
 
-export function createFileLive(deps: { dir: string; attachment(id: string): InboxAttachment | null }) {
+export function createFileLive(deps: {
+  dir: string;
+  attachment(id: string): InboxAttachment | null;
+  /** The file's own agent is known to rest: a save nobody named is then the person's. */
+  resting(id: string): boolean;
+}) {
   const files = new Map<string, Watched>();
+  const work = new Map<string, Work>();
+  /** When the last agent on a file ended its turn: a save from before that, read after, starts nothing. */
+  const ended = new Map<string, number>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const folders = new Map<string, FSWatcher>();
   const listeners = new Map<(frame: FileLiveFrame) => void, ((id: string) => boolean) | undefined>();
 
   const say = (id: string, file: FileLiveSaid): void => {
     for (const [listener, wants] of listeners) if (!wants || wants(id)) listener({ launch_id: id, file });
+  };
+
+  const lastOn = (path: string) => [...(work.get(path)?.by.values() ?? [])].at(-1);
+  const workingOn = (path: string): { left: number; agent?: FileLiveAgent } | null => {
+    const by = [...(work.get(path)?.by.values() ?? [])];
+    const left = Math.max(0, ...by.map((one) => one.until)) - Date.now();
+    const agent = by.at(-1)?.agent;
+    return left > 0 ? { left, ...(agent ? { agent } : {}) } : null;
+  };
+  const sayWork = (path: string, old?: string): void => {
+    const now = workingOn(path);
+    for (const entry of files.values()) if (entry.attachment.path === path) say(entry.id, now ? { state: "working", ...now, ...(old ? { old } : {}) } : { state: "still" });
+  };
+  /** One timer for every file: at the next end. */
+  const arm = (): void => {
+    if (timer) clearTimeout(timer);
+    const next = Math.min(...[...work.values()].flatMap(({ by }) => [...by.values()].map((one) => one.until)));
+    timer = Number.isFinite(next) ? setTimeout(() => drop((_by, one) => one.until <= Date.now()), Math.max(0, next - Date.now()) + 5) : null;
+  };
+  const drop = (over: (by: string | null, one: { until: number }) => boolean): string[] => {
+    const paths: string[] = [];
+    for (const [path, { by }] of work) {
+      const before = lastOn(path);
+      let gone = false;
+      for (const [key, one] of by) if (over(key, one)) gone = by.delete(key);
+      if (!gone) continue;
+      paths.push(path);
+      if (by.size === 0) work.delete(path);
+      if (lastOn(path) !== before) sayWork(path);
+    }
+    arm();
+    return paths;
+  };
+  const sign = (path: string, by: string | null, agent?: FileLiveAgent): void => {
+    const on = work.get(path) ?? { by: new Map() };
+    if (by !== null) on.by.delete(null);
+    on.by.delete(by);
+    on.by.set(by, { ...(agent ? { agent } : {}), until: Date.now() + WORK_MS });
+    work.set(path, on);
+    arm();
   };
 
   const look = async (entry: Watched): Promise<void> => {
@@ -93,8 +150,19 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
     entry.touchedAt = null;
     entry.doubted = false;
     const { author } = entry;
-    const known = author && touched !== null && touched >= author.since - AUTHOR_MS && touched <= author.until;
-    say(entry.id, { state: "saved", sha256: now.sha256, size: now.size, mtime: now.mtime, ...(before ? {} : { first: true as const }), ...(known ? { agent: author.agent } : {}) });
+    const { path } = entry.attachment;
+    const saved = { state: "saved" as const, sha256: now.sha256, size: now.size, mtime: now.mtime };
+    if (!before) {
+      say(entry.id, { ...saved, first: true });
+      return;
+    }
+    const at = touched ?? 0;
+    if (at > (ended.get(path) ?? -Infinity) + AUTHOR_MS) {
+      const on = work.get(path)?.by;
+      const known = author && at >= author.since - AUTHOR_MS && at <= author.until ? author.by : ([...(on?.keys() ?? [])].at(-1) ?? null);
+      if (known !== null || !deps.resting(entry.id)) sign(path, known, on?.get(known)?.agent ?? (known === author?.by ? author?.agent : undefined));
+    }
+    say(entry.id, { ...saved, ...workingOn(path) });
   };
 
   const touch = (entry: Watched): void => {
@@ -103,13 +171,6 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
     entry.doubted = false;
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = setTimeout(() => void look(entry), Math.max(0, Math.min(QUIET_MS, entry.touchedAt + BUSY_MS - now)));
-  };
-
-  const still = (entry: Watched): void => {
-    if (!entry.editing) return;
-    clearTimeout(entry.editing);
-    entry.editing = null;
-    say(entry.id, { state: "still" });
   };
 
   const watchFolder = (folder: string): void => {
@@ -135,15 +196,16 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
       for (const [id, entry] of files) {
         if (wanted.has(id)) continue;
         if (entry.timer) clearTimeout(entry.timer);
-        if (entry.editing) clearTimeout(entry.editing);
         files.delete(id);
       }
       for (const id of wanted) {
         if (files.has(id)) continue;
         const attachment = deps.attachment(id);
         if (!attachment) continue;
-        const entry: Watched = { id, attachment, last: null, timer: null, touchedAt: null, doubted: false, editing: null, author: null };
+        const entry: Watched = { id, attachment, last: null, timer: null, touchedAt: null, doubted: false, author: null };
         files.set(id, entry);
+        const now = workingOn(attachment.path);
+        if (now) say(id, { state: "working", ...now });
         watchFolder(dirname(attachment.path));
         void look(entry);
       }
@@ -156,32 +218,39 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
     },
     /** What a file is now, said again: a window or a linked machine that missed frames compares it with what it shows. */
     again(id: string): void {
-      const last = files.get(id)?.last;
-      if (last) say(id, { state: "saved", sha256: last.sha256, size: last.size, mtime: last.mtime, first: true });
+      const entry = files.get(id);
+      if (!entry) return;
+      if (entry.last) say(id, { state: "saved", sha256: entry.last.sha256, size: entry.last.size, mtime: entry.last.mtime, first: true });
+      const now = workingOn(entry.attachment.path);
+      say(id, now ? { state: "working", ...now } : { state: "still" });
     },
-    /** An agent says it is editing a file. False: nobody shows it, and nothing happens. */
-    editing(report: FileEditReport): boolean {
-      let shown = false;
-      for (const entry of files.values()) {
-        if (!isFile(entry.attachment.path, report.path)) continue;
-        shown = true;
-        const now = Date.now();
-        const same = entry.author && entry.author.agent.name === report.agent.name && entry.author.until >= now;
-        entry.author = { agent: report.agent, since: same ? entry.author!.since : now, until: now + (report.done ? AUTHOR_MS : EDITING_MS) };
-        if (report.done) still(entry);
-        else {
-          if (entry.editing) clearTimeout(entry.editing);
-          entry.editing = setTimeout(() => still(entry), EDITING_MS);
-          say(entry.id, { state: "editing", agent: report.agent, ...(report.old ? { old: report.old } : {}) });
+    /** An agent says what it does with a file. False: nobody shows it, and nothing happens. */
+    working({ by, path: said, agent, does, old }: FileWorkReport): boolean {
+      const shown = [...files.values()].filter((entry) => isFile(entry.attachment.path, said));
+      if (shown.length === 0) return false;
+      const { path } = shown[0]!.attachment;
+      const now = Date.now();
+      if (does !== "read")
+        for (const entry of shown) {
+          const same = entry.author?.by === by && entry.author.until >= now;
+          entry.author = { by, agent, since: same ? entry.author!.since : now, until: now + (does === "done" ? AUTHOR_MS : WORK_MS) };
         }
-      }
-      return shown;
+      if (does !== "done") sign(path, by, agent);
+      if (workingOn(path)) sayWork(path, old);
+      return true;
+    },
+    /** Its turn ended, or it was stopped: it works on nothing. */
+    over(by: string): void {
+      for (const path of drop((key) => key === by)) if (!work.has(path)) ended.set(path, Date.now());
+      for (const [path, at] of ended) if (Date.now() - at > BUSY_MS + DOUBT_MS * 2) ended.delete(path);
     },
     subscribe(listener: (frame: FileLiveFrame) => void, wants?: (id: string) => boolean): () => void {
       listeners.set(listener, wants);
       return () => listeners.delete(listener);
     },
     stop(): void {
+      work.clear();
+      arm();
       this.want([]);
     },
   };

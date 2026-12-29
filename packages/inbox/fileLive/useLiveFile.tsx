@@ -10,10 +10,11 @@ import { useInboxFileSource } from '../fileSource';
 import { HostMark } from '../icons';
 import { machineOf } from '../inboxUrl';
 import { changedWords, pairsOf, sameAs } from './diff';
-import { colorOf, decode, DECODE_MS, makeHighlight, rangesOf, sizeCanvas, textOf } from './decode';
+import { colorOf, decode, DECODE_MS, makeHighlight, rangesOf, textOf } from './decode';
+import { dot, LATE_MS, moveDots, reduced } from './dots';
 import { anchorOf, holdPlace, landedOn, snapshotOf, sourcesOf, type Snapshot } from './landing';
 import { keptBlocks } from './keep';
-import { gutterOf, markBlocks, tickSections, type Marks, type MarksPlace } from './marks';
+import { articleOf, gutterOf, markBlocks, tickSections, type Marks, type MarksPlace } from './marks';
 
 type Agent = { host: string; name: string };
 
@@ -21,10 +22,10 @@ type Agent = { host: string; name: string };
 const DONE_MS = 400;
 /** Late parts (coloured code, pictures) may move the page this long after newer text went in: the place is held. */
 const HOLD_MS = 1_500;
-/** An edit whose agent is done keeps its mark until its save is on screen, and this long at most when none comes. */
-const CLAIM_MS = 3_000;
+/** The words an edit names stay marked until its save is on screen, and this long at most once nobody names them. */
+const NAMED_MS = 3_000;
+const DOT_STEPS = 24;
 const GLIDE = { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' } as const;
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const oldWords = makeHighlight('ib-live-old');
 
 interface Options {
@@ -84,20 +85,22 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     if (!on || !scroll) return;
     let gone = false;
     let read: AbortController | null = null;
-    let next: { view: AttachmentView; agent: Agent | null } | null = null;
+    let next: { view: AttachmentView } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let freeSince = 0;
-    let landedAt = 0;
-    let landing: { before: Snapshot; sha: string; agent: Agent | null } | null = null;
+    let landedAt = -Infinity;
+    let landing: { before: Snapshot; sha: string } | null = null;
     let marks: Marks | null = null;
     let waiting: Marks | null = null;
     let undoWords = () => {};
     let undoHold = () => {};
-    // An agent at work: where, and whether it is still editing.
-    let at: { block: HTMLElement; agent: Agent } | null = null;
-    let editing = false;
-    let claim: { agent: Agent; old?: string; ending: ReturnType<typeof setTimeout> | null; landed: boolean } | null = null;
-    let dots: ReturnType<typeof setInterval> | null = null;
+    // Being worked on: until when the Inbox says, and at which block.
+    let work: { agent: Agent | null; over: ReturnType<typeof setTimeout> } | null = null;
+    let at: HTMLElement | null = null;
+    let named: string | undefined;
+    let unname: ReturnType<typeof setTimeout> | null = null;
+    let dots: { moving: Animation | null; rows: number } | null = null;
+    let away = false;
     let untick = () => {};
     let pressed = false;
 
@@ -108,90 +111,83 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       return rect.bottom > view.top && rect.top < view.bottom;
     };
 
-    // ── The agent's mark and its moving dots ──
-    const stopDots = () => {
-      if (dots) clearInterval(dots);
-      dots = null;
-    };
-    const drawPresence = () => {
-      const root = presenceRef.current;
-      const spot = place();
-      if (!root || !spot || !at?.block.isConnected) return;
-      const canvas = root.querySelector('canvas')!;
-      const rect = at.block.getBoundingClientRect();
-      const rows = Math.max(4, Math.min(36, Math.floor(rect.height / 3)));
-      const pen = sizeCanvas(canvas, 8, rows * 3);
-      const quiet = colorOf(spot.layer, 'color-mix(in oklab, var(--foreground) 28%, transparent)');
-      const bright = colorOf(spot.layer, 'var(--primary)');
-      let state = Array.from({ length: rows * 2 }, () => Math.random());
-      const paint = () => {
-        if (!pen || !at || !shown(at.block)) return;
-        state = [Math.random(), Math.random(), ...state.slice(0, -2)];
-        pen.clearRect(0, 0, 8, rows * 3);
-        for (const [color, from, to] of [[quiet, 0.35, 0.72], [bright, 0.72, 1]] as const) {
+    // ── Where it is worked on: moving dots, and whose agent when known ──
+    const drawDots = (root: HTMLElement, spot: MarksPlace, block: HTMLElement) => {
+      const rows = Math.max(4, Math.min(36, Math.floor(block.getBoundingClientRect().height / 3)));
+      if (dots?.rows === rows) return;
+      dots?.moving?.cancel();
+      const box = root.querySelector<HTMLElement>('.ib-live-dots')!;
+      box.style.height = `${rows * 3}px`;
+      const colors = [[colorOf(spot.layer, 'color-mix(in oklab, var(--foreground) 28%, transparent)'), 0.35, 0.72], [colorOf(spot.layer, 'var(--primary)'), 0.72, 1]] as const;
+      const levels = Array.from({ length: DOT_STEPS * 2 }, () => Math.random());
+      const moving = moveDots(box.querySelector('canvas')!, { width: 8, height: rows * 3, by: 3, steps: DOT_STEPS }, (pen, height) => {
+        for (const [color, from, to] of colors) {
           pen.fillStyle = color;
           pen.beginPath();
-          state.forEach((level, i) => {
-            if (level < from || level >= to) return;
-            const [x, y] = [2.5 + (i % 2) * 3, 1.5 + Math.floor(i / 2) * 3];
-            pen.moveTo(x + 0.8, y);
-            pen.arc(x, y, 0.8, 0, Math.PI * 2);
-          });
+          for (let i = 0; i < (height / 3) * 2; i += 1) {
+            const level = levels[i % levels.length]!;
+            if (level >= from && level < to) dot(pen, 2.5 + (i % 2) * 3, 1.5 + Math.floor(i / 2) * 3, 0.8);
+          }
           pen.fill();
         }
-      };
-      stopDots();
-      paint();
-      if (editing && !reduced()) dots = setInterval(paint, 140);
+      });
+      dots = { moving, rows };
     };
-    const placePresence = () => {
+    const tickWork = () => {
+      untick();
+      const spot = place();
+      away = !!at && !shown(at);
+      if (away) dots?.moving?.pause();
+      else dots?.moving?.play();
+      untick = spot && at && away ? tickSections(spot, [at], 'editing') : () => {};
+    };
+    const placeWork = () => {
       const root = presenceRef.current;
       const spot = place();
       if (!root || !spot) return;
-      if (!at) {
+      if (!work || !at?.isConnected) {
+        at = null;
         delete root.dataset.on;
-        stopDots();
-        return;
+        dots?.moving?.cancel();
+        dots = null;
+        return tickWork();
       }
-      const top = at.block.getBoundingClientRect().top - new DOMMatrixReadOnly(getComputedStyle(at.block).transform).m42 - spot.layer.getBoundingClientRect().top;
+      const top = at.getBoundingClientRect().top - new DOMMatrixReadOnly(getComputedStyle(at).transform).m42 - spot.layer.getBoundingClientRect().top;
       root.style.transform = `translate(${gutterOf(spot) - 26}px, ${top + 2}px)`;
       root.dataset.on = '';
-      root.toggleAttribute('data-editing', editing);
-      drawPresence();
+      drawDots(root, spot, at);
+      tickWork();
     };
-    const leave = () => {
-      at = null;
-      placePresence();
-    };
-    const tickEditing = () => {
-      untick();
-      const spot = place();
-      untick = spot && editing && at && !shown(at.block) ? tickSections(spot, [at.block], 'editing') : () => {};
-    };
-    const endEditing = () => {
-      if (claim?.ending) clearTimeout(claim.ending);
-      claim = null;
-      editing = false;
+    const forget = () => {
+      if (unname) clearTimeout(unname);
+      unname = null;
+      named = undefined;
       oldWords?.clear();
-      tickEditing();
     };
-
-    const onEditing = (who: Agent, old: string | undefined) => {
-      const { view, blocks } = now.current;
-      if (!view) return;
-      if (claim?.ending) clearTimeout(claim.ending);
-      claim = { agent: who, ...(old ? { old } : {}), ending: null, landed: false };
-      oldWords?.clear();
-      const found = old ? blocksOf(scroll, blocks, view.text, old) : [];
+    const endWork = () => {
+      if (work) clearTimeout(work.over);
+      work = null;
+      forget();
+      placeWork();
+    };
+    const onWork = (agent: Agent | null, left: number) => {
+      if (work) clearTimeout(work.over);
+      work = { agent, over: setTimeout(endWork, left + LATE_MS) };
+      setAgent(agent);
+    };
+    const firstShown = () => {
       const top = scroll.getBoundingClientRect().top;
-      const block = found[0] ?? (at?.block.isConnected ? at.block : [...scroll.querySelectorAll<HTMLElement>('[data-block-id]')].find((el) => el.getBoundingClientRect().bottom > top + 60));
-      if (!block) return;
-      editing = true;
-      at = { block, agent: who };
-      setAgent(who);
-      placePresence();
-      tickEditing();
-      const lines = (old ?? '').split('\n').map(plain).filter(Boolean);
+      return [...scroll.querySelectorAll<HTMLElement>('[data-block-id]')].find((el) => el.getBoundingClientRect().bottom > top + 60) ?? null;
+    };
+    /** The words the next edit takes out, marked where they stand. */
+    const name = (old: string) => {
+      const { view, blocks } = now.current;
+      forget();
+      const found = view ? blocksOf(scroll, blocks, view.text, old) : [];
+      if (found.length === 0) return;
+      named = old;
+      at = found[0]!;
+      const lines = old.split('\n').map(plain).filter(Boolean);
       for (const each of found) {
         const text = textOf(each);
         const spans = lines.flatMap((line) => {
@@ -211,7 +207,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       const unseen = marks?.unseen() ?? new Set();
       const given = next;
       next = null;
-      landing = { before: snapshotOf(scroll, sourcesOf(blocks), unseen), sha: given.view.content_sha256 ?? '', agent: given.agent };
+      landing = { before: snapshotOf(scroll, sourcesOf(blocks), unseen), sha: given.view.content_sha256 ?? '' };
       if (!view || landing.sha === view.content_sha256) return void (landing = null);
       undoWords();
       undoHold();
@@ -227,7 +223,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     const landed = () => {
       const spot = place();
       if (!landing || !spot) return;
-      const { before, agent: who } = landing;
+      const { before } = landing;
       landing = null;
       landedAt = performance.now();
       const calm = reduced();
@@ -267,26 +263,17 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
 
       const carried = after.blocks.filter((_, j) => after.match[j] !== -1 && before.blocks[after.match[j]!]!.unseen);
       const targets = [...changed.map((change) => change.block), ...carried];
-      // The mark goes to the newest edit; a save nobody claimed shows none.
-      const last = changed.at(-1)?.block;
-      if (who && last) {
-        at = { block: last, agent: who };
-        setAgent(who);
-      } else at = null;
-      if (targets.length > 0)
-        marks = markBlocks(spot, targets, {
-          onRead: (block) => {
-            if (!editing && at?.block === block) leave();
-          },
-        });
-      if (claim?.ending) endEditing();
-      else if (claim) {
-        // An earlier save came in while the next edit was already named: that edit's words are still to change.
-        if (claim.old !== undefined && now.current.view?.text.includes(claim.old)) onEditing(claim.agent, claim.old);
-        else claim.landed = true;
-      }
-      placePresence();
-      tickEditing();
+      if (targets.length > 0) marks = markBlocks(spot, targets);
+      resized.disconnect();
+      resized.observe(articleOf(scroll));
+      at = changed.at(-1)?.block ?? (at?.isConnected ? at : null);
+      // An earlier save came in while the next edit was already named: that edit's words are still to change.
+      if (named !== undefined && now.current.view?.text.includes(named)) {
+        const ending = unname !== null;
+        name(named);
+        if (ending) unname = setTimeout(forget, NAMED_MS);
+      } else forget();
+      placeWork();
 
       if (anchor) {
         const article = scroll.querySelector('[data-doc-text-root]');
@@ -345,7 +332,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       land();
     };
 
-    const fetchNow = (who: Agent | null) => {
+    const fetchNow = () => {
       read?.abort();
       const mine = (read = new AbortController());
       const { attachment, source, kind } = now.current;
@@ -361,7 +348,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
             return;
           }
           const again = waiting !== null;
-          next = { view: given, agent: who ?? next?.agent ?? null };
+          next = { view: given };
           if (again) showWaiting();
           if (!timer) settle();
         })
@@ -373,24 +360,26 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     scroll.addEventListener('pointerdown', onDown);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-    const onScroll = () => editing && tickEditing();
+    const onScroll = () => void (at && shown(at) === away && tickWork());
+    const resized = new ResizeObserver(() => void (at && placeWork()));
+    resized.observe(articleOf(scroll));
     scroll.addEventListener('scroll', onScroll, { passive: true });
 
     live.current = {
-      refresh: () => fetchNow(null),
+      refresh: fetchNow,
       landed,
       news: (news) => {
-        if (news.state === 'editing') onEditing(news.agent, news.old);
-        else if (news.state === 'still') {
-          if (!claim || claim.ending) return;
-          const over = () => {
-            endEditing();
-            if (marks === null) leave();
-            else placePresence();
-          };
-          if (claim.landed) over();
-          else claim.ending = setTimeout(over, CLAIM_MS);
-        } else if (news.sha256 !== now.current.view?.content_sha256 || next) fetchNow(news.agent ?? null);
+        if (news.state === 'still') return endWork();
+        if (news.state === 'working') {
+          onWork(news.agent ?? null, news.left);
+          if (news.old) name(news.old);
+          else if (named !== undefined) unname ??= setTimeout(forget, NAMED_MS);
+          at = at?.isConnected ? at : firstShown();
+          return placeWork();
+        }
+        if (news.left) onWork(news.agent ?? null, news.left);
+        else if (!news.first) endWork();
+        if (news.sha256 !== now.current.view?.content_sha256 || next) fetchNow();
       },
     };
     const unwatch = watchFile(attachment.id, machine, (news) => live.current?.news(news));
@@ -404,8 +393,8 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       undoHold();
       marks?.dispose();
       waiting?.dispose();
-      endEditing();
-      leave();
+      resized.disconnect();
+      endWork();
       scroll.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -420,7 +409,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     layer: (
       <div ref={layerRef} className="ib-live-layer" aria-hidden="true">
         <div ref={presenceRef} className="ib-live-presence">
-          <canvas />
+          <span className="ib-live-dots"><canvas /></span>
           {agent && <span className="ib-live-agent"><HostMark host={agent.host} tip={false} /></span>}
         </div>
       </div>

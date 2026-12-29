@@ -3,7 +3,7 @@
  * ways: a window on the file's own computer and one on the other hear the same.
  *
  * What regresses: a save that never reaches a window, a half-written file told as finished, an agent named for a save
- * nobody claimed, an edit unheard because its session works in two threads, or a session asked with no window.
+ * nobody claimed, an edit unheard because its session works in two threads, a session asked with no window, or a file still "worked on" once its agent is done.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -122,11 +122,34 @@ test("a window here and one on the linked computer hear each save once it is who
     expect(view.content_sha256).toBe(window.saves()[1]!.sha256);
 
     await steps(there, { kind: "edit", id: "toolu_1", path: join(there.folder, "other.md") }, { kind: "edit", id: "toolu_1", path: there.file, old: "Berth 5 is free." });
-    await waitFor("the edit is heard", async () => window.files.some((f) => f.state === "editing" && f.old === "Berth 5 is free."));
+    await waitFor("the edit is heard", async () => window.files.some((f) => f.state === "working" && f.old === "Berth 5 is free." && f.agent.host === "claude-code"));
     writeFileSync(there.file, FULL);
     await waitFor("its save names the agent", async () => window.saves()[2]?.agent?.host === "claude-code");
+    expect(window.saves()[2]!.left).toBeGreaterThan(30_000);
     await steps(there, { kind: "tool_end", id: "toolu_1" });
-    await waitFor("the edit is over", async () => window.files.some((f) => f.state === "still"));
+
+    // A window opened again sees it still worked on, with what is left.
+    const later = await openWindow(here, there);
+    const again = await waitFor("the later window hears where it stands", async () => later.files.find((f) => f.state === "working"));
+    expect(again.left).toBeLessThan(35_000);
+    later.close();
+
+    // Its last save is read after its turn ended: that starts nothing again.
+    window.files.length = 0;
+    writeFileSync(there.file, FULL.replace("Berth 7 is free", "Berth 7 is taken"));
+    await steps(there, { kind: "turn_end" });
+    await waitFor("the last save is heard", async () => window.saves().length === 1);
+    expect(window.saves()[0]!.left).toBeUndefined();
+    expect(window.files.map((f) => f.state)).toEqual(["still", "saved"]);
+
+    await steps(there, { kind: "tool", id: "toolu_2", name: "Read", input: { file_path: there.file } });
+    await waitFor("a read counts", async () => window.files.some((f) => f.state === "working" && f.old === undefined));
+    await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy: false, idle_since: Date.now() });
+    await waitFor("stopped: over at once", async () => window.files.at(-1)!.state === "still");
+    // The agent rests: a save nobody named is the person's.
+    writeFileSync(there.file, FULL);
+    await waitFor("the person's save", async () => window.saves().length === 2);
+    expect(window.saves()[1]!.left).toBeUndefined();
 
     window.close();
     await waitFor("it is asked no more with no window", async () => !(await asked(there)));
