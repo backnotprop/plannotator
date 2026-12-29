@@ -1,6 +1,6 @@
 # 9. Starting and stopping an agent
 
-**Start.** The pencil or the plus opens New message. Words first, then four rows: To (a live session, or "A new Claude Code session", "A new Codex session", "A new Pi session"), On (which computer), Folder (the computer's recent folders and projects first; "Another folder" browses the computer's folders, makes a new one, or clones a repository from a pasted address), Full permissions (a switch, with the window's own lines), Model (the computer's choices, default first). Start sends it. The thread opens with the run line "Starting Claude Code in api-server…".
+**Start.** The pencil or the plus opens New thread. Words first, then four rows: To (a live session, or "A new Claude Code session", "A new Codex session", "A new Pi session"), On (which computer), Folder (the computer's recent folders and projects first; "Another folder" browses the computer's folders, makes a new one, or clones a repository from a pasted address), Full permissions (a switch, with the window's own lines), Model (the computer's choices, default first). Start sends it. The thread opens with the run line "Starting Claude Code in api-server…".
 
 When a folder is not trusted yet, the run line says so with **Trust folder**; one press, the same write as the window's.
 

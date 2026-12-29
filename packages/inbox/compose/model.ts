@@ -354,7 +354,7 @@ export function draftChip(draft: Pick<InboxDraft, 'to'> & { status: 'live' | 'en
   return 'No agent chosen';
 }
 
-/** The words that open "New message…" from the palette (the brief's list). */
+/** The words that open "New thread…" from the palette (the brief's list). */
 const ACTION_WORDS = ['new', 'message', 'idea', 'ask', 'send'];
 
 /** A typed word that calls an action: the whole word, or 3 letters or more of its start ("mes", not "me"). */
@@ -380,8 +380,8 @@ export type ActionTarget = ComposeTarget & { machine_name?: string };
 export type ComposeAction = { kind: 'new' } | { kind: 'review' } | { kind: 'message'; target: ActionTarget };
 
 /**
- * The palette's Actions group. An empty query: "New message…" and the session
- * the person last sent to, while it is live. Typed words: "New message…" when
+ * The palette's Actions group. An empty query: "New thread…" and the session
+ * the person last sent to, while it is live. Typed words: "New thread…" when
  * a word is one of the action words or 3 letters or more of one's start, and
  * each live session whose host, project or linked computer matches every word (at most 4).
  */
@@ -393,7 +393,7 @@ export function composeActions(query: string, targets: readonly ActionTarget[], 
   }
   const out: ComposeAction[] = [];
   if (words.some(callsAction) && !(reviews && words.some(callsReview))) out.push({ kind: 'new' });
-  // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New message's own.
+  // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New thread's own.
   if (reviews && words.some((word) => callsReview(word) || word === 'new')) out.push({ kind: 'review' });
   const named = targets.filter((target) => {
     const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name} ${target.machine_name ?? ''}`.toLowerCase();
@@ -407,7 +407,7 @@ export function composeActions(query: string, targets: readonly ActionTarget[], 
 
 export const actionLabel = (action: ComposeAction): string =>
   action.kind === 'new'
-    ? 'New message…'
+    ? 'New thread…'
     : action.kind === 'review'
       ? 'New review…'
       : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}${action.target.machine_name ? ` · ${action.target.machine_name}` : ''}`;
@@ -446,7 +446,7 @@ export interface ComposeClone {
 }
 
 /**
- * A failed clone's Change the URL (E5): the run line asks the window for New message with the URL in the folder
+ * A failed clone's Change the URL (E5): the run line asks the window for New thread with the URL in the folder
  * menu's filter, To the same agent and machine, and the same words (`ComposeRequest.clone`).
  */
 export const COMPOSE_CLONE_EVENT = 'plannotator-inbox:compose-clone';
@@ -601,7 +601,7 @@ export type LaunchHistory = ReadonlyMap<string, { at: string; project: string }>
  * Where the person last started an agent on each machine, from the list's rows: a launched thread's row carries
  * `run` (its key, even when null), and the merged list names its `machine`. Each machine keeps its newest.
  */
-/** The agent the person started last from New message (a launched row's addressee), for "+" on a project row (F3); null: none yet. */
+/** The agent the person started last from New thread (a launched row's addressee), for "+" on a project row (F3); null: none yet. */
 export function lastLaunchAgent(rows: readonly { created_at: string; run?: unknown; addressee?: { host: string } | null }[]): string | null {
   let last: { at: string; host: string } | null = null;
   for (const row of rows) {
@@ -618,17 +618,17 @@ export function newSessionTip(name: string, machineName: string | null, asleep: 
   return `New session in ${named}${asleep ? ", starts when it's back" : ''}`;
 }
 
-/** "+" on project rows at all (F1-F7): while agents can be started from New message here. */
+/** "+" on project rows at all (F1-F7): while agents can be started from New thread here. */
 export function projectPlusOn(launchEnabled: boolean | undefined): boolean {
   return launchEnabled === true;
 }
 
 /**
- * "+" on one project row: hidden where it can't start anything, so a press never opens New message with an empty To
+ * "+" on one project row: hidden where it can't start anything, so a press never opens New thread with an empty To
  * or a folder to pick again. That machine's launch block (this computer's, or a linked machine's last read): no
  * agent to start there, or the project's folder isn't there any more. A linked machine with launch off has none
  * either: its last read says so when there is one (a read with no launch block), else its health (`launch: false`,
- * as of the link's last connect). Not read yet: shown while awake (New message reads it), not while asleep, since
+ * as of the link's last connect). Not read yet: shown while awake (New thread reads it), not while asleep, since
  * nothing says what could start there. Asleep and read: shown (F4: it starts when the machine is back).
  */
 export function projectCanStart(

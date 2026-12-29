@@ -39,7 +39,7 @@
  *  9. Delete while `--bg` is still running: the session it makes is stopped
  *     and removed, never left running unseen.
  *  3b. Model and effort: picked on To's line they go on `--bg` and into the
- *     header; the next New message starts on them; Default sends neither.
+ *     header; the next New thread starts on them; Default sends neither.
  * 10. Phone: the To picker (01), the To sentence (02), the working line (06),
  *     the permission prompt without Open in Terminal (08), no Delete in ⋯.
  * 11. Vibe (the fake `vibe-acp`, tests/helpers/fake-vibe-launch.ts): no row
@@ -152,7 +152,7 @@ async function openCompose(page: Page): Promise<void> {
   await expect(dialog(page)).toBeVisible();
 }
 
-/** New message → To → "Claude Code New session" (in the project the caption names) → words → Send. Returns the new thread's id. */
+/** New thread → To → "Claude Code New session" (in the project the caption names) → words → Send. Returns the new thread's id. */
 async function launchFrom(page: Page, words: string, options: { folder?: string; shoot?: boolean } = {}): Promise<string> {
   await openCompose(page);
   const d = dialog(page);
@@ -284,7 +284,7 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
 
   // On, but Claude Code is older than its plugin's mod needs (2.1.287, and so than launch's 2.1.314), with the plugin and
-  // mod on: the block offers it to nothing that starts, New message offers it with Start held and says why, naming
+  // mod on: the block offers it to nothing that starts, New thread offers it with Start held and says why, naming
   // launch's floor, the higher one (the owner's decision, 2026-11-30), and nothing ran but --version.
   writeConfig({ inboxLaunch: { enabled: true } });
   world.fake.configure({ version: '2.1.200' });
@@ -304,7 +304,7 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
   world.fake.configure({ version: '2.1.326' });
-  // New message keeps an agent's last answer and asks one that can't start again in the background, every 5 s
+  // New thread keeps an agent's last answer and asks one that can't start again in the background, every 5 s
   // (OFFER_RECHECK_MS in inbox-launch.ts): wait until it offers Claude Code again, so the next test picks a row that
   // can start (a held one reads no login shell ahead) and its login reads are counted as a person's would be.
   await expect
@@ -524,7 +524,7 @@ test('full permissions: with the person\'s bypass consent, Settings → Agents s
   }
 });
 
-test('model and effort: picked on To\'s line, they go on --bg and show in the header; the next New message starts on them; Default sends neither', async () => {
+test('model and effort: picked on To\'s line, they go on --bg and show in the header; the next New thread starts on them; Default sends neither', async () => {
   const { page, fake } = world;
   fake.configure({ startDelayMs: 0, hold: false });
   await page.goto(world.url);
@@ -728,7 +728,7 @@ test('Stop while it starts again for a reply: "You stopped", never a failure, an
   }
 });
 
-test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … session…; Stop is the thread's Stop, then Delete only, asked in a dialog over the page as it was", async () => {
+test("the sidebar agent's ⋯: New thread…, Rename…, Stop and Delete … session…; Stop is the thread's Stop, then Delete only, asked in a dialog over the page as it was", async () => {
   const { page, fake } = world;
   fake.configure({ startDelayMs: 0, hold: false });
   await page.goto(world.url);
@@ -743,8 +743,8 @@ test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … se
   const items = page.locator(`[data-agent-menu="${launchId}"] [role="menuitem"]`);
   await row.hover();
   await row.locator('[data-agent-more]').click();
-  // Its session polls in its project: New message… first.
-  await expect(items).toHaveText(['New message…', 'Rename…', 'Stop Claude Code', 'Delete Claude Code session…']);
+  // Its session polls in its project: New thread… first.
+  await expect(items).toHaveText(['New thread…', 'Rename…', 'Stop Claude Code', 'Delete Claude Code session…']);
   await shot(page, '20-sidebar-agent-menu');
   await page.locator(`[data-agent-menu="${launchId}"] [data-agent-action="stop"]`).click();
   await expect(p.locator('[data-run="stopped"]')).toHaveText(/^You stopped Claude Code at \d{1,2}:\d{2} [AP]M\. Your reply starts it again\.$/);
@@ -1031,7 +1031,7 @@ test('OpenCode: the picked model and variant go on the new session, its plugin t
   }
 });
 
-test('Vibe: New message offers New Vibe session only once vibe-acp is there; a Send starts it with the Inbox MCP server for that session, and its approval comes to the permission card', async () => {
+test('Vibe: New thread offers New Vibe session only once vibe-acp is there; a Send starts it with the Inbox MCP server for that session, and its approval comes to the permission card', async () => {
   const { page } = world;
   // No vibe-acp on the PATH yet: the other agents' start rows show, Vibe's does not.
   await page.goto(world.url);

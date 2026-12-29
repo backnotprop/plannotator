@@ -1,5 +1,5 @@
 /**
- * New message's Send got no answer (the Inbox restarted, the connection dropped) and the page was reloaded: the draft
+ * New thread's Send got no answer (the Inbox restarted, the connection dropped) and the page was reloaded: the draft
  * that waits is the same message, so sending it never makes a second thread, here or on a linked computer. One that
  * arrived is no draft any more; one whose words changed since is a new message.
  */
@@ -33,10 +33,10 @@ const threads = async (c: Computer, words: string) => {
   return (await Promise.all(ids.map(read1))).filter((t) => t?.thread?.messages.some((m) => m.author.kind === 'person' && m.body.includes(words))).length;
 };
 
-/** New message to `one`, sent; its answer never comes, and the Send itself gets there only when `arrives`. */
+/** New thread to `one`, sent; its answer never comes, and the Send itself gets there only when `arrives`. */
 async function sendUnanswered(page: Page, one: Session, words: string, how: { arrives: boolean; savedBefore?: boolean }): Promise<{ path: string; body: Record<string, unknown> }> {
   await page.goto(studio.url);
-  await page.getByRole('button', { name: 'New message', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('button[data-compose-to]');
   await expect(to).not.toHaveAttribute('data-loading', /.*/);

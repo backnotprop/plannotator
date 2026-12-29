@@ -107,7 +107,7 @@ export function createInboxCompose(options: {
   /** Who To offers and reaches (inbox-tags.ts `offered`). Absent: the live sessions. */
   offered?: ReturnType<typeof createInboxTagsRoute>["offered"];
   /**
-   * Swarm (experimental, inbox-swarm-route.ts): New message's other agents (`tags`, each `{ host, session, machine? }`),
+   * Swarm (experimental, inbox-swarm-route.ts): New thread's other agents (`tags`, each `{ host, session, machine? }`),
    * resolved as a reply's tags are (this computer's and a linked one's). Absent, or answering null: `tags` is refused.
    */
   severalAgents?: () => ((value: unknown) => Promise<InboxTag[]>) | null;
@@ -117,7 +117,7 @@ export function createInboxCompose(options: {
   json: (body: unknown, status?: number) => Response;
   /** Launch (inbox-launch.ts): `to: { launch: { agent, project_id } }` starts the agent. Absent: that form is refused. */
   launch?: Pick<InboxLaunch, "enabled" | "resumes" | "gone" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin" | "composeBlock">;
-  /** New message's own start commands (inbox-own-start.ts): a Send to `start_in: "own:<name>"`, only while launch is on. */
+  /** New thread's own start commands (inbox-own-start.ts): a Send to `start_in: "own:<name>"`, only while launch is on. */
   ownStarts?: Pick<InboxOwnStarts, "target" | "prepare" | "abandon" | "begin" | "composeOwn">;
   now?: () => Date;
   /** Whether the person has the Board on: a Send's `board_request` is kept only then. Absent: off. */
@@ -150,7 +150,7 @@ export function createInboxCompose(options: {
   heldSend?: (key: string) => Pick<OutboxEntry, "state"> | null;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
-  /** New message's `/ship` (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
+  /** New thread's `/ship` (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
   shipIt?: { started: (first: InboxMessage) => void };
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
@@ -289,7 +289,7 @@ export function createInboxCompose(options: {
     const noGoal = !!setup && typeof body.body === "string" && body.body.trim() === "" && !(Array.isArray(body.uploads) && body.uploads.length > 0);
     if (noGoal) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
     const give = readInboxCardGive(body.card);
-    // New message's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts). Before the replay below, which compares the words as they were kept.
+    // New thread's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts). Before the replay below, which compares the words as they were kept.
     const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
     if (shipIt) body = { ...body, body: (body.body as string).trim() ? `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION };
     // A replayed Send answers the thread it wrote, whatever the session's state now.
@@ -323,7 +323,7 @@ export function createInboxCompose(options: {
           body: body.body,
           resolveProject: options.resolveProject,
           from,
-          // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
+          // A coordinator's start is not the person's pick in New thread: their saved model and effort stay.
           // On boat it works on a branch of its own: a coordinator runs several in one repository.
           ...(setup !== undefined ? { notOnBoat: true } : {}),
           ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true, ...(typeof body.start_at === "string" ? { startAt: body.start_at.trim() } : {}) } : {}),
@@ -340,9 +340,9 @@ export function createInboxCompose(options: {
     if (!target) {
       throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
     }
-    // New message's other agents (Swarm): checked before anything is written; refused while the switch is off.
+    // New thread's other agents (Swarm): checked before anything is written; refused while the switch is off.
     const resolveTags = body.tags === undefined || body.tags === null ? null : (options.severalAgents?.() ?? null);
-    if ((body.tags ?? null) !== null && !resolveTags) throw new InboxError("validation_error", "tags: not taken in a New message.", { field: "tags" });
+    if ((body.tags ?? null) !== null && !resolveTags) throw new InboxError("validation_error", "tags: not taken in a new thread.", { field: "tags" });
     const picks = resolveTags ? (await resolveTags(body.tags)).filter((tag) => tag.session !== target.session) : [];
     const root = placeOf(target.root, target.session, store.lastThreadsBySession());
     if (root === null) throw new InboxError("session_not_live", "That session has not said where it works yet; try again in a moment.");
@@ -399,7 +399,7 @@ export function createInboxCompose(options: {
         // Settings -> Rows' ask box: the agent also receives how to change the rows (INBOX_ROWS_ASK_BLOCK).
         rows_ask: body.rows_ask === true,
         ...(noGoal ? { own_words: "" } : {}),
-        // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
+        // New thread's other agents (Swarm): one thread, each agent handed it with its own delivery.
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
         ...(coordinatorNote ? { coordinator_note: coordinatorNote } : {}),
@@ -570,7 +570,7 @@ export function createInboxCompose(options: {
     if (path === "/api/inbox/messages") {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
-      // Another agent's start or new thread by command (`by`, inbox-agent-command.ts): New message's choices only, marked
+      // Another agent's start or new thread by command (`by`, inbox-agent-command.ts): New thread's choices only, marked
       // as that agent's, on this computer or sent by a linked one's forward (`commandSendsNow`).
       const byCommand = commandByOf(body);
       if (byCommand && body.coordinator === undefined) {
@@ -739,13 +739,13 @@ export function createInboxCompose(options: {
   };
 
   /**
-   * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
+   * A coordinator's `start` (inbox-coordinator-run.ts): New thread's own Send with a new session in To, from this
    * computer, marked as the coordinator's. Answers what the Send answers.
    */
   const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string; branch?: string } }>;
 
   /**
-   * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's
+   * The Inbox assistant's placing (inbox-assistant-router.ts): New thread's own Send from this computer, the person's
    * words as they wrote them, marked with where the assistant put it and why. Answers what the Send answers.
    */
   const startRouted = async (body: Record<string, unknown>, routed: NonNullable<InboxMessage["routed_by"]>) => (await startThread(body, null, undefined, null, null, routed)).json() as Promise<{ thread_id: string; replayed: boolean }>;

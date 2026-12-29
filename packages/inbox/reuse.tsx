@@ -2,7 +2,7 @@
  * Add a file already in the Inbox to the message being written (approval
  * "reuse-attachments"): the first item of a file tile's ⋯, and one quiet button on a big preview, a picture in
  * a message's text, an Artifacts card and the viewer; in an archived thread, which
- * takes no reply, it opens New message with the file. The composer's files
+ * takes no reply, it opens New thread with the file. The composer's files
  * (ComposeFiles.tsx `addExisting`) do the rest: a pending upload naming the same
  * blob (POST /api/inbox/uploads/reuse), so nothing is written and the message
  * carries an ordinary attachment. See docs/agent-guides/inbox-files-and-guides.md.
@@ -42,7 +42,7 @@ export function sourceOf(file: InboxAttachmentState, version: ReuseVersion, imag
 }
 
 export interface ReuseApi {
-  /** `reply`: into this thread's reply box. `new`: no reply can be written here (archived): New message with it. */
+  /** `reply`: into this thread's reply box. `new`: no reply can be written here (archived): New thread with it. */
   target: 'reply' | 'new';
   isAdded: (file: InboxAttachmentState, version?: ReuseVersion) => boolean;
   toggle: (file: InboxAttachmentState, version?: ReuseVersion) => void;
@@ -65,7 +65,7 @@ export function ReuseIcon({ size = 15, className }: { size?: number; className?:
 
 function reuseWords(file: Pick<InboxAttachmentState, 'name'>, target: ReuseApi['target'], added: boolean): { tip: string; label: string } {
   if (added) return { tip: 'In your reply. Click to take it out', label: `${file.name} is in your reply. Take it out` };
-  if (target === 'new') return { tip: 'New message with this', label: `New message with ${file.name}` };
+  if (target === 'new') return { tip: 'New thread with this', label: `New thread with ${file.name}` };
   return { tip: 'Add to your reply', label: `Add ${file.name} to your reply` };
 }
 
