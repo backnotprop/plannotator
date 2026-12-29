@@ -71,7 +71,7 @@ for (const place of ["own", "linked"] as const)
     const messages = async () => (await getJson(owner.at, `/api/inbox/threads/${thread}`)).thread.messages as InboxMessageWire[];
     const line = async () => (await messages()).find((m) => m.started_with);
     const project = (await messages())[0]!.project_id;
-    const sent = await press(`/messages/${thread}/reply`, { words: "Yes. @New Fake Agent write the notes.", idempotency_key: "kill", starts: [{ label: "New Fake Agent", launch: { agent: FAKE, project_id: project } }], seen_through_seq: Number.MAX_SAFE_INTEGER });
+    const sent = await press(`/messages/${thread}/reply`, { words: "Yes. @New Fake Agent write the notes.", idempotency_key: "take-back", starts: [{ label: "New Fake Agent", launch: { agent: FAKE, project_id: project } }], seen_through_seq: Number.MAX_SAFE_INTEGER });
     expect([sent.status, sent.error]).toEqual([200, undefined]);
     const reply = sent.reply.id as string;
     const takeBack = () => press(`/messages/${reply}/take-back`, { idempotency_key: crypto.randomUUID() });
