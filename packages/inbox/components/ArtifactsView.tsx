@@ -633,7 +633,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     const artifact = inOrder.find((one) => one.attachment.id === file.id);
     if (artifact) onOpen(artifact);
   });
-  const mini = useGridSize() === 'mini';
+  const gridSize = useGridSize(), mini = gridSize === 'mini', source = useInboxFileSource();
   const followed = useMemo(() => newestCards((artifacts ?? []).flatMap((each) => (each.type === 'file' ? [each.attachment] : []))), [artifacts]);
   const tileOf = (artifact: Artifact, defer: boolean) => {
     const current = isCurrent(artifact);
@@ -663,7 +663,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     );
     if (artifact.type !== 'file') return tile(artifact);
     return (
-      <FileCardLive key={artifactKey(artifact)} sent={artifact.attachment} on={followed.has(artifact.attachment.id)}>
+      <FileCardLive key={artifactKey(artifact)} sent={artifact.attachment} on={followed.has(artifact.attachment.id)} picture={(file) => artifactImageUrl(source.imageUrl(file, readableVersion(file)), file.width, gridSize, file.id)}>
         {(card) => tile(card.attachment === artifact.attachment ? artifact : { ...artifact, attachment: card.attachment }, card)}
       </FileCardLive>
     );
