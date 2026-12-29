@@ -1,6 +1,6 @@
 /**
  * A video in the window (DOM_TESTS=1 for the rendering tests; design record
- * "inbox-video"): the tile names it "MP4 video · 7:41 · 1920 × 1080 · …" with
+ * "inbox-video"): the tile names it "MP4 video · 7:41 · … · 1920 × 1080" with
  * Play; the pane plays it from its Range route over ui's timeline, which has
  * a bubble per comment that seeks; a stretch carries both ends and their frames; typing pauses the film and pins
  * the moment; in comment mode (C, the button) a click pins and a drag draws on
@@ -148,18 +148,18 @@ function pane(records: InboxAnnotationRecord[], extra: Record<string, unknown> =
   );
 }
 
-test.skipIf(!hasDom)('the tile reads "MP4 video · 7:41 · 1920 × 1080 · size" and offers Play', async () => {
+test.skipIf(!hasDom)('the tile reads "MP4 video · 7:41 · size · 1920 × 1080" and offers Play', async () => {
   await render(<AttachmentTiles attachments={[film]} annotationCounts={new Map()} onOpen={() => {}} />);
   const tile = host!.querySelector<HTMLButtonElement>(`button[data-attachment-id="${film.id}"]`)!;
   expect(tile.getAttribute('data-attachment-kind')).toBe('video');
-  expect(tile.querySelector('.ib-kd')!.textContent).toBe('MP4 video · 7:41 · 1920 × 1080 · 461.0 MB');
+  expect(tile.querySelector('.ib-kd')!.textContent).toBe('MP4 video · 7:41 · 461.0 MB · 1920 × 1080');
   expect(tile.querySelector('.ib-open')!.textContent).toBe('Play');
   expect(tile.getAttribute('aria-label')).toBe(`Play ${film.name}`);
   // Its comments count with the same separator.
   act(() => root!.unmount());
   host!.remove();
   await render(<AttachmentTiles attachments={[film]} annotationCounts={new Map([[film.path, 2]])} onOpen={() => {}} />);
-  expect(host!.querySelector(`button[data-attachment-id="${film.id}"] .ib-kd`)!.textContent).toBe('MP4 video · 7:41 · 2 comments · 1920 × 1080 · 461.0 MB');
+  expect(host!.querySelector(`button[data-attachment-id="${film.id}"] .ib-kd`)!.textContent).toBe('MP4 video · 7:41 · 461.0 MB · 2 comments · 1920 × 1080');
 });
 
 test.skipIf(!hasDom)('the tile of the film open beside the thread keeps Play and its name; aria-current and the highlight mark it', async () => {
