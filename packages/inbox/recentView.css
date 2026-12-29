@@ -20,7 +20,7 @@
 /* A name keeps room for its bold: a hidden, flat bold copy under it sets its width. */
 .ib-vsw-t { display: inline-flex; flex-direction: column; }
 .ib-vsw-t::after { content: attr(data-t); height: 0; overflow: hidden; visibility: hidden; font-weight: 550; user-select: none; pointer-events: none; }
-.ib-listcol.ib-narrow .ib-vsw-set { gap: 14px; }
+.ib-listcol.ib-narrow .ib-vsw-set { gap: 12px; }
 /* The list's refresh, at the bar's far right (the rows' right edge), the words' size: drawn only under the pointer,
    on the keyboard's focus, and through its turn. A screen without a hovering pointer has the pull instead. */
 .ib-vsw { display: flex; align-items: center; }
