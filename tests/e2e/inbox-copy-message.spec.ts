@@ -113,7 +113,8 @@ async function openThread(page: Page, hash = `#thread=${world.thread}`) {
   if (await hide.isVisible().catch(() => false)) await hide.click();
   // The last test's toast is not part of this one's screenshots.
   const dismiss = page.locator('[data-toast-dismiss]');
-  if (await dismiss.isVisible().catch(() => false)) await dismiss.click();
+  // It may leave by itself while it is pressed.
+  if (await dismiss.isVisible().catch(() => false)) await dismiss.click({ timeout: 1000 }).catch(() => {});
   await expect(toast(page)).toHaveCount(0);
   await page.mouse.move(5, 895);
 }
