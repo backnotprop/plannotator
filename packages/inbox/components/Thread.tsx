@@ -48,7 +48,7 @@ import { fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
-import { newestCards } from '../fileLive/fileCard';
+import { useNewestFiles } from '../thread/useNewestFiles';
 import { AttachmentTiles, changedCount } from './AttachmentTiles';
 import { InlineDiagrams } from './InlineDiagrams';
 import type { AttachmentPaneHandle } from './AttachmentPane';
@@ -64,7 +64,7 @@ import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
 import { pressedPages, pressedQuestion, prototypeNames, type PrototypePress, type PrototypeQuestion } from '../prototypes';
 import type { MediaHost } from '../mediaLightbox';
-import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
+import { artifactKey, artifactOfFile, latestDiagramFor, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
 import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
@@ -2035,11 +2035,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     else openBox();
   };
   /** The file O opens: its tile shows the O keycap. */
-  const followed = useMemo(() => newestCards(attachments), [attachments]);
-  const newestFileId = useMemo(() => newestViewableFile(artifactList)?.attachment.id ?? null, [artifactList]);
+  const { newestFile, newestFileId, followed } = useNewestFiles(attachments, artifactList);
   const openNewestByKey = (view: FileView | null = null) => {
-    const newest = newestViewableFile(artifactList);
-    if (!newest) {
+    if (!newestFile) {
       announce('No files in this thread.');
       return;
     }
@@ -2048,7 +2046,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       !file && active instanceof HTMLElement && bodyRef.current?.contains(active)
         ? { el: active, message: active.matches('[data-fold-head]') ? (active.closest('[data-message-article]')?.getAttribute('data-message-article') ?? null) : null }
         : null;
-    openFromMessage(newest.attachment, view);
+    openFromMessage(newestFile.attachment, view);
   };
   /**
    * F (approval "inbox-keyboard-shortcuts", temporary: never saved as the view files open in). No file open: the
