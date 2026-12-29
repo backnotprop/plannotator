@@ -71,6 +71,9 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/take-back": "not yet",
   "POST messages/:id/resume": "not yet",
   "POST messages/:id/reask": "not yet",
+  "POST messages/:id/cloud-retry": "not yet",
+  // Pairs a Claude cloud environment and answers its pairing once: a secret the person pastes on claude.ai.
+  "POST cloud-agents": "person",
   "POST messages/:id/handoff/undo": "not yet",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "person",
   "POST messages/:id/run": "person",

@@ -104,7 +104,7 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
         cwd: join(there.root, 'code', project),
         encoding: 'utf8',
         timeout: 60_000,
-        env: { PATH: there.env.PATH!, HOME: join(there.root, 'cloud'), PLANNOTATOR_DATA_DIR: join(there.root, 'cloud-data'), PLANNOTATOR_BROWSER: there.env.PLANNOTATOR_BROWSER!, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: base(there), CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: 'cse_01Linked000001' },
+        env: { PATH: there.env.PATH!, HOME: join(there.root, 'cloud'), PLANNOTATOR_DATA_DIR: join(there.root, 'cloud-data'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_BROWSER: there.env.PLANNOTATOR_BROWSER!, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: base(there), CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: 'cse_01Linked000001' },
       });
       expect(spoke.status, `${spoke.stderr}${spoke.stdout}`).toBe(0);
       await expect(pane).toContainText('The test waits 200 ms for the token.', { timeout: 40_000 });

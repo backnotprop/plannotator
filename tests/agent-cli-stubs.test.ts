@@ -168,6 +168,8 @@ const OWN_FAKES = new Set([
   "inbox-send-lands-at-end.spec.ts",
   "inbox-waiting-on.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
+  "inbox-cloud-linked.spec.ts",
+  "inbox-cloud-sessions.spec.ts",
 ]);
 
 describe("an e2e spec that builds its own PATH", () => {

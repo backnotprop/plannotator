@@ -1824,6 +1824,8 @@ export function parseInboxRegistry(text: string | null | undefined): InboxRegist
  * which answers nothing (`reply_to` null). Both are delivered the same way.
  */
 export interface InboxReplyCommand {
+  /** To a linked computer's cloud session only: the thread's repository (`host/owner/name`), which a start there works in. */
+  repository?: string
   type: 'reply' | 'message'
   /** The person's reply or message (a `msg_` id). */
   id: string

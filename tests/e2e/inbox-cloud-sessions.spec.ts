@@ -57,7 +57,7 @@ const call = (id: string, cwd: string, action: string, args: Record<string, unkn
     cwd,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { PATH: env.PATH!, HOME: join(root, 'cloud'), PLANNOTATOR_DATA_DIR: join(root, 'cloud-data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: origin(), CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: id },
+    env: { PATH: env.PATH!, HOME: join(root, 'cloud'), PLANNOTATOR_DATA_DIR: join(root, 'cloud-data'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: origin(), CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: id },
   });
   expect(ran.status, `${ran.stderr}${ran.stdout}`).toBe(0);
 };
