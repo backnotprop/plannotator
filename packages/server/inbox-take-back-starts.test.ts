@@ -5,7 +5,7 @@
  */
 import "../../tests/setup/sandbox-data-dir";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessageWire, InboxReplyDraft } from "@plannotator/core/inbox-types";
@@ -149,3 +149,45 @@ test("pressed while an agent is still starting: it is ended once it started, and
     expect((await takeBack()).status).toBe(200);
   }
 }, 60_000);
+
+for (const place of PLACES)
+  test(`${place}: tagged from another thread while Take back ends it, an agent that connects gets nothing; the tag goes in only if the stop fails, else it reads as an ended agent's`, async () => {
+    for (const fails of [true, false]) {
+      const tagger = place === "own" ? b : a;
+      const { started, takeBack } = await replied("own", 1);
+      const session = (await started())[0]!.to!.session;
+      const bridge = async (route: string, body: Json) =>
+        (await (await fetch(url(b, `/api/inbox/bridge/${route}`), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${b.token}` }, body: JSON.stringify({ session, host: FAKE, project_path: join(root, "harbor"), wake_id: "w1", ...body }) })).json()) as Json;
+      const handed = async () => ((await bridge("poll", { waitMs: 0, tags: true })).commands as Json[]).map((c) => c.id as string);
+      const other = `tagger-${place}-${fails}`;
+      const project = tagger.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+      const asked = tagger.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-${other}`, name: "Claude Code" }, body: "Who checks it?", wakes: true, idempotency_key: other }).message;
+
+      let release = () => {};
+      fake.faults.gate = new Promise((done) => (release = done));
+      if (fails) stopFails = () => true;
+      const pressed = takeBack();
+      await waitFor("being stopped", async () => !!(await started())[0]?.launch?.ending_at, 5_000);
+      expect(await handed()).toEqual([]);
+      await waitFor("it can be tagged", async () => ((await getJson(tagger, `/api/inbox/threads/${asked.thread_id}/taggable`)).sessions as Json[]).some((s) => s.session === session), 20_000);
+      const sent = await post(tagger, `/api/inbox/messages/${asked.id}/reply`, { words: "@Fake Agent checks it.", idempotency_key: `${other}-reply`, tags: [{ session, host: FAKE, label: "Fake Agent" }], seen_through_seq: Number.MAX_SAFE_INTEGER });
+      expect([sent.status, sent.error]).toEqual([200, undefined]);
+      const tagged = sent.reply.id as string;
+      if (place === "linked") await waitFor("its computer has the tag", () => readFileSync(join(root, "b", "inbox", "far-wakes.jsonl"), "utf8").includes(tagged), 20_000);
+      expect(await handed()).toEqual([]);
+
+      release();
+      fake.faults.gate = null;
+      const answer = await pressed;
+      stopFails = null;
+      expect(answer.status).toBe(fails ? 422 : 200);
+      if (fails) {
+        expect(await handed()).toContain(tagged);
+        await bridge("event", { type: "given_back" });
+        expect((await takeBack()).status).toBe(200);
+      }
+      const tag = () => tagger.store.message(tagged)!.tags!.find((t) => t.session === session)!;
+      await waitFor("its line says it ended", async () => (await getJson(tagger, `/api/inbox/threads/${asked.thread_id}/sessions?recipients=${session}`)).recipients[session] === null, 90_000);
+      expect(tag().delivery ?? null).toBeNull();
+    }
+  }, 240_000);

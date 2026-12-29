@@ -75,7 +75,11 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
     },
     async stop(ref) {
       calls.push(`stop ${ref}`);
-      if (faults.stopFails) return { exitCode: 1, text: faults.stopFails };
+      const fails = faults.stopFails;
+      if (fails) {
+        await faults.gate;
+        return { exitCode: 1, text: fails };
+      }
       const session = byRef(ref)!;
       // As OpenCode's: not live from the moment the stop begins; the stop itself takes a while (`gate`).
       session.state = "stopped";

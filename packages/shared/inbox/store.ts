@@ -1649,7 +1649,7 @@ export class InboxStore {
   private readonly questionsOpenOrPicked = new Set<string>();
   private askThreads: { seq: number; changes: number; threads: Set<string> } | null = null;
   /** `launchedRoots` and `scheduledRunLaunches` as of `launchesSeq`: each row's wake checks read them. */
-  private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[] } | null = null;
+  private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[]; stopping: ReadonlySet<string | null> } | null = null;
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -11920,6 +11920,7 @@ export class InboxStore {
 
   /** Whether a person's `message` waits for `session` (the rules of `pendingReplies`). */
   private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean; replaced?: boolean }): boolean {
+    if (this.beingStopped(session)) return false;
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (!isPersonAuthor(message.author)) {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
@@ -11931,8 +11932,8 @@ export class InboxStore {
     if (ghostOf && (!tagOf(message, session) || !this.isSwarmMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
     if (handoffHeld(message) || message.taken_back_at || message.passed_on || (message.page_actions && !message.page_actions.settled_at)) return false;
-    // A session removed before it took the message it was started with gets nothing while it is being ended.
-    if ((message.launch?.deleted_at || message.launch?.ending_at) && inboxLaunchedSession(message) === session) return false;
+    // A session removed before it took the message it was started with never gets it.
+    if (message.launch?.deleted_at && inboxLaunchedSession(message) === session) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.
@@ -13400,7 +13401,12 @@ export class InboxStore {
     return [...this.launches().roots];
   }
 
-  private launches(): { roots: InboxMessage[]; runs: InboxMessage[] } {
+  /** Take back is ending this session's agent (`ending_at`): it gets nothing, from any thread, until the stop ends or fails. */
+  beingStopped(session: string): boolean {
+    return this.launches().stopping.has(session);
+  }
+
+  private launches(): NonNullable<InboxStore["launchesRead"]> {
     if (this.launchesRead?.seq === this.launchesSeq) return this.launchesRead;
     const roots = [...this.launchedRootIds].flatMap((id) => {
       const message = this.messages.get(id);
@@ -13411,7 +13417,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       return message ? [message] : [];
     });
-    this.launchesRead = { seq: this.launchesSeq, roots, runs };
+    this.launchesRead = { seq: this.launchesSeq, roots, runs, stopping: new Set(roots.filter((m) => m.launch!.ending_at).map(inboxLaunchedSession)) };
     return this.launchesRead;
   }
 
