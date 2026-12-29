@@ -58,13 +58,18 @@ function NoSwarm({ why }: { why: NonNullable<NonNullable<InboxMessageWire['start
   );
 }
 
-/** Under a sent reply: each agent it started. Its start and a start that failed read as any launch's run line. */
-export function StartedLines({ starts, machine, machineName, onChanged }: { starts: readonly InboxMessageWire[]; machine: string | null; machineName: string | null; onChanged: () => void }) {
+/**
+ * Under a sent reply: each agent it started. Its start and a start that failed read as any launch's run line. Gone once
+ * a later message is sent and all have started, but for a swarm that was refused.
+ */
+export function StartedLines({ last, starts, machine, machineName, onChanged }: { last: boolean; starts: readonly InboxMessageWire[]; machine: string | null; machineName: string | null; onChanged: () => void }) {
   const noSwarm = starts[0]?.started_with?.no_swarm;
+  const lines = last || starts.some((m) => !m.delivery) ? starts : [];
+  if (!noSwarm && lines.length === 0) return null;
   return (
     <ul className="ib-tg-dl" data-started-lines="">
       {noSwarm && <NoSwarm why={noSwarm} />}
-      {starts.map((message) => {
+      {lines.map((message) => {
         const run = message.start_run;
         if (run && !message.delivery && run.state !== 'working') {
           return (
