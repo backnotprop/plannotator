@@ -16,6 +16,8 @@ import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } fr
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
 import { setAsideCount, type SetAsideCount } from './markRead';
+import { postDone, undoDone } from './data/doneApi';
+import { WROTE_SINCE, wroteSince, donePatch, doneRefusal, doneRows, setAsideWords } from './doneWrites';
 import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from './markAllRead';
 import { postReaskAll } from './data/actions/reaskAll';
 import { reaskAllQuiet, reaskAllToast, tallyReaskAll } from './reaskAll';
@@ -38,6 +40,7 @@ export interface BulkHost {
   setShown: Dispatch<SetStateAction<InboxListSection[] | null>>;
   shownRef: { readonly current: InboxListSection[] | null };
   latestRef: { readonly current: ListModel | null };
+  putLatest: (list: ListModel) => void;
   routeRef: { readonly current: { thread?: string | null } };
   listCovered: () => boolean;
   armSlide: () => void;
@@ -82,6 +85,8 @@ export async function eachRow<T, R = InboxListRow>(rows: readonly R[], write: (r
 }
 
 const WORDS: Record<BulkAction, (n: string) => string> = {
+  done: (n) => `Moved ${n} to Done`,
+  'not-done': (n) => `Moved ${n} out of Done`,
   archive: (n) => `Archived ${n}`,
   snooze: (n) => `Snoozed ${n}`,
   read: (n) => `Marked ${n} read`,
@@ -251,6 +256,40 @@ export function bulkWrites(host: BulkHost) {
     );
   };
 
+  const doneShown = doneRows(host);
+  /** Done and Not done, each thread as its own button does it (doneWrites.ts). One an older linked computer cannot take is left as it is. */
+  const moveDone = async (picked: readonly InboxListRow[], done: boolean) => {
+    const rows = picked.map((row) => rowOf(row.thread_id) ?? row);
+    const seenAt = new Map(rows.map((row) => [row.thread_id, (shownRowOf(shownRef.current, row.thread_id) ?? row).last_at]));
+    const presses = new Map(rows.map((row) => [row.thread_id, newUuid()]));
+    const at = new Date().toISOString();
+    const takes = rows.filter((row) => doneRefusal(row.thread_id, done ? row : undefined) === null);
+    const drawings = new Map(takes.map((row) => [row.thread_id, rowWrites.draw(row.thread_id, { patch: donePatch(row, done, at) })] as const));
+    const before = doneShown.move(takes, done, at);
+    const outcomes = await eachRow(rows, async (row) => {
+      const refusal = doneRefusal(row.thread_id, done ? row : undefined);
+      if (refusal) throw new Error(refusal);
+      try {
+        return await postDone(row.thread_id, { done, press: presses.get(row.thread_id)!, ...(done ? { seen_at: seenAt.get(row.thread_id)! } : {}) });
+      } catch (cause) {
+        throw wroteSince(cause) ? new Error(WROTE_SINCE) : cause;
+      }
+    });
+    const refused = outcomes.filter((o) => !o.ok && drawings.has(o.row.thread_id)).map((o) => o.row.thread_id);
+    for (const id of refused) drawings.get(id)!.failed();
+    if (refused.length > 0) doneShown.back(before, refused);
+    if (done) doneShown.close(outcomes.flatMap((o) => (o.ok ? [o.row] : [])), at);
+    const landed = outcomes.filter((o) => !o.ok || o.held === null).map((o) => o.row.thread_id);
+    void afterWrite([...drawings.keys()]).then(() => doneShown.settle(landed)).finally(() => drawings.forEach((drawing) => drawing.done()));
+    const made = outcomes.flatMap((o) => (o.ok ? [o.row] : []));
+    finish(
+      done ? 'done' : 'not-done',
+      outcomes,
+      undoWith(outcomes, ({ row }) => undoDone(row.thread_id, presses.get(row.thread_id)!).finally(() => doneShown.back(before, [row.thread_id]))),
+      done ? (setAsideWords(made) ?? undefined) : undefined,
+    );
+  };
+
   const snooze = async (rows: readonly InboxListRow[], until: string) => {
     const outcomes = await eachRow(rows, (row) => inboxApi.snooze(row.thread_id, until));
     await afterWrite(ids(outcomes));
@@ -406,7 +445,7 @@ export function bulkWrites(host: BulkHost) {
   };
 
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, setPriority, hidePulls, nudge, host };
+  return { moveDone, archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, setPriority, hidePulls, nudge, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */

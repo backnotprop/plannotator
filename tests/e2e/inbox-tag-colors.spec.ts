@@ -278,7 +278,7 @@ for (const { look, rows, line } of [
   const before = await place();
   await row.hover();
   const buttons = page.locator(`[data-row="${threads.vivid}"] > .ib-racts`);
-  await expect(buttons.locator('[data-row-archive]')).toBeVisible();
+  await expect(buttons.locator('[data-row-done]')).toBeVisible();
   // Nothing the buttons cover is drawn under them: each piece is gone whole or ends before them.
   const cut = await page.evaluate((id) => {
     const rw = document.querySelector(`.ib-lbody [data-row="${id}"]`)!;

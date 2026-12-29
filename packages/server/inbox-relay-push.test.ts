@@ -23,7 +23,7 @@ import { decryptWithKey, deriveRelayKeys } from "@plannotator/core/crypto";
 import { InboxDevices } from "@plannotator/shared/inbox/devices";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxRelay } from "./inbox-relay";
-import { apnsBody, sizedPushEnvelope, type InboxPushPlaintext } from "./inbox-relay-push";
+import { apnsBody, inboxPushSummary, sizedPushEnvelope, type InboxPushPlaintext } from "./inbox-relay-push";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -438,4 +438,16 @@ test("one taken back while its alert waited leaves the phone alone: no push to r
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "I archived them.", reply_to: root.id, supersedes: [key] });
   w.store.releaseAlert(asked.id);
   expect(await w.settled()).toBe(1);
+});
+
+test("a failed turn in a thread still in the Done list pushes nothing; a question there always does", () => {
+  const store = InboxStore.open(mkdtempSync(join(tmpdir(), "plannotator-inbox-done-push-")));
+  const project = store.ensureProject({ name: "billing-svc", root: "/work/billing-svc" });
+  const root = store.sendMessage({ project_id: project.id, author: AGENT, body: "Merged.", subject: "Retry fix" }).message;
+  const failed = store.sendMessage({ project_id: project.id, author: AGENT, body: "The turn failed.", reply_to: root.id, turn_error: true }).message;
+  const asked = store.sendMessage({ project_id: project.id, author: AGENT, body: QUESTION("Ship it?"), reply_to: root.id }).message;
+  const push = (id: string, done: boolean) => inboxPushSummary(store, id, () => store.listRows(), () => true, () => done);
+  expect(push(failed.id, true)).toBeNull();
+  expect(push(failed.id, false)).not.toBeNull();
+  expect(push(asked.id, true)).not.toBeNull();
 });
