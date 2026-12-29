@@ -42,7 +42,7 @@ import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { NO_LAUNCH_CHOICE, useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
-import { startInWithoutBoat } from './startIn'; import { claudeCloudAsked, claudeCloudDraftStart, claudeCloudStart, type ClaudeCloudPick } from './claudeCloud'; import { useClaudeCloud } from './useClaudeCloud';
+import { startInWithoutBoat } from './startIn'; import { claudeCloudAsked, claudeCloudDraftStart, claudeCloudStart, type ClaudeCloudPick } from './claudeCloud'; import { useCloudWhere } from './CloudWhere'; import { useClaudeCloud } from './useClaudeCloud';
 import { unpluggedDrive } from './homeFolders';
 import { focusThreadName, THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -321,7 +321,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const loading = !model || (!anyLive && !canStart && !there.settled);
   // The launch block of the machine a pick is on: this computer's, or that machine's last good read.
   const blockOf = (machine: string | null) => (machine ? there.reads.get(machine)?.launch : model?.launch);
-  const cloud = useClaudeCloud({ blockOf, phone, off: co.on || !!box }); // Its row in To, and its setup (claudeCloud.ts).
+  const cloud = useClaudeCloud({ blockOf, phone, off: co.on || !!box, machines: [...there.reads.keys()] }); // Its row in To, and its setup (claudeCloud.ts).
   const start: (ComposeStart & { machine: string | null }) | null = useMemo(() => { if (!startPick) return null;
     const block = startPick.machine ? there.reads.get(startPick.machine)?.launch : model?.launch;
     const agent = block?.agents.find((a) => a.agent === startPick.agent);
@@ -378,6 +378,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startBlock = start ? blockOf(start.machine)?.start_in : undefined;
   const startInBlock = useMemo(() => (co.on ? startInWithoutBoat(startBlock) : startBlock), [co.on, startBlock]);
   const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null, start ? (start.cloud ?? null) : (startPick?.cloud ?? null)); const launchChoice = start?.cloud ? NO_LAUNCH_CHOICE : ownLaunchChoice;
+  const cloudAt = useCloudWhere({ start, machineName: startMachineName, computers: (grouped ? machineGroups.groups : [{ machine: null, name: '', projects: launch?.projects ?? [] }]).map(({ machine, name, projects }) => ({ machine, name, projects, on: cloud.on(machine, machine && name) })), phone, onPick: (picked) => pickStart(picked) });
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -642,8 +643,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (document.activeElement !== textRef.current) trustCircleRef.current?.focus();
       return;
     }
-    if (picker || folderMenu || reviewMenu || launchChoice.open || startsIn.open) {
-      launchChoice.close();
+    if (picker || folderMenu || reviewMenu || launchChoice.open || startsIn.open || cloudAt.open) {
+      launchChoice.close(); cloudAt.close();
       startsIn.close();
       setPicker(false);
       setFolderMenu(false);
@@ -1024,13 +1025,13 @@ export function ComposeDialog(props: ComposeDialogProps) {
       home: g.home,
       projects: g.projects,
       last: g.last,
-      notice: (start?.cloud && cloud.notice(g)) || g.notice,
+      notice: g.notice,
       asleep: g.asleep,
       cloneInto: blockOf(g.machine)?.clone?.into ? tildePath(blockOf(g.machine)!.clone!.into, g.home) : null,
       drives: blockOf(g.machine)?.drives ?? null,
       finder: g.machine === null && props.localWindow === true && !phone && model?.launch?.finder === true,
       scratch:
-        g.scratch && folder && start && !start.cloud
+        g.scratch && folder && start
           ? { folder: tildePath(folder, g.home), root: tildePath(g.scratch.root, g.home), trusted: agentThere?.scratch_trusted !== false || !!agentThere.untrusted?.[SCRATCH_PICK], agentName: start.name }
           : null,
     };
@@ -1050,7 +1051,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // Where a new session starts: the button that opens the folder menu (a computer's To line, a phone's line over the row).
   const folderButton = (className: string, chevron: number) =>
-    start && (
+    cloudAt.control ? cloudAt.control(className, chevron) : start && (
       <button
         type="button"
         className={className}
@@ -1373,7 +1374,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }} />}
         </div>
       )}
-      {phoneStartIn}
+      {phoneStartIn}{phone && cloudAt.note}
       <div className="ib-cp-foot" ref={footRef}>
         {phone && tipCard}
         {trust && trustInfoOpen && <TrustDetails folder={tildePath(trust.folder, startHome)} facts={trustFacts} said={errorInDetails ? error : null} />}
@@ -1524,7 +1525,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ) : null}
           </div>
           {reviewRows}
-          {toRowOf()}
+          {toRowOf()}{!phone && cloudAt.note}
         </div>
       ) : (
         <>
@@ -1532,7 +1533,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             {title}
           </h2>
           {reviewRows}
-          {toRowOf()}
+          {toRowOf()}{!phone && cloudAt.note}
         </>
       )}
       {card && (
@@ -1560,7 +1561,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           drives={model?.launch?.drives ?? null}
           finder={props.localWindow === true && !phone && model?.launch?.finder === true}
           scratch={
-            launch.scratch && scratchFolder && !start.cloud
+            launch.scratch && scratchFolder
               ? {
                   folder: tildePath(scratchFolder, home),
                   root: tildePath(launch.scratch.root, home),
@@ -1572,7 +1573,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               : null
           }
           onFolder={
-            pulls || box || start.cloud
+            pulls || box
               ? undefined
               : (folder, name, machine, create) => {
                   // A folder that is one of that machine's projects already is that project (its trust facts and all).
@@ -1587,7 +1588,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 }
           }
           onClone={
-            pulls || box || start.cloud
+            pulls || box
               ? undefined
               : (pick) => {
                   const clone: ComposeClone = { url: pick.url, host: pick.repo.host, slug: pick.repo.slug, ...(pick.repo.branch ? { branch: pick.repo.branch } : {}) };
@@ -1612,8 +1613,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
           home={home} phone={phone} {...(coMenu ? { ticks: coMenu.ticks, groups: null, projects: coMenu.projects } : {})}
           onPick={(project, machine) => {
-            if (start.cloud) pickStart({ ...start, project });
-            else setStartPick({ agent: start.agent, projectId: project.id, machine });
+            setStartPick({ agent: start.agent, projectId: project.id, machine });
             setFolderMenu(false);
             setError(null);
             textRef.current?.focus();

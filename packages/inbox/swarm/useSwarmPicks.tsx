@@ -135,7 +135,7 @@ export function useSwarmPicks(input: {
   const current = input.project;
   const startsThere = !!current?.id && (!input.threadMachine || !!linkedMachineFacts(input.threadMachine)?.marks.includes('swarm-starts'));
   const machines = useMemo(
-    () => input.machines.map((m) => (m.machine === input.threadMachine && startsThere ? { ...m, current } : { ...m, launch: null, notice: null })),
+    () => input.machines.map((m) => (m.machine === input.threadMachine && startsThere ? { ...m, current, cloud: null } : { ...m, launch: null, notice: null, cloud: null })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [input.machines, input.threadMachine, current?.id, current?.root, startsThere],
   );

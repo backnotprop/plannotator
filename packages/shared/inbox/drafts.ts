@@ -327,7 +327,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; pairing?: unknown; mentions?: unknown; send?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; pairing?: unknown; checkout?: unknown; mentions?: unknown; send?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -351,6 +351,7 @@ export function saveInboxDraft(
   if (startIn !== null && startIn !== INBOX_START_IN_CLAUDE_CLOUD && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const startPlace = checkStartPlace(input.start_place, startIn);
   const pairing = startIn === INBOX_START_IN_CLAUDE_CLOUD && isInboxCloudSession(input.pairing) ? input.pairing : null;
+  const checkout = startIn === INBOX_START_IN_CLAUDE_CLOUD && typeof input.checkout === "string" && input.checkout.length <= 4096 ? input.checkout : null;
   const send = checkSend(input.send);
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
@@ -398,6 +399,7 @@ export function saveInboxDraft(
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
     ...(pairing ? { pairing } : {}),
+    ...(checkout ? { checkout } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
     ...(send ? { send } : {}),

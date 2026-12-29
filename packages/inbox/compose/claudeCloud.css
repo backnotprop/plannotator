@@ -22,3 +22,14 @@
   .ib-ccs-foot { flex-wrap: wrap; justify-content: flex-end; }
   .ib-ccs-next { flex-basis: 100%; }
 }
+
+/* Where its session starts (CloudWhere.tsx): "acme/harbor · main", each part cut on its own, and the line under To. */
+.ib-cp-cloudat { display: inline-flex; align-items: baseline; gap: 2px; flex: 0 1 auto; min-width: 0; }
+.ib-cp-cloudat > button { flex: 0 1 auto; min-width: 4em; }
+.ib-cp-cloudat > button > bdi { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cp-cloudat > button > svg, .ib-cp-cloudat > .ib-cp-in { flex: none; }
+.ib-cp-cloudat > .ib-cp-cloudon { flex: 0 2 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cp-startline > .ib-cp-cloudat { flex: 0 1 auto; align-items: center; }
+.ib-cp-picker.ib-cp-rvpulls.ib-cp-cloudmenu:not([data-phone]) { top: 46px; left: auto; right: 14px; width: min(440px, calc(100% - 28px)); }
+.ib-cp-cloudnote { flex: none; padding: 0 16px 8px 72px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
+.ib-cp[data-phone] .ib-cp-cloudnote { padding: 2px 18px 6px; }

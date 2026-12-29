@@ -1,5 +1,5 @@
 /**
- * Claude cloud from New message to its thread, with the real binary on both sides and a stand-in `claude`: no session
+ * Claude cloud from New thread to its thread, with the real binary on both sides and a stand-in `claude`: no session
  * runs and nothing leaves this computer. What breaks if one fails: the first use has no way in but Settings, a Send
  * starts no session or two, a session that never called in reads as delivered, a reply wakes another session or none,
  * a failed start can't be tried again.
@@ -204,7 +204,7 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   await sheet.locator('[data-claude-cloud-done]').click();
   await expect(sheet).toHaveCount(0);
   await expect(dialog(page).locator('input[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code (Cloud) session');
-  await expect(dialog(page).locator('[data-compose-folder]')).toContainText('harbor');
+  await expect(dialog(page).locator('[data-compose-repo]')).toContainText('acme/harbor');
   await expect(dialog(page).locator('button[data-compose-starts-in]')).toHaveCount(0);
   // The caret is in the message.
   await page.keyboard.type('The login test fails one time in five. Find out why and fix it.');

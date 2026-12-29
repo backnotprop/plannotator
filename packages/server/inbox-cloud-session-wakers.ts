@@ -12,8 +12,8 @@ type Failed = { kind: "failed"; words: string; person?: true };
 /** `late`: what it answered after all; null when it never did. */
 export type InboxCloudSessionSend = { kind: "started"; run_url?: string } | { kind: "gone"; archived?: true } | { kind: "timeout"; late?: Promise<InboxCloudSessionSend | null> } | Failed;
 
-/** `note`: what the host said it left out or uploaded. `words` of a timeout: the last thing on its screen. */
-export type InboxCloudSessionStart = { kind: "started"; id: string; run_url?: string; note?: string } | { kind: "timeout"; words?: string; late?: Promise<InboxCloudSessionStart | null> } | Failed;
+/** `note`: what the host said it left out or uploaded. `uploaded`: it took a copy of the folder. `words` of a timeout: the last thing on its screen. */
+export type InboxCloudSessionStart = { kind: "started"; id: string; run_url?: string; note?: string; uploaded?: true } | { kind: "timeout"; words?: string; late?: Promise<InboxCloudSessionStart | null> } | Failed;
 
 export interface InboxCloudSessionStartInput {
   /** The first prompt. */

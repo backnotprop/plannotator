@@ -171,17 +171,18 @@ export function createInboxCloudWake(options: {
   };
 
   /** The checkout a start for this thread runs in: its project's own, or for a linked computer's thread the one of its repository here. */
-  const startFolder = async (agent: InboxCloudAgent, threadId: string, item: InboxMessage): Promise<{ root: string } | { words: string }> => {
+  const startFolder = async (agent: InboxCloudAgent, threadId: string, item: InboxMessage, known: InboxCloudAgent | undefined): Promise<{ root: string } | { words: string }> => {
     const repository = options.repositoryOf?.(item, agent.session);
     if (repository) {
       const root = await options.checkoutOf?.(repository);
       return root ? { root } : { words: `${repository} isn't a project on the computer that starts these sessions. Open it there once, then try again.` };
     }
-    if (repository === null) return { words: "The linked computer did not say which repository this thread is about. Update Plannotator there, or start it from New message in that project." };
+    if (repository === null) return { words: "The linked computer did not say which repository this thread is about. Update Plannotator there, or start it from New thread in that project." };
+    if (known?.launch_picked) return existsSync(join(known.launch_root!, ".git")) ? { root: known.launch_root! } : { words: "The branch you picked isn’t checked out on this computer any more. Take the message back to pick another." };
     const projectId = store.message(threadId)?.project_id;
     const folders = projectId ? [store.project(projectId)?.root, store.project(store.canonicalProjectId(projectId))?.root] : [];
     const root = folders.find((folder) => !!folder && existsSync(join(folder, ".git")));
-    return root ? { root } : { words: "This thread's project is not a git checkout. Start it from New message in one that is." };
+    return root ? { root } : { words: "This thread's project is not a git checkout. Start it from New thread in one that is." };
   };
 
   const wakeThread = async (agent: InboxCloudAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
@@ -194,7 +195,7 @@ export function createInboxCloudWake(options: {
     lastWake.set(slot, at);
     const launches = cloudAgentLaunches(agent, wakers);
     const known = launches ? agents.startedOf(agent.session, threadId) : undefined;
-    const folder = launches && !known?.remote?.id ? await startFolder(agent, threadId, items[0]!) : null;
+    const folder = launches && !known?.remote?.id ? await startFolder(agent, threadId, items[0]!, known) : null;
     const target = !launches ? agent : folder === null ? known! : "root" in folder ? agents.reserve(agent, threadId, folder.root) : null;
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
     // A start that ran out of time may still have made this thread's session. Its messages wait for its first call.
@@ -276,7 +277,7 @@ export function createInboxCloudWake(options: {
             settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}), ...(took ? { session: took } : {}) });
             return null;
           }
-          const made = agents.launched(target.session, (answer as { id: string }).id);
+          const made = agents.launched(target.session, (answer as { id: string }).id, "uploaded" in answer && answer.uploaded === true);
           const said = (answer as { note?: string }).note;
           settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}), ...(said ? { note: said } : {}), ...(made.heard_at && !agents.agent(made.session)?.launch_items ? { heard_at: made.heard_at, session: made.session } : {}) });
           noteStarts();

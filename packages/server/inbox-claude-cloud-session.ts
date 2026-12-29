@@ -114,6 +114,7 @@ const screenLines = (output: string, task: string) => {
 
 const UNPUSHED = /not pushed to origin|(?:commits|changes)\b.*\bonly on this machine|unpushed|uncommitted/i;
 const UPLOADED = /upload(?:ed|ing) (?:your|this) (?:working tree|repository|directory|checkout)/i;
+const uploadedBy = (output: string, task: string): boolean => screenLines(output, task).some((line) => UPLOADED.test(line));
 /** What Claude says it left out of the session, or took from this computer, in the thread's words. */
 function startNoteOf(output: string, task: string): string | undefined {
   const lines = screenLines(output, task);
@@ -145,7 +146,7 @@ function startAnswerOf(ran: ClaudeCloudExit, input: InboxCloudSessionStartInput)
   const answer = claudeCloudStartOf(ran.stdout);
   if ("id" in answer) {
     const note = startNoteOf(ran.stdout, input.text);
-    return { kind: "started", id: answer.id, run_url: `https://claude.ai/code/${answer.id}`, ...(note ? { note } : {}) };
+    return { kind: "started", id: answer.id, run_url: `https://claude.ai/code/${answer.id}`, ...(note ? { note } : {}), ...(uploadedBy(ran.stdout, input.text) ? { uploaded: true as const } : {}) };
   }
   const asked = askedOnScreen(ran.stdout, input.text);
   if (asked === "trust") return { kind: "failed", words: `Claude Code hasn’t been opened in ${input.root} yet. Run claude there once and trust the folder.`, person: true };

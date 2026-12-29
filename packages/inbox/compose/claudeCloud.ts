@@ -1,12 +1,13 @@
 /**
- * "Claude Code (Cloud)" in New message's To: a new Claude Code session on claude.ai for a project's checkout, its own
+ * "Claude Code (Cloud)" in New thread's To: a new Claude Code session on claude.ai for a project's checkout, its own
  * row in "Start new" after Claude Code's. The computer's launch block says whether it can start one and through which
  * pairing (`start_in.claude_cloud`); with none set up yet, picking the row opens the one setup sheet
  * (useClaudeCloud.tsx). Where it can't start, the row says why and can't be picked.
  */
 import { INBOX_CLOUD_PRESET_LABELS, inboxCloudWordsOn } from '@plannotator/core/inbox-cloud';
-import { INBOX_START_IN_CLAUDE_CLOUD, type InboxComposeClaudeCloud, type InboxComposeStartIn, type InboxDraft, type InboxStartIn } from '@plannotator/core/inbox-types';
+import { INBOX_START_IN_CLAUDE_CLOUD, type InboxCloudRepo, type InboxComposeClaudeCloud, type InboxComposeStartIn, type InboxDraft, type InboxStartIn } from '@plannotator/core/inbox-types';
 import { machineOf } from '../inboxUrl';
+import { cloudAt } from './cloudRepos';
 import type { ComposeStart } from './model';
 
 export const CLAUDE_CLOUD = INBOX_START_IN_CLAUDE_CLOUD;
@@ -23,11 +24,15 @@ export type ClaudeCloudPairing = InboxComposeClaudeCloud['pairings'][number];
 export interface ClaudeCloudOn {
   pairings: readonly ClaudeCloudPairing[];
   note: string | null;
+  /** Where a session can start there (cloudRepos.ts). */
+  repos?: readonly InboxCloudRepo[];
 }
 
 /** To's pick: the pairing it starts through (null: the computer's own). `last`: only the agent started last, so it gives way to Claude Code where the cloud can't start. */
 export interface ClaudeCloudPick {
   pairing: string | null;
+  /** The worktree picked for its branch; absent, the project's own folder. */
+  checkout?: string;
   last?: true;
 }
 
@@ -58,8 +63,9 @@ export function claudeCloudRows(on: ClaudeCloudOn): { name: string; pairing: str
 export function claudeCloudStart<S extends ComposeStart>(start: S, pick: ClaudeCloudPick | undefined, on: ClaudeCloudOn | null): S {
   if (!pick || !on) return start;
   const pairing = cloudPairing(on.pairings, pick.pairing)?.session ?? null;
-  if (pick.last && (!pairing || on.note !== null)) return start;
-  return { ...start, name: claudeCloudRows(on).find((row) => row.pairing === pairing)?.name ?? CLAUDE_CLOUD_NAME, cloud: { pairing } };
+  const at = cloudAt(on.repos ?? [], start.project.id, pick.checkout);
+  if (pick.last && (!pairing || on.note !== null || !at)) return start;
+  return { ...start, name: claudeCloudRows(on).find((row) => row.pairing === pairing)?.name ?? CLAUDE_CLOUD_NAME, cloud: { pairing, ...(at?.checkout.folder ? { checkout: at.checkout.folder } : {}), at } };
 }
 
 /** The agent a "+" or Add agent asks for, as To's pick (`claude-cloud`: cloudSessions.ts `lastStartedAgent`); not one of `agents`: the first of them. */
@@ -72,7 +78,7 @@ export function claudeCloudAsked(asked: string | null, agents?: readonly { agent
 export const CLAUDE_CLOUD_PAGE = 'https://claude.ai/code';
 
 /** What a draft of a Claude cloud start (Take back's, or a saved one) was starting: only Claude Code runs there. */
-export function claudeCloudDraftStart(draft: Pick<InboxDraft, 'start_in' | 'project' | 'pairing'> | null | undefined): { agent: string; projectId: string; machine: string | null; cloud: ClaudeCloudPick } | null {
+export function claudeCloudDraftStart(draft: Pick<InboxDraft, 'start_in' | 'project' | 'pairing' | 'checkout'> | null | undefined): { agent: string; projectId: string; machine: string | null; cloud: ClaudeCloudPick } | null {
   const project = draft?.start_in === CLAUDE_CLOUD ? draft.project?.id : null;
-  return project ? { agent: 'claude-code', projectId: project, machine: machineOf(project), cloud: { pairing: draft!.pairing ?? null } } : null;
+  return project ? { agent: 'claude-code', projectId: project, machine: machineOf(project), cloud: { pairing: draft!.pairing ?? null, ...(draft!.checkout ? { checkout: draft!.checkout } : {}) } } : null;
 }

@@ -1,5 +1,5 @@
 /**
- * New message to "Claude Code (Cloud)", through the real dialog. What regresses: picking it the first time not opening
+ * New thread to "Claude Code (Cloud)", through the real dialog. What regresses: picking it the first time not opening
  * the setup, or Cancel there leaving it picked, or a setup left halfway passing for done; a second way to it in Starts in; the setup made on this computer when To's project is on a linked one; the pairing's text left in
  * the window once the sheet closes; the Send without `claude-cloud` and its pairing, or with this computer's model.
  *
@@ -28,6 +28,7 @@ const view = (id: string, name: string, over: Partial<MachineView> = {}): Machin
 
 let pairings: ClaudeCloudPairing[] = [];
 let places: object[] = [];
+let repos: object[] | null = null;
 const launch = (id: string, name: string, root: string): InboxComposeLaunch => ({
   agents: [{ agent: 'claude-code', name: 'Claude Code', choices: { models: ['opus', 'sonnet'], efforts: ['low', 'high'], effort_word: 'Effort' } as never }],
   projects: [{ id, name, root, exists: true }],
@@ -47,6 +48,7 @@ beforeEach(() => {
   posts = [];
   pairings = [];
   places = [];
+  repos = null;
   // happy-dom's about:blank keeps no cookies.
   const kept = new Map<string, string>();
   setStorageBackend({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value), removeItem: (key) => void kept.delete(key) });
@@ -62,6 +64,7 @@ beforeEach(() => {
     if (path.startsWith('/api/inbox/machines')) return Response.json({ self: STUDIO, machines: [view(STUDIO, 'Studio', { self: true, launch: null }), view(LAPTOP, 'Laptop')] });
     if (/^\/api\/inbox\/m\/ibx_\w+\/sessions/.test(path)) return Response.json({ serverSession: 't', home: '/Users/laptop', projects: [], launch: launch('prj_fa', 'fern-api', '/Users/laptop/fern-api') });
     if (path.startsWith('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/Users/me', projects: [], launch: launch('prj_hb', 'harbor', '/Users/me/harbor') });
+    if (path.startsWith('/api/inbox/launch/cloud-repos')) return Response.json(path.includes('?project=') ? { unpushed: path.includes('checkout') ? 2 : 0 } : repos ? { repos } : {});
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -194,4 +197,22 @@ test.skipIf(!hasDom)('a start taken back opens as it was: Claude Code, its proje
   });
   await until(() => !!toWords()?.startsWith('New Claude Code (Cloud)'), 'the cloud in To');
   expect((await sendIt()).body.to.launch).toMatchObject({ agent: 'claude-code', project_id: 'prj_hb', start_in: 'claude-cloud', pairing: PAIRING });
+});
+
+test.skipIf(!hasDom)('the repository and branch in To, never the folder; the branch picked is where the Send starts, and what it leaves behind is said', async () => {
+  pairings = [{ session: PAIRING, name: 'Claude Code (Cloud)', connected: true }];
+  repos = [{ repo: 'acme/harbor', github: true, checkouts: [{ project_id: 'prj_hb', branch: 'main' }, { project_id: 'prj_hb', folder: '/Users/me/trees/tide', branch: 'fix/tide' }] }];
+  await openTo('here');
+  await until(() => !!find(CLOUD)!.textContent!.includes('acme/harbor · main'), 'the repository on the row');
+  click(CLOUD);
+  expect(find('[data-compose-folder]')).toBeNull();
+  expect([find('[data-compose-repo]')!.textContent, find('[data-compose-branch]')!.textContent]).toEqual(['acme/harbor', 'main']);
+  expect(find('[data-compose-cloud-note]')).toBeNull();
+  click('[data-compose-branch]');
+  const branches = [...document.querySelectorAll<HTMLElement>('[data-review-where-option]')];
+  expect(branches.map((el) => el.textContent)).toEqual(['main', 'fix/tide']);
+  act(() => branches[1]!.click());
+  await until(() => !!find('[data-compose-cloud-note]'), 'the line');
+  expect(find('[data-compose-cloud-note]')!.textContent).toContain('2 commits');
+  expect((await sendIt()).body.to.launch).toMatchObject({ project_id: 'prj_hb', start_in: 'claude-cloud', checkout: '/Users/me/trees/tide' });
 });

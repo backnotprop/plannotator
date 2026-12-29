@@ -567,6 +567,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^launch\/(clone|clone-check)$/, window: (m) => `/api/inbox/launch/${m[1]}`, machineOnly: true },
   // New message's "Starts in" list: the places that machine's Orca, Rex or git lists for one of its projects, read there.
   { method: "GET", route: /^launch\/places$/, window: () => "/api/inbox/launch/places", machineOnly: true },
+  // "Claude Code (Cloud)": the repositories and branches a cloud session can start from there.
+  { method: "GET", route: /^launch\/cloud-repos$/, window: () => "/api/inbox/launch/cloud-repos", machineOnly: true },
   // Routines (mark `routines`): a linked computer's window lists, opens, previews, makes, edits, turns on or off, runs,
   // stops, deletes and brings back this Inbox's routines here, which run here as ever. The window's own routes, so the
   // same checks: a write only with the window's mark (`scheduledRoute`'s `farWindow`), Routines off answers

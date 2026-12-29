@@ -10,6 +10,7 @@ import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MA
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
+import type { CloudAt } from './cloudRepos';
 import { startInKeptKey } from './startPlaces';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 
@@ -436,7 +437,7 @@ export interface ComposeStart {
   /** With `folder`: Clone from a git URL (approval "launch-create-clone"): the Send clones the repo into it, then starts. */
   clone?: ComposeClone;
   /** On claude.ai (claudeCloud.ts), through this pairing; null: not set up on that computer yet. `name` is then "Claude Code (Cloud)". */
-  cloud?: { pairing: string | null };
+  cloud?: { pairing: string | null; checkout?: string; at?: CloudAt | null };
 }
 
 /** A clone pick: the URL as pasted (the server reads it again), and what the words name (`acme/billing-api` on github.com). */

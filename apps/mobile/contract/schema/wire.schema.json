@@ -2306,6 +2306,9 @@
         },
         "branch": {
           "type": "string"
+        },
+        "url": {
+          "type": "string"
         }
       },
       "required": [
@@ -3427,11 +3430,31 @@
         "words": {
           "type": "string"
         },
+        "computer": {
+          "type": "string"
+        },
         "starts": {
           "type": "boolean",
           "const": true
         },
         "uploads": {
+          "type": "boolean",
+          "const": true
+        },
+        "note": {
+          "type": "string"
+        },
+        "heard_at": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "silent": {
+          "type": "boolean",
+          "const": true
+        },
+        "stopped": {
           "type": "boolean",
           "const": true
         }
@@ -4059,6 +4082,12 @@
           "$ref": "#/$defs/InboxDraftStart"
         },
         "start_in": {
+          "type": "string"
+        },
+        "pairing": {
+          "type": "string"
+        },
+        "checkout": {
           "type": "string"
         },
         "start_place": {

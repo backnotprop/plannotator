@@ -397,6 +397,7 @@ import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents } from "./inbox-cloud-agents";
 import { createClaudeCodeSessionWaker } from "./inbox-claude-cloud-session";
 import { claudeBeyondPath } from "./inbox-claude-cli";
+import { createInboxCloudRepos } from "./inbox-cloud-repos";
 import { createInboxCloudStart } from "./inbox-cloud-start";
 import type { InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
@@ -2493,6 +2494,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return launch.home;
     },
   });
+  const cloudRepos = createInboxCloudRepos({ runtime: gitRuntime, projects: localProjects, project: (id) => store.project(id), uploaded: (roots) => cloudAgents.uploadedFrom(roots) });
   let lastReviewsRead: (Awaited<ReturnType<typeof pullProjects>> & { listed: Awaited<ReturnType<typeof pulls.list>> }) | null = null;
   // A review thread's PR that left the list: one read of its state, so a closed PR, or one merged long ago, is recorded.
   // A PR's owner as the lists use it. A thread archived before any review came is no one's to curate: its PR is
@@ -9807,7 +9809,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     boardOn,
     ownStarts,
-    claudeCloud: createInboxCloudStart({ agents: cloudAgents, wakers: cloudSessionWakers, launch }),
+    claudeCloud: createInboxCloudStart({ agents: cloudAgents, wakers: cloudSessionWakers, launch, repos: cloudRepos }),
     onReviewStart: (threadId, review, where) => {
       const start = codeReviewOn() ? inboxReviewStartOf(review, where) : null;
       if (!start) return;
@@ -9933,7 +9935,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandFor: farCommandOf,
     movedOff: (reply, session) => farTags.movedOff(reply, session),
   });
-  const takeBack = createInboxTakeBack({ store, first: async (message) => {
+  const takeBack = createInboxTakeBack({ store, pickedCheckout: (message) => cloudAgents.pickedCheckout(message), first: async (message) => {
     await standIns.beforeTakeBack(message);
     const undo = await farTakeBack.before(message);
     try {
@@ -12627,6 +12629,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         stepWatches.set(caller.device_id, launches, at);
         outsideWatchChanged();
         return json({ ok: true, launches });
+      }
+      if (path === "/api/inbox/launch/cloud-repos") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (!(door ? door.window : req.headers.get("sec-fetch-site") === "same-origin")) return json({ error: "Repositories are listed in the Inbox window only.", code: "window_only" }, 403);
+        if (!launch.enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
+        const { status, body } = await cloudRepos.answer(new URL(req.url).searchParams);
+        return json(body, status);
       }
       const launched = await launch.route(req, path, screenVia(req, via), door);
       if (launched) return launched;

@@ -6,7 +6,8 @@
 import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { CLAUDE_CLOUD_WORDS, claudeCloudRows, type ClaudeCloudOn } from './claudeCloud';
-import { defaultStartProject, filterGroups, pickerRows, SCRATCH_PICK, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
+import { cloudAt, type CloudAt } from './cloudRepos';
+import { defaultStartProject, filterGroups, pickerRows, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
 
 /** This computer's key in the switch (a linked machine's is its id). */
 export const HERE = 'here';
@@ -31,7 +32,7 @@ export interface ToMachine {
   notice: string | null;
   /** The project to start in there (a Board card's), when it is not the one this window looks at. */
   current?: { id: string | null; root: string | null } | null;
-  /** New message only: what it can start on claude.ai (useClaudeCloud.tsx), a row after Claude Code's. Absent or null: none. */
+  /** New thread only: what it can start on claude.ai (useClaudeCloud.tsx), a row after Claude Code's. Absent or null: none. */
   cloud?: ClaudeCloudOn | null;
 }
 
@@ -118,13 +119,16 @@ function startRow(m: ToMachine, agent: { agent: string; name: string }, project:
   return { type: 'start', key: toStartKey(m.machine, agent.agent, project.id), start: { agent: agent.agent as ComposeStart['agent'], name: agent.name, project }, machine: m };
 }
 
-/** Claude Code's rows on claude.ai, for one project (New message, on a computer that can start one). */
-function cloudRows(m: ToMachine, agent: string, project: MachineLaunchProject): ToItem[] {
+/** Claude Code's rows on claude.ai, in one repository: the project's own, else the computer's first. */
+function cloudRows(m: ToMachine, agent: string, project: MachineLaunchProject, asked?: CloudAt): ToItem[] {
   if (agent !== 'claude-code' || !m.cloud) return [];
-  const off = m.cloud.note ?? (project.id === SCRATCH_PICK ? 'Needs a project folder' : undefined);
+  const repos = m.cloud.repos ?? [];
+  const at = asked ?? cloudAt(repos, project.id) ?? (repos[0] ? { repo: repos[0], checkout: repos[0].checkouts[0]! } : null);
+  const inProject = (at && m.launch?.projects.find((p) => p.id === at.checkout.project_id)) || project;
+  const off = m.cloud.note ?? (at ? undefined : 'Needs a git repository');
   return claudeCloudRows(m.cloud).map(({ name, pairing }) => {
-    const start: ComposeStart = { agent, name, project, cloud: { pairing } };
-    return { type: 'start', key: toStartKey(m.machine, toStartAgent(start), project.id), start, machine: m, ...(off === undefined ? {} : { off }) };
+    const start: ComposeStart = { agent, name, project: inProject, cloud: { pairing, ...(at?.checkout.folder ? { checkout: at.checkout.folder } : {}), at } };
+    return { type: 'start', key: toStartKey(m.machine, toStartAgent(start), inProject.id), start, machine: m, ...(off === undefined ? {} : { off }) };
   });
 }
 
@@ -159,12 +163,12 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
       if (many && hit(k.name, machineWords)) out.push({ type: 'missing', key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m });
       continue;
     }
-    const rows = (name: string, row: (p: MachineLaunchProject) => ToItem[]) => {
-      if (fallback && hit(name, machineWords, 'start new')) out.push(...row(fallback));
-      else for (const p of launch.projects) if (hit(name, machineWords, p.name, p.root, 'start new')) out.push(...row(p));
-    };
-    rows(k.name, (p) => [startRow(m, k, p)]);
-    if (k.agent === 'claude-code' && m.cloud) rows([...claudeCloudRows(m.cloud).map((row) => row.name), CLAUDE_CLOUD_WORDS].join(' '), (p) => cloudRows(m, k.agent, p));
+    if (fallback && hit(k.name, machineWords, 'start new')) out.push(startRow(m, k, fallback));
+    else for (const p of launch.projects) if (hit(k.name, machineWords, p.name, p.root, 'start new')) out.push(startRow(m, k, p));
+    if (k.agent !== 'claude-code' || !m.cloud) continue;
+    const name = [...claudeCloudRows(m.cloud).map((row) => row.name), CLAUDE_CLOUD_WORDS].join(' ');
+    if (fallback && hit(name, machineWords, 'start new')) out.push(...cloudRows(m, k.agent, fallback));
+    else for (const repo of m.cloud.repos ?? []) if (fallback && hit(name, machineWords, repo.repo, 'start new')) out.push(...cloudRows(m, k.agent, fallback, { repo, checkout: repo.checkouts[0]! }));
   }
   return out;
 }

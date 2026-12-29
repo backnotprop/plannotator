@@ -86,6 +86,10 @@ export interface InboxCloudAgent {
   heard_at?: string;
   /** The checkout its start runs from. */
   launch_root?: string;
+  /** The person picked that checkout, a worktree, for its branch: never another folder of the project instead. */
+  launch_picked?: true;
+  /** It started from a copy Claude took of that checkout, not from GitHub. */
+  launch_uploaded?: true;
   /** The reference in its start's message, until a call claims it. */
   start_ref?: string;
   /** When its start ran out of time. */
@@ -512,7 +516,7 @@ export function createInboxCloudAgents(options: {
     return made;
   };
 
-  /** The environment pairings New message can start a session through. */
+  /** The environment pairings New thread can start a session through. */
   const environments = (): { session: string; name: string; connected: boolean }[] =>
     agents.filter((agent) => !agent.parent && inboxCloudSessionKindOf(agent.preset) !== null).map((agent) => ({ session: agent.session, name: agent.name, connected: !!agent.connected_at }));
 
@@ -528,7 +532,7 @@ export function createInboxCloudAgents(options: {
   };
 
   /** The session an environment starts for a thread: the one it already reserved there, else a new one. */
-  const reserve = (parent: InboxCloudAgent, threadId: string, root: string): InboxCloudAgent => {
+  const reserve = (parent: InboxCloudAgent, threadId: string, root: string, picked = false): InboxCloudAgent => {
     const kind = inboxCloudSessionKindOf(parent.preset)!;
     const found = startedOf(parent.session, threadId);
     const lapsed = !!found?.start_timed_out_at && !found.remote?.id && now().getTime() - Date.parse(found.start_timed_out_at) >= INBOX_CLOUD_START_WAIT_MS;
@@ -562,6 +566,7 @@ export function createInboxCloudAgents(options: {
       launched_for: threadId,
       launched_by: parent.session,
       launch_root: root,
+      ...(picked ? { launch_picked: true as const } : {}),
       start_ref: randomBytes(6).toString("hex"),
     };
     save([...agents, made]);
@@ -572,12 +577,13 @@ export function createInboxCloudAgents(options: {
    * Gives a reserved session the id its start answered. A session that already called under that id is kept in its
    * place, and an id the session already claimed (its first call came before the start answered) is kept.
    */
-  const launched = (session: string, id: string): InboxCloudAgent => {
+  const launched = (session: string, id: string, uploaded = false): InboxCloudAgent => {
+    if (uploaded) replace({ ...find(session), launch_uploaded: true });
     const agent = find(session);
     if (agent.remote?.id) return agent;
     const called = agents.find((candidate) => !!candidate.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(agent.remote!.kind, candidate.remote.id) === remoteKey(agent.remote!.kind, id));
     if (called) {
-      save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, ...(candidate.auto_named ? { name: agent.name } : {}), launch_root: agent.launch_root, launched_for: agent.launched_for, launched_by: agent.launched_by, launch_items: agent.launch_items, heard_at: now().toISOString() } : candidate)));
+      save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, ...(candidate.auto_named ? { name: agent.name } : {}), launch_root: agent.launch_root, ...(agent.launch_uploaded ? { launch_uploaded: true as const } : {}), launched_for: agent.launched_for, launched_by: agent.launched_by, launch_items: agent.launch_items, heard_at: now().toISOString() } : candidate)));
       return agents.find((candidate) => candidate.session === called.session)!;
     }
     const next = { ...agent, remote: { kind: agent.remote!.kind, id }, last_call_at: now().toISOString() };
@@ -710,6 +716,12 @@ export function createInboxCloudAgents(options: {
     launched,
     startTimedOut,
     startedOf,
+    /** Whether the last session started from any of these folders began from a copy Claude took of it. */
+    uploadedFrom: (roots: readonly string[]): boolean => agents.filter((agent) => !!agent.launch_root && !!agent.remote?.id && roots.includes(agent.launch_root)).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.launch_uploaded === true,
+    pickedCheckout: (message: InboxMessage): string | null => {
+      const started = message.to ? startedOf(message.to.session, message.thread_id) : undefined;
+      return started?.launch_picked ? started.launch_root! : null;
+    },
     environments,
     startCarries,
     release,

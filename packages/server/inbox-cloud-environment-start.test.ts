@@ -38,7 +38,7 @@ describe("an environment that starts sessions", () => {
     return { ...e, write, wake };
   }
 
-  test("New message offers it as a place to start in, with its pairings, and never as a session", async () => {
+  test("New thread offers it as a place to start in, with its pairings, and never as a session", async () => {
     const e = await starting();
     const answer = (await e.w.call("/api/inbox/sessions")).json;
     expect(answer.launch.start_in.claude_cloud).toEqual({ agents: ["claude-code"], ready: true, pairings: [{ session: e.parent.session, name: "Claude Code (Cloud)", connected: false }] });
@@ -93,6 +93,27 @@ describe("an environment that starts sessions", () => {
     await until(async () => (await e.wake(gone))?.state === "uncertain");
     expect((await e.w.call(`/api/inbox/messages/${gone}/take-back`, {})).status).toBeGreaterThanOrEqual(400);
     expect(e.claude.runs).toHaveLength(2);
+  });
+
+  test("the worktree picked for its branch is where Claude runs, and never another folder once it is gone", async () => {
+    const e = await starting(stubClaude(), { retryMs: 60_000 });
+    rmSync(join(e.w.project, ".git"), { recursive: true });
+    const git = (...args: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: e.w.project }).exitCode).toBe(0);
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    const tree = join(realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-tree-"))), "tide");
+    cleanups.push(() => rmSync(join(tree, ".."), { recursive: true, force: true }));
+    git("worktree", "add", "-q", "-b", "fix/tide", tree);
+    expect((await e.write("Fix it.", "n0", { checkout: tmpdir() })).json.field).toBe("to.launch.checkout");
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: no route to host\r\n" });
+    const threadId = (await e.write("Fix it.", "n1", { checkout: tree })).json.thread_id as string;
+    await until(async () => (await e.wake(threadId))?.state === "retrying");
+    expect(e.claude.runs.map((run) => run.cwd)).toEqual([tree]);
+    git("worktree", "remove", "--force", tree);
+    await e.w.call(`/api/inbox/messages/${threadId}/cloud-retry`, {});
+    await until(async () => !!(await e.wake(threadId))?.stopped);
+    expect(e.claude.runs).toHaveLength(1);
+    expect((await e.w.call(`/api/inbox/messages/${threadId}/take-back`, {})).json.compose).toMatchObject({ start_in: "claude-cloud", checkout: tree });
   });
 
   test("a start that answers after its time is the thread's session after all", async () => {

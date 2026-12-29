@@ -15,6 +15,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
 import { Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
+import { startWhere } from './cloudRepos';
 import { CLAUDE_CLOUD } from './claudeCloud';
 import { MachineChips } from './MachineSwitch';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
@@ -220,12 +221,12 @@ export function PhoneToSheet({
                   host={s.agent}
                   title={give ? `New ${s.name}` : item.another ? `Another ${s.name}` : s.name}
                   // A phone's row has no room for the reason at its end: it takes the project's line.
-                  detail={item.off ?? `in ${s.project.name}`}
+                  detail={item.off ?? `in ${startWhere(s)}`}
                   selected={on}
                   highlighted={i >= 0 && i === hl}
                   disabled={item.off !== undefined}
                   end={item.off === undefined && (give?.model(s, m.machine) || check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null))}
-                  ariaLabel={`${item.another ? 'Another new' : 'New'} ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}${item.off === undefined ? '' : `. ${item.off}`}`}
+                  ariaLabel={`${item.another ? 'Another new' : 'New'} ${s.name} session in ${startWhere(s)}${m.machine ? `, on ${m.name}` : ''}${item.off === undefined ? '' : `. ${item.off}`}`}
                   attrs={{ 'data-compose-start': s.cloud ? CLAUDE_CLOUD : s.agent, 'data-compose-start-machine': m.key, 'data-compose-start-project': s.project.name }}
                   onClick={() => pick(item)}
                 />

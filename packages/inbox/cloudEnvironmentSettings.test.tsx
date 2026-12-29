@@ -1,7 +1,7 @@
 /**
  * Claude cloud's pairing in Settings → Cloud agents. What regresses: each of its sessions listed as a pairing of its
  * own; a test that lands in the person's real work; no way to make a new pairing or remove it; the pair form offering
- * a second way in beside New message.
+ * a second way in beside New thread.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -64,7 +64,7 @@ test.skipIf(!hasDom)('one card for the pairing, with New pairing and Remove alon
   expect(host!.querySelector('[data-cloud-checks-itself]')?.textContent).toContain('Claude Code isn’t on this computer');
 });
 
-test.skipIf(!hasDom)('the pair form leaves Claude cloud to New message', async () => {
+test.skipIf(!hasDom)('the pair form leaves Claude cloud to New thread', async () => {
   inboxApi.cloudAgents = async () => ({ agents: [] });
   await mount();
   await click('[data-cloud-pair-start]');

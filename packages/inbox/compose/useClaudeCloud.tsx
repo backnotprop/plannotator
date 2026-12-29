@@ -3,6 +3,7 @@ import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import * as storage from '@plannotator/ui/utils/storage';
 import { ClaudeCloudSetup } from './ClaudeCloudSetup';
 import { claudeCloudOn, type ClaudeCloudOn, type ClaudeCloudPairing } from './claudeCloud';
+import { cloudReposOn, useCloudRepos } from './cloudRepos';
 import type { ComposeStart } from './model';
 import type { ToMachine } from './toMachines';
 
@@ -12,29 +13,26 @@ const unfinished = () => (storage.getItem(UNFINISHED) ?? '').split(' ').filter(B
 const setUnfinished = (session: string, on: boolean) => storage.setItem(UNFINISHED, [...unfinished().filter((s) => s !== session), ...(on ? [session] : [])].join(' '));
 
 /**
- * Claude cloud in New message's To (claudeCloud.ts): what each computer can start, and the setup sheet its row opens
+ * Claude cloud in New thread's To (claudeCloud.ts): what each computer can start, and the setup sheet its row opens
  * where nothing is set up. `off`: this message can't start one (New review reads the changes on this computer, and a
  * coordinator runs on one).
  */
-export function useClaudeCloud(input: { blockOf: (machine: string | null) => InboxComposeLaunch | undefined; phone: boolean; off: boolean }) {
+export function useClaudeCloud(input: { blockOf: (machine: string | null) => InboxComposeLaunch | undefined; phone: boolean; off: boolean; machines: readonly string[] }) {
   const [made, setMade] = useState<{ machine: string | null; pairing: ClaudeCloudPairing } | null>(null);
   const [setup, setSetup] = useState<{ start: ComposeStart; machine: string | null; machineName: string | null } | null>(null);
   const done = useRef(false);
-  const on = (machine: string | null, machineName: string | null = null): ClaudeCloudOn | null =>
-    input.off ? null : claudeCloudOn(input.blockOf(machine)?.start_in, { phone: input.phone, made: made && made.machine === machine ? made.pairing : null, machineName, unfinished: unfinished() });
+  const repos = useCloudRepos(input.off ? [] : [null, ...input.machines].filter((m) => !!input.blockOf(m)?.start_in?.claude_cloud));
+  const on = (machine: string | null, machineName: string | null = null): ClaudeCloudOn | null => {
+    if (input.off) return null;
+    const there = claudeCloudOn(input.blockOf(machine)?.start_in, { phone: input.phone, made: made && made.machine === machine ? made.pairing : null, machineName, unfinished: unfinished() });
+    return there && { ...there, repos: cloudReposOn(repos.read(machine), input.blockOf(machine)?.projects ?? []) };
+  };
   return {
     on,
     /** What `on` depends on besides the computers' launch blocks. */
-    key: `${input.off}:${made?.pairing.session ?? ''}`,
+    key: `${input.off}:${made?.pairing.session ?? ''}:${repos.version}`,
     /** To's computers, each with what it can start on claude.ai. */
     machines: (machines: readonly ToMachine[]): ToMachine[] => machines.map((m) => ({ ...m, cloud: m.launch ? on(m.machine, m.self ? null : m.name) : null })),
-    /** The folder menu's line in place of that computer's projects, where a cloud session can't start. */
-    notice: (g: { machine: string | null; name: string }): { line: string; command: null } | null => {
-      const name = g.machine && g.name;
-      const there = on(g.machine, name);
-      const line = there ? there.note : `${name ?? 'This computer'} can’t start Claude cloud sessions`;
-      return line === null ? null : { line, command: null };
-    },
     /** A pick of the row where nothing is set up opens the sheet; the pick stands once that is done. */
     setUp: (start: ComposeStart, machine: string | null, machineName: string | null): boolean => {
       if (!start.cloud || on(machine)?.pairings.length) return false;
@@ -55,7 +53,7 @@ export function useClaudeCloud(input: { blockOf: (machine: string | null) => Inb
             setUnfinished(pairing.session, false);
             setMade({ machine: setup.machine, pairing });
             setSetup(null);
-            pick({ ...setup.start, cloud: { pairing: pairing.session } });
+            pick({ ...setup.start, cloud: { ...setup.start.cloud, pairing: pairing.session } });
           }}
         />
       ),

@@ -5172,6 +5172,8 @@ export interface InboxDraft extends InboxUnsentWords {
   start_in?: InboxStartIn | typeof INBOX_START_IN_CLAUDE_CLOUD;
   /** With `start_in: "claude-cloud"`: the pairing picked (its `cloud.…` session). */
   pairing?: string;
+  /** And the worktree picked for its branch, when not the project's own folder. */
+  checkout?: string;
   /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
   start_place?: InboxDraftStartPlace;
   /**
@@ -5743,7 +5745,7 @@ export interface InboxComposeStartIn {
 }
 
 /**
- * New message's "Claude cloud": a session on claude.ai for a project's checkout, through a pairing
+ * New thread's "Claude cloud": a session on claude.ai for a project's checkout, through a pairing
  * (`to.launch.start_in: "claude-cloud"` with `pairing`). Only ever a pick for one message, so not an `InboxStartIn`.
  */
 export const INBOX_START_IN_CLAUDE_CLOUD = "claude-cloud" as const;
@@ -5754,6 +5756,25 @@ export interface InboxComposeClaudeCloud {
   blocked?: string;
   /** `connected`: a session has called in through it, so its setup is proven. */
   pairings: { session: string; name: string; connected: boolean }[];
+}
+
+/**
+ * A repository a Claude cloud session can start from (`GET /api/inbox/launch/cloud-repos`). `repo`: `owner/name` of its
+ * `origin`, or the project's name without one. `uploads`: Claude starts from a copy of the folder, not from GitHub:
+ * `origin` is not on github.com, or the last start here was one. `checkouts`: the branches its folders have checked out.
+ */
+export interface InboxCloudRepo {
+  repo: string;
+  github: boolean;
+  uploads?: true;
+  checkouts: InboxCloudRepoCheckout[];
+}
+/** `folder`: a worktree (`to.launch.checkout`); absent, the project's own folder. `branch` null: at `commit`, on no branch. */
+export interface InboxCloudRepoCheckout {
+  project_id: string;
+  folder?: string;
+  branch: string | null;
+  commit?: string;
 }
 
 /**

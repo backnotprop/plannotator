@@ -55,6 +55,8 @@ export function createInboxTakeBack(options: {
    * itself where its agent runs). Its answer undoes that, for a take-back refused here after all.
    */
   first?: (message: InboxMessage) => Promise<() => void>;
+  /** The worktree a Claude cloud start was asked to run in, for its branch. */
+  pickedCheckout?: (message: InboxMessage) => string | null;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -108,7 +110,7 @@ export function createInboxTakeBack(options: {
     const shift = shiftOf(taken.body, kept);
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
     // A Claude cloud start names its pairing, which is no session to write to: the draft starts there again.
-    const cloud = message.to?.host === INBOX_CLOUD_HOSTS["claude-environment"] && message.cloud_wake?.starts ? { start_in: INBOX_START_IN_CLAUDE_CLOUD, pairing: message.to.session } : null;
+    const cloud = message.to?.host === INBOX_CLOUD_HOSTS["claude-environment"] && message.cloud_wake?.starts ? { start_in: INBOX_START_IN_CLAUDE_CLOUD, pairing: message.to.session, ...(options.pickedCheckout?.(message) ? { checkout: options.pickedCheckout(message) } : {}) } : null;
     const draft = saveInboxDraft(
       store.dir,
       inboxId("drf"),

@@ -4,7 +4,7 @@ import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { errorText, noEnter } from './cloudShared';
 
-/** Claude cloud is paired where it is first used: New message's "Starts in" (compose/ClaudeCloudSetup.tsx). */
+/** Claude cloud is paired where it is first used: New thread's "Starts in" (compose/ClaudeCloudSetup.tsx). */
 const KINDS = INBOX_CLOUD_PRESETS.filter((id) => id !== 'claude-environment');
 
 function KindPicker({ value, disabled, onChange }: { value: InboxCloudPreset; disabled: boolean; onChange: (preset: InboxCloudPreset) => void }) {

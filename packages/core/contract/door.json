@@ -1530,6 +1530,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/cloud-retry",
+      "method": "POST",
+      "path": "messages/{message}/cloud-retry",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageCloudRetry",
+      "window": "/api/inbox/messages/{message}/cloud-retry",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/reask",
       "method": "POST",
       "path": "messages/{message}/reask",
@@ -2740,6 +2758,22 @@
       "relay": true
     },
     {
+      "name": "POST cloud-agents",
+      "method": "POST",
+      "path": "cloud-agents",
+      "params": [],
+      "call": "postCloudAgents",
+      "window": "/api/inbox/cloud-agents",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "live",
+      "write": "now",
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET sessions",
       "method": "GET",
       "path": "sessions",
@@ -3572,6 +3606,22 @@
       "params": [],
       "call": "getLaunchPlaces",
       "window": "/api/inbox/launch/places",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET launch/cloud-repos",
+      "method": "GET",
+      "path": "launch/cloud-repos",
+      "params": [],
+      "call": "getLaunchCloudRepos",
+      "window": "/api/inbox/launch/cloud-repos",
       "grant": "machine",
       "auth": "token",
       "kind": "read",

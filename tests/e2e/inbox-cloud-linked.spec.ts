@@ -70,7 +70,7 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
         await route.fulfill({ response: answer, json });
       });
 
-      /** New message in the other computer's project, in Claude cloud; its thread is then on screen. */
+      /** New thread in the other computer's project, in Claude cloud; its thread is then on screen. */
       const start = async (text: string, setUp: boolean): Promise<string> => {
         await page.goto(here.url);
         await page.locator('[data-open-compose]:visible').first().click();
@@ -82,7 +82,7 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
         const sheet = page.locator('[data-dialog="claude-cloud-setup"]');
         if (setUp) await sheet.locator('[data-claude-cloud-done]').click();
         await expect(sheet).toHaveCount(0);
-        await expect(dialog(page).locator('[data-compose-folder]')).toContainText(project);
+        await expect(dialog(page).locator('[data-compose-repo]')).toContainText(project);
         await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
         await dialog(page).locator('[data-compose-send]').click();
         await expect(dialog(page)).toHaveCount(0);

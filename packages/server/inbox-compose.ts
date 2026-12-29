@@ -123,7 +123,7 @@ export function createInboxCompose(options: {
   launch?: Pick<InboxLaunch, "enabled" | "resumes" | "gone" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin" | "composeBlock">;
   /** New thread's own start commands (inbox-own-start.ts): a Send to `start_in: "own:<name>"`, only while launch is on. */
   ownStarts?: Pick<InboxOwnStarts, "target" | "prepare" | "abandon" | "begin" | "composeOwn">;
-  /** New message's Claude cloud (inbox-cloud-start.ts), only while launch is on. */
+  /** New thread's Claude cloud (inbox-cloud-start.ts), only while launch is on. */
   claudeCloud?: InboxCloudStart;
   now?: () => Date;
   /** Whether the person has the Board on: a Send's `board_request` is kept only then. Absent: off. */
@@ -462,7 +462,7 @@ export function createInboxCompose(options: {
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
-      if (cloud) options.claudeCloud!.reserve(result.message, project.root);
+      if (cloud) options.claudeCloud!.reserve(result.message, cloud.root, cloud.project);
       newAgents?.begin(starting, result.message.id, result.message, { words: body.body, idempotency_key: key, sent_from: sentFrom });
       if (own && ownPaired) {
         options.ownStarts!.begin({

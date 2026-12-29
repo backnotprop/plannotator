@@ -8,98 +8,16 @@
  * Reads `GET /api/inbox/reviews/local/refs?project=`; absent for a folder that is no git repository. The review page's
  * Send to an agent (a worktree's `box.where`) reads them too, so To can be an agent in that worktree.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxLocalRefsAnswer, InboxReviewChanges } from '@plannotator/core/inbox-types';
-import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { tildePath } from '../format';
 import { Icon } from '../icons';
 import { readLocalRefs } from '../pulls/localWork';
 import type { LocalOpen } from '../pulls/localRoute';
 import type { ReviewBoxRequest } from './reviewBox';
+import { PickMenu } from './PickMenu';
 import type { ReviewFolder } from './reviewFirstModel';
 import { reviewBases, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewFolderFromAfar, reviewFromAfarShows, reviewNotCheckedOutWhy, reviewToInFolder, reviewWhereOf, reviewWhereOpen, reviewWhereRead, type ReviewToFolder, type ReviewWhere } from './reviewWhereModel';
-
-interface MenuItem {
-  key: string;
-  title: string;
-  quiet?: string | null;
-  cap?: string;
-}
-
-/**
- * The Inbox's picker look (`.ib-cp-picker`, as New review's pull request menu): a filter, a list, a check on the pick.
- * `within`: the button and the menu; a press outside it closes the menu. `onClose(true)`: focus goes back to the button.
- */
-function PickMenu({ items, selected, phone, title, within, onPick, onClose }: { items: readonly MenuItem[]; selected: string; phone: boolean; title: string; within: RefObject<HTMLElement | null>; onPick: (key: string) => void; onClose: (focusBack: boolean) => void }) {
-  const [query, setQuery] = useState('');
-  const words = query.trim().toLowerCase();
-  const shown = useMemo(() => items.filter((item) => !words || `${item.title} ${item.quiet ?? ''}`.toLowerCase().includes(words)), [items, words]);
-  const [hl, setHl] = useState(() => Math.max(0, items.findIndex((item) => item.key === selected)));
-  const at = Math.min(hl, shown.length - 1);
-  const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
-  const optionId = (i: number) => `ib-cp-wl-${uid}-${i}`;
-  const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => input.current?.focus({ preventScroll: true }), []);
-  // A press anywhere but the button and the menu closes it; focus goes where that press puts it.
-  const closeOutside = useRef(onClose);
-  closeOutside.current = onClose;
-  useEffect(() => {
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && !within.current?.contains(target)) closeOutside.current(false);
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [within]);
-  const onKey = (event: ReactKeyboardEvent) => {
-    if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      setHl((at + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(shown.length, 1));
-    } else if (event.key === 'Enter' && shown[at]) {
-      event.preventDefault();
-      event.stopPropagation();
-      onPick(shown[at]!.key);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(true);
-    }
-  };
-  return (
-    <div className="ib-cp-picker ib-cp-rvpulls ib-cp-rvwhere-menu" data-review-where-menu="" data-phone={phone ? '' : undefined} onKeyDown={onKey}>
-      {phone && (
-        <div className="ib-cp-pickhead">
-          <button type="button" className="ib-cp-back" onClick={() => onClose(true)}>
-            <Icon name="chevL" size={16} />
-            Back
-          </button>
-          <span>{title}</span>
-        </div>
-      )}
-      <div className="ib-cp-filter">
-        <Icon name="search" size={14} />
-        <input ref={input} type="text" role="combobox" aria-expanded="true" aria-controls={`ib-cp-wl-${uid}`} aria-activedescendant={shown[at] ? optionId(at) : undefined} aria-label="Find a branch" placeholder="Find a branch" autoComplete="off" spellCheck={false} value={query} onChange={(event) => (setQuery(event.target.value), setHl(0))} />
-      </div>
-      <div className="ib-cp-list" role="listbox" id={`ib-cp-wl-${uid}`} aria-label={title}>
-        {shown.length === 0 && <div className="ib-cp-none">Nothing matches.</div>}
-        {shown.map((item, i) => (
-          <div key={item.key}>
-            {item.cap && (i === 0 || shown[i - 1]!.cap !== item.cap) && <div className="ib-cp-cap">{item.cap}</div>}
-            <div role="option" id={optionId(i)} aria-selected={i === at} className={`ib-cp-opt ib-cp-rvopt${i === at ? ' ib-hl' : ''}`} data-review-where-option={item.key} onPointerMove={() => i !== at && setHl(i)} onMouseDown={(event) => event.preventDefault()} onClick={() => onPick(item.key)}>
-              <Icon name="gitBranch" size={14} />
-              <span className="ib-cp-op" dir="auto">{item.title}</span>
-              {item.quiet && <span className="ib-cp-rvwhere">{item.quiet}</span>}
-              <span className="ib-cp-check" aria-hidden="true">
-                {item.key === selected && <Icon name="check" size={15} />}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 type ToTargets = Parameters<typeof reviewToInFolder>[0];
 
@@ -175,6 +93,8 @@ export function useReviewWhere(folder: ReviewFolder | null, box: ReviewBoxReques
       </button>
       {menu === 'branch' && (
         <PickMenu
+          className="ib-cp-rvwhere-menu"
+          icon="gitBranch"
           title="Branch"
           phone={phone}
           within={branchRow}
@@ -197,7 +117,7 @@ export function useReviewWhere(folder: ReviewFolder | null, box: ReviewBoxReques
             since <b>{shownBase}</b>
             <Icon name="chevD" size={13} />
           </button>
-          {menu === 'base' && <PickMenu title="Since" phone={phone} within={baseBox} selected={shownBase} items={bases.map((name) => ({ key: name, title: name, quiet: name === defaultBase ? 'default branch' : null }))} onPick={(key) => (setBase(key), close(true))} onClose={close} />}
+          {menu === 'base' && <PickMenu className="ib-cp-rvwhere-menu" icon="gitBranch" title="Since" phone={phone} within={baseBox} selected={shownBase} items={bases.map((name) => ({ key: name, title: name, quiet: name === defaultBase ? 'default branch' : null }))} onPick={(key) => (setBase(key), close(true))} onClose={close} />}
         </span>
       ) : (
         <span className="ib-cp-rvbase ib-cp-rvbaseplain" data-review-base="">

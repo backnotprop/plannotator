@@ -534,7 +534,7 @@ async function noDrawing(peer: PeerLink, job: string, mermaid: boolean): Promise
  * Another machine's folder names, for "Another folder on <machine>…" (remote launch), where it would clone a URL, and
  * the places its runtimes list for "Starts in" (read there, by that machine's Orca, Rex or git).
  */
-const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check", "launch/places"]);
+const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check", "launch/places", "launch/cloud-repos"]);
 /** A file a message names, read on another machine (approval "inbox-file-refs-open-viewer"): its view, its bytes. */
 const FILE_READ_ROUTE = /^open-in\//;
 /**

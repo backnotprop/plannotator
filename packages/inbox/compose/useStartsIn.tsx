@@ -98,6 +98,7 @@ export function useStartsIn(
       if (!ask.signal.aborted) setRead(answer);
     });
   };
+  const inCloud = { start_in: CLAUDE_CLOUD, ...(cloud?.pairing ? { pairing: cloud.pairing } : {}), ...(cloud?.checkout ? { checkout: cloud.checkout } : {}) };
   return {
     /**
      * Whether Trust and start can apply: never to the person's own start command (config.json `inboxStarts`), which
@@ -107,11 +108,11 @@ export function useStartsIn(
     open: offered && open,
     close,
     /** The draft's "Starts in", as one key (a changed one makes the draft dirty). */
-    kept: cloud ? startInKeptKey(CLAUDE_CLOUD, null, cloud.pairing) : startInKeptKey(picked, placed),
+    kept: cloud ? startInKeptKey(CLAUDE_CLOUD, null, [cloud.pairing, cloud.checkout].filter(Boolean).join(' ')) : startInKeptKey(picked, placed),
     /** What the draft keeps: the runtime picked, and the place picked in it (with its runtime). */
-    draft: cloud ? { start_in: CLAUDE_CLOUD, ...(cloud.pairing ? { pairing: cloud.pairing } : {}) } : { ...(picked || placed ? { start_in: placed ? chosen : picked! } : {}), ...(placed ? { start_place: placed } : {}) },
+    draft: cloud ? inCloud : { ...(picked || placed ? { start_in: placed ? chosen : picked! } : {}), ...(placed ? { start_place: placed } : {}) },
     /** `to.launch.start_in` and `to.launch.place`: only a pick; none, and the computer's setting decides as before. */
-    send: cloud ? { start_in: CLAUDE_CLOUD, ...(cloud.pairing ? { pairing: cloud.pairing } : {}) } : offered && (usable || placed) ? { start_in: chosen, ...(placed ? { place: placed.place } : {}) } : {},
+    send: cloud ? inCloud : offered && (usable || placed) ? { start_in: chosen, ...(placed ? { place: placed.place } : {}) } : {},
     button: (className: string) => (offered ? <StartsInButton id={chosen} place={placed?.name ?? null} open={open} className={className} onToggle={() => (open ? close() : setOpen(true))} /> : null),
     menu: () =>
       offered && open && start && block ? (
