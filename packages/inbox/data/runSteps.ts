@@ -112,9 +112,48 @@ const ahead = new Map<string, number>();
 /** Now on the clock of the Inbox that keeps these steps (`machine`: a linked machine's; none: this Inbox's). */
 export const inboxNow = (machine: string | null = null): number => Date.now() - (ahead.get(farMachine(machine) ?? '') ?? 0);
 
+/** An open file's news (server inbox-file-live.ts): newer text on disk, or an agent editing it now. */
+export type FileNews =
+  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; first?: true }
+  | { state: 'editing'; agent: { host: string; name: string }; old?: string }
+  | { state: 'still' };
+/** The files on screen, by their machine and attachment id: named to the Inbox with the steps, heard on the same event. */
+interface WatchedFile {
+  machine: string | null;
+  id: string;
+  listeners: Set<(news: FileNews) => void>;
+  saved?: Extract<FileNews, { state: 'saved' }>;
+  editing?: FileNews;
+}
+const files = new Map<string, WatchedFile>();
+
+export function watchFile(id: string, machine: string | null, listener: (news: FileNews) => void): () => void {
+  const far = farMachine(machine);
+  const key = keyOf(id, far);
+  const held: WatchedFile = files.get(key) ?? { machine: far, id, listeners: new Set() };
+  files.set(key, held);
+  held.listeners.add(listener);
+  // A second place that shows the file hears where it stands: the Inbox says that once.
+  if (held.saved) listener({ ...held.saved, first: true });
+  if (held.editing) listener(held.editing);
+  watchSoon();
+  return () => {
+    held.listeners.delete(listener);
+    if (held.listeners.size === 0) watchSoon();
+  };
+}
+
 export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   try {
-    const parsed = JSON.parse(data) as { machine?: unknown; whole?: unknown };
+    const parsed = JSON.parse(data) as { machine?: unknown; whole?: unknown; launch_id?: unknown; file?: FileNews };
+    if (parsed.file && typeof parsed.launch_id === 'string') {
+      const file = files.get(keyOf(parsed.launch_id, farMachine(typeof parsed.machine === 'string' ? parsed.machine : null)));
+      if (!file) return;
+      if (parsed.file.state === 'saved') file.saved = parsed.file;
+      file.editing = parsed.file.state === 'editing' ? parsed.file : undefined;
+      for (const listener of [...file.listeners]) listener(parsed.file);
+      return;
+    }
     const steps = readInboxRunSteps(parsed);
     if (!steps) return;
     // A linked machine's frame says so (`machine`, added by this Inbox as it passes it on).
@@ -160,6 +199,10 @@ let told: string | null = '';
 function watchNow(force = false): void {
   // This Inbox's own launches come anyway; a thread of its own whose agent it did not start is named with no machine.
   const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []));
+  for (const [key, { machine, id, listeners }] of files) {
+    if (listeners.size > 0) watch.push({ machine, launch_id: id });
+    else files.delete(key);
+  }
   const key = watch.map((w) => `${w.machine ?? ''}/${w.launch_id}`).sort().join(',');
   if (!force && key === told) return;
   told = key;

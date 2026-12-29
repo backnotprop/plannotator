@@ -430,6 +430,7 @@ import { createInboxSubagents } from "./inbox-subagents";
 import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
+import { createFileLive } from "./inbox-file-live";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { codexCallFacts, createCodexContextReader, createHostFacts, type HostFactsSaid } from "./inbox-host-facts";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
@@ -1948,7 +1949,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Before the outside lines look again: the Antigravity conversations whose hooks are wanted now, by a window or by a held alert. */
   const wantAntigravitySteps = (): void =>
     antigravitySteps.want([...[...outsideSteps.wantedSessions()].filter(isAntigravityAgent), ...alertHold.waitingOn(INBOX_ANTIGRAVITY_HOST).filter(isAntigravityConversationId)]);
+  /** The files a window, here or on a linked machine, shows now (inbox-file-live.ts). */
+  const fileLive = createFileLive({
+    dir: store.dir,
+    attachment: (id) => {
+      const hit = store.attachment(id);
+      return hit && !artifactMarkBook.removedFile(hit.message.thread_id, id) ? hit.attachment : null;
+    },
+  });
   const outsideWatchChanged = (): void => {
+    fileLive.want([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("att_")));
     wantAntigravitySteps();
     outsideSteps.watchChanged();
   };
@@ -6108,6 +6118,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const stopStepSets = stepsDevice
           ? stepWatches.onSet(stepsDevice, (launches) => {
               for (const launch of launches) {
+                fileLive.again(launch);
                 const steps = runSteps.read(launch);
                 if (steps) sendSteps({ ...steps, whole: true });
               }
@@ -6118,6 +6129,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             ? runSteps.subscribe(sendSteps)
             : stepsDevice
               ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
+              : () => {};
+        const stopFileLive =
+          windowId && !fromDeviceDoor.has(req)
+            ? fileLive.subscribe(sendSteps)
+            : stepsDevice
+              ? fileLive.subscribe(sendSteps, (id) => stepWatches.wants(stepsDevice, id))
               : () => {};
         // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
         // them again. This computer's windows, and a linked machine that asks (`subagents=1`, mark `subagents`); never a phone.
@@ -6254,6 +6271,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopSuperCounts();
           runStateListeners.delete(onRunState);
           stopRunSteps();
+          stopFileLive();
           stopSubagents();
           stopStepSets();
           stopCanvas?.();
@@ -10740,6 +10758,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await cfRoutes?.handle(req, path);
         if (answer) return answer;
       }
+      // The try-out's stand-in for an agent's hook: the test sandbox only.
+      if (path === "/api/inbox/file-editing" && req.method === "POST" && process.env.PLANNOTATOR_TEST_SANDBOX && !fromDeviceDoor.has(req)) {
+        const body = await readBody(req);
+        const agent = (body.agent ?? {}) as { host?: unknown; name?: unknown };
+        if (typeof body.path === "string" && typeof agent.host === "string" && typeof agent.name === "string")
+          fileLive.editing({ path: body.path, agent: { host: agent.host, name: agent.name }, ...(typeof body.old === "string" ? { old: body.old } : {}), done: body.done === true });
+        return json({ ok: true, ...fileLive.watching() });
+      }
       if (path === "/api/inbox/health" && req.method === "GET") {
         // Through the device door only (section 14): the contract, and the routes this caller's token reaches.
         const caller = fromDeviceDoor.get(req);
@@ -14250,6 +14276,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     later.stop();
     superThreads?.stop();
     launch.stop();
+    fileLive.stop();
     unsubscribeSubagents();
     subagents.close();
     launchBoat.close();

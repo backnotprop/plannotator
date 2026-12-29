@@ -13,10 +13,10 @@
  * `createMachineRunSteps` this Inbox's (which launches its windows want, per machine).
  */
 
-/** The most launches one linked machine (or one window) watches at once: a window shows one or two threads. */
-export const STEP_WATCH_MAX = 32;
-/** A launch, or the thread of an agent the Inbox did not start (inbox-outside-steps.ts); an older machine skips the latter. */
-const LAUNCH_ID = /^(?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** The most launches and files one linked machine (or one window) watches at once: every file card on screen is one, and all go in one GET's query. */
+export const STEP_WATCH_MAX = 200;
+/** A launch, the thread of an agent the Inbox did not start (inbox-outside-steps.ts), or an open file (inbox-file-live.ts); an older machine skips the last two. */
+const LAUNCH_ID = /^(?:lch|msg|att)_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** The launch ids in a list (a query's comma list or a body's array): valid ones only, each once, at most the cap. */
 export function stepWatchLaunches(value: unknown): string[] {

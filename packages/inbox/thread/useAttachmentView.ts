@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInboxTextKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { InboxApiError, type AttachmentView } from '../api';
 import { inboxViewKind } from '../attachments';
@@ -11,7 +11,13 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
   // a new viewer (and POST a whole HTML page) with the previous file's bytes.
   const readKey = [attachment.id, version, attachment.unavailable !== null, attachment.current?.sha256].join(':');
   const [loaded, setLoaded] = useState<{ key: string; view: AttachmentView } | null>(null);
-  const view = loaded?.key === readKey ? loaded.view : null;
+  // A text on screen stays while its file changes on disk: newer text takes its place (fileLive), never an empty pane.
+  const fileKey = [attachment.id, version, attachment.unavailable !== null].join(':');
+  const kept = loaded !== null && loaded.key.startsWith(`${fileKey}:`) && version === 'current' && ['markdown', 'text'].includes(inboxViewKind(attachment.kind, attachment.name, loaded.view.text));
+  const view = loaded && (loaded.key === readKey || kept) ? loaded.view : null;
+  const keptRef = useRef(false);
+  keptRef.current = kept;
+  const refreshRef = useRef<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
@@ -26,6 +32,7 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
   const readsText = isInboxTextKind(attachment.kind);
 
   useEffect(() => {
+    if (keptRef.current && refreshRef.current) return refreshRef.current();
     let cancelled = false;
     const setView = (view: AttachmentView) => setLoaded({ key: readKey, view });
     setLoaded(null);
@@ -60,7 +67,13 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
     setLost(null);
   });
 
+  const showNewer = useCallback((next: AttachmentView) => {
+    setLoaded({ key: readKey, view: next });
+    setUnanchored(new Set());
+  }, [readKey, setUnanchored]);
+
   return {
+    showNewer, refreshRef,
     view, kind, effectiveVersion, currentUnavailable, readsText,
     error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored,
   };
