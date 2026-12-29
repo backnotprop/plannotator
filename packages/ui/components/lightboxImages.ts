@@ -101,7 +101,7 @@ export function collectDocumentImages(container: ParentNode | null, markdownOnly
     // Inbox document stepping excludes the question card's separate picture viewer.
     if (markdownOnly && (!img.hasAttribute('data-image-src') || img.closest('[data-question-key], [data-question-picture]'))) continue;
     const src = img.getAttribute('src');
-    if (!src || out.some((i) => i.src === src)) continue;
+    if (!src || (!markdownOnly && out.some((i) => i.src === src))) continue;
     const image: LightboxImage = { src, alt: img.getAttribute('alt') ?? '', section, from: () => (img.isConnected ? img : null) };
     // A markdown image says how it was written (InlineMarkdown's
     // `data-image-src`) and sits in a block: what region comments need.

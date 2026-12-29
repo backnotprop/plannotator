@@ -1168,10 +1168,13 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // Where `#123` / `@user` link: `refRepo` when the host gave one, else `repoInfo`.
   const linkRepo = refRepo ?? repoInfo;
   const [copied, setCopied] = useState(false);
-  const [lightbox, setLightboxState] = useState<{ src: string; alt: string; images?: LightboxImage[]; focusId?: string | null } | null>(null);
+  const [lightbox, setLightboxState] = useState<{ src: string; alt: string; images?: LightboxImage[]; at?: number; focusId?: string | null } | null>(null);
   // The document's images for the lightbox: with region comments each knows
   // its src as written, block and line.
   const documentWholeFit = useRef({ whole: false }).current;
+  // A document can show the same picture twice, even with the same caption.
+  // Its click target identifies the rendered occurrence; the callback supplies only src and alt.
+  const clickedDocumentImage = useRef<HTMLImageElement | null>(null);
   const documentImages = (): LightboxImage[] =>
     collectDocumentImages(containerRef.current, imageLightboxStepping === 'markdown').map((image) => {
       if (!imageRegionComments || !image.writtenSrc || !image.blockId) return image;
@@ -1186,8 +1189,15 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       return;
     }
     const images = imageLightboxStepping || imageRegionComments ? documentImages() : undefined;
-    // A question card or other separate viewer must not open the first document image instead.
-    setLightboxState(images && (imageLightboxStepping !== 'markdown' || images.some(value => value.src === image.src)) ? { ...image, images } : image);
+    if (imageLightboxStepping === 'markdown') {
+      const clicked = clickedDocumentImage.current;
+      clickedDocumentImage.current = null;
+      const at = clicked ? images?.findIndex(value => value.from?.() === clicked) ?? -1 : -1;
+      // A separate viewer (e.g. a question using the same file) must not enter the document list.
+      setLightboxState(at >= 0 && images ? { src: images[at]!.src, alt: images[at]!.alt, images, at } : image);
+    } else {
+      setLightboxState(images ? { ...image, images } : image);
+    }
   };
   const setLightboxRef = useRef(setLightbox);
   setLightboxRef.current = setLightbox;
@@ -2178,6 +2188,12 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         onFocus={vim.onFocus}
         onBlur={vim.onBlur}
         onMouseDown={vim.onMouseDown}
+        onClickCapture={imageLightboxStepping === 'markdown' ? event => {
+          const image = event.target instanceof HTMLImageElement ? event.target : null;
+          clickedDocumentImage.current = image;
+          // The image callback runs during this click. Do not keep a target for another event.
+          setTimeout(() => { if (clickedDocumentImage.current === image) clickedDocumentImage.current = null; }, 0);
+        } : undefined}
         className={`w-full bg-card rounded-xl py-5 md:py-8 lg:py-10 xl:py-12 relative ${fillHeight ? 'flex-1 ' : ''}${gridEnabled ? 'px-5 md:px-8 lg:px-10 xl:px-12 shadow-xl border border-border/50' : ''} ${inputMethod === 'pinpoint' ? 'cursor-pointer' : ''}`}
         style={{
           WebkitTouchCallout: 'none',
@@ -2793,6 +2809,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           src={lightbox.src}
           alt={lightbox.alt}
           images={lightbox.images}
+          at={lightbox.at}
           wholeFitPreference={imageLightboxStepping === 'markdown' && lightbox.images ? documentWholeFit : undefined}
           regions={regionHost}
           onClose={closeLightbox}
