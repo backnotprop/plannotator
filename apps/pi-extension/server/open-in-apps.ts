@@ -18,6 +18,7 @@ import {
 	OPEN_IN_APPS,
 	checkOpenInAppId,
 	openInFileArgv,
+	openInLinuxTerminalArgv,
 	openInMacArgv,
 	parseOpenInLine,
 	resolveRevealIcon,
@@ -275,7 +276,9 @@ export function openFileInApp(
 		}
 		if (!app.linux?.bin)
 			return Promise.resolve({ ok: false, error: `${app.label} is not available on this platform.` });
-		return run(app.linux.bin, [dir], app.label);
+		const terminal = locateApp(app);
+		if (!terminal) return Promise.resolve({ ok: false, error: `${app.label} was not found on this system.` });
+		return run(terminal, openInLinuxTerminalArgv(terminal, dir), app.label, { cwd: dir });
 	}
 
 	// editor -> open the file itself, at `line` when its launcher can.

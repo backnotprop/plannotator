@@ -24,6 +24,7 @@ import {
   OPEN_IN_APPS,
   checkOpenInAppId,
   openInFileArgv,
+  openInLinuxTerminalArgv,
   openInMacArgv,
   parseOpenInLine,
   resolveRevealLabel,
@@ -263,6 +264,11 @@ export function openWithApp(
       ok: false,
       error: `${app.label} is not available on Linux`,
     });
+  }
+  if (app.kind === "terminal") {
+    const terminal = locateApp(app, platform);
+    if (!terminal) return Promise.resolve({ ok: false, error: `${app.label} not found` });
+    return runArgv(terminal, openInLinuxTerminalArgv(terminal, target), app.label, { cwd: target });
   }
   // The first of its names on PATH (a snap command, say); else its catalog bin.
   return runArgv(locateApp(app, platform) ?? bin, fileArgv(app, target, line), app.label);
