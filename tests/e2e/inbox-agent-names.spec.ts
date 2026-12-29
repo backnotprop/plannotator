@@ -296,8 +296,9 @@ test('c. linked Inboxes, one on v0.29.60: a thread on either reads one name per 
 
   // Two agents started here, the second writes first: the older window numbers its heads by that, so its `@` rows say no number of ours.
   const thread = threads.get(now)!;
-  const mine = await open(browser, now, thread);
   for (const [label, count] of [['New Claude Code 3', 3], ['New Claude Code 4', 4]] as const) {
+    // The box closes with a Send: a window each.
+    const mine = await open(browser, now, thread);
     await pickNew(mine.page, mine.box, label);
     await mine.box.pressSequentially('go.');
     await mine.box.press('ControlOrMeta+Enter');

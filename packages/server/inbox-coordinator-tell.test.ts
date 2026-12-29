@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
-import { joinSwarm } from "@plannotator/shared/inbox/swarm";
+import { joinSwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -176,6 +176,7 @@ describe("a coordinator's words reach the thread's own agent", () => {
     for (const session of [first, a, b]) await poll(m, session);
     const shown = Object.fromEntries(store.windowThread(thread)!.messages[0]!.agent_names!.map((one) => [one.name, one.session]));
     expect(shown).toEqual({ "Claude Code": first, "Claude Code 2": a, "Claude Code 3": b });
+    startSwarm(store, thread);
     joinSwarm(store, thread, { session: a, host: "claude-code", name: null }, { as: "Reviewer" });
     for (const [to, session, name] of [["Reviewer", a, "Reviewer"], ["Claude Code 2", a, "Reviewer"], ["claude code 3", b, "Claude Code 3"]] as const)
       expect((await command(m, { verb: "tell", thread, to, text: `For ${to}.` })).json.json.to).toEqual({ name, session });
