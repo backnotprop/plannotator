@@ -670,7 +670,7 @@ export const ImageLightbox: React.FC<{
   const zoomModeRef = useRef(zoomMode);
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
-    enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
+    enabled: !!swipe && !(canDraw && (commenting || hasPending)) && !peekOpen && !drawerOpen,
     // The viewer's film has no controls of its own under the finger; its bar has.
     frees: '[data-film-stage] video',
     owners: '[data-film-bar]',
@@ -1084,6 +1084,10 @@ export const ImageLightbox: React.FC<{
                 docked={docked}
                 actions={current.actions ?? NO_ACTIONS}
                 onMark={(mark) => placeMoment({ mark })}
+                onHold={canDraw ? (time, mark) => {
+                  filmRef.current?.goTo(time);
+                  placeMoment({ time, mark });
+                } : undefined}
                 onComment={(id) => {
                   setDrawerOpen(true);
                   pickComment(id);
