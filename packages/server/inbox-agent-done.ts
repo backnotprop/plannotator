@@ -3,6 +3,7 @@
  * once they have read what is new in it. Not made while something there still asks the person or another agent is at
  * work: the answer names what, and nothing changes. `resolve_message` with `moved_to` archives, as before.
  */
+import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import type { InboxAgentDone, InboxSteps } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -54,17 +55,23 @@ function refusal(store: InboxStore, threadId: string, session: string | null, li
   return null;
 }
 
-/** `at`: when a linked computer's agent asked, its mark's time, so a word of the person's since then wins over a late one. */
-export function agentDone(store: InboxStore, threadId: string, agent: Omit<InboxAgentDone, "at">, live: (session: string) => boolean, at?: string): AgentDoneAnswer {
+/** The person, or another agent, wrote after `newestAt`. */
+const wroteSince = (store: InboxStore, threadId: string, session: string | null, newestAt: string): boolean =>
+  store.threadMessageIds(threadId).some((id) => {
+    const m = store.message(id);
+    return !!m && m.created_at > newestAt && (m.author.kind === "agent" ? m.author.session !== session : isInboxPersonSend(m));
+  });
+
+/** `newestAt`: the newest message a linked computer knew when its agent asked, so a word since then wins over a late one. */
+export function agentDone(store: InboxStore, threadId: string, agent: Omit<InboxAgentDone, "at">, live: (session: string) => boolean, newestAt?: string): AgentDoneAnswer {
   const why = refusal(store, threadId, agent.session, live);
   if (why) return { moved: false, text: why };
+  if (newestAt !== undefined && wroteSince(store, threadId, agent.session, newestAt)) return { moved: false, text: "Not moved: someone wrote here since." };
   const before = store.agentDoneMark(threadId);
-  const now = new Date().toISOString();
-  store.setAgentDone(threadId, { ...agent, at: at && !Number.isNaN(Date.parse(at)) && at < now ? new Date(at).toISOString() : now });
+  store.setAgentDone(threadId, { ...agent, at: new Date().toISOString() });
   if (!store.agentDone(threadId)) {
     store.setAgentDone(threadId, before);
-    const kept = store.doneMark(threadId)?.done === false;
-    return { moved: false, text: kept ? "Not moved: the person took this thread out of Done. It stays out until an agent writes here again." : "Not moved: someone wrote here since." };
+    return { moved: false, text: "Not moved: the person took this thread out of Done. It stays out until an agent writes here again." };
   }
   return { moved: true, text: store.listRow(threadId)?.unread ? `Thread ${threadId} moves to the person's Done list once they have read what is new in it.` : `Thread ${threadId} is in the person's Done list.` };
 }

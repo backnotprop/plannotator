@@ -1693,15 +1693,15 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
    * (`by`), so that machine writes it as the agent's archive. `agent` null: the person's own press (Stop coordinator),
-   * so no `by`, and an archive. Null: no linked machine lists the thread. An agent's is its Done, with the time it asked;
+   * so no `by`, and an archive. Null: no linked machine lists the thread. An agent's is its Done, with the newest message known here;
    * a machine too old to keep one would archive what the person has not read, so it is refused here, nothing sent.
    */
   const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null } | null): Promise<MachineResolveAnswer | null> => {
     const owner = linkedThreadOwner(threadId);
     if (!owner) return null;
-    const { peer, machine, name } = owner;
+    const { peer, row, machine, name } = owner;
     if (agent && peer.list!.marks.includes(AGENT_DONE_MARK)) {
-      const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/agent-done`, { done: resolved, agent, asked_at: new Date().toISOString() });
+      const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/agent-done`, { done: resolved, agent, newest_at: row.last_at });
       const done = body.done as Partial<AgentDoneAnswer> | undefined;
       return { machine, name, resolved_at: null, held, ...(!held && typeof done?.text === "string" ? { done: { moved: done.moved === true, text: done.text } } : {}) };
     }

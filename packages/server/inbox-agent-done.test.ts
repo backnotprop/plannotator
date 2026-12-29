@@ -178,6 +178,8 @@ test("another agent at work holds it: its open steps while it runs, and what it 
   const done = (live: boolean) => agentDone(store, id, { session: "ses_a", host: null }, () => live);
   steps("doing");
   expect(done(true)).toEqual({ moved: false, text: "Not moved: Codex is still at work here (1 of its checklist's steps left)." });
+  // A linked computer's, landing after the other agent wrote what that computer had not heard.
+  expect(agentDone(store, id, { session: "ses_a", host: null }, () => false, store.message(id)!.created_at).moved).toBe(false);
   // One that stopped long ago with a step left holds nothing.
   expect(done(false).moved).toBe(true);
   now = Date.now();

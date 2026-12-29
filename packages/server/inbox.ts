@@ -13001,7 +13001,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (store.message(threadId)?.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
         const { session, host } = (body.agent ?? {}) as { session?: unknown; host?: unknown };
         const agent = { session: typeof session === "string" ? session : null, host: typeof host === "string" ? host : null };
-        const done = body.done === false ? agentNotDone(store, threadId) : agentDone(store, threadId, agent, agentLive, typeof body.asked_at === "string" ? body.asked_at : undefined);
+        const done = body.done === false ? agentNotDone(store, threadId) : agentDone(store, threadId, agent, agentLive, typeof body.newest_at === "string" ? body.newest_at : undefined);
         return json({ done });
       }
 
