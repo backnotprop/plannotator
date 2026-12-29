@@ -228,6 +228,15 @@ for (const where of ['its own computer', 'a linked computer'] as const)
     await page.waitForTimeout(3000);
     expect(await image.getAttribute('src')).toBe(src);
     await expect(viewer(page).locator('[data-region-box]')).toHaveCount(1);
+    if (on === studio) {
+      // The only comment made here is taken away: nothing holds the old picture.
+      await viewer(page).locator('[data-region-count]').click();
+      const kept = viewer(page).locator('[data-region-drawer] [data-annotation-id]');
+      await kept.hover();
+      await kept.getByRole('button', { name: /delete/i }).click();
+      await expect.poll(() => image.getAttribute('src')).not.toBe(src);
+      await viewer(page).locator('[data-region-drawer-close]').click();
+    }
 
     await page.keyboard.press('[');
     await playable(page);

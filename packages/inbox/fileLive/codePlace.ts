@@ -1,3 +1,5 @@
+import { sameAs } from './diff';
+
 /** Newer text for an open code file: the line at the top of the view stays where it is, also when lines came or went above it. */
 export function holdCodePlace(root: HTMLElement, was: string, is: string): () => void {
   const lines = root.querySelector('diffs-container')?.shadowRoot;
@@ -14,9 +16,12 @@ export function holdCodePlace(root: HTMLElement, was: string, is: string): () =>
   };
 }
 
-/** Where line `n` stands in the newer text: after the change it moves with the end, before or in it it keeps its number. */
+/** Where line `n` stands in the newer text: with the nearest line at or above it that stayed. */
 function lineNow(was: readonly string[], is: readonly string[], n: number): number {
-  let same = 0;
-  while (same < Math.min(was.length, is.length) && was[was.length - 1 - same] === is[is.length - 1 - same]) same += 1;
-  return n > was.length - same ? n + is.length - was.length : Math.min(n, is.length);
+  const match = sameAs(was, is);
+  for (let i = n; i > 0; i -= 1) {
+    const at = match.indexOf(i - 1);
+    if (at !== -1) return Math.min(at + 1 + n - i, is.length);
+  }
+  return Math.min(n, is.length);
 }
