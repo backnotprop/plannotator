@@ -11934,7 +11934,7 @@ export class InboxStore {
     // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
     if (handoffHeld(message) || message.taken_back_at || message.passed_on || (message.page_actions && !message.page_actions.settled_at)) return false;
     // A session removed before it took the message it was started with gets nothing while it is being ended.
-    if (message.launch?.deleted_at && inboxLaunchedSession(message) === session) return false;
+    if ((message.launch?.deleted_at || message.launch?.ending_at) && inboxLaunchedSession(message) === session) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.
@@ -13215,7 +13215,8 @@ export class InboxStore {
       | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
-      | { deleted_at: null; error: InboxLaunchError | null }
+      | { ending_at: string }
+      | { deleted_at: null; error: InboxLaunchError | null; stop_failed?: true; ended?: true }
       | { also_folders: string[] }
       | { skip_rm_prompts: boolean }
       | { clone: InboxLaunchClone; made_inode?: string | null }
@@ -13226,9 +13227,15 @@ export class InboxStore {
     if (!message?.launch) throw new InboxError("message_not_found", `No launched thread ${messageId}.`);
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
     // A start called off for a take-back that did not happen: its line is back.
+    // `ended`: its session is gone, so there is none to stop, and Try again starts a new one.
     if ("deleted_at" in outcome && outcome.deleted_at === null) {
-      const { deleted_at: _deleted, ...launch } = message.launch;
-      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error } };
+      const { deleted_at: _deleted, ending_at: _ending, stop_failed: _failed, ...launch } = message.launch;
+      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error, ...(outcome.ended ? { session_ref: null } : {}), ...(outcome.stop_failed ? { stop_failed: true } : {}) } };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
+    if ("ending_at" in outcome) {
+      const next: InboxMessage = { ...message, launch: { ...message.launch, ending_at: outcome.ending_at } };
       this.appendMessage(next, this.stamp());
       return next;
     }
@@ -13254,7 +13261,8 @@ export class InboxStore {
       return next;
     }
     if ("stopped" in outcome) {
-      const { stopped_by_person_at: _at, stopped_by_coordinator_at: _byCoordinator, stopped_by_command: _byCommand, held_reply: _held, ...rest } = message.launch;
+      const { stopped_by_person_at: _at, stopped_by_coordinator_at: _byCoordinator, stopped_by_command: _byCommand, held_reply: _held, ...was } = message.launch;
+      const { stop_failed: _failed, ...rest } = was;
       const stop = outcome.stopped;
       if (stop && rest.limit_pause) rest.limit_pause = { ...rest.limit_pause, phase: "cancelled" };
       const at = stop ? (stop.by === "person" ? { stopped_by_person_at: stop.at } : { stopped_by_coordinator_at: stop.at, ...(stop.by === "command" ? { stopped_by_command: true as const } : {}) }) : null;
@@ -13265,12 +13273,13 @@ export class InboxStore {
     // A clone's folder: a new identity when the Inbox made it again, or none (`null`) once it is gone or no longer
     // the Inbox's, so a later Cancel never removes a folder made at that path since.
     const { made_folder: _madeFolder, made_inode: _madeInode, ...unmade } = message.launch;
+    const { ending_at: _ending, ...kept } = message.launch;
     const next: InboxMessage =
       "clone" in outcome
         ? { ...message, launch: { ...(outcome.made_inode === null ? unmade : message.launch), clone: outcome.clone, ...(outcome.made_inode ? { made_folder: true as const, made_inode: outcome.made_inode } : {}) } }
         : "error" in outcome
           ? { ...message, launch: { ...message.launch, error: outcome.error, ...withPicks(message.launch, outcome) } }
-          : { ...message, launch: { ...message.launch, deleted_at: outcome.deleted_at } };
+          : { ...message, launch: { ...kept, deleted_at: outcome.deleted_at } };
     this.appendMessage(next, this.stamp());
     return next;
   }

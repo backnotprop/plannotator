@@ -375,6 +375,60 @@ describe("a second agent behind LaunchHost", () => {
     expect(await launch.runOf(one.id)).toMatchObject({ state: "stopped", stopped_by_person: true, cause: null });
   });
 
+  describe("a taken-back reply's agent (`callOffStarts`)", () => {
+    async function begun() {
+      const world = setup();
+      const { store, project, launch } = world;
+      const prepared = await launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "One", body: "One.", resolveProject: async () => project });
+      const { id } = store.startPersonThread({ project_id: project.id, body: "One.", to: prepared.to, idempotency_key: "send-1", launch: prepared.launch }).message;
+      launch.begin(store.message(id)!);
+      await until(() => !!store.message(id)!.launch!.session_ref);
+      const waits = () => store.pendingReplies(store.message(id)!.to!.session).some((m) => m.id === id);
+      return { ...world, id, record: () => store.message(id)!.launch!, waits };
+    }
+    const refusal = (ending: Promise<unknown>) => ending.then(() => null, (error) => error.code);
+
+    test("one that never connected reads failed and may still run: it is stopped, and one that won't stop is kept each time", async () => {
+      const { clock, fake, launch, id, record } = await begun();
+      clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+      expect(await launch.runOf(id)).toMatchObject({ state: "failed" });
+      fake.faults.stopFails = "It would not stop.";
+      for (let press = 0; press < 2; press++) {
+        expect(await refusal(launch.callOffStarts([id]))).toBe("cannot_take_back");
+        expect(record()).toMatchObject({ session_ref: "f1", stop_failed: true });
+        expect([record().deleted_at, record().ending_at]).toEqual([undefined, undefined]);
+      }
+      delete fake.faults.stopFails;
+      await launch.callOffStarts([id]);
+      expect(record().deleted_at).toBeTruthy();
+    });
+
+    test("one whose session is known to have ended is no reason to refuse, though its stop fails", async () => {
+      const { fake, launch, id, record } = await begun();
+      await fake.host.stop("f1");
+      fake.faults.stopFails = "No session f1";
+      await launch.callOffStarts([id]);
+      expect(record().deleted_at).toBeTruthy();
+    });
+
+    test("the Inbox quits during the stop: the next one lists the agent with its Stop, whatever the old stop came to, and ends it when asked again", async () => {
+      const { fake, launch, restart, id, record, waits } = await begun();
+      let release = () => {};
+      fake.faults.gate = new Promise((done) => (release = done));
+      const pressed = refusal(launch.callOffStarts([id]));
+      await until(() => fake.calls.includes("stop f1"));
+      expect([!!record().ending_at, record().deleted_at, waits()]).toEqual([true, undefined, false]);
+      launch.stop();
+      const next = restart();
+      release();
+      fake.faults.gate = null;
+      expect(await pressed).toBe("cannot_take_back");
+      expect([record().ending_at, record().deleted_at, record().stop_failed, waits()]).toEqual([undefined, undefined, true, true]);
+      await next.callOffStarts([id]);
+      expect([fake.calls.filter((call) => call === "stop f1").length, !!record().deleted_at]).toEqual([2, true]);
+    });
+  });
+
   describe("Remove on an agent without words (`removeStart`)", () => {
     async function begun() {
       const world = setup();

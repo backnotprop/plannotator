@@ -151,7 +151,7 @@ const launch = record<Launch>({
   limit_resumed: record<Of<Launch, 'limit_resumed'>>({ item: text, retries: number, at: time, wave: line, by: text, login: words, id: line, host: needed(text) }),
   id: needed(text), agent: needed(text), session_ref: words, session: text, folder: line, also_folders: texts, scratch: always(flag, false), scratch_inode: text, made_folder: flag, made_inode: text, clone: launchClone, started_at: time,
   full_permissions: flag, skip_rm_prompts: flag, own_mode: flag, bypass_available: flag, model: text, effort: text, inner: record<Of<Launch, 'inner'>>({ provider: line, model: line, agent: line }), primary_agent: text, adopted_session: text,
-  error: orNull(record<Of<Launch, 'error'>>({ code: needed(text), text: line, at: time })), stopped_by_person_at: text, stopped_by_coordinator_at: text, stopped_by_command: flag, held_reply: text, deleted_at: text,
+  error: orNull(record<Of<Launch, 'error'>>({ code: needed(text), text: line, at: time })), stopped_by_person_at: text, stopped_by_coordinator_at: text, stopped_by_command: flag, held_reply: text, deleted_at: text, ending_at: text, stop_failed: flag,
   from: record<Of<Launch, 'from'>>({ machine: needed(text), name: line }),
   rex: record<Of<Launch, 'rex'>>({ line: text, unavailable: flag, why: text, refused: flag, session: text, block: text, place: text }),
   t3: record<Of<Launch, 't3'>>({ unavailable: flag, refused: flag, why: text, declined: text, declined_effort: text, worktree: text }),

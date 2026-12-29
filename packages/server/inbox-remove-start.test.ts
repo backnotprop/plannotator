@@ -99,7 +99,7 @@ test("removed while it still starts: Remove waits, and is refused with it still 
     const pressed = Promise.all([remove(), remove()]);
     if (!stops) fake.faults.stopFails = "It would not stop.";
     try {
-      await waitFor(`${place}: called off`, async () => !!(await message()).launch!.deleted_at, 30_000);
+      await waitFor(`${place}: called off`, async () => !!(await message()).launch!.ending_at, 30_000);
       go();
       expect((await pressed).map((one) => [place, stops, one.code ?? null, one.called_off ?? false])).toEqual([0, 1].map(() => [place, stops, stops ? null : "close_failed", stops]));
     } finally {

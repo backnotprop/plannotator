@@ -79,8 +79,11 @@ function AgentRunLine({
   onChangeUrl,
   coordinatorChat,
   footWork = false,
+  stoppable = false,
 }: {
   footWork?: boolean;
+  /** Stop wherever it may still run: while it starts, or reads failed or stopped. */
+  stoppable?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
@@ -220,6 +223,7 @@ function AgentRunLine({
           ) : null}
         </>
       );
+      actions = stoppable ? stopHere : null;
       break;
     case 'cloning':
       // E1, E2.
@@ -385,6 +389,7 @@ function AgentRunLine({
                 : run.cause
                   ? `${name} stopped. ${run.cause}`
                   : `${name} stopped. Your reply starts it again.`;
+      actions = stoppable && !run.stopped_by_person ? stopHere : null;
       break;
     case 'failed':
       icon = 'warn';
@@ -482,6 +487,7 @@ function AgentRunLine({
               Try again
             </button>
           )}
+          {stoppable && stopHere}
         </>
       );
       break;
