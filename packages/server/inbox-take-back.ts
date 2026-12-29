@@ -102,16 +102,18 @@ export function createInboxTakeBack(options: {
   const composeDraft = (message: InboxMessage, uploads: readonly InboxUpload[]): InboxDraft => {
     const kept = store.replyDraft(message.thread_id);
     const project = store.project(message.project_id);
-    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message)).body;
+    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message));
+    const shift = shiftOf(taken.body, kept);
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
     const draft = saveInboxDraft(
       store.dir,
       inboxId("drf"),
       {
-        body: joined(taken, kept),
+        body: joined(taken.body, kept),
+        mentions: [...taken.mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
         to: message.to ? { host: message.to.host, session: message.to.session, project_root: where?.root ?? null, project_name: where?.name ?? null, started_at: null } : null,
         project: where,
-        files: filesOf(taken, uploads, kept),
+        files: filesOf(taken.body, uploads, kept),
         ...(message.thread_name ? { thread_name: message.thread_name } : {}),
       },
       now().toISOString(),

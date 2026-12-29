@@ -106,14 +106,15 @@ export function limitEndOf(end: number | null, text: string, at: number): string
   return end > at - LIMIT_JUST_PAST_MS && end - at < LIMIT_MAX_MS ? new Date(end).toISOString() : null;
 }
 /**
- * Which of these messages a session's conversation has, by their ids in it, then `ok`; or `none` (not found). Only
- * messages count, one taken into a running turn too (`queued_command`): Claude Code also notes there what only waits.
+ * Which of these messages a session's conversation has, by their ids in it, then `ok`; or `none` (its file is nowhere
+ * in Claude Code's folder). Only messages count, one taken into a running turn too (`queued_command`): Claude Code also
+ * notes there what only waits.
  */
 const HAS_MESSAGES = [
-  'dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects; id=$1; shift',
-  'file=; for one in "$dir"/*/"$id.jsonl"; do [ -f "$one" ] && file=$one; done',
-  '[ -n "$file" ] || { echo none; exit; }; [ -r "$file" ] || exit 1',
-  'for one; do grep -F -e \'"type":"user"\' -e \'"type":"queued_command"\' "$file" | grep -qF -e "$one" && echo "$one"; done; echo ok',
+  "set -f; IFS='\n'",
+  'files=$(find -L "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" -type f -name "$1.jsonl" 2>/dev/null); shift',
+  '[ -n "$files" ] || { echo none; exit; }; for file in $files; do [ -r "$file" ] || exit 1; done',
+  'for one; do grep -hF -e \'"type":"user"\' -e \'"type":"queued_command"\' $files | grep -qF -e "$one" && echo "$one"; done; echo ok',
 ].join("\n");
 const NO_CONVERSATION = /No conversation found/i;
 
@@ -150,6 +151,13 @@ interface Left {
 interface Sending {
   uuid: string;
   line: Json;
+}
+
+/** The messages of the line written last, kept in the launch's folder until Claude Code says that it has it. */
+interface Unconfirmed {
+  session: string;
+  uuid: string;
+  items: string[];
 }
 
 interface ClaudeProcess {
@@ -199,7 +207,7 @@ interface ClaudeProcess {
   background: number;
   /** The tries for a renewed sign-in behind the turn it has: refused again, they are counted on. */
   signInTries?: number;
-  /** The messages of the turn its sign-in or its login's limit refused: not answered. */
+  /** The messages its conversation has with no answer: refused (its sign-in, its login's limit), or never confirmed (`Unconfirmed`). */
   unanswered?: string[];
   /** When the limit its login is on ends (ms), as the stream said it; null: not said, or on none. */
   limitEnd: number | null;
@@ -448,9 +456,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
     if (message.type === "control_response") return;
     if (message.type === "user" && message.isReplay === true) {
-      if (!p.sending || p.sending.uuid !== message.uuid) return;
-      // The Inbox that sent them is gone: this one says that they are delivered.
-      if (p.takenUp) recordTaken(p);
+      const confirmed = unconfirmed(p.launchId)?.uuid === message.uuid;
+      if (confirmed) rmSync(unconfirmedFile(p.launchId), { force: true });
+      if (p.sending ? p.sending.uuid !== message.uuid : !confirmed) return;
+      // No `deliver` waits for it: the Inbox that sent them is gone, or Stop ended it.
+      if (p.takenUp || !p.sending) recordTaken(p);
       p.sending = null;
       if (p.turn) keepTurn(p);
       return p.has();
@@ -664,10 +674,15 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const seat = await ctx.boat.open(launch);
       filled = seat.filled;
       refused = resume ? [...new Set([...(check ?? []), ...refusedItems(launch.id, was)])] : [];
-      if (refused.length > 0) {
+      const sent = resume ? unconfirmed(launch.id) : null;
+      const unsure = sent?.session === session ? sent.items.filter((id) => !refused.includes(id)) : [];
+      if (refused.length + unsure.length > 0) {
         if (lostBefore && filled && neverBegan(launch, was)) resume = false;
-        const has = (resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "") : "ok").trim().split("\n");
-        if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
+        const has = (resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused, ...unsure])) ?? "") : "ok").trim().split("\n");
+        if (has.at(-1) === "ok") {
+          missing = refused.filter((id) => !has.includes(id));
+          refused.push(...unsure.filter((id) => has.includes(id)));
+        }
       }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
       child = await seat.spawn(claudeBoatArgv(launch, session, resume, seat, ctx.config().model ?? null));
@@ -743,13 +758,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   };
   const waitOf = (p: ClaudeProcess): SignInWait => ({ since: p.turn?.since ?? Date.now(), tries: p.signInTries ?? 0, items: p.items, taken: p.taken, tookId: p.tookId });
   const waitFile = (launchId: string) => join(ctx.launchDir(launchId), "sign-in-wait.json");
-  const keptWait = (launchId: string): SignInWait | null => {
+  const unconfirmedFile = (launchId: string) => join(ctx.launchDir(launchId), "unconfirmed.json");
+  const readKept = <T>(file: string): T | null => {
     try {
-      return existsSync(waitFile(launchId)) ? (JSON.parse(readFileSync(waitFile(launchId), "utf8")) as SignInWait) : null;
+      return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : null;
     } catch {
       return null;
     }
   };
+  const keptWait = (launchId: string) => readKept<SignInWait>(waitFile(launchId));
+  const unconfirmed = (launchId: string) => readKept<Unconfirmed>(unconfirmedFile(launchId));
 
   /**
    * A turn boat's sign-in refused: it waits (`waits`) until a process started there is signed in, then goes on there
@@ -924,6 +942,13 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       let note: string | null = null;
       /** Its words are to go again: the launch goes on working, with no turn on a process meanwhile. */
       let between = false;
+      /** Its process found no conversation, and said so only once its start had counted as good: it took nothing, and the next one begins it. */
+      let foundNone = false;
+      const findsNone = async (p: ClaudeProcess): Promise<boolean> => {
+        // What it said is heard by then (`follow`).
+        await Bun.sleep(0);
+        return !p.ending && !closing && NO_CONVERSATION.test(p.stderr) && neverBegan(launch, p);
+      };
       try {
         for (let wakes = 0; ; ) {
           const wait = waits.get(session);
@@ -936,9 +961,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           await spawning.get(session);
           let p = running(session);
           if (p && !p.asleep && !p.turn && (await Promise.race([p.child.up?.(), aborted])) === "over") await Bun.sleep(0);
-          if (p && (p.asleep || spent(p)) && !signal.aborted) {
-            if (wakes++ === WAKES) return gaveUp(p);
-            const why = p.asleep ? "Its machine woke" : "Its login had reached its limit";
+          if ((foundNone || (p && (p.asleep || spent(p)))) && !signal.aborted) {
+            if (wakes++ === WAKES) return p ? gaveUp(p) : { failed: "Claude Code is not running" };
+            const why = foundNone ? "It had no conversation yet" : p?.asleep ? "Its machine woke" : "Its login had reached its limit";
+            foundNone = false;
             const woke = await resumeOn(launch);
             ctx.startLog(launch.id, `${why}: ${woke.failure?.text ?? woke.text}`);
             if (woke.failure) return { failed: woke.failure.text };
@@ -948,19 +974,24 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           if (!p || p.asleep) return "hold";
           while (p.turn && !p.exited) await p.idle;
           if (waits.has(session)) continue;
-          if (p.exited) return { failed: "Claude Code is not running" };
+          if (p.exited) {
+            if ((foundNone = await findsNone(p))) continue;
+            return { failed: "Claude Code is not running" };
+          }
           if (signal.aborted) return { failed: "stopped" };
           turn ??= typeof given === "string" ? { text: given, item: itemId } : given();
           if (!turn) return "hold";
           note = [note, ctx.boat && (await ctx.boat.beforeTurn(launch))].filter(Boolean).join("\n\n") || null;
           if (p.asleep) continue;
+          if (p.exited && (foundNone = await findsNone(p))) continue;
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
-          // After a turn its sign-in or its login's limit refused, the agent has its messages already, unless `missing`: only the others are told.
+          // What is `unanswered` the agent has already, unless `missing`: only the others are told.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
           const had = refusedItems(launch.id, p).filter((id) => items.includes(id) && !p.missing?.includes(id));
           const words = had.length === 0 ? turn.text : had.length === items.length ? RESTART_WORDS : (turn.without?.(had) ?? turn.text);
           const line = userLine(session, note ? `${note}\n\n${words}` : words);
           const sending: Sending = { uuid: line.uuid, line };
+          writeAgentFileAtomic(unconfirmedFile(launch.id), JSON.stringify({ session, uuid: line.uuid, items } satisfies Unconfirmed), 0o600);
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;
           p.items = items;
@@ -1000,6 +1031,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           p.queued = 0;
           p.taken -= 1;
           turnEnds(p);
+          if ((foundNone = await findsNone(p))) continue;
           return { failed: typeof no === "string" ? no : "Claude Code is not running" };
         }
       } finally {

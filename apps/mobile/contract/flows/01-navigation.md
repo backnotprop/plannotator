@@ -14,7 +14,7 @@ Where the rest lives:
 
 - **Projects**: a filter, not a place. The pills under the title hold All, Unread, Starred, Pull requests and the projects with something waiting; "More" opens the full project list with its menu (Mark all read, Mark all unread, Resolve). A project's page is the Inbox tab filtered to it.
 - **Pull requests**: a filter pill on the Inbox tab, a line on a thread's header, and a sheet for one pull request (state, checks, branches, the description). Not a tab.
-- **Compose** (New message, which is also how an agent is started): the pencil at the top right of the Inbox tab and the plus on the Agents tab open the same sheet.
+- **Compose** (New thread, which is also how an agent is started): the pencil at the top right of the Inbox tab and the plus on the Agents tab open the same sheet.
 - **Settings**: at the foot of the computer switcher. Look (theme, text size, rows, following the computer), notifications, the paired computers and how each is reached, Remove this phone, About. Managing the computer itself (update, restart, accounts and the rest of the window's Settings) is not in the first version; section 15 is the design for when it comes.
 - **A thread** always pushes onto the tab it was opened from; Back returns there. A push notification opens the thread on the Inbox tab with the list behind it.
 

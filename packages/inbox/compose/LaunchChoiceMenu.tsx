@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxLaunchChoice, InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
 import { Icon } from '../icons';
 import { launchEffortsFor } from '@plannotator/core/inbox-launch-choice';
-import { launchChoiceButton, launchChoiceButtonParts, launchChoiceMenuName, launchChoiceNotice, launchDefaultRow, launchModelRows, pickLaunchModel, shortLaunchModel } from './launchChoice';
+import { launchChoiceButton, launchChoiceButtonParts, launchChoiceMenuName, launchChoiceNotice, launchDefaultRow, launchModelProvider, launchModelRows, pickLaunchModel, shortLaunchModel } from './launchChoice';
 import { filterLaunchModels, LAUNCH_MODEL_FILTER_FROM } from './modelFilter';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -20,10 +20,11 @@ export function LaunchChoiceButton({ choice, choices, open, onToggle, className 
       onClick={onToggle}
     >
       {parts ? (
-        // A long default gives way inside its brackets only: "Default (qwen2.5-coder:32b-instruc…) · build".
+        // The name gives way first: "Default (qwen2.5-coder:32b-instruc…) · build", "gpt-6.3-as… · openai · high".
         <span className="ib-cp-lchw">
-          <span>{parts.lead}</span>
-          <span className="ib-cp-lchdn">{parts.name}</span>
+          {/* An empty span would set the row's baseline: the button then sits above its line. */}
+          {parts.lead && <span>{parts.lead}</span>}
+          <span className="ib-cp-lchdn" style={{ '--n': parts.name.length } as CSSProperties}>{parts.name}</span>
           <span>{parts.tail}</span>
         </span>
       ) : (
@@ -97,6 +98,7 @@ export function LaunchChoiceMenu({
       <div className="ib-cp-cap">{caption}</div>
       {[null, ...values].map((value) => {
         const on = (choice[field] ?? null) === value;
+        const provider = field === 'model' && value !== null ? launchModelProvider(value, choices) : null;
         return (
           <button
             key={value ?? ''}
@@ -118,6 +120,11 @@ export function LaunchChoiceMenu({
           >
             {value === null && field === 'model' ? (
               <DefaultName choices={choices} />
+            ) : provider ? (
+              <span className="ib-cp-op ib-cp-lchname">
+                <span>{show(value!)}</span>
+                <span className="ib-cp-lchprov">{provider}</span>
+              </span>
             ) : (
               <span className="ib-cp-op">{value === null ? 'Default' : show(value)}</span>
             )}

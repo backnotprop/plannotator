@@ -46,7 +46,7 @@ export interface InboxSidebarItemSpec {
 export const INBOX_SIDEBAR_ITEMS = [
   { id: 'logo', label: 'Logo', place: 'brand', hideable: true },
   { id: 'search', label: 'Search', place: 'stack', stack: 'top', hideable: true },
-  { id: 'new-message', label: 'New message', place: 'stack', stack: 'top', hideable: true },
+  { id: 'new-message', label: 'New thread', place: 'stack', stack: 'top', hideable: true },
   { id: 'inbox', label: 'Inbox', place: 'stack', stack: 'top', hideable: false },
   // Drafts sits under Inbox by default (the owner, 2026-12-01: "I think the default should be drafts appear under
   // inbox"); it was last in the top stack before. A saved layout keeps its own order (`MOVED_IN_DEFAULT`).

@@ -625,7 +625,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    (they shrank from 32 to 20 px past about 17 projects). It fades at its foot while there is more to scroll. */
 .ib-side > :not(.ib-sidescroll) { flex-shrink: 0; }
 /* The fade ends where the list's foot does: above the 3 px of room the selected row's shadow has under it. */
-.ib-sidescroll[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 31px), transparent calc(100% - 3px)); }
+/* Drawn over the rows, never a mask on them: Firefox paints all that is inside a mask again on every frame an icon in it moves (#6571). */
+.ib-side:not(.ib-sb-sheet-in > .ib-side) .ib-sidescroll[data-more]::after { content: ""; position: sticky; bottom: -3px; z-index: 4; flex: none; height: 31px; margin: -31px -3px 0; background: linear-gradient(to bottom, transparent, var(--ib-ground) 28px); pointer-events: none; }
 .ib-proj { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); width: 100%; text-align: left; }
 .ib-proj .ib-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sidebar agents and coordinator threads. Keep the name in reading order, even where its opening shrinks. */
@@ -3075,6 +3076,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-arow .ib-aa { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 2px 6px; }
 .ib-arow .ib-aq { margin: 0 0 4px; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.55; color: var(--muted-foreground); }
 .ib-arow .ib-aq[data-picture-mark] { font-family: inherit; }
+.ib-arow .ib-awhy { margin: 0 0 4px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; color: var(--destructive); overflow-wrap: anywhere; }
 .ib-arow .ib-ac { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.55; }
 .ib-aed { display: block; width: 100%; border: 1px solid color-mix(in oklab, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent); border-radius: 7px; padding: 8px 10px; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; background: var(--card); color: var(--foreground); resize: vertical; outline: none; field-sizing: content; }
 .ib-abt { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
@@ -3671,12 +3673,12 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 .ib-fline .ib-mk.ib-big { width: var(--ib-mark-24); height: var(--ib-mark-24); border-radius: var(--ib-mark-24-r); }
 .ib-fline .ib-mk.ib-big > svg, .ib-fline .ib-mk.ib-big > img { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
 .ib-fl-nm { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* A named session's author (issue #2450): "Claude Code · Fix login redirect", the label quieter (the secondary colour,
-   the meta size, never bold, an unread head included). The agent's name never shrinks; the label gives way with "…"
-   (its own colour), and the whole of it is on hover. Flex, so the "…" is the label's; `pre` keeps the dot's spaces. */
+/* An author with its tool after it: "plannotator-ops · Claude Code", the tool quieter (the secondary colour, the meta
+   size, never bold, an unread head included). The tool gives way first, then the name, each with "…"; the whole of both
+   is on hover. Flex, so the "…" is each part's own; `pre` keeps the dot's spaces. */
 .pn-inbox .ib-fl-nm[data-session-label] { display: flex; align-items: baseline; min-width: 0; }
-.ib-fl-nm[data-session-label] > .ib-fl-agent { flex: none; }
-.ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
+.ib-fl-nm[data-session-label] > .ib-fl-agent { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
 .ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]):not([data-author-named]) { pointer-events: auto; cursor: pointer; }
@@ -5388,10 +5390,11 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-lchopt .ib-cp-lchname { display: flex; align-items: baseline; gap: 0.5em; }
 .ib-cp-lchname > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-lchprov { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
-/* OpenCode's default named on the button, "Default (big-pickle) · build": only the name gives way, the brackets and the rest stay whole. */
+/* A name with more around it on the button, "Default (big-pickle) · build" or "gpt-6.3-astra · openai": the name gives way first, down to 2.5em (`--n`, its letters, so a short "o3" leaves no hole), then the end of what follows it (`pre` keeps its first space). */
 .ib-cp-lchbtn > .ib-cp-lchw { display: inline-flex; min-width: 0; overflow: hidden; }
-.ib-cp-lchw > span { flex: none; white-space: nowrap; }
-.ib-cp-lchw > .ib-cp-lchdn { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-lchw > span { flex: none; white-space: pre; }
+.ib-cp-lchw > .ib-cp-lchdn { flex: 0 99999 auto; min-width: min(2.5em, var(--n) * 1ch); overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-lchw > span:last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The menu's Default row with OpenCode's default and its provider: drops to a second line in a narrow column, never cut. */
 .ib-cp-lchopt .ib-cp-lchname.ib-cp-lchdef { flex-wrap: wrap; row-gap: 1px; line-height: 1.3; }
 .ib-cp-lchname.ib-cp-lchdef > span:first-child { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -5404,8 +5407,8 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* OpenCode's Agent column (build, plan) beside the model and the variant: the same room as a filterable list. */
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
 /* A new session's To is one line too (no second row under it): the name (down to its 5ch, never under its neighbour),
-   the agents' stack (before the name, with Swarm on), the project's name (down to its 3em) and OpenCode's default model's
-   name (down to its 2.5em) are cut with "…", "in" and the rest of the model button never are. */
+   the agents' stack (before the name, with Swarm on), the project's name (down to its 3em) and the model's name (down to
+   its 2.5em, then the words after it) are cut with "…", "in" never is. */
 .ib-cp-to[data-start] > .ib-cp-startin { flex: 0 1 auto; }
 .ib-cp-startin > :is(.ib-cp-in, .ib-cp-lchbtn) { flex: none; }
 .ib-cp-startin > .ib-cp-lchbtn:has(> .ib-cp-lchw) { flex: 0 1 auto; min-width: 0; }
@@ -5472,14 +5475,16 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-kd-n { flex: none; white-space: pre; }
 .ib-kd-c { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 /* A video's or a recording's line never cuts a word or a number ("WAV … · 2.0 MB · 3 comme…" in a narrow tile): a part
-   that does not fit goes whole. Both halves are one line high and wrap, so what wraps is out of sight. The size and the
-   frame go first (.ib-kd-drop, from its end; the empty first item, a line high, lets its only part wrap too), then the kind and the
-   length (.ib-kd-keep, from its start: laid out from the right in reverse order, packed to the left). The count stays. */
+   that does not fit goes whole. Both halves are one line high and wrap, so what wraps is out of sight. The frame
+   goes first (.ib-kd-drop; the empty first item, a line high, lets its only part wrap too), then the kind and the
+   length (.ib-kd-keep, from its start: laid out from the right in reverse order, packed to the left). The size and the
+   count stay. */
 .ib-kd-timed :is(.ib-kd-keep, .ib-kd-drop) { display: flex; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; }
 .ib-kd-timed :is(.ib-kd-keep, .ib-kd-drop) > span { flex: none; white-space: pre; }
 .ib-kd-keep { flex: 0 1 auto; flex-direction: row-reverse; justify-content: flex-end; }
 .ib-kd-keep > :nth-child(1) { order: 3; }
 .ib-kd-keep > :nth-child(2) { order: 2; }
+.ib-kd-keep > :nth-child(3) { order: 1; }
 .ib-kd-drop { flex: 0 100000 auto; }
 .ib-kd-drop::before { content: ''; flex: none; width: 0; height: 1lh; }
 .ib-cp-file.ib-refused { border-color: color-mix(in oklab, var(--destructive) 55%, var(--border)); background: color-mix(in oklab, var(--destructive) 5%, var(--card)); }
@@ -5511,27 +5516,22 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-pt .ib-pt-size { visibility: visible; }
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
-/* The thread row (ThreadNameChip): under To, its name a text field drawn as plain words, starting where To's agent does.
+/* The thread row (ThreadNameChip): under To, the whole row is the name's field, plain as an email's subject line.
    To and Thread are one block with one line under it, except where something stands between them (a review's rows, a Board card). */
-.ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
+.ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; cursor: text; }
 dialog.ib-cp:not([data-phone], [data-review-box]):has(> .ib-cp-thread):not(:has(> .ib-cp-card)) > .ib-cp-to { border-bottom-color: transparent; }
 dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
-.ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
-.ib-cp-tname { display: inline-flex; flex: none; align-items: center; height: 26px; margin-left: -8px; padding: 0 8px; max-width: calc(100% + 8px); border-radius: 7px; color: var(--muted-foreground); cursor: text; }
+.ib-cp-tnamew { display: flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
+.ib-cp-tname { display: flex; flex: 1 1 100%; min-width: 0; align-items: center; height: 26px; color: var(--muted-foreground); }
 .ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
-@media (hover: hover) { .ib-cp-tname:hover { background: color-mix(in oklab, var(--muted) 70%, transparent); } }
-.ib-cp-tname:focus-within, .ib-cp-tname[data-offer] { box-shadow: inset 0 0 0 1px var(--ring); }
-.ib-cp-tname[data-invalid] { box-shadow: inset 0 0 0 1px var(--destructive); }
-.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
-/* As wide as its words; the inline width (columns) is for a browser without it. */
-@supports (field-sizing: content) { .pn-inbox .ib-cp-tname-in { field-sizing: content; width: auto !important; } }
+.pn-inbox .ib-cp-tname-in { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
 .ib-cp-tname-note { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--muted-foreground); min-width: 0; flex: 1 1 200px; }
 .ib-cp-tname-err { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--destructive); min-width: 0; flex: 1 1 200px; }
 /* A taken name's way through: under the notice, the thread it would go to as a pill, then "Send to that thread".
-   With it the notice is an offer: muted words, and the chip marked in the focus ring's colour, not the error's. */
+   With it the notice is an offer: muted words, not the error's colour. */
 .ib-cp-tname-err[data-offer] { color: var(--muted-foreground); display: flex; flex-direction: column; gap: 7px; padding-bottom: 2px; flex-basis: 400px; }
 /* One line while both fit; else the action goes under the pill, so the pill's name is cut only when the pill alone is wider than the row. */
 .ib-cp-tname-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
@@ -10397,6 +10397,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-annat-in { position: relative; }
 .ib-annat .ib-annpop { left: auto; right: 0; bottom: 0; width: min(540px, 100%); }
 .ib-annfoot { left: 0; right: 0; bottom: calc(100% + 8px); padding-inline: inherit; }
+/* Over Send and the count that opens it, not at the far end of a wide window. */
+.ib-annfoot .ib-annpop { left: 0; right: auto; }
 .ib-anncard { left: 50%; bottom: calc(28px + var(--ib-fcomp-h, 0px) + env(safe-area-inset-bottom)); transform: translate(calc(-50% + var(--ib-fcomp-dx, 0px)), var(--ib-fcomp-dy, 0px)); width: min(540px, calc(100% - 32px)); }
 /* Over an HTML page's card (it sits on the pane too): clear of the floating comments panel, centred over the card
    (the card's own centre, --ib-fcomp-c). */
@@ -12225,7 +12227,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-sreply-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 /* The quoted words in the original, tinted for a moment after that press (replyQuote.ts `flashQuoteWords`). */
 ::highlight(ib-quote-words) { background-color: color-mix(in oklab, var(--primary) 24%, transparent); }
-/* "Not saved …" on its own line over the row, in full, wrapping inside the box (a computer). */
+/* "Not saved …" over a chat's row, in full, wrapping inside the box. */
 .ib-rnote { padding: 2px 16px 0; font-size: var(--ib-fs-12-5, 12.5px); overflow-wrap: anywhere; transition: opacity 160ms ease-out; }
 /* Fades in when it comes. */
 .ib-rnote { animation: ib-rfade-in 160ms ease-out; }
@@ -12257,6 +12259,11 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .ib-rplus-pm { animation: none; } .pn-inbox .ib-rplus .ib-ic { transition: none; } }
 .pn-inbox .ib-rdiscard:hover { color: var(--destructive, var(--foreground)); }
 .ib-rrow > .ib-rdiscard { margin-left: 2px; }
+/* "Not saved …" by the bin, in full: two lines at most fit the row, so nothing moves when it comes. */
+.ib-rrow > .ib-rnote { flex: 0 1 auto; max-width: min(50%, 300px); padding: 0 0 0 8px; line-height: 16px; text-align: right; }
+.ib-rrow > .ib-rnote .ib-draft-stamp { display: block; }
+.ib-rrow > .ib-rnote .ib-draft-saved { white-space: normal; }
+.ib-rrow > .ib-rnote :is(.ib-draft-pill, .ib-draft-discard) { display: none; }
 /* The middle cell: what goes with the reply and who gets it, or, while voice runs, its status in exactly that place. */
 .ib-rmid { flex: 1 1 0; min-width: 0; height: 36px; display: grid; grid-template-areas: "cell"; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); align-items: center; container: ib-rmid / inline-size; }
 .ib-rmid > * { grid-area: cell; min-width: 0; }
@@ -13575,7 +13582,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .pn-inbox .ib-sheet-now-c { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--primary); }
 .pn-inbox .ib-sheet-now-c:active { background: var(--ib-side-hover); }
 /* The one scroll: edge to edge, so a stuck heading's hairline and the scrollbar reach the sheet's sides. */
-.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; mask-image: none; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; }
 .ib-sheet-sec { display: flex; flex-direction: column; flex: none; }
 /* A heading: sticks to the top of the scroll while its own section passes under it (the rules by .ib-sidescroll above). Its fold area is everything left
    of its own buttons (Add agent, Add machine, the projects' order), which are in the row, never over it. */

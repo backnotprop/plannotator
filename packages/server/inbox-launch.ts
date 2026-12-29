@@ -1689,6 +1689,9 @@ export function createInboxLaunch(options: {
     if (found?.limit && found.promptOutsideTail && launch.agent === "claude-code" && live?.turnItem && live.tookAt != null && live.tookAt <= found.at) {
       found = { ...found, item: live.turnItem };
     }
+    // Refused so soon that the wake has not recorded its message yet: once it has, the limit is waited for. Never for a tag.
+    const refused = found?.limit && launch.boat && !found.noted && found.item ? store.message(found.item) : null;
+    if (refused && store.isOwner(refused, session) && !refused.delivery) return;
     if (found?.limit && !isAppOwned(launch) && !stopping.has(launch.id) && !deleting.has(launch.id) && limits.pause(root, session, found)) {
       memo.turnError = null;
       // The same message starts it again after this wait.
@@ -4581,7 +4584,7 @@ ${result.text}`);
      * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
      * failed start (its session runs on).
      */
-    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; stopped: "you" | "other" | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; t3_thread?: string; orca: boolean; adopted: boolean }[] {
+    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; connected: boolean; run: InboxRun["state"] | null; turn_error: boolean; stopped: "you" | "other" | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; t3_thread?: string; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
@@ -4590,7 +4593,7 @@ ${result.text}`);
           const run = runOfRoot(root);
           const holds = launch.boat ? options.facts?.of(launch.id)?.conversation : null;
           const t3 = inboxLaunchInT3(launch);
-          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, stopped: stoppedBy(root, run), scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3, ...(t3 && launch.session_ref && isT3ThreadId(launch.session_ref) ? { t3_thread: launch.session_ref } : {}), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, connected: !!root.delivery, run: run?.state ?? null, turn_error: run?.turn_error === true, stopped: stoppedBy(root, run), scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3, ...(t3 && launch.session_ref && isT3ThreadId(launch.session_ref) ? { t3_thread: launch.session_ref } : {}), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },

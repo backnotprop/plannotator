@@ -43,7 +43,7 @@ import { useSkillReferenceAutocomplete } from '../../../hooks/useSkillReferenceA
 import type { SkillCatalogEntry } from '../../../utils/skillReferences';
 import type { MentionPerson, MentionSource } from '../../../utils/mentions';
 import { holdsImeEscape, isImeCompositionKey } from '../../../utils/commentSubmitKey';
-import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldThreadPicker, FieldThreadPickerHost, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
+import type { ComposerCommand, FieldMentionReader, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldThreadPicker, FieldThreadPickerHost, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
 import { REPLY_BOX_WORDS } from '../reply/words';
 import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from './caretMenu';
 import { isPhone } from './phone';
@@ -112,6 +112,11 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
    * Inbox's floating drafts pass `typed`: typed `[[` picks and pasted links, while its row menu keeps opening the thread.
    */
   mentionReach?: 'all' | 'typed';
+  /**
+   * The words answer no thread yet (the Inbox's New message): who they go to. `mentionThread` is then the draft's own
+   * id, where its mentions are kept. Absent: a reply, read by its thread's agent.
+   */
+  mentionReader?: FieldMentionReader;
   /** Where those mentions are kept (the Inbox's threadMentions.ts `createThreadMentions`). Absent: the part's own. Keep its identity stable. */
   mentionScope?: Scope;
   /**
@@ -168,6 +173,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   mentionThread,
   mentionScope,
   mentionReach,
+  mentionReader,
   lead,
   onFocus,
   rows = 2,
@@ -199,7 +205,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
   // A hook part: the same one for the field's life (`parts` keeps its identity).
   const useThreadMentions = parts?.useThreadMentions ?? useNoThreadMentions;
-  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, reach: mentionReach, scope: mentionScope });
+  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, reach: mentionReach, scope: mentionScope, reader: mentionReader });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {
@@ -269,7 +275,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // life. Its list waits while the `@`, `/` or `#` list is open, so only one list has the keys.
   const pickerPart = parts?.threadPicker;
   const useThreadPicker = pickerPart?.use ?? useNoThreadPicker;
-  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks });
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks, reader: mentionReader });
   const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
   const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
   const [threadShown, setThreadShown] = useState(false);

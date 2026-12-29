@@ -47,7 +47,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
       "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
       "  A stop, Try again, start or message on a linked computer goes now, or is refused while that computer is not reached: nothing waits for later.",
-      "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
+      "Only an agent started from the Inbox (New thread) has Stop and Try again, as in the window; can says which it offers now.",
       "What you start or write is yours, never the person's: the thread names you, and the agent reads that it is another agent's",
       "  words, not the person's or their approval. It runs with the person's own permission setting; you cannot ask for more.",
       "A thread's Claude Code subagents: plannotator inbox subagents --help.",

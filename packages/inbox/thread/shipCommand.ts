@@ -35,7 +35,8 @@ export const shipsNow = (shipIt: InboxShipIt | null | undefined): boolean => shi
 /** The `/` list's row: a pick puts `/ship` at the head of the words. */
 export const shipCommandRow = (change: (words: string) => void, focusEnd?: () => void): ComposerCommand => ({
   ...SHIP_COMMAND,
-  run: (left: string) => (change(`/${SHIP_COMMAND.name} ${left.trim()}`), focusEnd?.()),
+  // One edit, at the head only: the threads mentioned in the words stand (`remapReplyMentions`).
+  run: (left: string) => (change(`/${SHIP_COMMAND.name} ${left.trimStart()}`), focusEnd?.()),
 });
 
 /** An Inbox from before `/ship` rode the reply (an older linked computer) sent it without the instruction: its own route ships it. */

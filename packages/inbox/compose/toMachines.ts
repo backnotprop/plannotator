@@ -1,6 +1,6 @@
 /**
  * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * To opens on one machine at a time. Running and its count leave coordinator workers for search.
+ * To opens on one machine at a time. Agents and its count leave coordinator workers for search.
  * Typing searches all machines. The Board's New card still lists every session.
  */
 import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
@@ -138,7 +138,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
 /** Whether a machine has a "Start new" part: something starts there, or a line says why nothing does. */
 const startsThere = (m: ToMachine) => (!!m.launch && m.launch.agents.length > 0) || !!m.notice;
 
-/** The list comes in parts ("Running", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
+/** The list comes in parts ("Agents", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
 export const inParts = (machines: readonly ToMachine[]): boolean => machines.length > 1 || machines.some(startsThere);
 
 /**
@@ -166,7 +166,7 @@ export function toItems(input: {
       if (rows.length === 0 && starts.length === 0) continue;
       if (many) out.push({ type: 'head', key: `head:${m.key}`, machine: m });
       if (rows.length) {
-        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
         for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
       }
       if (starts.length) {
@@ -186,7 +186,7 @@ export function toItems(input: {
   if (m.asleep) out.push({ type: 'cap', key: `cap:asleep:${m.key}`, words: `${m.name} ${asleepSince(m)}` });
   else if (rows.length === 0) out.push({ type: 'cap', key: `cap:none:${m.key}`, words: 'Nothing running' });
   if (rows.length) {
-    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
     for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
   }
   if (startsThere(m)) {

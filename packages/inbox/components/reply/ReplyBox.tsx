@@ -46,6 +46,7 @@ export interface ReplyBoxProps {
   draftAboveRef: RefObject<HTMLDivElement | null>;
   /** The draft's last save did not land, or its words are longer than a draft holds. */
   draftNotSaved: boolean;
+  draftFailed?: boolean;
   // The box.
   dropOver: boolean;
   dropHandlers: ReturnType<typeof useFileDrop>['handlers'];

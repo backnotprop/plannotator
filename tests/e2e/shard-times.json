@@ -432,6 +432,7 @@
   "inbox-view-after-drop-webkit.spec.ts": 57,
   "inbox-view-after-drop.spec.ts": 10,
   "inbox-view-skill.spec.ts": 10,
+  "inbox-view-switch-refresh.spec.ts": 40,
   "inbox-viewer-hands.spec.ts": 28,
   "inbox-voice.spec.ts": 462,
   "inbox-waiting-on.spec.ts": 23,

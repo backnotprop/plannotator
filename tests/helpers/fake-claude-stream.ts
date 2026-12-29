@@ -79,8 +79,14 @@ export interface FakeClaudeStreamConfig {
   revokedKeeps?: boolean | "queued";
   /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
   limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
+  /** How long `--resume` takes to say that it finds no conversation. */
+  noConversationMs?: number;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
+  /** Claude Code takes a message and does not say so: `"late"`, only once it is interrupted; `"never"`, not before it ends. */
+  replay?: "late" | "never";
+  /** What is written to it now is never read. */
+  deaf?: boolean;
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -139,7 +145,7 @@ if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-jso
 }
 log("starts.jsonl", { pid: process.pid, argv, cwd: process.cwd(), env: { ...process.env } });
 if (fresh && fs.existsSync(path.join(sessions, fresh))) { process.stderr.write("Error: Session ID " + fresh + " is already in use.\n"); process.exit(1); }
-if (resumed && !fs.existsSync(path.join(sessions, resumed))) { process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
+if (resumed && !fs.existsSync(path.join(sessions, resumed))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().noConversationMs || 0); process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
 fs.appendFileSync(path.join(sessions, session), "");
 let mode = flag("--permission-mode") || "default";
 const model = flag("--model") || "claude-default";
@@ -154,7 +160,9 @@ const waiting = new Map();
 let interrupted = null;
 const turns = [];
 const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split("\n").filter(Boolean));
-const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
+const unsaid = [];
+const replay = (uuid) => config().replay ? void unsaid.push(uuid) : says(uuid);
+const says = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
 const startedAt = Date.now();
@@ -284,6 +292,7 @@ async function drain() {
 
 let buffer = "";
 process.stdin.on("data", (chunk) => {
+  if (config().deaf) return;
   buffer += chunk.toString("utf8");
   for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
     const line = buffer.slice(0, at);
@@ -308,6 +317,7 @@ process.stdin.on("data", (chunk) => {
     } else if (message.type === "control_request" && message.request && message.request.subtype === "interrupt") {
       interrupted = true;
       turns.length = 0;
+      if (config().replay === "late") for (const uuid of unsaid.splice(0)) says(uuid);
       process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id } }) + "\n");
     }
   }
@@ -377,7 +387,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "limit">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "deaf" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

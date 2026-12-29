@@ -190,7 +190,7 @@ const messageFields = record<InboxMessageWire>({
   ghost_of: text, reopened: texts, reopen_held_at: text, not_marked: texts, ack_of: text, ack_reaction: reaction, reask: texts, tidy: record<Message<'tidy'>>({ id: needed(text), wake: always(flag, false) }),
   agent_checked_seq: orNull(number), agent_checked_at: orNull(text), agent_checked_by: orNull(text),
   attachments: list(attachment), inline_images: list(record<Message<'inline_images'>[number]>({ ...attachmentRules, ref: needed(text), captured: text, captured_at: text })),
-  film_sizes: list(record<Message<'film_sizes'>[number]>({ ref: needed(text), width: needed(number), height: needed(number) })), approval_waits: flag, no_turn: texts,
+  film_sizes: list(record<Message<'film_sizes'>[number]>({ ref: needed(text), width: needed(number), height: needed(number) })), approval_waits: flag, no_turn: texts, stuck: texts,
   recipient_tag: record<Message<'recipient_tag'>>({ host: words, session: needed(text), label: line }),
   combine_left: record<Message<'combine_left'>>({ open: list(record<Of<Message<'combine_left'>, 'open'>[number]>({ machine: line, subject: line })), files: texts }),
   live_sites: list(record<Message<'live_sites'>[number]>({ id: needed(text), url: needed(text), opened_by: always(text, 'agent'), opened_at: time, web: flag, framed: flag })),
@@ -363,7 +363,7 @@ export function readableFiles(model: AttachmentsModel): AttachmentsModel {
 
 const steps = record<InboxStepsWire>({
   id: line, project_id: line, thread_id: line, agent: needed(agent), updated_at: time, checked_at: text, presence: always(text, 'idle'),
-  steps: always(list(record<InboxStepsWire['steps'][number]>({ step: needed(text), status: always(oneOf(...INBOX_STEP_STATUSES), 'todo'), note: words, at: time })), []),
+  steps: always(list(record<InboxStepsWire['steps'][number]>({ step: needed(text), status: always(oneOf(...INBOX_STEP_STATUSES), 'todo'), note: words, at: time, question: text })), []),
 });
 export const readableSteps = (value: unknown): InboxStepsWire[] => list(steps as Read<InboxStepsWire>)(value) ?? [];
 

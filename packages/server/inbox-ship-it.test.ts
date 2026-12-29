@@ -296,6 +296,9 @@ describe("Ship it on a thread", () => {
     expect(root.body).toBe(`Bump the ledger timeout.\n\n${SHIP_IT_INSTRUCTION}`);
     expect(root.ship_it?.instruction_id).toBe(root.id);
     expect(w.control.row(w.store.listRows().find((r) => r.thread_id === answer.thread_id)!).section).toBe("quiet");
+    // Its answer lost, the same Send again: the same thread, not "already used for a different message".
+    const again = await compose.route(new Request(url, { method: "POST", body: JSON.stringify({ to: { host: "claude-code", session: "ses_harbor" }, body: "Bump the ledger timeout.", idempotency_key: "new-1", ship_it: true }) }), url);
+    expect(await again!.json()).toMatchObject({ thread_id: answer.thread_id, replayed: true });
     const bare = new Request(url, { method: "POST", body: JSON.stringify({ to: { host: "claude-code", session: "ses_harbor" }, body: "", idempotency_key: "new-2", ship_it: true }) });
     const alone = (await (await compose.route(bare, url))!.json()) as { thread_id: string };
     expect(w.store.message(alone.thread_id)!.body).toBe(SHIP_IT_INSTRUCTION);

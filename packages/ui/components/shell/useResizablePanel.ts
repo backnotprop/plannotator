@@ -151,6 +151,7 @@ export function useResizablePanel({
 	// Inbox addition: the gesture's own pointer, and its listeners' removal. Another finger neither moves nor ends it.
 	const pointerRef = useRef<number | undefined>(undefined);
 	const endRef = useRef<(() => void) | null>(null);
+	const releaseCaptureRef = useRef<(() => void) | null>(null);
 
 	// Latest-refs via effect, NOT render-time writes: the React Compiler
 	// treats a ref mutated during render as a rules violation and bails out
@@ -195,6 +196,7 @@ export function useResizablePanel({
 				}
 				// Legacy terminal close (no reversal wired): end the gesture.
 				draggingRef.current = false;
+				releaseCaptureRef.current?.();
 				setIsDragging(false);
 				onSnapCloseRef.current();
 				return;
@@ -223,6 +225,27 @@ export function useResizablePanel({
 			endRef.current?.();
 			const pointerId = e.pointerId;
 			pointerRef.current = pointerId;
+			const captureTarget = e.currentTarget instanceof Element ? e.currentTarget : null;
+			releaseCaptureRef.current?.();
+			if (captureTarget && typeof captureTarget.setPointerCapture === "function") {
+				try {
+					captureTarget.setPointerCapture(pointerId);
+				} catch {
+					// Ignore synthetic events or detached targets in tests.
+				}
+			}
+			const releaseCapture = () => {
+				if (!captureTarget || typeof captureTarget.releasePointerCapture !== "function") return;
+				try {
+					if (typeof captureTarget.hasPointerCapture === "function" && !captureTarget.hasPointerCapture(pointerId)) {
+						return;
+					}
+					captureTarget.releasePointerCapture(pointerId);
+				} catch {
+					// Ignore if capture was already released by the browser.
+				}
+			};
+			releaseCaptureRef.current = releaseCapture;
 			startXRef.current = e.clientX;
 			// A width restored or kept from a wider window is drawn clamped to
 			// the room there is now: the drag starts from the drawn width, so
@@ -243,6 +266,8 @@ export function useResizablePanel({
 				if (rafRef.current == null) rafRef.current = requestAnimationFrame(flush);
 			};
 			const cleanup = () => {
+				releaseCapture();
+				if (releaseCaptureRef.current === releaseCapture) releaseCaptureRef.current = null;
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
 				window.removeEventListener("pointercancel", onUp);

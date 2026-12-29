@@ -1,7 +1,7 @@
 /**
  * Plannotator Inbox: the Done pile. A thread is done when its work ended: every pull request on it is merged or
- * closed, and every step of its checklist is done (at least one of the two; both when it has both). A dropped step is
- * "not now": a checklist with one never ends the thread, nor holds back PRs that ended. Never by age. The server
+ * closed, and no step of its checklist is left. A finished checklist alone never ends a thread: agents tick theirs as
+ * a turn ends, while the person still has something to say. A dropped step holds nothing back. Never by age. The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the folded Done
  * band under the list's groups while nothing else claims it (`inboxRowInDone`): an open question or action item,
  * news, a snooze or the archive always win. A message from anyone after it ended brings it back to its
@@ -72,17 +72,16 @@ function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "a
 }
 
 /**
- * The row's `done`: how and when the thread's work ended, from its PRs and its newest checklist, or null. Every signal
- * the thread has must have ended (a PR still open, or a step still to do, keeps it out); both ended: the later end.
+ * The row's `done`: how and when the thread's work ended, from its PRs, or null. A PR still open or a step still to do
+ * keeps it out; with a finished checklist too, the later end counts. No PR: never done, whatever its checklist says.
  * `last`: the latest agent message (`last_agent_at`) and the person's latest send (`last_sent.at`); either after the
  * end brings it back (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
  */
 export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, last: { agent: string | null; person: string | null }): InboxRowDone | null {
   const byPulls = pullsEnd(pulls);
+  if (!byPulls || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
   const bySteps = stepsEnd(steps);
-  if ((pulls.length > 0 && !byPulls) || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
-  const end = byPulls && bySteps ? (bySteps.at > byPulls.at ? bySteps : byPulls) : (byPulls ?? bySteps);
-  if (!end) return null;
+  const end = bySteps && bySteps.at > byPulls.at ? bySteps : byPulls;
   const ended = Date.parse(end.at);
   const back = (last.person !== null && last.person > end.at) || (last.agent !== null && Date.parse(last.agent) > ended + INBOX_DONE_WRAP_UP_MS);
   return back ? { ...end, back: true } : end;

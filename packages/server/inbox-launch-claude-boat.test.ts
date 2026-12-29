@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
+import { joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
 import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
@@ -631,6 +632,21 @@ for (const answers of [1, 0]) {
   }, 60_000);
 }
 
+test("a message its login's limit refused was not kept, and the conversation is not where it is looked for: the message is told again", async () => {
+  const { w, first } = await idleAgent();
+  w.set({ limit: { text: LIMIT, keeps: false } });
+  reply(w, first.id, "And the lint.");
+  await refusedByLimit(w, first.id);
+  const projects = join([...w.boat.machines.values()][0]!.home, ".claude/projects");
+  renameSync(projects, `${projects}-elsewhere`);
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+  expect(startsOn(w, "--session-id")).toHaveLength(1);
+}, 60_000);
+
 for (const back of [true, false]) {
   test(`a limit refused a message and the conversation is not found, in a home that may not be filled yet: ${back ? "there at the next try, it goes on" : "a new one begins only at the second try, and is told the message"}`, async () => {
     let ahead = 0;
@@ -687,6 +703,77 @@ test("a new message while its login's limit is waited for goes in at once, on a 
     expect(inConversation(w, first.id, "And the lint.")).toBe(1);
   }
 }, 60_000);
+
+test("a limit refuses the first message before its delivery is recorded: it waits with no error in the thread, and a new message goes in at once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: false } });
+  const { deliver } = w.launch;
+  let early = 0;
+  w.launch.deliver = async (...given) => {
+    const result = await deliver(...given);
+    if (result === "delivered" && early === 0) {
+      for (; early < 10; early++) (w.launch.sweep(true), await Bun.sleep(30));
+      expect(w.store.message(first.id)!.delivery).toBeUndefined();
+    }
+    return result;
+  };
+  const first = w.begin("Fix the build.");
+  await refusedByLimit(w, first.id);
+  expect(early).toBe(10);
+  expect(threadOf(w, first.id).map((m) => m.body)).toEqual(["Fix the build."]);
+  w.set({});
+  reply(w, first.id, "And the lint.");
+  await until("taken", () => (w.look(), timesTold(w, "And the lint.") === 1));
+  await idle(w, first.id);
+  expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+  expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+  expect(w.store.message(first.id)!.launch!.lost_sessions).toBeUndefined();
+}, 60_000);
+
+for (const from of ["the person's tag", "a swarm's words", "a linked computer's tag"]) {
+  test(`a limit refuses a turn that ${from} began, in a thread whose owner has not taken the message: it says so at once`, async () => {
+    const { w, first } = await idleAgent();
+    const session = sessionOf(w, first.id);
+    const me = { host: "claude-code", session };
+    const owner = { host: "pi", session: "ses_owner" };
+    const other = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", ...owner, name: "Pi" }, body: "The plan.", subject: "Plan" }).message.id;
+    w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: true } });
+    let said: string | null = null;
+    if (from === "the person's tag") said = w.store.sendReply(other, { idempotency_key: "tag", words: "Check the lint.", tags: [{ ...me, wakes: true }] }).reply!.id;
+    else if (from === "a swarm's words") {
+      startSwarm(w.store, other);
+      for (const member of [owner, me]) joinSwarm(w.store, other, { ...member, name: null });
+      said = saySwarm(w.store, other, { ...owner, name: null }, "Check the lint.").message.id;
+    } else expect(await w.launch.deliver("claude-code", session, () => ({ text: "Check the lint.", item: "msg_there", items: ["msg_there"], without: () => "" }), "msg_there")).toBe("delivered");
+    await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+    expect(threadOf(w, first.id).filter((m) => m.body.includes(LIMIT))).toHaveLength(1);
+    expect(timesTold(w, "Check the lint.")).toBe(1);
+    if (!said) return;
+    expect(w.store.message(said)!.delivery).toBeUndefined();
+    expect(w.store.message(said)!.tags!.find((t) => t.session === session)!.delivery?.state).toBe("delivered");
+  }, 60_000);
+}
+
+for (const [when, sendMs, again] of [["with the words on their way to it", 0, "a new message"], ["before the words go", 900, "a new message"], ["with the words on their way to it", 0, "Try again"]] as const) {
+  test(`a refused first message was not kept, and Claude Code says so late, ${when} (${again}): the conversation begins at once, each message in it once`, async () => {
+    const work: LaunchBoatWork = { send: async () => (await Bun.sleep(sendMs), null), bring: async () => {} };
+    const w = await claudeWorld({ onBoat: true, cleanup: push, work });
+    w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: false } });
+    const first = w.begin("Fix the build.");
+    await refusedByLimit(w, first.id);
+    w.set({ noConversationMs: 700 });
+    if (again === "Try again") await pressTryAgain(w, first.launch!.id);
+    else reply(w, first.id, "And the lint.");
+    await until("taken", () => (w.look(), w.stream.turns().length === 2));
+    await idle(w, first.id);
+    expect(w.stream.turns()).toHaveLength(2);
+    expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+    expect(inConversation(w, first.id, "And the lint.")).toBe(again === "Try again" ? 0 : 1);
+    const session = sessionOf(w, first.id);
+    expect(startsOn(w, "--session-id")).toEqual([session, session]);
+    expect(startsOn(w, "--resume")).toEqual([session]);
+  }, 60_000);
+}
 
 test("its process ends while its login's limit is waited for: it waits on, and Try again starts it", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
@@ -969,6 +1056,48 @@ test("the Inbox quits before Claude Code said that it has the words: the next on
   expect(delivered(w, first.id, "Are you there?")).not.toBeNull();
   expect(timesTold(w, "Are you there?")).toBe(1);
   expect(w.stream.starts()).toHaveLength(1);
+}, 60_000);
+
+for (const [when, replay] of [["before Claude Code took the words", null], ["once it took them, and it never says so", "never"], ["once it took them, and it says so as it ends", "late"], ["once it said so", undefined]] as const) {
+  for (const restart of [false, true]) {
+    test(`Stop ${when}${restart ? ", then an Inbox restart" : ""}: the agent has the message once, and the next one with it`, async () => {
+      const { w, first, machine } = await idleAgent();
+      const { pid } = w.stream.starts()[0]!;
+      w.set({ hold: true, ...(replay ? { replay } : {}), deaf: replay === null });
+      reply(w, first.id, "Fix the lint.");
+      if (replay === null) await until("written", () => w.boat.calls.some((c) => c.path === `/sandboxes/${machine}/commands` && String(c.body?.stdin).includes("Fix the lint.")));
+      else await until("taken", () => timesTold(w, "Fix the lint.") === 1);
+      if (replay === undefined) await until("confirmed", () => !!delivered(w, first.id, "Fix the lint."));
+      else expect(delivered(w, first.id, "Fix the lint.")).toBeNull();
+      await pressStop(w, first.launch!.id);
+      await until("ended there", () => !w.stream.alive(pid));
+      if (replay === null) expect(timesTold(w, "Fix the lint.")).toBe(0);
+      if (replay === "late") await until("recorded", () => !!delivered(w, first.id, "Fix the lint."));
+      if (restart) w.stopInbox().start();
+      w.set({});
+      reply(w, first.id, "And the docs.");
+      await until("both", () => (w.look(), !!delivered(w, first.id, "Fix the lint.") && !!delivered(w, first.id, "And the docs.")), 40_000);
+      await idle(w, first.id);
+      for (const words of ["Fix the lint.", "And the docs."]) {
+        expect(timesTold(w, words)).toBe(1);
+        expect(inConversation(w, first.id, words)).toBe(1);
+      }
+      expect(startsOn(w, "--session-id")).toHaveLength(1);
+    }, 90_000);
+  }
+}
+
+test("boat loses the agent once it took the words and before it said so: it goes on, and has them once", async () => {
+  const { w, first, machine } = await idleAgent();
+  w.set({ hold: true, replay: "never" });
+  reply(w, first.id, "Fix the lint.");
+  await until("taken", () => timesTold(w, "Fix the lint.") === 1);
+  w.boat.sleepLost(machine);
+  w.set({});
+  await until("delivered", () => (w.look(), !!delivered(w, first.id, "Fix the lint.")), 40_000);
+  await idle(w, first.id);
+  expect(timesTold(w, "Fix the lint.")).toBe(1);
+  expect(inConversation(w, first.id, "Go on where you left off.")).toBe(1);
 }, 60_000);
 
 test("Stop on a turn whose machine is falling asleep: stopped, and the agent does not go on when the machine wakes", async () => {

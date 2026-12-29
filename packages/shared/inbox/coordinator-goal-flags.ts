@@ -181,7 +181,7 @@ export function coordinatorGoalFlags(input: {
 }
 
 /** How to settle a named goal, after its count in `asks --check` and a batch. */
-export const GOAL_SETTLE_WORDS = 'Settle each now: `ask <key> --state complete --result "…"`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.';
+export const GOAL_SETTLE_WORDS = 'Settle each now: `ask <key> --state complete --result "…" --answer <message>`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.';
 
 /** One flag as a line of a batch or of `asks --check`. */
 export function coordinatorGoalLine(flag: GoalFlag): string {

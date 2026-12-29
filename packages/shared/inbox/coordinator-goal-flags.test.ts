@@ -236,7 +236,7 @@ describe("the batch's goals part", () => {
 
   test("names five, counts the rest with the command that lists them, and nothing with no flag", () => {
     const part = coordinatorGoalsPart(flags(many, done))!;
-    expect(part.split("\n")[0]).toBe('Goals to check: 7 look settled. Settle each now: `ask <key> --state complete --result "…"`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.');
+    expect(part.split("\n")[0]).toBe('Goals to check: 7 look settled. Settle each now: `ask <key> --state complete --result "…" --answer <message>`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.');
     expect(part.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(5);
     expect(part).toContain("And 2 more: plannotator inbox coordinator asks --check");
     expect(coordinatorGoalsPart([])).toBeNull();

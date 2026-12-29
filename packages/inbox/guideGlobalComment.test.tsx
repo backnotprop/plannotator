@@ -95,7 +95,7 @@ beforeEach(() => {
     if (init?.method === 'POST' && path.includes('/guide/annotations')) {
       const annotation = (JSON.parse(String(init.body)) as { annotation: Record<string, unknown> }).annotation;
       saves.push(annotation);
-      if (refuse) return Response.json({ code: 'validation_error', error: 'annotation.text: the comment (1 to 10000 characters).' }, { status: 422 });
+      if (refuse) return Response.json({ code: 'validation_error', error: 'No room for this comment.' }, { status: 422 });
       const messageId = /messages\/([^/]+)\/guide/.exec(path)![1]!;
       return Response.json({
         annotation: {
@@ -182,7 +182,7 @@ test.skipIf(!hasDom)('the button saves a global comment; a refused save keeps th
   await add();
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({ type: 'comment', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0, text: 'Split the guard and the retry into two PRs.' });
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('10000');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('No room for this comment.');
   expect(composer()).toBeNull();
 
   // Refused: the words are back when the composer opens again, and go on the next Add.

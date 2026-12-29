@@ -1,4 +1,5 @@
 import {
+  type DiffFingerprint,
   type DiffResult,
   type DiffSide,
   type DiffType,
@@ -207,7 +208,7 @@ export interface PreparedLocalReviewDiff {
   gitRef: string;
   error?: string;
   /** Provider freshness token captured atomically with the initial patch. */
-  fingerprint?: string;
+  fingerprint?: DiffFingerprint;
 }
 
 // Exported so review-args can pin REVIEW_OPEN_DIFF_TYPES (the flat ids
