@@ -14,7 +14,7 @@ import { RowSlot } from './RowSlot';
 import { CLOUD_SESSION_HOST } from '../cloud/cloudSessions';
 
 /** Hosts that share one logo are one kind. */
-export const kindOf = (host: string) => host.replace(/^cloud-(?=(claude|hermes|openclaw|muse|devin)$)/, '').replace(/^claude-(code|app)$/, 'claude');
+export const kindOf = (host: string) => host.replace(/^cloud-(claude)-session$/, '$1').replace(/^cloud-(?=(claude|hermes|openclaw|muse|devin)$)/, '').replace(/^claude-(code|app)$/, 'claude');
 
 /** A row's agents: the last to write first, then in the order they joined. With only the last writer's host (an older Inbox), or a session not among them, every agent of that kind first. */
 export function writersOf(row: InboxListRow) {
