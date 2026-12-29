@@ -3,7 +3,7 @@
  * ways: a window on the file's own computer and one on the other hear the same.
  *
  * What regresses: a save that never reaches a window, a half-written file told as finished, an agent named for a save
- * nobody claimed, or a folder still watched with no window.
+ * nobody claimed, an edit unheard because its session works in two threads, or a session asked with no window.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_STEPS_WANTED_FIELD } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -25,7 +26,11 @@ const at = (m: Machine) => `http://127.0.0.1:${m.server.port}`;
 const getJson = async (m: Machine, path: string): Promise<Json> => (await (await fetch(`${at(m)}${path}`)).json()) as Json;
 const post = (m: Machine, path: string, body: object, headers: Record<string, string> = {}) =>
   fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
-const editing = (m: Machine, body: object) => post(m, "/api/inbox/file-editing", { path: m.file, agent: { host: "claude-code", name: "Claude Code" }, ...body });
+/** As the file's session: whether its steps are asked for, and what it says of its calls. */
+const said = async (m: Machine, path: string, body: object) =>
+  (await (await post(m, path, { session: "ses_A", host: "claude-code", ...body }, { Authorization: `Bearer ${m.server.token}` })).json()) as Json;
+const asked = async (m: Machine) => (await said(m, INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: m.folder, started_at: 1_796_000_000_000, busy: true }))[INBOX_STEPS_WANTED_FIELD] === true;
+const steps = (m: Machine, ...events: object[]) => said(m, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events });
 const FULL = Array.from({ length: 40 }, (_, i) => `Berth ${i} is free.\n`).join("");
 
 let windows = 0;
@@ -73,8 +78,9 @@ beforeAll(async () => {
     undo.push(() => server.stop());
     const m: Machine = { name, folder, server, id: "", file, att: "" };
     m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
-    const sent = await (await post(m, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { project_path: folder, subject: "Berths", body: "The plan.", attachments: ["plan.md"], agent_session: "ses_A" } } }, { Accept: "application/json, text/event-stream" })).text();
+    const sent = await (await post(m, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { project_path: folder, subject: "Berths", body: "The plan.", attachments: ["plan.md"], agent_session: "ses_A", agent_host: "claude-code" } } }, { Accept: "application/json, text/event-stream" })).text();
     m.att = /att_[0-9A-Z]{26}/.exec(sent)![0];
+    await post(m, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "send_message", arguments: { project_path: folder, subject: "Lights", body: "Another.", agent_session: "ses_A", agent_host: "claude-code" } } }, { Accept: "application/json, text/event-stream" });
     made.push(m);
   }
   [studio, laptop] = made as [Machine, Machine];
@@ -95,7 +101,7 @@ test("a window here and one on the linked computer hear each save once it is who
   for (const [here, there] of [[studio, studio], [studio, laptop], [laptop, studio]] as const) {
     writeFileSync(there.file, FULL);
     const window = await openWindow(here, there);
-    await waitFor("the file is watched", async () => (await (await editing(there, { path: "/nowhere" })).json() as Json).files === 1);
+    await waitFor("its session is asked what it does, though it works in a second thread", () => asked(there));
     await Bun.sleep(300);
     window.files.length = 0;
 
@@ -115,14 +121,14 @@ test("a window here and one on the linked computer hear each save once it is who
     expect(view.text).toContain("Berth 9 is taken");
     expect(view.content_sha256).toBe(window.saves()[1]!.sha256);
 
-    await editing(there, { old: "Berth 5 is free." });
+    await steps(there, { kind: "edit", id: "toolu_1", path: join(there.folder, "other.md") }, { kind: "edit", id: "toolu_1", path: there.file, old: "Berth 5 is free." });
     await waitFor("the edit is heard", async () => window.files.some((f) => f.state === "editing" && f.old === "Berth 5 is free."));
     writeFileSync(there.file, FULL);
     await waitFor("its save names the agent", async () => window.saves()[2]?.agent?.host === "claude-code");
-    await editing(there, { done: true });
+    await steps(there, { kind: "tool_end", id: "toolu_1" });
     await waitFor("the edit is over", async () => window.files.some((f) => f.state === "still"));
 
     window.close();
-    await waitFor("nothing is watched with no window", async () => (await (await editing(there, { path: "/nowhere" })).json() as Json).folders === 0);
+    await waitFor("it is asked no more with no window", async () => !(await asked(there)));
   }
 }, 120_000);

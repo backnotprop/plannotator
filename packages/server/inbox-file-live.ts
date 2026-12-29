@@ -4,7 +4,7 @@
  * machines name in `steps-watch`, and the frames go on the same `run-steps` event (inbox-machine-run-steps.ts), so a
  * linked machine's file works the same way and an older Inbox skips both.
  */
-import { watch, type FSWatcher } from "node:fs";
+import { realpathSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import { isInboxTextKind } from "@plannotator/core/inbox-types";
@@ -18,7 +18,7 @@ const BUSY_MS = 1_000;
 const DOUBT_MS = 700;
 /** An edit nobody spoke of again for this long is over: its agent stopped. */
 const EDITING_MS = 20_000;
-/** The disk's news of a save comes at most this long after it (measured: 52 ms): a later one is not the agent's whose edit just ended. */
+/** The disk's news of a save comes at most this long after it (measured: 52 ms), and an agent's word of it at most this long after that: any later, they are not the same edit. */
 const AUTHOR_MS = 150;
 
 export interface FileLiveAgent {
@@ -53,6 +53,16 @@ interface Watched {
   author: { agent: FileLiveAgent; since: number; until: number } | null;
 }
 
+function isFile(known: string, said: string): boolean {
+  if (known === said) return true;
+  if (basename(known) !== basename(said)) return false;
+  try {
+    return realpathSync(said) === known;
+  } catch {
+    return false;
+  }
+}
+
 export function createFileLive(deps: { dir: string; attachment(id: string): InboxAttachment | null }) {
   const files = new Map<string, Watched>();
   const folders = new Map<string, FSWatcher>();
@@ -83,7 +93,7 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
     entry.touchedAt = null;
     entry.doubted = false;
     const { author } = entry;
-    const known = author && touched !== null && touched >= author.since && touched <= author.until;
+    const known = author && touched !== null && touched >= author.since - AUTHOR_MS && touched <= author.until;
     say(entry.id, { state: "saved", sha256: now.sha256, size: now.size, mtime: now.mtime, ...(before ? {} : { first: true as const }), ...(known ? { agent: author.agent } : {}) });
   };
 
@@ -149,10 +159,12 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
       const last = files.get(id)?.last;
       if (last) say(id, { state: "saved", sha256: last.sha256, size: last.size, mtime: last.mtime, first: true });
     },
-    /** An agent says it is editing a file (`path`: its real path). Nobody shows it: nothing happens. */
-    editing(report: FileEditReport): void {
+    /** An agent says it is editing a file. False: nobody shows it, and nothing happens. */
+    editing(report: FileEditReport): boolean {
+      let shown = false;
       for (const entry of files.values()) {
-        if (entry.attachment.path !== report.path) continue;
+        if (!isFile(entry.attachment.path, report.path)) continue;
+        shown = true;
         const now = Date.now();
         const same = entry.author && entry.author.agent.name === report.agent.name && entry.author.until >= now;
         entry.author = { agent: report.agent, since: same ? entry.author!.since : now, until: now + (report.done ? AUTHOR_MS : EDITING_MS) };
@@ -163,12 +175,12 @@ export function createFileLive(deps: { dir: string; attachment(id: string): Inbo
           say(entry.id, { state: "editing", agent: report.agent, ...(report.old ? { old: report.old } : {}) });
         }
       }
+      return shown;
     },
     subscribe(listener: (frame: FileLiveFrame) => void, wants?: (id: string) => boolean): () => void {
       listeners.set(listener, wants);
       return () => listeners.delete(listener);
     },
-    watching: (): { files: number; folders: number } => ({ files: files.size, folders: folders.size }),
     stop(): void {
       this.want([]);
     },

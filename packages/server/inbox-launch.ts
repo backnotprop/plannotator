@@ -143,6 +143,7 @@ import { clearAcpTurn } from "./inbox-launch-acp-cut";
 import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
+import { feedsWithEdits, type FileEdits } from "./inbox-file-edits";
 import { createWaitingJobs, type WaitingJobs } from "./inbox-waiting-jobs";
 import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOnBoat } from "./inbox-launch-start-in";
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
@@ -437,6 +438,8 @@ export function createInboxLaunch(options: {
   runSteps?: RunSteps;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
+  /** The files its agents say they edit, for the windows that show them. */
+  fileEdits?: FileEdits;
   /** `LaunchHostContext.hostFacts`. */
   hostFacts?: LaunchHostContext["hostFacts"];
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
@@ -560,7 +563,12 @@ export function createInboxLaunch(options: {
   const { store, json } = options;
   const runSteps = options.runSteps ?? createRunSteps();
   const waitingJobs = options.waitingJobs ?? createWaitingJobs({ now: options.now });
-  const stepFeeds = createRunStepFeeds(runSteps, waitingJobs);
+  const stepFeeds = feedsWithEdits(createRunStepFeeds(runSteps, waitingJobs), (launchId, said) =>
+    options.fileEdits?.take(launchId, () => {
+      const root = sessionIndex().byLaunch.get(launchId)?.[0];
+      return root ? { host: root.launch!.agent, name: launchNameOf(root), cwd: root.launch!.folder } : null;
+    }, said),
+  );
   // A job started or ended: the list's rows say so (`decorate`).
   // Only a launch at rest shows its jobs: a job that starts or ends mid-turn changes nothing on its row (it reads
   // Working, and the turn's end changes it anyway), so no list change goes out for it, whatever the count of agents.
