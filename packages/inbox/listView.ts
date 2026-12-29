@@ -102,6 +102,8 @@ export interface ListSort {
   by?: (row: InboxListRow) => string;
   /** The Priority view's (priorityView/): `by` is then a place, never a time, and each row draws as a Priority row. */
   priority?: ReadonlyMap<string, PriorityInfo>;
+  /** All: no folded band, Shipping's rows by their time too. */
+  whole?: boolean;
 }
 
 /** Each row's place in List: the time it is sorted by, and the group it had when it took it. */

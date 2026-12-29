@@ -773,7 +773,7 @@ describe("the review's fixes: one-line messages bounded, the person's newest mes
     const quiet = (await call(w.client, "read_thread", { thread_id: sent.thread_id, after: cursor })).structuredContent;
     expect(quiet.thread.questions).toBeUndefined();
     // The thread is archived: both questions close, with no question line, after the cursor.
-    await call(w.client, "resolve_message", { message_id: sent.thread_id });
+    w.server.store.resolveThread(sent.thread_id, true);
     const after = (await call(w.client, "read_thread", { thread_id: sent.thread_id, after: cursor })).structuredContent;
     expect(after.thread.questions.map((q: any) => [q.key, q.state])).toEqual(sent.questions.map((q: any) => [q.key, "closed"]));
   });

@@ -315,7 +315,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Claude Code session in a new message and it starts in the project with your own settings. Claude Code 2.1.314 or newer.',
+        detail: 'Pick New Claude Code session in a new thread and it starts in the project with your own settings. Claude Code 2.1.314 or newer.',
         src: 'LCH:1-11 (claude --bg, CLAUDE_LAUNCH_MIN_VERSION)',
       },
       permissions: launchedOnly(
@@ -893,7 +893,7 @@ export const AGENTS: Agent[] = [
     ],
     examples: [
       'Ask Hermes to send you a question with options and pick one in the Inbox.',
-      'Write to a Hermes session from New message in the Inbox.',
+      'Write to a Hermes session from New thread in the Inbox.',
     ],
   },
   {
@@ -1130,7 +1130,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Antigravity session in a new message. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Antigravity session in a new thread. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
       },
       permissions: launchedOnly(
@@ -1293,7 +1293,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Copilot CLI session in a new message, on macOS or Linux, with Copilot CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Copilot CLI session in a new thread, on macOS or Linux, with Copilot CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-acp-agents.ts',
       },
       permissions: launchedOnly(
@@ -1317,7 +1317,7 @@ export const AGENTS: Agent[] = [
       openInbox('The Inbox opens in your browser.'),
       { do: 'In Copilot CLI add the plugin. Then restart Copilot CLI.', code: '/plugin marketplace add backnotprop/plannotator\n/plugin install plannotator-copilot@plannotator' },
       byHandMcp('Copilot CLI'),
-      { do: 'To start one from the Inbox, pick New Copilot CLI session in a new message. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Copilot CLI session in a new thread. Your reply wakes that session.' },
     ],
     other: [onWindows],
     check: readCheck('Copilot CLI'),
@@ -1412,7 +1412,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Droid session in a new message, on macOS or Linux, with Droid signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Droid session in a new thread, on macOS or Linux, with Droid signed in. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-acp-agents.ts',
       },
       permissions: launchedOnly(
@@ -1431,7 +1431,7 @@ export const AGENTS: Agent[] = [
       openInbox('The Inbox opens in your browser.'),
       { do: 'Add the plugin. Then open a new Droid session.', code: 'droid plugin marketplace add https://github.com/backnotprop/plannotator\ndroid plugin install plannotator@plannotator', see: '`/plannotator-inbox` opens the Inbox.' },
       byHandMcp('Droid'),
-      { do: 'To start one from the Inbox, pick New Droid session in a new message. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Droid session in a new thread. Your reply wakes that session.' },
     ],
     other: [],
     check: readCheck('Droid'),
@@ -1472,7 +1472,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Kiro session in a new message, on macOS or Linux, with Kiro CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Kiro session in a new thread, on macOS or Linux, with Kiro CLI signed in. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-acp-agents.ts',
       },
       permissions: launchedOnly(
@@ -1490,7 +1490,7 @@ export const AGENTS: Agent[] = [
       { do: 'Install Plannotator. It adds the skills and a plannotator agent for Kiro.', code: INSTALL, see: '`Launch it: kiro-cli chat --agent plannotator`' },
       openInbox('The terminal says `Connected Kiro … to the Inbox`.'),
       { do: 'Start Kiro with the plannotator agent.', code: 'kiro-cli chat --agent plannotator' },
-      { do: 'To start one from the Inbox, pick New Kiro session in a new message. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Kiro session in a new thread. Your reply wakes that session.' },
     ],
     other: [{ title: 'Connect the Inbox yourself', steps: [{ do: 'Kiro picks it up without a restart.', file: '~/.kiro/settings/mcp.json', code: MCP_JSON }] }, onWindows],
     check: readCheck('Kiro'),
@@ -1528,7 +1528,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Vibe session in a new message, on macOS or Linux. Vibe 3.1.3 or newer with `vibe-acp`. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Vibe session in a new thread, on macOS or Linux. Vibe 3.1.3 or newer with `vibe-acp`. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-vibe.ts:229-236 (INBOX_VIBE_LAUNCH_MIN_VERSION 3.1.3); packages/shared/config.ts:2299 (launch off on Windows unless turned on)',
       },
       permissions: launchedOnly(
@@ -1630,7 +1630,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Devin CLI session in a new message, on macOS or Linux, with the Devin CLI signed in. It runs in the Devin CLI (`devin acp`), not in a Devin Desktop window. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Devin CLI session in a new thread, on macOS or Linux, with the Devin CLI signed in. It runs in the Devin CLI (`devin acp`), not in a Devin Desktop window. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-acp-agents.ts',
       },
       permissions: launchedOnly(
@@ -1647,7 +1647,7 @@ export const AGENTS: Agent[] = [
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Windsurf / Devin … to the Inbox`. Settings → Agents lists Windsurf / Devin through `MCP server`.'),
-      { do: 'To start one from the Inbox, pick New Devin CLI session in a new message. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Devin CLI session in a new thread. Your reply wakes that session.' },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
@@ -1702,7 +1702,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Grok Build session in a new message, on macOS or Linux, with Grok Build signed in. The Inbox runs that session, so it stops when the Inbox stops.',
+        detail: 'Pick New Grok Build session in a new thread, on macOS or Linux, with Grok Build signed in. The Inbox runs that session, so it stops when the Inbox stops.',
         src: 'packages/server/inbox-launch-grok.ts',
       },
       permissions: launchedOnly(
@@ -1724,7 +1724,7 @@ export const AGENTS: Agent[] = [
         code: 'grok mcp add plannotator-inbox -- plannotator inbox mcp',
         prompt: 'after',
       },
-      { do: 'To start one from the Inbox, pick New Grok Build session in a new message. Your reply wakes that session.' },
+      { do: 'To start one from the Inbox, pick New Grok Build session in a new thread. Your reply wakes that session.' },
     ],
     other: [
       {
@@ -1756,7 +1756,7 @@ export const AGENTS: Agent[] = [
       { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' },
       { text: 'Starting Grok Build from the Inbox was checked against a real Grok Build signed out. A signed-in session hasn’t been run yet.', src: 'docs/agent-guides/inbox-launch.md (Grok Build: needs a signed-in run)' },
     ],
-    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.', 'Start Grok Build from a new message and reply in its thread while it works.'],
+    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.', 'Start Grok Build from a new thread and reply in its thread while it works.'],
   },
   // The Claude app (Claude Desktop) runs local stdio MCP servers from claude_desktop_config.json:
   // https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers (Settings… → Developer → Edit Config,
@@ -2001,7 +2001,7 @@ export const AGENTS: Agent[] = [
       },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'Under your message the thread reads `Woke … · run started`, and the routine answers in the same thread.',
     },
     trouble: [
@@ -2055,7 +2055,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for the routine to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to the routine from New message in the Inbox. It wakes and answers in the thread.',
+      'Write to the routine from New thread in the Inbox. It wakes and answers in the thread.',
       'Ask the routine to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2104,7 +2104,7 @@ export const AGENTS: Agent[] = [
       },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'Under your message the thread reads `Woke … · run started · see Grok Bot\'s chat`, and Grok Bot answers in the same thread.',
     },
     trouble: [
@@ -2134,7 +2134,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for Grok Bot to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to Grok Bot from New message in the Inbox. Its routine wakes and answers in the thread.',
+      'Write to Grok Bot from New thread in the Inbox. Its routine wakes and answers in the thread.',
       'Ask Grok Bot to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2196,7 +2196,7 @@ export const AGENTS: Agent[] = [
       { title: 'Devin Desktop', steps: [{ do: 'Devin Desktop and Devin CLI on your computer reach the Inbox through MCP instead: see [Devin Desktop](/inbox/agents/devin-desktop/).' }] },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'Under your message the thread reads `Woke … · run started`. A new session shows in Devin, and Devin answers in the same thread.',
     },
     trouble: [
@@ -2226,7 +2226,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for Devin to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to Devin from New message in the Inbox. A new session starts and answers in the thread.',
+      'Write to Devin from New thread in the Inbox. A new session starts and answers in the thread.',
       'Ask Devin to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2283,7 +2283,7 @@ export const AGENTS: Agent[] = [
       },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'Under your message the thread reads `Woke … · run started`. Your message shows in the Capy thread, and Capy answers in the same Inbox thread.',
     },
     trouble: [
@@ -2314,7 +2314,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for Capy to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to Capy from New message in the Inbox. The paired thread takes your message and answers in the Inbox thread.',
+      'Write to Capy from New thread in the Inbox. The paired thread takes your message and answers in the Inbox thread.',
       'Ask Capy to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2368,7 +2368,7 @@ export const AGENTS: Agent[] = [
       },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'Under your message the thread reads `Woke … · run started`. Your message shows in the Manus task, and Manus answers in the same Inbox thread.',
     },
     trouble: [
@@ -2405,7 +2405,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for Manus to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to Manus from New message in the Inbox. The paired task takes your message and answers in the Inbox thread.',
+      'Write to Manus from New thread in the Inbox. The paired task takes your message and answers in the Inbox thread.',
       'Ask Manus to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2442,7 +2442,7 @@ export const AGENTS: Agent[] = [
     ],
     other: [],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'The thread reads `Saved for … It sees it when it next reads this thread.` and then `Delivered to …` once Muse reads it. Muse answers in the thread within about a minute, or 5 minutes without its hook.',
     },
     trouble: [
@@ -2468,7 +2468,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for Muse to read. What Muse sends while it sleeps is posted when the computer is back.', src: 'MU:51,130' },
     ],
     examples: [
-      'Write to Muse from New message in the Inbox. It answers in the thread with its own tools.',
+      'Write to Muse from New thread in the Inbox. It answers in the thread with its own tools.',
       'Ask Muse to send you a question with options and pick one in the Inbox.',
     ],
   },
@@ -2613,7 +2613,7 @@ export const AGENTS: Agent[] = [
       },
     ],
     check: {
-      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      do: 'Write to it from New thread in the Inbox. To lists it by the name you gave it.',
       see: 'With a webhook the thread reads `Woke … · run started` under your message. Your agent answers in the same thread.',
     },
     trouble: [
@@ -2634,7 +2634,7 @@ export const AGENTS: Agent[] = [
       { text: 'Your computer must be awake for your agent to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
-      'Write to your agent from New message in the Inbox. It wakes and answers in the thread.',
+      'Write to your agent from New thread in the Inbox. It wakes and answers in the thread.',
       'Ask your agent to send you a question with options and pick one in the Inbox.',
     ],
   },

@@ -248,7 +248,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function renderApp(hash = '', ready = '[data-window-strip] [data-open-compose]') {
+async function renderApp(hash = '', ready = '.ib-side [data-open-compose]') {
   window.location.hash = hash;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -411,7 +411,7 @@ test.skipIf(!hasDom)('a draft of the paste alone, its box closed, goes with the 
 test.skipIf(!hasDom)('a reopened New message draft offers Put back: the exact text back where it was, caret after it', async () => {
   // No agent is live in this world's project, so the dialog offers Save draft.
   let el = await renderApp();
-  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement | null;
   await until(() => !!dialog()?.querySelector('[data-compose-to]:not([data-loading])'), 'the sessions read');
   const text = dialog()!.querySelector('textarea') as HTMLTextAreaElement;

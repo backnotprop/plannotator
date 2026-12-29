@@ -97,6 +97,9 @@
 .ib-pc-cap { margin: 10px 0 2px; padding: 0; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); list-style: none; }
 .ib-pc-cap:first-child { margin-top: 2px; }
 
+/* A ticked line in a plan is the choice picked, not work finished: the tick alone, no strike. */
+.ib-pc-md [data-rich-list-checked="true"] > :last-child { color: var(--foreground); text-decoration: none; }
+
 /* ── "Needs you:" in a step's detail: the checklist's waiting mark and amber words, the rest as written ── */
 .ib-pc-needs { margin: 0; }
 .ib-pc-needs > .ib-stg { display: inline-block; margin-right: 6px; vertical-align: -2px; }

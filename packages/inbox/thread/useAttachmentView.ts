@@ -13,7 +13,7 @@ export function useAttachmentView(stage: FileStage, attachment: InboxAttachmentS
   const [loaded, setLoaded] = useState<{ key: string; view: AttachmentView } | null>(null);
   // A text on screen stays while its file changes on disk: newer text takes its place (fileLive), never an empty pane.
   const fileKey = [attachment.id, version, attachment.unavailable !== null].join(':');
-  const kept = loaded !== null && loaded.key.startsWith(`${fileKey}:`) && version === 'current' && ['markdown', 'text'].includes(inboxViewKind(attachment.kind, attachment.name, loaded.view.text));
+  const kept = loaded !== null && loaded.key.startsWith(`${fileKey}:`) && version === 'current' && ['markdown', 'text', 'code'].includes(inboxViewKind(attachment.kind, attachment.name, loaded.view.text));
   const view = loaded && (loaded.key === readKey || kept) ? loaded.view : null;
   const keptRef = useRef(false);
   keptRef.current = kept;

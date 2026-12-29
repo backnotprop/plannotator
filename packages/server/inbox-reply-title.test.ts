@@ -19,6 +19,7 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_NAME_THREAD_LINE,
   INBOX_SEND_NOW_POLL_FIELD,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_INSTRUCTION,
   INBOX_WAKES_META_KEY,
   inboxSentNowFollowUpText,
@@ -138,7 +139,7 @@ describe("a plain reply", () => {
     expect(wake[0]).toBe(`Plannotator Inbox: ${NAME} (${id})`);
     // Body, ids and routing, as the wake carried them with the subject.
     expect(wake.slice(1)).toEqual(inboxWakeText({ ...command!, subject: SUBJECT }).split("\n").slice(1));
-    expect(wake.slice(1)).toEqual([INBOX_WAKE_INSTRUCTION, expect.stringContaining(`[Thread ${sent.thread_id}: `), "", command!.body, "", INBOX_WAKE_CLOSING_LINE]);
+    expect(wake.slice(1)).toEqual([INBOX_WAKE_INSTRUCTION, expect.stringContaining(`[Thread ${sent.thread_id}: `), "", command!.body, "", INBOX_DONE_WAKE_LINE, "", INBOX_WAKE_CLOSING_LINE]);
   });
 
   test("in a thread with no name says `a reply`, and the subject enters nowhere", async () => {

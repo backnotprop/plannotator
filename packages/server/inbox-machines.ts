@@ -34,6 +34,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
 import { refuseInboxSnoozeUntil } from "@plannotator/shared/inbox/snoozes";
+import { AGENT_DONE_MARK, type AgentDoneAnswer } from "./inbox-agent-done";
 import { checkAgentRename } from "@plannotator/shared/inbox/agent-rename-check";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
@@ -442,6 +443,8 @@ export interface MachineResolveAnswer {
   name: string;
   resolved_at: string | null;
   held: string | null;
+  /** That machine's answer to the agent's Done (inbox-agent-done.ts). */
+  done?: AgentDoneAnswer;
 }
 
 /** What a held write says, by its machine's state: the same words as the window's `heldWords` (packages/inbox/api.ts). A revoked machine is forgotten as it is revoked, so it never holds one here. */
@@ -1690,12 +1693,19 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
    * (`by`), so that machine writes it as the agent's archive. `agent` null: the person's own press (Stop coordinator),
-   * so no `by`. Null: no linked machine lists the thread.
+   * so no `by`, and an archive. Null: no linked machine lists the thread. An agent's is its Done, with the newest message known here;
+   * a machine too old to keep one would archive what the person has not read, so it is refused here, nothing sent.
    */
   const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null } | null): Promise<MachineResolveAnswer | null> => {
     const owner = linkedThreadOwner(threadId);
     if (!owner) return null;
-    const { machine, name } = owner;
+    const { peer, row, machine, name } = owner;
+    if (agent && peer.list!.marks.includes(AGENT_DONE_MARK)) {
+      const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/agent-done`, { done: resolved, agent, newest_at: row.last_at });
+      const done = body.done as Partial<AgentDoneAnswer> | undefined;
+      return { machine, name, resolved_at: null, held, ...(!held && typeof done?.text === "string" ? { done: { moved: done.moved === true, text: done.text } } : {}) };
+    }
+    if (agent && resolved) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: agents cannot move its threads to Done yet. Nothing changed.`);
     const by = !agent ? undefined : agent.session || agent.host ? { ...(agent.host ? { host: agent.host } : {}), ...(agent.session ? { session: agent.session } : {}) } : { name: "agent" };
     const { body, held } = await agentWriteThere(machine, name, threadId, `messages/${encodeURIComponent(threadId)}/resolve`, { resolved, ...(by ? { by } : {}) });
     const thread = body.thread as { resolved_at?: unknown } | undefined;
@@ -1808,6 +1818,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
         if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
+        if (body.verb === "hand" && given.hand !== true) throw older();
         if (body.verb === "take-back" && given.takeBack !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);

@@ -26,6 +26,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   machine: ["machine", "machines"],
   limit: ["plan limit", "plan limits"],
   message: ["message", "messages"],
+  handed: ["handed to you", "handed to you"],
   back: ["back from snooze", "back from snooze"],
   reminder: ["reminder", "reminders"],
   merged: ["merged", "merged"],

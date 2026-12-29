@@ -186,8 +186,10 @@ test("a notice from a linked computer that says whose it is waits for an agent t
   notice(5, { by: "person" });
   notice(6);
   notice(7, { by: "coordinator", kind: "other" });
-  expect(waits()).toEqual([2, 3, 4, 5].map(MSG));
-  expect(starts().map((item) => [item.id, item.ship_note?.kind ?? item.coordinator_note?.kind ?? null])).toEqual([[MSG(2), "watch"], [MSG(3), "tell"], [MSG(4), "assistant"], [MSG(5), null]]);
+  // The Done list's reminder keeps its kind, by which it starts no stopped agent (inbox-launch.ts `personPending`).
+  notice(8, { by: "ship", kind: "done" });
+  expect(waits()).toEqual([2, 3, 4, 5, 8].map(MSG));
+  expect(starts().map((item) => [item.id, item.ship_note?.kind ?? item.coordinator_note?.kind ?? null])).toEqual([[MSG(2), "watch"], [MSG(3), "tell"], [MSG(4), "assistant"], [MSG(5), null], [MSG(8), "done"]]);
   // Kept from an older computer, taken back there, then its agent's after all, once that computer updated.
   w.farWakes.receive(STUDIO, { reply_id: MSG(6), thread_id: MSG(1), session, host: "claude-code", withdrawn: true, ask: true }, () => "");
   notice(6, { by: "coordinator", kind: "tell" }, { replaces: true, restores: true });

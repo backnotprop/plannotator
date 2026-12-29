@@ -48,7 +48,7 @@ import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habi
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import { inboxCanRemove, inboxCardStartTitle } from "@plannotator/core/inbox-types";
 import type { InboxQuestionRecord, InboxStepsPresence } from "@plannotator/core/inbox-types";
-import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxRowInDone, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -572,7 +572,8 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
-import { doneRowDecorator } from "./inbox-done-row";
+import { doneRowDecorator, stepsSettledByDone } from "./inbox-done-row";
+import { createInboxDone, doneNoticeOf } from "./inbox-done-route";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createFarQuestions, createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
@@ -584,6 +585,9 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
+import { AGENT_DONE_MARK, agentDone, agentNotDone } from "./inbox-agent-done";
+import { createInboxDoneRemind } from "./inbox-done-remind";
+import { createInboxPullEnds } from "./inbox-pull-ends";
 import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
@@ -607,6 +611,7 @@ import { inboxHostName } from "@plannotator/core/inbox-types";
 import { createCoordinatorUnread } from "./inbox-coordinator-unread";
 import { inboxLateLine } from "@plannotator/shared/inbox/late-words";
 import { createLinkedAnswers, createLinkedComputers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
+import { createCoordinatorHanded } from "./inbox-coordinator-handed";
 import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
@@ -2205,6 +2210,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
+  // This computer's threads that joined a coordinator on a linked computer (inbox-coordinator-handed.ts).
+  const coordinatorHanded = createCoordinatorHanded(inboxDir(dataDir));
+  const heldByLinked = (threadId: string, machine: string, coordinator: string) => startedByLinked(store.message(threadId), machine, coordinator) || coordinatorHanded.has(threadId, machine, coordinator);
   const coordinatorItems = createCoordinatorItems(dataDir, (line) => process.stderr.write(`${line}\n`));
   const describeHeld = (threadId: string) => {
     const thread = store.windowThread(threadId) ?? linkedThreads.get(threadId)?.thread;
@@ -2854,6 +2862,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A message id there is its thread's, found as send_message finds it (inbox-mcp-far-reply.ts `placeOf`).
     snoozeOnMachine: async (id, until) => (machines ? machines.snoozeThread(await farThreadIdOf(id), until) : null),
     renameOnMachine: async (id, input) => (machines ? machines.renameThread(await farThreadIdOf(id), input) : null),
+    agentLive: (session) => agentLive(session),
     resolveOnMachine: async (id, resolved, agent) => (machines ? machines.resolveThread(await farThreadIdOf(id), resolved, agent) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
@@ -3145,7 +3154,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // which reads this flag). Only while the thread still waits: the person has written nothing there since that list
     // was last written, and its session has not ended (an ended session never updates the list). Off: never.
     const checklists = stepsOn() ? (scoped ? baseRows.flatMap((row) => store.threadSteps(row.thread_id)) : store.allSteps()) : null;
-    const stepsWaiting = checklists ? new Set(checklists.filter((list) => inboxStepsWaitOnPerson(list, now.getTime())).map((list) => list.thread_id)) : null;
+    const stepsWaiting = checklists ? new Set(checklists.filter((list) => inboxStepsWaitOnPerson(list, now.getTime()) && !stepsSettledByDone(list, store.doneMark(list.thread_id))).map((list) => list.thread_id)) : null;
     const withStepsWaiting = (row: InboxListRow): InboxListRow => (stepsWaiting?.has(row.thread_id) ? { ...row, steps_waiting: true } : row);
     // `pulls` (additive, approval "inbox-pr-binding"): the thread's PRs, from their stored state, so a row paints its
     // mark without a read. The threads not archived have their PRs still in play read now, off the request path:
@@ -3190,7 +3199,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     const withTags = (row: InboxListRow, tags: string[] | undefined): InboxListRow => (tags ? { ...row, tags } : row);
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
-    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id));
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id), (id) => store.doneMark(id), (id) => store.waitingPlanAt(id), (id) => store.agentDone(id));
     const stepsOf = new Map<string, InboxSteps[]>();
     for (const list of checklists ?? []) {
       const lists = stepsOf.get(list.thread_id);
@@ -3223,6 +3232,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         snooze?.at,
         snooze && inboxSnoozeRunning(snooze.until, now),
         rankedIds.has(id),
+        store.doneMark(id),
+        store.agentDoneMark(id),
         store.snoozeBacks().get(id),
         tags?.join(),
         acted.at(id),
@@ -3394,7 +3405,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Merged: then each linked machine's own stars, in that machine's order (they live there, inbox-linked-marks).
         ...(merged ? machines.pinnedIds().flatMap((id) => byId.get(id) ?? []) : []),
       ],
-      /** The Priority ranking, in order (merged: every linked machine's too): the list's Priority view. Additive; never a phone's (`phoneList`). */
+      /** The Priority ranking, in order (merged: every linked machine's too): the list's Priority view, a phone's too. Additive. */
       ranking: merged ? [...store.priorityRanking(), ...machines.ranking().filter((ranked) => !store.message(ranked.thread_id))].sort(compareRanked) : store.priorityRanking(),
       /** The marks a linked machine may send to this Inbox for its own threads and agents (inbox-linked-marks). Additive. */
       marks: INBOX_LINKED_MARKS,
@@ -6516,20 +6527,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (one) return { ...command, ...context, subagent: one };
     // No list of the session's there yet: a reply that answers its questions carries the line that says when to start
     // one (`steps_start`), never a plain reply or a 👍, and never once the session has kept a list there.
-    if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls };
+    const doneKnown = receiver && !command.reask && !command.tagged ? { done_known: true as const } : {};
+    if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls, ...doneKnown };
     const list = store.stepsOf(reply.thread_id, receiver);
-    if (!list) return { ...command, ...context, ...withPulls, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
+    if (!list) return { ...command, ...context, ...withPulls, ...doneKnown, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
     const steps = inboxStepsWakeOf(list, Date.now());
-    return { ...command, ...context, ...withPulls, ...(steps ? { steps } : {}) };
+    return { ...command, ...context, ...withPulls, ...doneKnown, ...(steps ? { steps } : {}) };
   };
   /** The command for a session on a linked computer. One known to be too old for `fetch_file` gets the paths, as before. */
   const farCommandOf = (reply: InboxMessage, session: string, now: boolean): InboxReplyCommand => {
     // A cloud session started there for this thread works in this thread's repository.
     const project = isInboxCloudSession(session) ? store.project(store.message(reply.thread_id)?.project_id ?? "") : null;
     const repository = project ? farRemoteKey(repos.get(project.root)) : null;
-    const command = { ...replyCommandWorded(reply, now, session), ...(repository ? { repository } : {}) };
+    const worded = { ...replyCommandWorded(reply, now, session), ...(repository ? { repository } : {}) };
     const machine = store.farSessions(reply.thread_id).get(session)?.machine ?? store.sessionMachine(session);
     const marks = machines?.peerLinks().find((peer) => peer.id === machine)?.list?.marks;
+    // An older computer's resolve_message there archives: its agent is not told of Done.
+    const { done_known: _done, ...plain } = worded;
+    const command = marks?.includes(AGENT_DONE_MARK) ? worded : plain;
     if (command.handed_away || (marks && !marks.includes(AGENT_READ_MARK))) return command;
     return { ...command, body: farWakeBody(store.dir, reply, command.body, phones?.machineDoor.computerName() ?? thisComputerName()) };
   };
@@ -6616,6 +6631,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const told = reply.started_with && !reply.started_with.own ? { ...reply, attachments: store.message(reply.started_with.reply)?.attachments } : reply;
     const forAgent = inboxBodyForAgent(told, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
+    const doneNotice = doneNoticeOf(store, reply);
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
     // Only for the chat's agent: not for another agent's message answered there, nor for one of its subagents.
@@ -6657,8 +6673,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The Inbox's note that this session's questions moved to another thread: the wake is a notice with no reply
       // instruction (INBOX_MOVED_WAKE_INSTRUCTION). An older connection words it as a reply. Ship's note to the shipping
       // agent is the same kind of notice with its own first line (`notice`, SHIP_NOTE_WAKE_INSTRUCTION): it is about the
-      // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`).
-      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice, ...(fromCoordinator.lead ? { lead: fromCoordinator.lead } : {}) } : inboxNoticeOf(reply)),
+      // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`). Done's set-aside note is one
+      // too (`doneNoticeOf`).
+      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice, ...(fromCoordinator.lead ? { lead: fromCoordinator.lead } : {}) } : doneNotice ? { moved: true as const, notice: doneNotice } : inboxNoticeOf(reply)),
       // The Inbox's own note (Mark read's set-aside note, a late Undo's): it goes in alone, never counted as the person's words.
       ...(isInboxNote(reply) ? { note: true } : {}),
       // The person's Re-ask (approval "inbox-reask"): the wake takes INBOX_REASK_INSTRUCTION.
@@ -8546,6 +8563,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
   shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
   shipIt.resume();
+  const agentLive = (session: string) => live.isSessionLive(session) || farTags.lists(session);
+  const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: agentLive, stepsOn: agentStepsOn });
+  doneRemind.start();
+  const pullEnds = createInboxPullEnds({ store, states: threadPullStates });
   /** A coordinator's held threads that are stuck now, each with why (set below, once its threads can be read). `list`: one read to share. */
   let stuckThreads: (c: InboxCoordinator, list?: { rows: InboxListRow[]; agents: InboxAgent[] }) => Record<string, string | null> = () => ({});
   // The coordinator list's stopped and failed agents (`stopped_threads`, `failed_threads` on the record's
@@ -8659,7 +8680,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     far: () => machines.farCoordinators.read(),
     farAskDetails: (id, keys) => machines.farCoordinators.askDetails(id, keys),
     holds: (threadId) => !!store.thread(threadId),
-    startedHere: (threadId, machine, coordinator) => startedByLinked(store.message(threadId), machine, coordinator),
+    startedHere: heldByLinked,
     readBody: (req) => readBody(req),
     json,
     serverSession,
@@ -9205,6 +9226,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (to?.host) store.tellAsCoordinator(c.thread_id, { body, to: { host: to.host, session: to.session }, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } });
     },
   });
+  /** The coordinator on a linked computer that holds this thread of ours now, as that computer says; null: none, or only `but`. */
+  const linkedHolder = async (root: InboxMessage, but?: { machine: string; coordinator: string }) => {
+    const handed = coordinatorHanded.of(root.id);
+    const [machine, id] = handed ? [handed.machine, handed.coordinator] : [root.launch?.from?.machine, root.coordinator_note?.coordinator];
+    if (!machine || !id || !heldByLinked(root.id, machine, id) || (but?.machine === machine && but.coordinator === id)) return null;
+    const computer = machines.nameOf(machine);
+    if (!computer) return null;
+    const holder = await machines.farCoordinators.holding(machine, id, root.id);
+    return holder === null ? null : { name: holder?.name ?? null, computer, away: holder === undefined };
+  };
   coordinatorDoor = createLinkedCoordinatorDoor({
     unread: coordinatorUnread,
     cloudLook,
@@ -9220,6 +9251,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const holder = coordinatorHolding(coordinators.list(), threadId);
       return holder && `The coordinator "${holder.name ?? store.message(holder.thread_id)?.thread_name ?? "Coordinator"}"`;
     },
+    handed: coordinatorHanded,
+    holderThere: async (root, machine, coordinator) => {
+      const holder = await linkedHolder(root, { machine, coordinator });
+      return holder && `${holder.name ? `The coordinator "${holder.name}"` : "A coordinator"} on ${holder.computer}`;
+    },
+    isChat: (threadId) => coordinators.list().some((c) => !c.ended_at && c.thread_id === threadId),
     launchOn: () => launch.enabled(),
     startedBy: (machine, coordinator) => {
       const held = coordinators.list();
@@ -9337,6 +9374,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
     selfId: () => machines.selfId,
+    projectAt: async (folder) => (await findProjects(folder)).projects[0]?.id ?? null,
     goalFacts,
     goalQuestion,
     readGoalQuestion,
@@ -9439,14 +9477,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...coordinatorRunDeps,
       unread: coordinatorUnread,
       coordinators,
-      linkedHolder: async (root) => {
-        const [machine, id] = [root.launch?.from?.machine, root.coordinator_note?.coordinator];
-        if (!machine || !id || !startedByLinked(root, machine, id)) return null;
-        const computer = machines.nameOf(machine);
-        if (!computer) return null;
-        const holder = await machines.farCoordinators.holding(machine, id, root.id);
-        return holder === null ? null : { name: holder?.name ?? null, computer, away: holder === undefined };
-      },
+      linkedHolder,
       start: (body, note) => compose.startForCoordinator(body, note),
       linked: {
         machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
@@ -9993,6 +10024,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.
   const pins = createInboxPins({ store, serverSession, readBody: (req) => readBody(req), json });
   // The person's Add to Priority and Remove from Priority (packages/server/inbox-priority.ts).
+  const donePress = createInboxDone({ store, serverSession, readBody: (req) => readBody(req), json, scheduleSetAside });
   const priority = createInboxPriority({ store, serverSession, readBody: (req) => readBody(req), json, byOf: (req, body) => lineByOf(req, body) });
   // Tags on threads (packages/server/inbox-thread-tags.ts).
   const threadTags = createInboxThreadTags({ store, serverSession, readBody: (req) => readBody(req), json });
@@ -10950,7 +10982,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.
         for (const id of snoozedWorkers) counts?.delete(id);
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
-          (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
+          heldByLinked)) : merged;
         return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(far.behind ? { behind: true } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
           bare ? cards.map(decisionQueueItem) : cards });
 
@@ -12685,6 +12717,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const pinned = await pins.route(req, url);
       if (pinned) return pinned;
       // Add to Priority and Remove from Priority.
+      const doneAnswer = await donePress.route(req, url);
+      if (doneAnswer) return doneAnswer;
       const prioritized = await priority.route(req, url);
       if (prioritized) return prioritized;
       // Tags on threads (approval "inbox-thread-tags"): Add tag, untick, Remove from.
@@ -13012,6 +13046,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // (store.renameThread). The same guards as every window write. A linked machine's window and a phone send it
       // through the door (`threads/:id/name`, mark `thread-name`). An agent's `rename_thread` on a linked machine comes
       // the same way with `agent` (mark `agent-rename`, inbox-machines.ts renameThread): that agent's rename.
+      // An agent's `resolve_message` from a linked computer (inbox-machines.ts resolveThread; mark `agent-done`), never on
+      // the archive's route: held for a computer that is away, that one is drawn archived, unread or not.
+      const agentDoneMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/agent-done$/.exec(path);
+      if (agentDoneMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const threadId = agentDoneMatch[1]!;
+        if (store.message(threadId)?.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+        const { session, host } = (body.agent ?? {}) as { session?: unknown; host?: unknown };
+        const agent = { session: typeof session === "string" ? session : null, host: typeof host === "string" ? host : null };
+        const done = body.done === false ? agentNotDone(store, threadId) : agentDone(store, threadId, agent, agentLive, typeof body.newest_at === "string" ? body.newest_at : undefined);
+        return json({ done });
+      }
+
       const threadNameMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (threadNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -14286,6 +14335,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       phones: phonesOn,
       // The push's badge and `time_sensitive` (push version 2): the rows as the window places them, a session on a prompt in Stopped on you.
       rows: () => store.listRows().map(launch.rowDecorator()),
+      inDone: (threadId) => coordinatorList(new Set([threadId])).rows.some(inboxRowInDone),
       agents: {
         apply: (deviceId, request, commandId) => agentDoor.asAgent(deviceId, request, commandId),
         signalsFor: (line) => agentSignalsFor(line),
@@ -14463,6 +14513,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRiskAuto?.stop();
     shipWatch.close();
     shipIt.close();
+    doneRemind.close();
+    pullEnds.close();
+    store.flushDoneMarks();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
     unsubscribePlanLimits();
@@ -14526,12 +14579,12 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
  * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
  * "Show tag colors" off takes the looks away.
  */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean; ranking: readonly object[] }>(list: T): Omit<T, "tag_colours" | "tags_used" | "ranking"> {
-  const { tag_colours, tags_used: _tagsUsed, ranking: _ranking, ...rest } = list;
+function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
+  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
   if (tag_colours.show) return rest;
   const tags = list.tags.map((tag) => {
     const { look: _look, ...plain } = tag as { look?: unknown };
     return plain;
   });
-  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used" | "ranking">;
+  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }

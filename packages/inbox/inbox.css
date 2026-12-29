@@ -840,6 +840,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    no fade or scale, so its rows are there on the frame after the press; a phone's sheet keeps a short rise (below). */
 .ib-pm-pos { z-index: 80; outline: none; }
 .ib-pm { min-width: 184px; padding: 4px; border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); transform-origin: var(--transform-origin, top left); outline: none; font-size: var(--ib-fs-13, 13px); }
+/* Taller than its room (a low pane, a short window): it stays inside the window and scrolls. */
+.ib-pm-pos:not([data-phone]) > .ib-pm:is([data-thread-menu], [data-row-menu], [data-message-menu]) { max-height: var(--available-height, 100vh); overflow-y: auto; overscroll-behavior: contain; }
 @keyframes ib-pm-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
 .ib-pmi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); font-size: var(--ib-fs-13, 13px); white-space: nowrap; text-align: left; cursor: default; outline: none; user-select: none; }
 .ib-pmi .ib-ic { width: 15px; height: 15px; color: var(--muted-foreground); flex: none; }
@@ -3333,7 +3335,7 @@ pre code.pn-code {
   .ib-peek, .ib-peek[data-visible] { transition: none; }
 }
 /* The edge: click to collapse, drag to resize, a separator for the keyboard. */
-.ib-shell > .ib-edge-pos { position: fixed; top: calc(var(--ib-tour-bar-h, 0px) + var(--ib-bar-h, 0px)); bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
+.ib-shell > .ib-edge-pos { position: fixed; top: 0; bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
 .ib-edge { position: relative; display: flex; width: 0; flex-shrink: 0; outline: none; }
 .ib-handle { position: relative; z-index: 10; width: 0; flex-shrink: 0; cursor: col-resize; }
 .ib-handle-track { position: absolute; top: 0; bottom: 0; left: -2px; right: -2px; transition: background-color 150ms; }
@@ -4067,8 +4069,8 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 .ib-swa-trail { justify-content: flex-end; }
 .ib-swa-in { display: flex; align-items: center; justify-content: center; width: 96px; flex: none; }
 .ib-swa-v { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; line-height: 1.2; white-space: nowrap; }
-.ib-swa-lead .ib-swa-v { display: none; }
-.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"] { display: flex; }
+.ib-swa .ib-swa-v { display: none; }
+.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"], .ib-swl[data-trail="done"] .ib-swa-trail .ib-swa-v[data-v="done"], .ib-swl[data-trail="not-done"] .ib-swa-trail .ib-swa-v[data-v="not-done"] { display: flex; }
 .ib-swa-v svg { transition: scale 150ms ease-out; }
 .ib-swl[data-armed] .ib-swa-v svg { scale: 1.15; }
 /* The right swipe's look (Quiet): a calm neutral tint, quieter than Archive's. */
@@ -4973,6 +4975,13 @@ label.ib-anote-r:hover { background: color-mix(in oklab, var(--muted) 40%, trans
 }
 
 /* ───────────── Search (the approved "inbox-search" design; the palette after Workspaces' ui/command.tsx) ───────────── */
+/* The sidebar's Search entry: field-shaped, under the Tater mark, above Inbox. No key hint (no key opens it). */
+.pn-inbox .ib-sp-entry { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 0 8px; padding: 0 9px; width: 100%; flex: none; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); text-align: left; }
+.pn-inbox .ib-sp-entry:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
+.pn-inbox .ib-sp-entry .ib-kbd { border-color: var(--ib-kbd-line-s, var(--border)); background: var(--ib-kbd-bg-s, transparent); border-radius: var(--ib-r5-s, 4px); }
+.pn-inbox .ib-sp-entry svg.ib-ic { width: 15px; height: 15px; }
+/* ⌘K / Ctrl K, the one Inbox shortcut, at the entry's end. */
+.pn-inbox .ib-sp-entry .ib-sp-hint { margin-left: auto; }
 /* A phone's list header: the search icon beside the sidebar toggle (decision D3). The desktop header has none (D2). */
 .pn-inbox .ib-lhead-search { display: none; }
 
@@ -5195,8 +5204,22 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 }
 
 /* ───────────── Compose: a new message to a connected agent (approval record "inbox-compose-to-agent") ───────────── */
+/* The sidebar's Search entry and, at its right, the compose icon (32 px): one row, the entry keeps its look. */
+.ib-sp-entryrow { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; flex: none; }
+.pn-inbox .ib-sp-entryrow .ib-sp-entry { margin: 0; flex: 1; min-width: 0; width: auto; }
+.pn-inbox .ib-compose-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); }
+.pn-inbox .ib-compose-btn:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
+.pn-inbox .ib-compose-btn svg.ib-ic { width: 16px; height: 16px; }
 /* A phone's list header (and the Drafts page): the compose icon beside search. */
 .pn-inbox .ib-lhead-compose { display: none; }
+/* A wider window with the main sidebar closed: the list header's New message at its far right, drawn as the
+   header's other icon buttons (the sidebar toggle, the thread's close). Never on a phone (InboxList sets the
+   attribute only off a phone), so the phone's rules below keep their look. */
+.pn-inbox .ib-lhead-compose[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
+.pn-inbox .ib-lhead-search[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
+.pn-inbox .ib-lhead-search[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
+.pn-inbox .ib-lhead-search[data-sidebar-closed] + .ib-lhead-compose[data-sidebar-closed] { margin-left: 0; }
+.pn-inbox .ib-lhead-compose[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 
 /* The dialog: pinned to the upper part of the window like the search palette, 680 px wide. */
 .pn-inbox dialog.ib-cp, dialog.ib-cp {
@@ -9339,6 +9362,7 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 /* The ⋮ dots' ink ends on the rows' content edge, above the dates' right edge (its box reaches 15 px past them); the
    negative margin pulls every right-hand icon (filter, and Search and New message with the sidebar closed) along. */
 .ib-lhead .ib-lhead-more { margin-left: auto; margin-right: -15px; }
+.ib-lhead :is(.ib-lhead-search, .ib-lhead-compose)[data-sidebar-closed] ~ .ib-lhead-more { margin-left: 0; }
 .ib-bhead .ib-bhead-more { margin-left: 0; }
 .ib-pmi .ib-pmi-n { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* A menu item's keycap (the ⋮ Refresh's ⇧R): at the item's far right, as a count sits. */
@@ -11651,7 +11675,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* `archive`: Archive is in the thread's ⋯ sheet. `send`: "Send to…". The words it drops stay as hidden text, so
    the name is whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes the reply), as it
    does with `archive` when Archive was all it held. */
-.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+.ib-footrow[data-fit~="done"] [data-ended-done], .ib-footrow[data-fit~="done"] .ib-footended[data-done-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
 .ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 /* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
    before 17.4 drops. */
@@ -13772,8 +13796,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-tslot-sub { font-weight: 400; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tslot[data-hot] { background: color-mix(in srgb, var(--primary) 18%, var(--popover)); }
 .ib-tslot[data-hot] .ib-tslot-ic { background: var(--primary); color: var(--primary-foreground); }
-.ib-tslot[data-thread-place="archive"][data-hot] { background: color-mix(in srgb, var(--destructive) 15%, var(--popover)); }
-.ib-tslot[data-thread-place="archive"][data-hot] .ib-tslot-ic { background: var(--destructive); color: oklch(0.98 0 0); }
 .ib-tslot[data-refused] { color: var(--muted-foreground); }
 .ib-tslot[data-refused] .ib-tslot-ic { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {

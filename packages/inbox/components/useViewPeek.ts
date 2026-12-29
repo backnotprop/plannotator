@@ -9,7 +9,7 @@
  * phone), it closes and forgets a rest begun, so it never shows again without a new one.
  */
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
-import { aLayerShows } from '../app/useListView';
+import { aLayerShows } from '../app/listEscape';
 
 export const PEEK_OPEN_MS = 220;
 export const PEEK_CLOSE_MS = 280;

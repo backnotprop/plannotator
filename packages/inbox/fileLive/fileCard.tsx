@@ -1,9 +1,10 @@
 /** A file's card while it is being worked on: moving dots in its icon's box, who does it in the line under its name, and the whole card built anew from dots at each save. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { watchFile } from '../data/fileNews';
 import { machineOf } from '../inboxUrl';
 import { sizeCanvas } from './decode';
+import { useDrawnPicture } from './drawnPicture';
 import { dot, LATE_MS, moveDots, reduced, STEP_MS } from './dots';
 
 const DOT_STEPS = 16;
@@ -33,8 +34,8 @@ export interface FileCard extends State {
 
 const REST: State = { file: null, agent: null, working: false, reads: false, saves: 0 };
 
-/** `on`: this card shows the file as it is now (its newest one in the thread). */
-export function useFileCard(sent: InboxAttachmentState, on: boolean): FileCard {
+/** `on`: this card shows the file as it is now (its newest one in the thread). `picture`: what it draws of a picture file. */
+export function useFileCard(sent: InboxAttachmentState, on: boolean, picture?: (file: InboxAttachmentState) => string): FileCard {
   const [state, setState] = useState(REST);
   const [el, setEl] = useState<HTMLElement | null>(null);
   const attachment = useMemo<InboxAttachmentState>(() => {
@@ -88,12 +89,13 @@ export function useFileCard(sent: InboxAttachmentState, on: boolean): FileCard {
     };
   }, [on, el, id]);
 
-  return { ...state, attachment, box: useCallback((next: HTMLElement | null) => setEl(next), []) };
+  const drawn = useDrawnPicture(attachment, state.saves, picture && readInboxAttachmentKind(attachment.kind) === 'image' ? picture(attachment) : null);
+  return { ...state, ...drawn, box: useCallback((next: HTMLElement | null) => setEl(next), []) };
 }
 
 /** One card of a list: `children` draws it with the file as it is now. */
-export function FileCardLive({ sent, on, children }: { sent: InboxAttachmentState; on: boolean; children: (card: FileCard) => ReactNode }) {
-  return <>{children(useFileCard(sent, on))}</>;
+export function FileCardLive({ sent, on, picture, children }: { sent: InboxAttachmentState; on: boolean; picture?: (file: InboxAttachmentState) => string; children: (card: FileCard) => ReactNode }) {
+  return <>{children(useFileCard(sent, on, picture))}</>;
 }
 
 /** Pictures of the icon box's dots, one under the other. */

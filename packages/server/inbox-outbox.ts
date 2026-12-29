@@ -343,6 +343,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pin": "set",
   "POST pins": "set",
   "POST threads/:id/priority": "set",
+  // Done, Not done and their Undo, each named by its press.
+  "POST threads/:id/done": "set",
+  "POST threads/:id/agent-done": "set",
   // An agent's face or given name lives on the agent's own machine (approval "inbox-linked-marks"), keyed by its id.
   "POST agent-faces": "set",
   // A thread's tag lives on the thread's own machine, named by the tag's name, and a tag's rename, delete and

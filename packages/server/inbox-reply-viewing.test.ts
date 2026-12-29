@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_DONE_WAKE_LINE, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { inboxViewingLine } from "@plannotator/shared/inbox/uploads";
 import { inboxWakeText as modWakeText } from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexQueueMessage } from "./inbox-codex-wake";
@@ -85,11 +85,13 @@ test("the viewing line in the wake: after the words, under the details line, bef
   const [command] = await poll(server, "ses-a", project);
   const line = `(They sent this while viewing \`b-labels.png\`, from the 8:47 PM message ${sent.message_id}.)`;
   const expected = [
-    `[Thread ${sent.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`,
+    `[Thread ${sent.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled it, or it no longer matters, take it back: put its id in supersedes on your next message here. Your last message was just now]`,
     "",
     WORDS,
     "",
     line,
+    "",
+    INBOX_DONE_WAKE_LINE,
     "",
     "[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]",
   ];

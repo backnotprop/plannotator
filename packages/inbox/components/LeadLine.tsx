@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { scheduledOf, ScheduledTile, SuperCount, superOf, SuperTile } from '../scheduled/rowLook';
 import { RowAgents, RowAgentTiles, RowWhoTip, rowScriptOf } from './RowAgents';
 import { ProjectName } from './ProjectName';
@@ -11,6 +12,21 @@ import { RowPicture } from './RowPicture';
 import { rowAgent, slotSession } from './rowParts';
 import { RowSlot } from './RowSlot';
 import { CLOUD_SESSION_HOST } from '../cloud/cloudSessions';
+
+/** Hosts that share one logo are one kind. */
+export const kindOf = (host: string) => host.replace(/^cloud-(?=(claude|hermes|openclaw|muse|devin)$)/, '').replace(/^claude-(code|app)$/, 'claude');
+
+/** A row's agents: the last to write first, then in the order they joined. With only the last writer's host (an older Inbox), or a session not among them, every agent of that kind first. */
+export function writersOf(row: InboxListRow) {
+  const one = rowAgent(row);
+  const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name ?? row.last_agent?.name }] : [];
+  const last = row.last_agent;
+  if (!last || agents.length < 2) return agents;
+  const kind = (agent: { host: string | null; name?: string | null }) => kindOf(inboxMarkHost(agent.host, undefined, agent.name) ?? '');
+  const known = !!last.session && agents.some((agent) => agent.session === last.session);
+  const wrote = (agent: (typeof agents)[number]) => (known ? agent.session === last.session : kind(agent) === kind(last));
+  return [...agents.filter(wrote), ...agents.filter((agent) => !wrote(agent))];
+}
 
 /** The row's agents as its tiles, its words and its panel read them, and the project its panel names. */
 export function rowAgentsOf(row: InboxListRow, project: string) {
@@ -43,7 +59,7 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
     <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} style={pictured ? ({ '--name': project.length } as CSSProperties) : undefined} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
       {pictured ? <span className="ib-rwho"><RowPicture row={row} /></span> : withProject && <RowProjectMark row={row} />}
       {pictured && !cloud ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip && !pictured} pictured={pictured} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} said={pictured} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} {...(pictured && { said: true, participants: row.participants && writersOf(row) })} />}
     </span>
   );
   return pictured && tip ? <RowTip side="bottom" align="start" content={<RowWhoTip {...agents} />}>{lead}</RowTip> : lead;

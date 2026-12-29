@@ -30,7 +30,7 @@ import { createInboxFarSessions } from "./inbox-far-sessions";
 import { OUTBOX_KEEP_NOTICE_MS } from "./inbox-outbox";
 
 const COORDINATOR_KINDS = ["start", "send", "tell", "watch", "assistant", "switch", "answer", "plan", "made"] as const;
-const SHIP_KINDS = ["watch", "stop", "remind"] as const;
+const SHIP_KINDS = ["watch", "stop", "remind", "done"] as const;
 /**
  * Whose words a notice carries, as the thread's computer says beside the command (inbox-far-tags.ts `whoseNoteOf`): what
  * reaches and starts an agent there does so here too. A swarm member's say none, and stay out (inbox-far-host-wakes.ts).
@@ -45,7 +45,7 @@ const farWhose = (raw: unknown): FarWhose | null => {
   return by === "ship" ? ((known) => (known ? { by, kind: known } : null))(oneOf(SHIP_KINDS, kind)) : null;
 };
 /** A note that goes on to the session in place of a lost one, as on the thread's computer (store `moveFromLost`). */
-const goesOnFromLost = (whose: FarWhose | undefined): boolean => (whose?.by === "coordinator" && whose.kind !== "switch") || (whose?.by === "ship" && whose.kind !== "stop");
+const goesOnFromLost = (whose: FarWhose | undefined): boolean => (whose?.by === "coordinator" && whose.kind !== "switch") || (whose?.by === "ship" && whose.kind !== "stop" && whose.kind !== "done");
 
 /** One wake a linked machine handed this Inbox for one of its sessions. */
 export interface FarWake {
@@ -138,6 +138,7 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (flag(c.new_thread)) out.new_thread = true;
   // Which repository a cloud session started here for that thread works in.
   if (typeof c.repository === "string" && /^[a-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._~-]+)+$/.test(c.repository) && c.repository.length <= 300) out.repository = c.repository;
+  if (flag(c.done_known)) out.done_known = true;
   // Send now on the thread's computer: this Inbox hands it into the running turn, as its own Send now.
   if (flag(c.now)) out.now = true;
   // Which of its words are the person's own, as the thread's computer told it: a reply that carries none goes in whole.

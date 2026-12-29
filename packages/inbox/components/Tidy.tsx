@@ -14,6 +14,7 @@ import { PhoneMenuSheet } from './PhoneMenuSheet';
 import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
+import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { LIST_LOOK_OPTIONS, type ListLook, type MenuLookKey } from '../listLook';
 import { THREAD_PANEL_LABEL } from '../threadPanel';
 import { LIST_VIEW_LABEL, LIST_VIEW_OPTIONS, type ListView } from '../listView';
@@ -242,9 +243,11 @@ export function TidyMenu({
   onSelect,
   selectTag,
   markAllRead,
+  archiveAll,
   showArchived,
   tagColours,
   onEditColumns,
+  folded,
 }: {
   tidy: TidyController;
   phone: boolean;
@@ -273,6 +276,8 @@ export function TidyMenu({
    * project menu's item. Greyed while none does. Absent (the Board, the tour): no item.
    */
   markAllRead?: { disabled: boolean; onClick: () => void };
+  /** "Archive all", after it: every row the Done list shows. Absent (any other list): no item. */
+  archiveAll?: { disabled: boolean; onClick: () => void };
   /** "Show archived" (approval "inbox-archived-group"), after it: the Archived group under the list. Absent: no item. */
   showArchived?: { on: boolean; onChange: (on: boolean) => void };
   /**
@@ -282,6 +287,8 @@ export function TidyMenu({
   tagColours?: { on: boolean; onChange: (on: boolean) => void };
   /** "Edit columns" (the Board's, board/EditColumnsDialog.tsx), after Refresh. Absent (the list, the tour): no item. */
   onEditColumns?: () => void;
+  /** Desktop, a header with no room (useDesktopHeadFold): its Search and New thread, first. Absent: no items. */
+  folded?: { onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -325,6 +332,21 @@ export function TidyMenu({
             <Menu.Popup className="ib-pm" aria-label={tidy.surface === 'board' ? 'Board' : 'Inbox'} data-tidy-menu-popup="">
               {/* A phone: its rows outgrow the screen, so a sheet with a head that stays and a way out (PhoneMenuSheet). */}
               <PhoneMenuSheet phone={phone} title={tidy.surface === 'board' ? 'Board' : 'Inbox'} onClose={() => setMenuOpen(false)}>
+                {folded?.onSearch && (
+                  <Menu.Item className="ib-pmi" label="Search" data-open-search="" onClick={() => trigger.current && folded.onSearch?.(trigger.current)}>
+                    <Icon name="search" size={15} />
+                    Search
+                    <ShortcutHint scope={inboxSearchShortcuts} action="openSearch" className="ib-kbd ib-pmi-kbd" />
+                  </Menu.Item>
+                )}
+                {folded?.onCompose && (
+                  <Menu.Item className="ib-pmi" label="New thread" data-open-compose="" onClick={() => trigger.current && folded.onCompose?.(trigger.current)}>
+                    <Icon name="compose" size={15} />
+                    New thread
+                    <ShortcutHint scope={inboxAppShortcuts} action="compose" className="ib-kbd ib-pmi-kbd" />
+                  </Menu.Item>
+                )}
+                {folded && <Menu.Separator className="ib-pm-sep" />}
                 <Menu.Item
                   className="ib-pmi"
                   label="Tidy"
@@ -355,8 +377,14 @@ export function TidyMenu({
                 )}
                 {markAllRead && (
                   <Menu.Item className="ib-pmi" label="Mark all as read" disabled={markAllRead.disabled} data-list-mark-all-read="" onClick={markAllRead.onClick}>
-                    <Icon name="checkCircle" size={15} />
+                    <Icon name="mailOpen" size={15} />
                     Mark all as read
+                  </Menu.Item>
+                )}
+                {archiveAll && (
+                  <Menu.Item className="ib-pmi" label="Archive all" disabled={archiveAll.disabled} data-list-archive-all="" onClick={archiveAll.onClick}>
+                    <Icon name="archive" size={15} />
+                    Archive all
                   </Menu.Item>
                 )}
                 <Menu.Item className="ib-pmi" label="Refresh" data-tidy-refresh="" onClick={onRefresh} aria-keyshortcuts={refreshKeys}>

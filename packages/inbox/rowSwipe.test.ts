@@ -25,7 +25,7 @@ import {
   swipeOffset,
 } from './rowSwipe';
 
-const BOTH = { lead: 'read', trail: 'archive' } as const;
+const BOTH = { lead: 'read', trail: 'done' } as const;
 const PHONE = 390;
 
 test('a move is decided only past the slop, and only a mostly sideways one is a swipe', () => {
@@ -61,7 +61,7 @@ test('the row follows the finger 1:1 up to the commit distance, then resists, an
   expect(past).toBeLessThan(commit + 100);
   expect(Math.abs(swipeOffset(-5000, PHONE, BOTH))).toBeLessThan(PHONE);
   // A side with no action only resists, a little.
-  const none = swipeOffset(200, PHONE, { lead: null, trail: 'archive' });
+  const none = swipeOffset(200, PHONE, { lead: null, trail: 'done' });
   expect(none).toBeGreaterThan(0);
   expect(none).toBeLessThan(40);
 });
@@ -96,7 +96,7 @@ test('a flick toward the action runs it from a short distance; a flick the other
 });
 
 test('a side with no action never runs or rests open', () => {
-  expect(releaseOutcome(300, 2, PHONE, { lead: null, trail: 'archive' })).toBe('close');
+  expect(releaseOutcome(300, 2, PHONE, { lead: null, trail: 'done' })).toBe('close');
   expect(releaseOutcome(-300, -2, PHONE, { lead: 'read', trail: null })).toBe('close');
   expect(releaseOutcome(0, 3, PHONE, BOTH)).toBe('close');
 });
@@ -141,16 +141,16 @@ const CAN = { markRead: true, markUnread: true };
 
 test("a row's swipes are its hover action (right) and the row menu's Archive (left)", () => {
   // Waits on the person: Mark read (Quiet) and Archive.
-  expect(rowSwipeActions(row(), 'waiting', CAN)).toEqual({ lead: 'read', trail: 'archive' });
+  expect(rowSwipeActions(row(), 'waiting', CAN)).toEqual({ lead: 'read', trail: 'done' });
   // Read, an agent wrote last: Mark unread, as the hover action.
   const read = row({ section: 'quiet', unread: false, waiting_on_person: false, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null } });
-  expect(rowSwipeActions(read, 'quiet', CAN)).toEqual({ lead: 'mark-unread', trail: 'archive' });
+  expect(rowSwipeActions(read, 'quiet', CAN)).toEqual({ lead: 'mark-unread', trail: 'done' });
   // A seen update the list still holds in New: Mark unread there too (the hover action's choice).
   expect(rowSwipeActions(read, 'new', CAN).lead).toBe('mark-unread');
   // A snoozed row offers what its hover action does.
-  expect(rowSwipeActions(row({ snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-10-10T10:00:00.000Z' } } as Partial<InboxListRow>), 'snoozed', CAN)).toEqual({ lead: 'read', trail: 'archive' });
+  expect(rowSwipeActions(row({ snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-10-10T10:00:00.000Z' } } as Partial<InboxListRow>), 'snoozed', CAN)).toEqual({ lead: 'read', trail: 'done' });
   // Archived and shown in place: nothing to swipe.
   expect(rowSwipeActions(row({ resolved_at: '2026-10-10T12:00:00.000Z' }), 'waiting', CAN)).toEqual({ lead: null, trail: null });
   // A list without Mark read or Mark unread: Archive alone.
-  expect(rowSwipeActions(row(), 'waiting', { markRead: false, markUnread: false })).toEqual({ lead: null, trail: 'archive' });
+  expect(rowSwipeActions(row(), 'waiting', { markRead: false, markUnread: false })).toEqual({ lead: null, trail: 'done' });
 });

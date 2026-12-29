@@ -42,7 +42,7 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
             sort: { ...listSort, by: key },
             sections: (sections, live) => prioritySections(sections, now, live ? now : held),
             holds: (row) => inPriority(row, now, held),
-            infos: (sections) => priorityInfos(sections, key, (id) => (now.get(id) ?? held.get(id))!, titleOf, names),
+            infos: (sections) => priorityInfos(sections, key, (id) => now.get(id) ?? held.get(id), titleOf, names),
           }
         : null,
     [key, listSort, now, held, names],

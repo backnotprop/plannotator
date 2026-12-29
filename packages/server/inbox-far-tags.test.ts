@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
-import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_DONE_WAKE_LINE, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxFarTags, FAR_AGENT_REPLY_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, TAG_ACROSS_MARK, type FarReplyInput } from "./inbox-far-tags";
@@ -231,6 +231,14 @@ describe("the wake, on the agent's own computer", () => {
     // Delivered: no longer handed, kept across a restart.
     expect(laptopWakes.delivered(FAR, reply.id)?.delivered_at).toBeTruthy();
     expect(laptopWakes.pendingFor(FAR)).toEqual([]);
+  });
+
+  test("a reply's wake says when to move the thread to Done on the agent's computer too, when the thread's computer has Done", () => {
+    const wakes = createInboxFarWakes({ dataDir: temp("laptop") });
+    const command = { type: "reply", id: MSG(3), thread_id: MSG(1), reply_to: null, subject: null, body: "Go.", url: "http://studio/" };
+    wakes.receive(STUDIO, { reply_id: MSG(3), thread_id: MSG(1), session: FAR, host: "claude-code", command: { ...command, done_known: true } }, (id) => id);
+    wakes.receive(STUDIO, { reply_id: MSG(4), thread_id: MSG(1), session: FAR, host: "claude-code", command: { ...command, id: MSG(4) } }, (id) => id);
+    expect(wakes.pendingFor(FAR).map((w) => inboxWakeText(w.command!).includes(INBOX_DONE_WAKE_LINE))).toEqual([true, false]);
   });
 
   test("a wake keeps the fields a reply's wake words, Send now and the details line included; never a Tidy or a far link", () => {

@@ -1331,11 +1331,11 @@ export function createInboxLaunch(options: {
 
   /**
    * What waits for `session` from the person, oldest first: never the note that its questions moved (resolve_message's
-   * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`). Those go to a session that comes on its own; they
+   * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`), nor the Done list's reminder (`done`). Those go to a session that comes on its own; they
    * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
    * notice to an agent a thread or a coordinator's chat was taken from, nor a reply that may have gone: no start sends it again.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !m.tags?.some((t) => t.session === session && t.handed_away) && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !m.tags?.some((t) => t.session === session && t.handed_away) && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && m.ship_note?.kind !== "done" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
 
   /** Those that start an agent whose process ended. Words from a linked computer older than a day do not: they go in with its next start. */
   const startsFor = (session: string): InboxMessage[] => personPending(session).filter((m) => store.message(m.id) || now() - Date.parse(m.created_at) < FAR_STARTS_MS);

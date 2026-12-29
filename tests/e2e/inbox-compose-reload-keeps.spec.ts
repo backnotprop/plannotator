@@ -63,7 +63,7 @@ test('a reload inside the pause keeps what New message holds: the words are a dr
   page.on('dialog', (dialog) => void dialog.accept());
   try {
     await page.goto(url);
-    await page.locator('[data-window-strip] [data-open-compose]').click();
+    await page.locator('.ib-side [data-open-compose]').click();
     const dialog = page.locator('dialog[data-compose]');
     const text = dialog.getByRole('textbox', { name: 'Message' });
     await expect(text).toBeFocused();
@@ -91,7 +91,7 @@ test('a pause saves New message by itself: the tab then closes without asking, a
   });
   try {
     await page.goto(url);
-    await page.locator('[data-window-strip] [data-open-compose]').click();
+    await page.locator('.ib-side [data-open-compose]').click();
     const text = page.locator('dialog[data-compose]').getByRole('textbox', { name: 'Message' });
     await expect(text).toBeFocused();
     const words = 'Ada Novak wants the retry worker to log a 409 once, then stop.';
@@ -123,7 +123,7 @@ test('proof: what New message shows once a pause saved it, desktop light and dar
   page.on('dialog', (dialog) => void dialog.accept());
   try {
     await page.goto(url);
-    await page.locator('[data-window-strip] [data-open-compose]').click({ timeout: 15_000 });
+    await page.locator('.ib-side [data-open-compose]').click({ timeout: 15_000 });
     const dialog = page.locator('dialog[data-compose]');
     const text = dialog.getByRole('textbox', { name: 'Message' });
     await expect(text).toBeFocused();
