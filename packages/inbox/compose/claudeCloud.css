@@ -27,9 +27,13 @@
 .ib-cp-cloudat { display: inline-flex; align-items: baseline; gap: 2px; flex: 0 1 auto; min-width: 0; }
 .ib-cp-cloudat > button { flex: 0 1 auto; min-width: 4em; }
 .ib-cp-cloudat > button > bdi { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-cp-cloudat > button > svg, .ib-cp-cloudat > .ib-cp-in { flex: none; }
+.ib-cp-cloudat > button > :is(svg, .ib-cp-clouddot), .ib-cp-cloudat > .ib-cp-in { flex: none; }
+.ib-cp-clouddot { margin: 0 calc(-1 * var(--ib-cp-cloudgap, 7px)); white-space: pre; }
+.ib-cp-startlineb > .ib-cp-clouddot { --ib-cp-cloudgap: 4px; }
+.ib-cp-to[data-start] > .ib-cp-startin:has(> .ib-cp-cloudat) { flex-shrink: 40; }
 .ib-cp-cloudat > .ib-cp-cloudon { flex: 0 2 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-startline > .ib-cp-cloudat { flex: 0 1 auto; align-items: center; }
+.ib-cp-startline:has(> .ib-cp-cloudat) { flex-wrap: wrap; row-gap: 2px; }
 .ib-cp-picker.ib-cp-rvpulls.ib-cp-cloudmenu:not([data-phone]) { top: 46px; left: auto; right: 14px; width: min(440px, calc(100% - 28px)); }
 .ib-cp-cloudnote { flex: none; padding: 0 16px 8px 81px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
 .ib-cp[data-phone] .ib-cp-cloudnote { padding: 2px 18px 6px; }

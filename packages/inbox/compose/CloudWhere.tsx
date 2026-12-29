@@ -67,7 +67,13 @@ export function useCloudWhere(input: { start: (ComposeStart & { machine: string 
       <span ref={box} className="ib-cp-cloudat">
         <Tip content={words} cut>
           <button type="button" className={className} data-compose-repo={at?.repo.repo ?? ''} aria-haspopup="listbox" aria-expanded={open === 'repo'} aria-label={at ? `Repository: ${at.repo.repo}${!many && branch ? `, ${branch}` : ''}. Change` : words} onClick={press('repo')}>
-            <bdi>{many ? at!.repo.repo : words}</bdi>
+            <bdi data-cuts-first="">{at ? at.repo.repo : words}</bdi>
+            {!many && branch && (
+              <>
+                <span className="ib-cp-clouddot"> · </span>
+                <bdi>{branch}</bdi>
+              </>
+            )}
             <Icon name="chevD" size={chevron} />
           </button>
         </Tip>
@@ -76,7 +82,7 @@ export function useCloudWhere(input: { start: (ComposeStart & { machine: string 
             <span className="ib-cp-in">·</span>
             <Tip content={branch ?? ''} cut>
               <button type="button" className={className} data-compose-branch={branch ?? ''} aria-haspopup="listbox" aria-expanded={open === 'branch'} aria-label={`Branch: ${branch}. Change`} onClick={press('branch')}>
-                <bdi>{branch}</bdi>
+                <bdi data-cuts-first="">{branch}</bdi>
                 <Icon name="chevD" size={chevron} />
               </button>
             </Tip>
