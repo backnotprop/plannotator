@@ -12,10 +12,9 @@ import { FaceOfMark } from '../icons';
 import { useGivenRowMarks } from '../letterMarks';
 import { scheduledOf, superOf } from '../scheduled/rowLook';
 import { agentName, namesList } from '../tags';
-import { rowAgentsOf } from './LeadLine';
+import { kindOf, rowAgentsOf, writersOf } from './LeadLine';
 import { RowWhoTip } from './RowAgents';
 import { PointedTip } from './RowTip';
-import { writersOf } from './rowWriters';
 
 const MOST = 3;
 const NO_SESSIONS: ReadonlySet<string> = new Set();
@@ -26,9 +25,6 @@ export interface RowTool {
   agent: string | null;
   face: AgentFace;
 }
-
-/** Hosts that share one logo are one kind. */
-const kindOf = (host: string) => host.replace(/^cloud-(?=(claude|hermes|openclaw|muse|devin)$)/, '').replace(/^claude-(code|app)$/, 'claude');
 
 /** Each kind of agent in the row once, the last to write first; a script, or a tool with no logo, has none. */
 export function rowTools(row: InboxListRow, ohMyPi: ReadonlySet<string> = NO_SESSIONS, faceOf: (session: string) => AgentFace = agentFaceOf): RowTool[] {
@@ -41,16 +37,12 @@ export function rowTools(row: InboxListRow, ohMyPi: ReadonlySet<string> = NO_SES
     const kind = kindOf(mark ?? '');
     if (!tools.has(kind)) tools.set(kind, { host: mark, agent: face === 'agent' ? null : session, face });
   }
-  // An older Inbox says only the last writer's host, which may be several of the row's agents.
-  const last = row.last_agent?.host ? kindOf(inboxMarkHost(row.last_agent.host, undefined, row.last_agent.name)) : null;
-  const first = last === null ? undefined : tools.get(last);
-  const all = [...tools.values()];
-  return (first && !row.last_agent?.session ? [first, ...all.filter((t) => t !== first)] : all).slice(0, MOST);
+  return [...tools.values()].slice(0, MOST);
 }
 
-/** How several stand together: side by side. */
+/** The last to write in colour at the end, the others behind it (look.css). */
 function Logos({ tools }: { tools: readonly RowTool[] }) {
-  return tools.map((tool) => <FaceOfMark key={`${tool.host} ${tool.agent}`} host={tool.host} agent={tool.agent} face={tool.face} />);
+  return tools.map((tool) => <FaceOfMark key={`${tool.host} ${tool.agent}`} host={tool.host} agent={tool.agent} face={tool.face} />).reverse();
 }
 
 /**

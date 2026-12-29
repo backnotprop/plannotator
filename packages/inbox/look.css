@@ -41,6 +41,7 @@
   --ib-cur-bg: var(--ib-sel-today); --ib-cur-fg: var(--foreground); --ib-cur-shadow: none;
 }
 :root.light .pn-inbox {
+  --look-behind: grayscale(1);
   --look-box: var(--look-face);
   --look-ground: var(--inbox-ground, oklab(from var(--background) min(l, 0.945) a b));
   --look-ink-lch: var(--pn-lch) oklch(from var(--foreground) min(l, 0.42) c h); --look-ink: var(--look-ink-lch, oklab(from var(--foreground) min(l, 0.42) a b));
@@ -436,11 +437,16 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-row-who { flex: 1000 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; clip-path: inset(0 clamp(0px, (min(4em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--look-quiet); }
 .pn-inbox .ib-place-name + .ib-row-who { margin-left: 6px; }
 .pn-inbox .ib-w-proj > :is(.ib-place-name, .ib-row-who) { line-height: 1.3; }
-/* The tools that write in the thread, in their own colours; a one-colour logo is the words' ink, so it shows on every theme. */
-.pn-inbox .ib-row-logos { position: relative; flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px; line-height: 0; color: var(--foreground); }
+/* The tools that write in the thread: the last to write in its own colours at the end, the others small and grey behind it.
+   Each is cut round the one over it by a mask, so the gap is whatever ground the row has. */
+.pn-inbox .ib-row-logos { position: relative; flex: none; align-self: center; display: inline-flex; align-items: center; line-height: 0; color: var(--foreground); }
 .pn-inbox .ib-row-logos::after { content: ''; position: absolute; inset: -7px -5px; }
 .pn-inbox .ib-row-logos > .ib-mk { width: 14px; height: 14px; }
 .pn-inbox .ib-row-logos > .ib-mk > :is(svg, img) { width: 14px; height: 14px; }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child) { --front: calc(100% + 5px); width: 12px; height: 12px; filter: var(--look-behind, grayscale(1) brightness(1.6)); opacity: .5; -webkit-mask-image: radial-gradient(circle at var(--front) 50%, transparent 8.5px, #000 9px); mask-image: radial-gradient(circle at var(--front) 50%, transparent 8.5px, #000 9px); }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child):dir(rtl) { --front: -5px; }
+.pn-inbox .ib-row-logos > .ib-mk:last-child:not(:first-child) { margin-inline-start: -1px; }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child) > :is(svg, img) { width: 12px; height: 12px; }
 .pn-inbox .ib-mrow :is(.ib-m3, .ib-m4) > .ib-row-logos { order: 1; }
 
 /* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */

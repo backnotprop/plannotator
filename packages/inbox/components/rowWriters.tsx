@@ -5,21 +5,11 @@ import { scheduledOf, superOf } from '../scheduled/rowLook';
 import { labelOf, titledOnly, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { reads } from '../thread/speaker';
-import { rowAgentsOf } from './LeadLine';
+import { rowAgentsOf, writersOf } from './LeadLine';
 import { RowWhoTip } from './RowAgents';
-import { rowAgent, titleOf } from './rowParts';
+import { titleOf } from './rowParts';
 import { useListSessionLabels } from './RowSlot';
 import { RowTip } from './RowTip';
-
-/** A row's agents: the last to write first where the row says which it was, then in the order they joined. */
-export function writersOf(row: InboxListRow) {
-  const one = rowAgent(row);
-  const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name }] : [];
-  const last = row.last_agent;
-  // An older Inbox says only the host: then the one agent of it.
-  const wrote = last?.session ? agents.find((a) => a.session === last.session) : agents.filter((a) => a.host === last?.host).length === 1 ? agents.find((a) => a.host === last?.host) : undefined;
-  return wrote ? [wrote, ...agents.filter((a) => a !== wrote)] : agents;
-}
 
 /**
  * The names of a row's agents, for after its project's name, "+N" past three; null when none has a name of its own: one
