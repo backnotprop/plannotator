@@ -3,23 +3,21 @@
  * stores. What regresses: the order; an agent's item above, or undoing, the person's choice; an item that lingers after
  * its answer; an item for a linked computer's thread kept here, or taken there as the person's own; an older file lost;
  * a re-rank on an older computer dropping what it left out; an agent taking back another's item; a message anywhere
- * reading every ranked thread from disk again.
+ * reading every ranked thread from disk again; work held up that no agent is told it may rank, or a send nagged about it
+ * when nothing is held up, it is ranked, or it was told before.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { InboxRankedThread } from "@plannotator/core/inbox-types";
-import { mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
-import { checkPriorityItem } from "@plannotator/shared/inbox/priority";
+import { checkPriorityItem, inboxNotRankedText } from "@plannotator/shared/inbox/priority";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentThreadsDoorAnswer } from "./inbox-far-find";
 import { farSendMessage } from "./inbox-far-send";
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { farAgentReply, farReplyDeps, type FarReplyDeps } from "./inbox-mcp-far-reply";
-import { applyAgentPriority } from "./inbox-mcp-priority";
 import type { PeerLink } from "./inbox-peer-link";
 
 const roots: string[] = [];
@@ -33,13 +31,13 @@ type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise
 const MINI = `ibx_01JZ${"0".repeat(20)}A1`;
 const question = (prompt: string, lines = "") => `:::question\n${prompt}\n${lines ? `\n${lines}\n` : ""}\n- [ ] Yes\n- [ ] No\n:::`;
 
-function computer(on = true) {
+function computer() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-priority-ranking-")));
   roots.push(root);
   let clock = Date.parse("2026-12-20T10:00:00.000Z");
   const store = InboxStore.open(root, { now: () => new Date((clock += 60_000)) });
   const project = store.ensureProject({ name: "api", root: join(root, "api") });
-  const context = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project, rankingOn: () => on } as unknown as InboxMcpContext;
+  const context = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
   const call = async (tool: string, input: Record<string, unknown>) => {
     const tools = (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
     const result = await tools[tool]!.handler({ agent_session: "ses_a", ...input }, {});
@@ -58,16 +56,14 @@ function computer(on = true) {
   return { root, store, context, call, send, list, names, answer };
 }
 
-test("the person's own first, then urgency, how much it blocks, and age", async () => {
+test("urgency, how much it blocks, and age", async () => {
   const c = computer();
   await c.send("old high", { why: "w", urgency: "high", blocks: ["a"] });
   await c.send("new high", { why: "w", urgency: "high", blocks: ["a"] });
   await c.send("wide high", { why: "w", urgency: "high" }, question("wide?", "Holds up: b; c; B"));
   await c.send("urgent", { why: "w", urgency: "urgent" });
-  const pinned = await c.send("pinned");
-  c.store.setPriority(pinned, true);
-  expect(await c.names()).toEqual(["pinned", "urgent", "wide high", "old high", "new high"]);
-  expect((await c.list())[2]!.blocks).toEqual(["b", "c"]);
+  expect(await c.names()).toEqual(["urgent", "wide high", "old high", "new high"]);
+  expect((await c.list())[1]!.blocks).toEqual(["b", "c"]);
 });
 
 test("an agent that re-ranks another's item keeps the reasons it leaves out, and every agent reads them", async () => {
@@ -81,14 +77,13 @@ test("an agent that re-ranks another's item keeps the reasons it leaves out, and
   expect((await c.list())[0]!.blocks).toEqual([]);
 });
 
-test("an agent never undoes the person's pin, nor puts back what they took out until something new waits", async () => {
+test("an agent never puts back what they took out until something new waits", async () => {
   const c = computer();
   const thread = await c.send("release", { why: "w", urgency: "low" });
-  c.store.setPriority(thread, true);
+  expect(await c.list()).toMatchObject([{ thread_id: thread, urgency: "low" }]);
   await c.call("send_message", { reply_to: thread, body: "Never mind.", priority: false });
-  expect(await c.list()).toMatchObject([{ thread_id: thread, pinned: true, why: null }]);
+  expect(await c.list()).toEqual([]);
 
-  c.store.setPriority(thread, false);
   await c.call("send_message", { reply_to: thread, body: question("Again?"), priority: { why: "w", urgency: "high" } });
   const before = c.store.setPriority(thread, false);
   expect(await c.list()).toEqual([]);
@@ -126,7 +121,7 @@ test("an item leaves when answered, when the question is withdrawn, or when all 
 
 test("a linked computer's thread: the item is written there, never as the person's own, and both lists show it in one order", async () => {
   const here = computer();
-  const mini = computer(false);
+  const mini = computer();
   const thread = await mini.send("on mini");
   await here.send("here", { why: "w", urgency: "medium" });
 
@@ -136,7 +131,7 @@ test("a linked computer's thread: the item is written there, never as the person
     placeOf: async () => ({ machine: MINI, thread_id: thread }),
     nameOf: () => "Mini",
     takes: () => true,
-    ranks: { on: () => true, takes: () => marks.includes("priority-items"), whole: () => true, itemOf: async () => null },
+    ranks: { takes: () => marks.includes("priority-items"), whole: () => true, itemOf: async () => null },
     heldWrite: () => null,
     dismissHeld: () => {},
     holdWrite: async (_machine: string, _route: string, body: Record<string, any>) => {
@@ -155,9 +150,8 @@ test("a linked computer's thread: the item is written there, never as the person
   here.context.findOnMachines = () => find;
   expect((await here.list()).map((r) => [r.name, r.machine?.id ?? null, r.why])).toEqual([["on mini", MINI, "the release"], ["here", null, "w"]]);
 
-  mini.store.setPriority(thread, true);
   await reply(false, "k2");
-  expect(mini.store.priorities().threads.map((e) => e.thread_id)).toEqual([thread]);
+  expect(mini.store.priorityRanking()).toEqual([]);
 
   marks.splice(1, 1);
   const older = await reply({ why: "w", urgency: "high" }, "k3");
@@ -167,7 +161,7 @@ test("a linked computer's thread: the item is written there, never as the person
 
 test("a re-rank on an older linked computer sends every field, and nothing when its item cannot be read; a current one is sent what was given", async () => {
   const here = computer();
-  const mini = computer(false);
+  const mini = computer();
   const thread = await mini.send("release");
   const item = () => mini.store.priorityRanking()[0]!;
   const first = { why: "Codex waits for the answer", urgency: "high" as const, blocks: ["Codex docs", "the site"], blocked_by: ["the audit"] };
@@ -195,7 +189,7 @@ test("a re-rank on an older linked computer sends every field, and nothing when 
         return { state: "delivered", answer: await farSendMessage(mini.context, { machine: MINI, machine_name: "Studio", session: "ses_a", host: "claude-code", name: "Claude Code", args: body.args }) };
       },
     };
-    const deps = farReplyDeps(machines as never, { placeOf: () => null }, here.store.dir, () => true);
+    const deps = farReplyDeps(machines as never, { placeOf: () => null }, here.store.dir);
     return farAgentReply(deps, { body: "Still waiting.", reply_to: thread, agent_session: "ses_a", idempotency_key: `k${sent.length}`, priority }, async () => "", undefined);
   };
   const older = ["priority", "priority-items", "tag-across"];
@@ -238,33 +232,50 @@ test("an agent takes back only its own item, also after another re-ranked it; th
   expect(await c.list()).toEqual([]);
 });
 
-test("an agent whose ranking is off takes out only a plain mark: another's rank stays, its result says so, and its owner may re-rank", async () => {
+test("marks of every kind rank nothing; a marked thread an agent ranked sits by its reasons, and Remove with its Undo works on it", async () => {
   const c = computer();
-  const thread = await c.send("release", { why: "mine", urgency: "high" });
-  const off = async () => {
-    const answer = await farSendMessage(c.context, { machine: MINI, machine_name: "Mini", session: "ses_b", host: "codex", name: "Codex", args: { reply_to: thread, body: "Not needed now.", priority: false } });
-    return JSON.stringify(answer);
-  };
-  const kept = await off();
-  expect(kept).toContain("Still in the Priority list");
-  expect(kept).not.toContain("Out of the person's Priority");
-  expect(await c.list()).toMatchObject([{ why: "mine", by: { session: "ses_a" } }]);
-  expect((await c.call("send_message", { reply_to: thread, body: "Two wait now.", priority: { why: "two wait", urgency: "urgent" } })).text).toContain("In the Priority list, place 1");
-
-  await c.call("send_message", { reply_to: thread, body: "Done.", priority: false });
-  expect(await off()).toContain("Out of the person's Priority");
+  const ids = await Promise.all(["person", "command", "unknown"].map((name) => c.send(name)));
+  const both = await c.send("both", { why: "w", urgency: "low" });
+  await c.send("urgent", { why: "w", urgency: "urgent" });
+  const at = "2026-12-01T00:00:00.000Z";
+  const file = join(c.root, "inbox", "priority.json");
+  const threads = [{ thread_id: ids[0], at, by_person: true }, { thread_id: ids[1], at, by: { host: "codex", session: "ses_b" } }, { thread_id: ids[2], at }, { thread_id: both, at }];
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), threads }));
+  const store = InboxStore.open(c.root);
+  const names = () => store.priorityRanking().map((r) => r.name);
+  expect(names()).toEqual(["urgent", "both"]);
+  expect(JSON.parse(readFileSync(file, "utf8")).threads).toEqual(threads);
+  const before = store.setPriority(both, false);
+  expect(names()).toEqual(["urgent"]);
+  store.restorePriority(both, before);
+  expect(names()).toEqual(["urgent", "both"]);
+  expect(JSON.parse(readFileSync(file, "utf8")).threads).toEqual(threads);
 });
 
-test("a mark an agent made before the ranking is a pin of nobody known: taking an item back says it stays", async () => {
+test("a thread the person added: the list says so, an agent ranks it with a reason, and its off leaves it in, on a linked computer's thread too", async () => {
   const c = computer();
-  const thread = await c.send("release", { why: "mine" });
-  applyAgentPriority(c.store, thread, true);
-  expect((await c.call("send_message", { reply_to: thread, body: "Done.", priority: false })).text).toContain("Your item is out of the Priority list. The thread is still pinned there");
-  expect((await c.list())[0]).not.toHaveProperty("by_person");
-  c.store.setPriority(thread, false);
+  const thread = await c.send("notes", undefined, "Working.");
   c.store.setPriority(thread, true);
-  expect((await c.list())[0]).toMatchObject({ pinned: true, by_person: true });
-  expect(InboxStore.open(c.root).priorityRanking()[0]).toMatchObject({ pinned: true, by_person: true });
+  const list = async () => (await c.call("read_thread", { priority_list: true })).text;
+  expect(await list()).toContain("added by the person");
+  expect((await c.call("send_message", { reply_to: thread, body: "Still working.", priority: { why: "the release waits on it", urgency: "high" } })).text).toContain("In the Priority list, place 1");
+  expect(await list()).toContain("Why: the release waits on it");
+  const off = "The person added this thread, so it stays in.";
+  expect((await c.call("send_message", { reply_to: thread, body: "Done.", priority: false })).text).toContain(off);
+  expect(await c.list()).toMatchObject([{ thread_id: thread, why: null, added_by_person: expect.any(String) }]);
+  const far = await farSendMessage(c.context, { machine: MINI, machine_name: "Mini", session: "ses_b", host: "codex", name: "Codex", args: { reply_to: thread, body: "Done here too.", priority: false } });
+  expect(JSON.stringify(far)).toContain(off);
+  expect(await c.names()).toEqual(["notes"]);
+});
+
+test("`priority: true` ranks the thread with no details, from an agent here and from a linked computer that sends only that", async () => {
+  const c = computer();
+  const thread = await c.send("release", true);
+  expect(await c.list()).toMatchObject([{ thread_id: thread, urgency: "medium", why: "release?" }]);
+  const other = await c.send("docs");
+  await farSendMessage(c.context, { machine: MINI, machine_name: "Mini", session: "ses_b", host: "codex", name: "Codex", args: { reply_to: other, body: question("Ship the docs?"), priority: true } });
+  expect((await c.names()).sort()).toEqual(["docs", "release"]);
+  expect(c.store.priorities().threads).toEqual([]);
 });
 
 test("with every thread out of memory, an unrelated message costs no thread read; a line in a ranked or named one is seen", async () => {
@@ -272,44 +283,61 @@ test("with every thread out of memory, an unrelated message costs no thread read
   const named = await c.send("named", undefined, "Working.");
   const ranked: string[] = [];
   for (let i = 0; i < 20; i++) ranked.push(await c.send(`ranked ${i}`, { why: "w", urgency: "high", blocks: i === 0 ? [named] : [] }));
-  c.store.setPriority(await c.send("pinned", undefined, "Look."), true);
   const elsewhere = await c.send("elsewhere", undefined, "Working.");
+  const added: string[] = [];
+  for (let i = 0; i < 20; i++) added.push(await c.send(`added ${i}`, undefined, "Working."));
+  for (const id of added) c.store.setPriority(id, true);
+  for (const id of added.slice(10)) c.store.resolveThread(id, true);
   const { cache } = c.store.kept();
-  expect(c.store.priorityRanking()).toHaveLength(21);
+  expect(c.store.priorityRanking()).toHaveLength(30);
 
   await c.call("send_message", { reply_to: elsewhere, body: "Still working." });
   c.store.sweepThreads({ pressure: true });
   const before = cache.stats().reads;
-  expect(c.store.priorityRanking()).toHaveLength(21);
+  expect(c.store.priorityRanking()).toHaveLength(30);
   expect(cache.stats().reads - before).toBe(0);
 
   c.answer(ranked[1]!);
   c.store.resolveThread(named, true);
   expect(c.store.priorityRanking().map((r) => r.thread_id)).not.toContain(ranked[0]);
-  expect(c.store.priorityRanking()).toHaveLength(19);
+  expect(c.store.priorityRanking()).toHaveLength(28);
 });
 
-test("a file from before items keeps the person's Priority, and items survive a restart", async () => {
+test("a file from before items: its marks stay in it and rank nothing, and items survive a restart", async () => {
   const c = computer();
   const pinned = await c.send("pinned");
   const ranked = await c.send("ranked");
   const file = join(c.root, "inbox", "priority.json");
   writeFileSync(file, JSON.stringify({ v: 1, threads: [{ thread_id: pinned, at: "2026-12-01T00:00:00.000Z" }], off: [] }));
   const store = InboxStore.open(c.root);
-  expect(store.priorityRanking().map((r) => [r.name, r.pinned])).toEqual([["pinned", true]]);
+  expect(store.priorityRanking()).toEqual([]);
   store.rankPriority(ranked, { why: "w", urgency: "high" });
   expect(JSON.parse(readFileSync(file, "utf8")).threads).toEqual([{ thread_id: pinned, at: "2026-12-01T00:00:00.000Z" }]);
-  expect(InboxStore.open(c.root).priorityRanking().map((r) => r.name)).toEqual(["pinned", "ranked"]);
+  expect(InboxStore.open(c.root).priorityRanking().map((r) => r.name)).toEqual(["ranked"]);
 });
 
-test("switched off, agents are offered neither the item nor the list", async () => {
-  const offered = async (on: boolean) => {
-    const handler = createMcpHandler(() => createInboxMcpServer(computer(on).context), { legacy: "stateless" });
-    const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
-    return JSON.stringify(mcpAnswerOfResponse(response.status, await response.text())!.result);
+test("a send that holds up work in a thread nobody ranked says how to rank it, once; no other send does", async () => {
+  const c = computer();
+  const send = async (body: string, extra: Record<string, unknown> = {}) => {
+    const { text, structured } = await c.call("send_message", { project_path: join(c.root, "api"), agent_host: "claude-code", body, ...extra });
+    const said = text.includes("isn't ranked in Priority");
+    expect(structured.not_ranked).toBe(said ? inboxNotRankedText(structured.thread_id) : undefined);
+    if (said) expect(text).toContain(structured.not_ranked);
+    return said;
   };
-  for (const word of ["priority_list", "blocked_by"]) {
-    expect(await offered(true)).toContain(word);
-    expect(await offered(false)).not.toContain(word);
-  }
+  const holds = question("Which cache?", "Holds up: the docs agent");
+  expect(await send(holds, { subject: "one", idempotency_key: "k" })).toBe(true);
+  expect(await send(holds, { subject: "one", idempotency_key: "k" })).toBe(false);
+  expect(await send(question("Ship?", "Stopped: the release cannot go out"), { subject: "two" })).toBe(true);
+  expect(await send(":::action\nApprove the deploy\n\nHolds up: release 2.4\n:::", { subject: "three" })).toBe(true);
+
+  expect(await send(question("Which colour?"), { subject: "four" })).toBe(false);
+  expect(await send(question("Which font?", "Holds up: none"), { subject: "five" })).toBe(false);
+  expect(await send(holds, { subject: "six", priority: false })).toBe(false);
+  const ranked = await c.send("seven", { why: "w", urgency: "high" }, holds);
+  expect(await send(question("And this?", "Holds up: the site"), { reply_to: ranked })).toBe(false);
+
+  const thread = await c.send("linked");
+  const far = await farSendMessage(c.context, { machine: MINI, machine_name: "Mini", session: "ses_b", host: "codex", name: "Codex", args: { reply_to: thread, body: holds } });
+  expect(far.text).toContain(inboxNotRankedText(thread));
 });

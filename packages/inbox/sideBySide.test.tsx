@@ -173,7 +173,15 @@ const inFullScreen = () => view()?.hasAttribute('data-full-view') === true;
 async function openTile(name: string) {
   const tile = host!.querySelector<HTMLElement>(`.ib-attachments [data-attachment-id="${world.openIn.ids[name]}"], [data-attachment-id="${world.openIn.ids[name]}"]`)!;
   await act(async () => tile.click());
+  if (name.endsWith('.png')) await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids[name], `${name} open`);
+}
+/** From the large viewer a press on a picture opens, on to the file viewer. */
+async function throughLightbox() {
+  const more = () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button');
+  await until(() => more() !== null, 'the large viewer');
+  await act(async () => more()!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
 }
 /** Close the file beside the thread. */
 async function close() {
@@ -184,7 +192,7 @@ async function close() {
 /** The remembered view (a removed cookie can linger empty here: that is none). */
 const choice = () => document.cookie.split('; ').find((c) => c.startsWith(`${VIEW_COOKIE}=`))?.slice(VIEW_COOKIE.length + 1) || null;
 const addressView = () => new URLSearchParams(window.location.hash.slice(1)).get('view');
-const toast = () => host!.querySelector<HTMLElement>('.ib-toast');
+const toast = () => host!.querySelector<HTMLElement>('[data-inbox-toast]');
 const liveSaid = () => [...host!.querySelectorAll<HTMLElement>('[data-inbox-live]')].map((n) => n.textContent ?? '').join(' ');
 async function keepSide() {
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
@@ -220,8 +228,8 @@ test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchange
   expect(choice()).toBe('side');
   expect(inFullScreen()).toBe(false);
   expect(addressView()).toBe('side');
-  expect(toast()!.querySelector('.ib-tlead')!.textContent).toBe('Files open side by side now');
-  expect(toast()!.querySelector('.ib-tdetail')!.textContent).toBe('until you choose Full screen');
+  expect(toast()!.querySelector('[data-toast-lead]')!.textContent).toBe('Files open side by side now');
+  expect(toast()!.querySelector('[data-toast-detail]')!.textContent).toBe('until you choose Full screen');
   await act(async () => toast()!.querySelector<HTMLButtonElement>('[data-toast-dismiss]')!.click());
   await until(() => toast() === null, 'the toast gone');
 
@@ -239,8 +247,8 @@ test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchange
   expect(choice()).toBe('full');
   expect(addressView()).toBe('full');
   await until(() => toast() !== null, 'the full-screen toast');
-  expect(toast()!.querySelector('.ib-tlead')!.textContent).toBe('Files open full screen now');
-  expect(toast()!.querySelector('.ib-tdetail')!.textContent).toBe('until you choose Side by side');
+  expect(toast()!.querySelector('[data-toast-lead]')!.textContent).toBe('Files open full screen now');
+  expect(toast()!.querySelector('[data-toast-detail]')!.textContent).toBe('until you choose Side by side');
   await until(() => liveSaid().includes('Files open full screen now, until you choose Side by side.'), 'the toast said in the live region');
 
   // Undo: side by side remembered again, and this file back beside the thread.
@@ -326,6 +334,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   const preview = () => host!.querySelector<HTMLElement>(`[data-gallery-image="${world.openIn.ids['shot.png']}"]`);
   await until(() => preview() !== null, 'the image preview under the message');
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['shot.png'] && inFullScreen(), 'the image full screen');
   const exit = host!.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
   // Named for where it goes: the thread, as on a phone; its tooltip keeps Esc.
@@ -337,6 +346,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
 
   // The browser's Back from that full screen lands on the thread alone too.
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => inFullScreen(), 'the image full screen again');
   await act(async () => window.history.back());
   await until(() => view() === null, 'Back: the thread as it was');
@@ -344,6 +354,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   // Beside the thread first, then the switch: × goes back beside it, and so does Back.
   document.cookie = `${VIEW_COOKIE}=side; path=/`;
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view() !== null && !inFullScreen(), 'the image beside the thread');
   await act(async () => fullButton()!.click());
   await until(inFullScreen, 'the switch: full screen');

@@ -81,7 +81,6 @@ const bulk = {
     say: (words: string) => void said.push(words),
     afterWrite: async () => {},
     restoreSnooze: async (id: string, until: unknown) => void restored.push(`snooze ${id} ${String(until)}`),
-    restorePriority: async (id: string, priority: unknown) => void restored.push(`priority ${id} ${String(priority)}`),
     openThread: (id: string) => void opened.push(id),
   },
 } as unknown as BulkWrites;
@@ -130,8 +129,8 @@ test.skipIf(!hasDom)('a Combine that arrived is told once, with Undo and Open; o
   expect([...seen.entries()]).toEqual([['c', 'cmb_wait']]);
   // One started days ago is no longer followed; one another browser started is not this one's to tell.
   expect(toasts).toHaveLength(2);
-  const done = toasts.find((t) => t.lead === 'Combined 2 threads')!;
-  expect(done.detail).toBe('into “Billing retries and refunds”');
+  const done = toasts.find((t) => t.lead === 'Combined 2 threads into')!;
+  expect(done.name).toBe('Billing retries and refunds');
   const failed = toasts.find((t) => t.icon === 'warn')!;
   expect(failed.lead).toBe('Billing work did not combine the 2 threads');
   expect(failed.detail).toBe('Its session ended. Nothing was archived.');
@@ -165,7 +164,7 @@ test.skipIf(!hasDom)('one that failed and is then done after all is told again, 
   lists = { here: [{ ...FAILED, state: 'done', reason: undefined, thread: { id: 'late', subject: 'Late but here' } }] };
   toasts.length = 0;
   await load();
-  expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Combined 2 threads', 'into “Late but here”']]);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Combined 2 threads into', 'Late but here']]);
   // Done: no longer followed.
   requests.length = 0;
   await load();
@@ -179,8 +178,8 @@ const LINKED_ASLEEP = { ...LINKED, linked: [{ ...(LINKED.linked[0] as object), s
 const ASKED: InboxCombineRecord = { ...base, id: 'cmb_two', state: 'asked', name: 'Codex' };
 const pickedRows = (machine: string | null) =>
   [
-    { thread_id: 'a', snoozed: '2026-12-01T09:00:00.000Z', priority: 'high' },
-    { thread_id: 'b', snoozed: null, priority: 'low', ...(machine ? { machine } : {}) },
+    { thread_id: 'a', snoozed: '2026-12-01T09:00:00.000Z' },
+    { thread_id: 'b', snoozed: null, ...(machine ? { machine } : {}) },
   ] as unknown as InboxListRow[];
 const reset = () => {
   toasts.length = 0;
@@ -210,7 +209,7 @@ test.skipIf(!hasDom)('an Undo held for the computer that runs the Combine restor
   act(() => tracker!.begin(ASKED, MINI, pickedRows(null), 'Codex · ledger'));
   lists = { [MINI]: [{ ...ASKED, state: 'done', thread: { id: 'n', subject: 'Billing' }, settled_at: AT }] };
   await tick();
-  const done = toasts.find((t) => t.lead === 'Combined 2 threads')!;
+  const done = toasts.find((t) => t.lead === 'Combined 2 threads into')!;
   posted = () => ({ status: 202, body: { outbox: { key: 'k', machine: MINI, route: 'combine/cmb_two/undo', state: 'queued', queued_at: AT, settled_at: null, status: null, answer: null, notice: null, dismissed: false }, machine: { id: MINI, name: 'Mac mini', state: 'offline' } } });
   await act(async () => {
     done.onUndo!();
@@ -225,7 +224,7 @@ test.skipIf(!hasDom)('an Undo held for the computer that runs the Combine restor
   lists = { [MINI]: [{ ...ASKED, state: 'undone', thread: { id: 'n', subject: 'Billing' }, settled_at: AT }] };
   await tick();
   expect(said).toEqual(['Combine undone.']);
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high', 'snooze b null', 'priority b low']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'snooze b null']);
   await tick();
   expect(said).toEqual(['Combine undone.']);
 });
@@ -240,7 +239,7 @@ test.skipIf(!hasDom)('an Undo that still waits for the other computer gives back
   const doneRecord: InboxCombineRecord = { ...ASKED, state: 'done', thread: { id: 'n', subject: 'Billing' }, settled_at: AT };
   lists = { here: [doneRecord] };
   await tick();
-  const done = toasts.find((t) => t.lead === 'Combined 2 threads')!;
+  const done = toasts.find((t) => t.lead === 'Combined 2 threads into')!;
   const waitingOn: InboxCombineRecord = { ...doneRecord, state: 'undone', waiting_on: [MINI] };
   posted = () => ({ status: 200, body: { combine: waitingOn } });
   await act(async () => {
@@ -251,14 +250,14 @@ test.skipIf(!hasDom)('an Undo that still waits for the other computer gives back
   expect(toasts.at(-1)).toMatchObject({ icon: 'clock', lead: 'Sending to Mac mini: this applies once Mac mini confirms.' });
   expect(said).toEqual([]);
   // This computer's row is back now; Mac mini's when Mac mini is.
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z']);
   lists = { here: [waitingOn] };
   await tick();
   expect(said).toEqual([]);
   lists = { here: [{ ...waitingOn, waiting_on: undefined }] };
   await tick();
   expect(said).toEqual(['Combine undone.']);
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high', 'snooze b null', 'priority b low']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'snooze b null']);
   await tick();
   expect(said).toEqual(['Combine undone.']);
 });
@@ -275,7 +274,7 @@ test.skipIf(!hasDom)('an Undo still waiting for the other computer asleep says i
   await tick();
   posted = () => ({ status: 200, body: { combine: { ...doneRecord, state: 'undone', waiting_on: [MINI] } } });
   await act(async () => {
-    toasts.find((t) => t.lead === 'Combined 2 threads')!.onUndo!();
+    toasts.find((t) => t.lead === 'Combined 2 threads into')!.onUndo!();
     await wait();
   });
   expect(toasts.at(-1)).toMatchObject({ icon: 'clock', lead: 'Waiting for Mac mini: this applies when Mac mini is back.' });

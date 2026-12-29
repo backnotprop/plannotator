@@ -65,6 +65,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
         { label: 'Move between threads', keys: [list('previous'), list('next')] },
         { label: 'First or last thread', keys: [list('first'), list('last')] },
         { keys: [list('open')] },
+        { keys: [list('filter')] },
         { keys: [thread('markRead')] },
         { keys: [thread('archive')] },
         { keys: [thread('snooze')] },
@@ -79,6 +80,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
     {
       title: 'Thread',
       rows: [
+        { keys: [thread('find')] },
         { keys: [thread('reply')] },
         { label: 'Send the reply', keys: [thread('send')] },
         { label: 'Next or previous thread', keys: [thread('nextThread'), thread('previousThread')] },

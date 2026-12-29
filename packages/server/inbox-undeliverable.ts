@@ -1,8 +1,8 @@
 /**
  * A connection says the reply it is to deliver next keeps failing before it can be claimed, or one it handed over
  * has not landed (`INBOX_UNDELIVERABLE_POLL_FIELD`, sent by the Claude Code mod on every poll while it lasts). The Inbox writes one
- * line to its log when that starts or its reason changes, so an incident can be read afterwards; the reply itself is
- * untouched and the window words it as any reply not taken yet. Ids and reasons only, never a message's words.
+ * line to its log when that starts or its reason changes, so an incident can be read afterwards. Ids and reasons only,
+ * never a message's words. The window reads a reply Claude Code never ran from its claim, not from here (inbox-stuck-delivery.ts).
  */
 import { parseInboxUndeliverable } from "@plannotator/shared/inbox/connection";
 

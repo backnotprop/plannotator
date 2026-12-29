@@ -123,7 +123,7 @@ export interface NativeCommandDeps {
 }
 
 /** Resolve the invocation's working directory, session location first. */
-async function resolveDirectory(ctx: V2ContextLike, sessionID: string): Promise<string> {
+export async function resolveDirectory(ctx: V2ContextLike, sessionID: string): Promise<string> {
   try {
     const session = await ctx.session?.get?.({ sessionID });
     const directory = session?.location?.directory;

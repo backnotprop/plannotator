@@ -47,6 +47,7 @@ import {
   readInboxAttachmentText,
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
+import { askFolders, folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { inboxVideoStill } from "./inbox-video-still";
 import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
@@ -180,6 +181,8 @@ export async function readInboxLinkedPage(attachedPath: string, relativePath: st
   if (!extension.test(name)) throw wrongKind();
   const root = dirname(attachedPath);
   const target = resolvePath(root, clean);
+  const waits = await askFolders([target]);
+  if (waits) throw new InboxError("linked_page_missing", `${waits} isn't responding.`);
   if (!isWithinDirectory(target, root)) throw new InboxError("linked_page_outside", "Only pages in the attached page's own folder open here.");
   if (htmlAssetPathRefused(root, clean, inboxRefusesAssetPath)) {
     throw new InboxError("linked_page_refused", "Plannotator does not open hidden files or .env files.");
@@ -317,6 +320,8 @@ async function readVersion(store: InboxStore, attachment: InboxAttachment, versi
 }
 
 /** Require a valid native anchor before accepting the envelope that older Inbox versions reject. */
+const wasOf = (body: Record<string, unknown>): string | null | undefined => (typeof body.was === "string" || body.was === null ? body.was : undefined);
+
 function annotationFromBody(body: Record<string, unknown>): unknown {
   if (!("diagram_annotation" in body)) return body.annotation;
   const pin = body.diagram_annotation;
@@ -435,7 +440,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         throw new InboxError("attachment_not_html", `${attachment.name} is not an HTML page.`);
       }
       const version = versionOf(url);
-      if (version === "current") {
+      if (version === "current" && !folderHeld(attachment.path)) {
         const check = await checkCurrentAsync(attachment);
         if (!check.ok) throw new InboxError(check.unavailable.code, check.unavailable.message);
         // The file at its own folder's asset URL: relative assets, #anchors and frames
@@ -710,6 +715,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         attachment_id: typeof body.attachment_id === "string" ? body.attachment_id : "",
         version: body.version,
         annotation: annotationFromBody(body),
+        was: wasOf(body),
       });
       return json({ annotation: record });
     }
@@ -723,7 +729,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body)) });
+      return json({ annotation: store.saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body), wasOf(body)) });
     }
 
     // A comment on the diff of the guided review a message carries: the review
@@ -742,7 +748,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.removeAnnotation(remove[1]!) });
+      return json({ annotation: store.removeAnnotation(remove[1]!, wasOf(body), annotationFromBody(body)) });
     }
 
     const deleteThread = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/delete$/.exec(path);
@@ -784,7 +790,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (path === "/api/inbox/settings/storage/old-archived") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      return json(oldArchivedPreview(store, Date.now()));
+      return json(oldArchivedPreview(store, await store.diskUsageInTurns(), Date.now()));
     }
     if (path === "/api/inbox/settings/storage/old-archived/delete") {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -792,7 +798,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
-      const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      const done = deleteOldArchived(store, await store.diskUsageInTurns(), body.days, body.thread_ids, Date.now());
       if (done.deleted > 0) context.onThreadsGone?.();
       return json({ ok: done.error === undefined, ...done, store: await store.diskUsageInTurns() });
     }

@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { INBOX_RECENT_SEARCHES_FILE } from "./inbox-search";
+import { createInboxSearchRoutes, INBOX_RECENT_SEARCHES_FILE } from "./inbox-search";
 
 type Json = Record<string, any>;
 
@@ -136,28 +136,44 @@ describe("GET /api/inbox/search", () => {
     expect(after.body.groups.messages).toEqual([]);
   });
 
-  test("the first search builds in slices: indexing answers carry the thread count, other routes keep answering, and a later search finds a message sent after the build", async () => {
-    // Slow slices: every thread is a slice and each yield waits 30 ms, so the build of 60 threads outlasts the route's wait.
+  test("the first search is held until the index is built, other routes keep answering meanwhile, and a later search finds a message sent after the build", async () => {
+    // Slow slices: every thread is a slice and each yield waits 30 ms, so the build of 30 threads takes about a second.
     let clock = 0;
     const w = await setup({ searchIndex: { sliceMs: 1, now: () => (clock += 1), yieldNow: () => new Promise((r) => setTimeout(r, 30)) } });
-    for (let i = 0; i < 60; i++) await w.send(`Thread ${i}`, `Notes number ${i} about the relay.`);
-    const first = await w.get("q=relay");
-    expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({ indexing: true, threads: 60, groups: null, totals: null });
+    for (let i = 0; i < 30; i++) await w.send(`Thread ${i}`, `Notes number ${i} about the relay.`);
+    let answered = false;
+    const held = w.get("q=relay").finally(() => (answered = true));
     // Health, the list and a thread answer while the index builds.
     const started = performance.now();
     expect((await fetch(`${w.base}/api/inbox/health`)).status).toBe(200);
     expect((await fetch(`${w.base}/api/inbox/threads`)).status).toBe(200);
     expect(performance.now() - started).toBeLessThan(1000);
-    expect(w.server.search.ready()).toBe(false);
-    const settled = await w.searchSettled("q=relay");
-    expect(settled.body.totals.messages).toBe(60);
+    expect(answered).toBe(false);
+    const first = await held;
+    expect(first.body).toMatchObject({ indexing: false, totals: { messages: 30 } });
     const stats = w.server.search.lastBuildStats()!;
     expect(stats.slices).toBeGreaterThan(5);
     const late = await w.send("Late arrival", "Sent after the index was built.");
     const found = await w.get("q=late%20arrival");
     expect(found.body.groups.threads.map((t: Json) => t.id)).toEqual([late]);
   }, 30_000);
+
+  test("a held search ends at its ceiling with the thread count, and at once when its asker goes", async () => {
+    const w = await setup();
+    await w.send("Relay", "Notes about the relay.");
+    const ask = (buildWaitMs: number, signal?: AbortSignal) => {
+      const routes = createInboxSearchRoutes({ store: w.server.store, serverSession: "s", buildWaitMs, index: { sliceMs: 0, yieldNow: () => new Promise(() => {}) } });
+      const url = new URL(`${w.base}/api/inbox/search?q=relay`);
+      return routes.handle(new Request(url, { signal }), url).finally(() => routes.dispose());
+    };
+    expect(await (await ask(40))!.json()).toMatchObject({ indexing: true, threads: 1, groups: null });
+    const gone = new AbortController();
+    const started = performance.now();
+    const held = ask(20_000, gone.signal);
+    setTimeout(() => gone.abort(), 20);
+    await held;
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
 
   test("another site or another localhost port is refused before anything is searched; the window's own page is answered", async () => {
     const w = await setup();

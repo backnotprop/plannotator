@@ -81,7 +81,7 @@ export interface InboxCoordinatorStore {
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
   make(input: { thread_id: string; name: string | null; settings?: Partial<InboxCoordinatorSettings>; instructions?: string | null; welcome?: InboxCoordinator["welcome"] }, now?: Date): InboxCoordinator;
   /** Coordinator `id` holds `thread_id` from now (again, after a release or done). Holding it already changes nothing. */
-  add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null; machine?: string }, now?: Date): InboxCoordinatorThread;
+  add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null; machine?: string; handed?: boolean }, now?: Date): InboxCoordinatorThread;
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
   done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
@@ -298,7 +298,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, quiet_at, corrected: rawCorrected, status_line, flagged, passed_up, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, handed_at, corrected: rawCorrected, status_line, flagged, passed_up, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
@@ -318,6 +318,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     added_at: e.added_at,
     ...(done_at ? { done_at } : {}),
     ...(isText(quiet_at) && Number.isFinite(Date.parse(quiet_at)) ? { quiet_at } : {}),
+    ...(isText(handed_at) && Number.isFinite(Date.parse(handed_at)) ? { handed_at } : {}),
     ...(corrected ? { corrected } : {}),
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
@@ -642,7 +643,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const coordinator = find(id)!;
       const there = coordinator.managed.find((m) => m.thread_id === input.thread_id && isLiveEntry(m));
       if (there) return { ...there };
-      const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, ...(input.machine ? { machine: input.machine } : {}), added_at: now.toISOString() };
+      const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, ...(input.machine ? { machine: input.machine } : {}), added_at: now.toISOString(), ...(input.handed ? { handed_at: now.toISOString() } : {}) };
       // Re-adoption supersedes that thread's old Done entry. A later release must not resurrect it.
       coordinator.managed = coordinator.managed.filter((m) => m.thread_id !== input.thread_id || !m.done_at);
       coordinator.managed.push(entry);

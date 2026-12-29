@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { openInFileViewer } from './option-viewer';
 import { png } from './phone-touch';
 
 const repo = resolve(__dirname, '../..');
@@ -156,6 +157,7 @@ test('a computer: / in the image row and the video row lists the skills; the rep
     sentThread = threadId;
     await page.goto(`${world.url}#thread=${threadId}`);
     await page.locator(`button[data-attachment-id="${image}"]`).click();
+    await openInFileViewer(page);
     const pane = page.locator(`[data-attachment-pane="${image}"]`);
     const field = pane.locator('[data-image-composer] textarea');
     await expect(field).toBeVisible();
@@ -205,6 +207,7 @@ test('a computer: / in the image row and the video row lists the skills; the rep
     await pane.getByRole('button', { name: /^Close / }).click();
 
     await page.locator(`button[data-attachment-id="${film}"]`).click();
+    await openInFileViewer(page);
     const filmPane = page.locator(`[data-attachment-pane="${film}"]`);
     await videoReady(page);
     await seekTo(page, 1.6);

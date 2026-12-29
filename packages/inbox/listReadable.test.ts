@@ -29,6 +29,7 @@ test('one field that cannot be read never takes the list down, and costs no othe
 
 test('a row without a thread id is left out: nothing could open it', () => {
   for (const id of [null, 5, {}]) expect(readableList(listOf(row('x', { thread_id: id }))).sections[0]!.threads).toEqual([good]);
+  expect(readableList(listOf(null as never)).sections[0]!.threads).toEqual([good]);
 });
 
 test('what reads well stays the same object: nothing draws again', () => {

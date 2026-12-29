@@ -77,7 +77,6 @@ function Window({ world, seen, children }: { world: World; seen: Partial<Seen>; 
     rowOf: (id) => world.rows.find((r) => r.thread_id === id),
     showError: nothing,
     showToast: nothing,
-    dismissToast: nothing,
     refreshList: async () => {},
     openTag: nothing,
     tagGone: nothing,

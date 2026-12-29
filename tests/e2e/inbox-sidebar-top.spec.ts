@@ -1,5 +1,5 @@
 /**
- * The sidebar's heading row (sidebarTop.css): the mark, "Plannotator", "Inbox", then Search and New message as icons.
+ * The sidebar's heading row (sidebarTop.css): the mark, "Plannotator", "Inbox", then Search and New thread as icons.
  * At every sidebar width from the minimum to the maximum and at the smallest, default and largest text size, the words
  * are whole or gone (never cut, never under an icon), the mark stays, the icons keep 28 px. The icons carry the product's
  * tips; the chord still opens search; Escape gives focus back to the icon that opened it. Closed or peeking, one pair
@@ -77,7 +77,7 @@ const row = (page: Page, scope: string) =>
 
 function expectFits(got: Awaited<ReturnType<typeof row>>, where: string) {
   expect(got.mark, `${where}: the mark`).toBeGreaterThan(0);
-  expect(got.icons.length, `${where}: Search and New message`).toBe(2);
+  expect(got.icons.length, `${where}: Search and New thread`).toBe(2);
   for (const icon of got.icons) {
     expect([icon.width, icon.height], `${where}: an icon under 28 px`).toEqual([28, 28]);
     expect(icon.right, `${where}: an icon past the sidebar's edge`).toBeLessThanOrEqual(got.edge + 0.5);
@@ -125,9 +125,13 @@ for (const textSize of [12, 14, 15]) {
     const page = await computer(browser, url, 232);
     let inboxFrom = 0;
     let plannotatorFrom = 0;
+    const edge = (await page.locator('.ib-edge[aria-label="Sidebar width"] .ib-handle-hit').boundingBox())!;
+    const from = { x: edge.x + edge.width / 2, y: 500 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
     for (let width = 200; width <= 520; width++) {
-      // As a drag of the edge sets them (sidebar.tsx's motion values), without the drag.
-      await page.evaluate((w) => { for (const el of document.querySelectorAll<HTMLElement>('.ib-sb-gap, .ib-sb-panel, .ib-sb-inner')) el.style.width = `${w}px`; }, width);
+      await page.mouse.move(from.x + width - 232, from.y);
+      await page.waitForFunction((w) => Math.round(document.querySelector('.ib-sb-inner')!.getBoundingClientRect().width) === w, width);
       const got = await row(page, '.ib-sb-inner');
       expect(Math.round(got.sidebar)).toBe(width);
       expectFits(got, `text ${textSize}, sidebar ${width} px`);
@@ -136,6 +140,7 @@ for (const textSize of [12, 14, 15]) {
       if (got.inbox.shown && !inboxFrom) inboxFrom = width;
       if (!got.inbox.shown) expect(inboxFrom, `text ${textSize}: "Inbox" gone again at ${width}`).toBe(0);
     }
+    await page.mouse.up();
     console.log(`[top] text ${textSize}: "Plannotator" from ${plannotatorFrom} px, "Inbox" from ${inboxFrom} px`);
     await page.context().close();
     for (const width of [320, 390]) {
@@ -154,6 +159,7 @@ for (const textSize of [12, 14, 15]) {
         return { whole: b.top < name.bottom - 1 && b.right <= name.right + 0.5, clear: el.getBoundingClientRect().right <= close.left + 0.5, mark: el.querySelector('.ib-tater')!.getBoundingClientRect().width };
       });
       expect(fit, `text ${textSize}, phone ${width}`).toEqual({ whole: true, clear: true, mark: expect.any(Number) });
+      expect(fit.mark, `text ${textSize}, phone ${width}: the mark`).toBeGreaterThan(0);
       // Approval "inbox-phone-sidebar-sheet": the sheet holds neither; the list header's are the way in.
       await expect(sheet.locator('[data-open-search], [data-open-compose]')).toHaveCount(0);
       await sheet.locator('[data-sheet-close]').tap();
@@ -169,13 +175,13 @@ for (const textSize of [12, 14, 15]) {
   });
 }
 
-test('the icons: tips, names, the chord, focus back after Escape, New message', async ({ browser }: { browser: Browser }) => {
+test('the icons: tips, names, the chord, focus back after Escape, New thread', async ({ browser }: { browser: Browser }) => {
   const url = inbox(14);
   const page = await computer(browser, url, 231);
   const search = page.locator('.ib-sb-inner .ib-brand [data-open-search]');
   const compose = page.locator('.ib-sb-inner .ib-brand [data-open-compose]');
   await expect(search).toHaveAccessibleName('Search');
-  await expect(compose).toHaveAccessibleName('New message');
+  await expect(compose).toHaveAccessibleName('New thread');
   await expect(search).not.toHaveAttribute('title', /./);
   await expect(compose).not.toHaveAttribute('title', /./);
   await search.hover();
@@ -183,7 +189,7 @@ test('the icons: tips, names, the chord, focus back after Escape, New message', 
   await expect(tooltip(page, 'Search').locator('[data-shortcut-hint="inbox-search.openSearch"]')).toHaveText(/^(⌘|Ctrl)K$/);
   await page.mouse.move(950, 500);
   await compose.hover();
-  await expect(tooltip(page, 'New message')).toBeVisible();
+  await expect(tooltip(page, 'New thread')).toBeVisible();
   await page.mouse.move(950, 500);
   const palette = page.locator('dialog[data-search-palette]');
   for (const how of ['click', 'Enter'] as const) {
@@ -206,7 +212,7 @@ test('the icons: tips, names, the chord, focus back after Escape, New message', 
   await expect(page.locator('dialog[data-compose]')).toBeVisible();
 });
 
-test('closed and peeking: one Search and one New message, the list header\'s', async ({ browser }: { browser: Browser }) => {
+test('closed and peeking: one Search and one New thread, the list header\'s', async ({ browser }: { browser: Browser }) => {
   const url = inbox(14);
   const page = await computer(browser, url, 231, false);
   await expect(page.locator('.ib-lhead [data-open-search][data-sidebar-closed]')).toBeVisible();
@@ -222,7 +228,7 @@ test('closed and peeking: one Search and one New message, the list header\'s', a
   await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
 });
 
-test('the heading hidden in Customize: Search and New message are the same icons on the strip\'s row, before Back; no boxed row', async ({ browser }: { browser: Browser }) => {
+test('the heading hidden in Customize: Search and New thread are the same icons on the strip\'s row, before Back; no boxed row', async ({ browser }: { browser: Browser }) => {
   const url = inbox(14, { inboxSidebar: inboxSidebarForStore({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['logo'] }) });
   const page = await computer(browser, url, 200);
   await expect(page.locator('.ib-side .ib-brand')).toHaveCount(0);

@@ -63,6 +63,14 @@ describe('the run card', () => {
     expect(html).toContain('data-run-copy=""');
   });
 
+  test('a computer where no terminal can open: no Open in terminal, Run and Copy stay', () => {
+    const b = block('bun run deploy:check', []);
+    const html = renderToStaticMarkup(<RunCard messageId="msg_1" block={b} state={{ ...state(b.key), terminal: false }} agent="Claude" />);
+    expect(html).not.toContain('data-run-terminal');
+    expect(html).toContain('data-run-start=""');
+    expect(html).toContain('data-run-copy=""');
+  });
+
   test('a hidden character: no Run, no Copy, no terminal; the character shown and why', () => {
     const html = draw('echo safe‮ txt.sh');
     expect(html).toContain('data-run-state="refused"');

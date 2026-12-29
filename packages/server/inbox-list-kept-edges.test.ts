@@ -146,6 +146,8 @@ test("completed checklist survives a single failed list refresh for a later mess
       }
       return r;
     };
+    b.s.store.changeThreadPulls({ thread_id: b.id, add: [{ key: "github.com/acme/shop#1", url: "https://github.com/acme/shop/pull/1" } as any], by: { kind: "person" } });
+    b.s.store.setThreadPullState(b.id, b.s.store.threadPulls(b.id)[0]!.pull, { state: "merged", title: null, base: null, head: null });
     b.s.store.setThreadSteps({ thread_id: b.id, agent, steps: [{ step: "Verify", status: "doing" }] });
     while (remote.list?.cursor !== b.s.store.cursor() && elapsed() < 5000) await Bun.sleep(1);
     expect(remote.list?.cursor).toBe(b.s.store.cursor());

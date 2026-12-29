@@ -305,7 +305,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await dialog.locator('[data-compose-send]').click();
   await expect(dialog).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
-  await expect(toast.locator('.ib-tdetail')).toHaveText('in ledger');
+  await expect(toast.locator('[data-toast-name]')).toHaveText('in ledger');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Sent to Claude Code in ledger. It takes it as its next turn.');
   // The draft is gone; with none left, so is the sidebar row.
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);
@@ -408,7 +408,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await mobile.goto(world.url);
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
-    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
+    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
     // Empty: no Save draft, and Send at the foot is disabled.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
     await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);

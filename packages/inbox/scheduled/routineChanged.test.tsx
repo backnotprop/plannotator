@@ -117,7 +117,7 @@ function page(openId: string | null, rows: InboxScheduledRow[]) {
     act(() =>
       root!.render(
         <SidebarProvider>
-          <RoutineChangedLine />
+          <RoutineChangedLine place={{ scope: 'inbox', away: false }} />
           <ScheduledPage openId={id} switch="on" rows={[]} phone={false} stacked={false} onOpen={(next) => opened.push(next)} onOpenThread={() => {}} onSettings={() => {}} />
         </SidebarProvider>,
       ),
@@ -131,17 +131,30 @@ const notice = (host: Element) => [...host.querySelectorAll('[data-routine-chang
 test.skipIf(!hasDom)('the notice: one line per routine waiting, newest first, whatever its thread; not one the person looked at or a plain one; it opens the change', async () => {
   resetScheduledForTests([plainOff(), made(), changed(), changed({ id: 'sch_seen', name: 'Fern API sweep', cloud_change: { by: 'Night shift', at: AT, before: BEFORE, seen_at: NEWER } })], true);
   const host = mount();
-  act(() => root!.render(<RoutineChangedLine />));
+  act(() => root!.render(<RoutineChangedLine place={{ scope: 'inbox', away: false }} />));
   expect(notice(host)).toEqual(["Night shift changed Nightly build, so it's off until you turn it on. See what changed", "Night shift made Docs sweep. It's off until you turn it on. See the routine"]);
   await click(host.querySelector('[data-routine-changed-open="sch_nightly"]'));
   expect(window.location.hash).toBe('#routine=sch_nightly');
+});
+
+test.skipIf(!hasDom)('a routine changed while the list is on screen moves no row: its line waits until the list is away', () => {
+  resetScheduledForTests([plainOff()], true);
+  const host = mount();
+  const draw = (away: boolean) => act(() => root!.render(<RoutineChangedLine place={{ scope: 'inbox', away }} />));
+  draw(false);
+  act(() => resetScheduledForTests([changed()], true));
+  draw(false);
+  expect(notice(host)).toEqual([]);
+  draw(true);
+  draw(false);
+  expect(notice(host)).toHaveLength(1);
 });
 
 test.skipIf(!hasDom)('past three routines the notice says how many more, and leads to Routines', () => {
   const rows = [1, 2, 3, 4, 5].map((n) => changed({ id: `sch_${n}`, name: `Routine ${n}`, cloud_change: { by: 'Night shift', at: `2026-11-30T14:0${n}:00.000Z`, before: BEFORE } }));
   resetScheduledForTests(rows, true);
   const host = mount();
-  act(() => root!.render(<RoutineChangedLine />));
+  act(() => root!.render(<RoutineChangedLine place={{ scope: 'inbox', away: false }} />));
   expect(notice(host).map((line) => line!.split(' changed ')[1]!.split(',')[0])).toEqual(['Routine 5', 'Routine 4', 'Routine 3']);
   expect(host.querySelector('[data-routine-changed-line]')!.textContent).toContain('And 2 more in Routines.');
 });

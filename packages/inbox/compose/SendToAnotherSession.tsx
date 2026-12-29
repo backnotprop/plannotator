@@ -121,11 +121,11 @@ export function SendToAnotherSession({
       // The choice goes with the move: focus goes to the message's delivery line, else the thread's heading.
       focusAfterMove(messageId);
     } catch (cause) {
-      // The session came back as the person moved it: nothing to move, and the thread's line says where it is now.
+      // The session is there after all: said here, and the thread's line, read again, may take this form away.
       if (cause instanceof InboxApiError && cause.code === 'session_still_live') {
-        setOpen(false);
+        setError(cause.message);
         await onMoved();
-        focusAfterMove(messageId);
+        if (!formRef.current) focusAfterMove(messageId);
         return;
       }
       // Held for the linked computer: a status where the error goes, Send kept busy; once it took it, moved.

@@ -21,7 +21,7 @@ beforeEach(() => {
       if (init?.method === 'POST') draft = { body: (JSON.parse(String(init.body)) as { body: string }).body, updated_at: String(Math.random()) };
       return Response.json({ draft: draft && { v: 1, thread_id: T, created_at: 't', ...draft } });
     }
-    if (path.endsWith(`/threads/${T}`)) return Response.json({ thread: { thread_id: T, messages: [{ id: M, questions: [{ key: 'q', message_id: M, kind: 'single', choices: [{ label: 'Friday' }], answer: sent }, { key: 'a-1', message_id: M, kind: 'action', action_result: { note: 'Seat 12A' } }] }] } });
+    if (path.endsWith(`/threads/${T}`)) return Response.json({ thread: { thread_id: T, messages: [{ id: M, questions: [{ key: 'q', message_id: M, kind: 'single', choices: [{ label: 'Friday' }], answer: sent }, { key: 'a-1', message_id: M, kind: 'action', action_result: { outcome: 'done', note: 'Seat 12A' } }] }] } });
     return Response.json({});
   }) as typeof fetch;
 });

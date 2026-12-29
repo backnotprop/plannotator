@@ -112,7 +112,7 @@ export function bulkMoveRefusal(picks: readonly InboxCardWire[], machineNames: R
 /** The card a `card_not_found` answer names, among `cards`. */
 function goneCard(cards: readonly InboxCardWire[], cause: unknown): InboxCardWire | null {
   if (!(cause instanceof InboxApiError) || cause.code !== 'card_not_found') return null;
-  return cards.find((card) => cause.message.includes(card.id)) ?? null;
+  return cards.find((card) => cause.raw.includes(card.id)) ?? null;
 }
 
 /**

@@ -17,9 +17,10 @@
  *                              been delivered" for one that had left.
  *   7  Atomic file             append-only lines; `compact` writes a temp file
  *                              then renames it. Never a rewrite in place.
- *  10  Left is never "not sent" `left` is written before the request goes;
- *                              only an entry that never left reads "not
- *                              delivered".
+ *  10  Left is never "not sent" `left` is written before the request goes,
+ *                              and taken back only when the machine was not
+ *                              reached (`OutboxNotSent`); only an entry that
+ *                              never left reads "not delivered".
  *  11  Late words refused      `replyIsStale`, run by the owning machine's
  *                              reply route on `seen_through_seq`.
  *  12  "Sending…" until known  states `queued` and `sending` until the owner
@@ -130,6 +131,8 @@ export interface OutboxEntry {
    * it left) takes this one with it, `cancelled`, never sent.
    */
   follows?: string;
+  /** An unlink dropped this write of this Inbox's own: its maker may send it again once linked again. Absent from what an older version dropped. */
+  unlinked?: true;
   /**
    * This Inbox's own write that is only worth sending until then (a Combine's archive there: its day): past it, it is
    * never sent again, even one that left once, and ends `cancelled` (`cancel` then takes it back too, unless a request
@@ -137,12 +140,14 @@ export interface OutboxEntry {
    */
   send_by?: string;
   /**
-   * A held reply's held picks and marks (their keys): the ones on the decisions it names, waiting for that machine when
+   * A held reply's held picks, marks and comments (their keys): the ones on the decisions, and the comments, it names, waiting for that machine when
    * the reply was held (`reliedOn`). Its revisions and staged marks are the ones they make there, so one that surely
    * never applied there takes the reply with it, `refused` with that one's answer, never sent: else the reply could land
    * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
    */
   after?: string[];
+  /** A mark on threads there: each one's newest message time this Inbox knew at the press, sent on as `newest_at` (inbox-held-marks.ts). */
+  row_at?: Record<string, string>;
   /**
    * This Inbox's own write the person is told about when it does not land (an agent's answer in another computer's
    * thread, held while that computer was away; inbox-mcp-far-reply.ts): its refusal is a notice, as a window's write's.
@@ -163,6 +168,12 @@ export interface OutboxEntry {
   files_try?: number;
   /** Its files went again once already, after that machine forgot their ids. */
   files_again?: true;
+  /** An agent's answer: the key the agent sends it again with, its words as it wrote them (a hash), and the pictures they show that were files here. Kept here only. */
+  asked?: { key: string; body: string; pictures?: string[] };
+  /** Its agent heard that it did not land, as the answer of its call. */
+  told?: true;
+  /** How many times it was sent again after it was given up: each goes under a new request key, as that machine keeps its refusal under the old one. */
+  again?: number;
 }
 
 /** Whether a settled entry may have been applied there: delivered (and not skipped there by its guard), given up after 5xx, or taken back after it left. */
@@ -171,7 +182,15 @@ export function outboxMayHaveApplied(entry: OutboxEntry): boolean {
   return entry.state === "parked" || ((entry.state === "dropped" || entry.state === "cancelled") && entry.left);
 }
 
+/** Whether it ended without a sign that it landed: only its maker sends it again. */
+export const outboxGivenUp = (entry: OutboxEntry): boolean => entry.state === "refused" || entry.state === "parked" || entry.state === "dropped";
+
+/** The keys of the older replies a far wake takes with it (inbox-far-take-back.ts). */
+const carriedKeys = (entry: OutboxEntry): string[] => (Array.isArray(entry.body.earlier) ? entry.body.earlier.map((one: { key: string }) => one.key) : []);
+
 /** What one try got back: the owner's status and JSON body, or `null` when the machine could not be reached. */
+/** Thrown by a drain's `send`: the machine was not reached, so nothing of the write left. */
+export class OutboxNotSent extends Error {}
 export type OutboxAnswer = { status: number; body: unknown } | null;
 
 /** A held answer still sending its files (inbox-outbox-file-lane.ts): the write queue passes it by until they are all there. */
@@ -190,16 +209,22 @@ function decisionsNamed(messageId: string, list: unknown): string[] {
 }
 
 /**
- * The held picks and marks a reply relies on: those waiting for its machine on a decision it names. A pick names its
- * questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`).
+ * The held picks, marks and comments a reply relies on: those waiting for its machine on a decision or a comment it
+ * names. A pick names its questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`), a
+ * comment's save its id (`annotations`, `messages/<id>/annotations`).
  */
 export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: Record<string, unknown>): string[] {
   const reply = /^messages\/([^/]+)\/reply$/.exec(route);
   if (!reply) return [];
   const answers = new Set([...decisionsNamed(reply[1]!, body.questions), ...decisionsNamed(reply[1]!, body.skip)]);
   const actions = new Set(decisionsNamed(reply[1]!, body.actions));
-  if (answers.size === 0 && actions.size === 0) return [];
+  const comments = new Set(Array.isArray(body.annotation_ids) ? body.annotation_ids : []);
+  if (answers.size === 0 && actions.size === 0 && comments.size === 0) return [];
   return waiting.flatMap((entry) => {
+    if (/(^|\/)annotations$/.test(entry.route)) {
+      const saved = (entry.body.annotation ?? entry.body.diagram_annotation) as { id?: unknown } | undefined;
+      return comments.has(saved?.id) ? [entry.key] : [];
+    }
     const pick = /^messages\/([^/]+)\/picks$/.exec(entry.route);
     if (pick) return decisionsNamed(pick[1]!, entry.body.questions).some((id) => answers.has(id)) ? [entry.key] : [];
     const mark = /^messages\/([^/]+)\/actions\/([^/]+)$/.exec(entry.route);
@@ -318,6 +343,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pin": "set",
   "POST pins": "set",
   "POST threads/:id/priority": "set",
+  // Done, Not done and their Undo, each named by its press.
+  "POST threads/:id/done": "set",
+  "POST threads/:id/agent-done": "set",
   // An agent's face or given name lives on the agent's own machine (approval "inbox-linked-marks"), keyed by its id.
   "POST agent-faces": "set",
   // A thread's tag lives on the thread's own machine, named by the tag's name, and a tag's rename, delete and
@@ -687,6 +715,8 @@ export class InboxOutbox {
   private readonly dir: string;
   private readonly entries = new Map<string, OutboxEntry>();
   private readonly files = new Map<string, JsonLines<OutboxEntry>>();
+  /** The write that last took another one with it, by that one's key. */
+  private readonly carriers = new Map<string, string>();
   private readonly draining = new Map<string, Promise<DrainResult>>();
   private readonly again = new Set<string>();
   private readonly listeners = new Set<(change: OutboxChange) => void>();
@@ -701,6 +731,7 @@ export class InboxOutbox {
   private constructor(
     dataDir: string,
     private readonly now: () => Date,
+    private readonly stillNeeded: (key: string) => boolean,
   ) {
     this.storeDir = inboxDir(dataDir);
     this.dir = join(this.storeDir, INBOX_OUTBOX_DIR);
@@ -709,14 +740,15 @@ export class InboxOutbox {
       const machine = name.slice(0, -".jsonl".length);
       if (!MACHINE_FILE.test(machine)) continue;
       for (const line of this.file(machine).read()) {
-        if (isEntry(line) && line.machine === machine) this.entries.set(line.key, line);
+        if (isEntry(line) && line.machine === machine) this.keep(line);
       }
     }
     this.compact();
   }
 
-  static open(dataDir: string, now: () => Date = () => new Date()): InboxOutbox {
-    return new InboxOutbox(dataDir, now);
+  /** `stillNeeded`: a settled write past its keep that something here still asks about. */
+  static open(dataDir: string, now: () => Date = () => new Date(), stillNeeded: (key: string) => boolean = () => false): InboxOutbox {
+    return new InboxOutbox(dataDir, now, stillNeeded);
   }
 
   private file(machine: string): JsonLines<OutboxEntry> {
@@ -735,7 +767,7 @@ export class InboxOutbox {
       this.dirMade = true;
     }
     this.file(entry.machine).append(entry);
-    this.entries.set(entry.key, entry);
+    this.keep(entry);
     for (const listener of this.listeners) listener({ machine: entry.machine, entry });
     if (!pending(entry)) {
       for (const wake of this.waiters.get(entry.key) ?? []) wake();
@@ -749,8 +781,16 @@ export class InboxOutbox {
     return () => this.listeners.delete(listener);
   }
 
+  /** A write another one took with it (`earlier`) since its own last try reads as that one. */
   get(key: string): OutboxEntry | null {
-    return this.entries.get(key) ?? null;
+    const own = this.entries.get(key) ?? null;
+    const carrier = this.entries.get(this.carriers.get(key) ?? "");
+    return carrier && carriedKeys(carrier).includes(key) && !(own && own.n > carrier.n) ? { ...carrier, key } : own;
+  }
+
+  private keep(entry: OutboxEntry): void {
+    this.entries.set(entry.key, entry);
+    for (const key of carriedKeys(entry)) this.carriers.set(key, entry.key);
   }
 
   /** A held answer's files so far sent there (inbox-outbox-files.ts), saved before the next request leaves. */
@@ -798,15 +838,20 @@ export class InboxOutbox {
     return [...this.entries.values()].filter((e) => e.machine === machine && (only === "all" || pending(e))).sort((a, b) => a.n - b.n);
   }
 
+  /** Every agent's answer held or ended here, a machine's no longer linked too. */
+  answers(): OutboxEntry[] {
+    return [...this.entries.values()].filter((e) => e.route === "agent-reply").sort((a, b) => a.n - b.n);
+  }
+
   /** Every entry the person has not been told about yet, or not dismissed: refusals and losses (rules 3, 4). */
   notices(): OutboxEntry[] {
     return [...this.entries.values()].filter((e) => e.notice !== null && !e.dismissed && (!e.auto || e.notify)).sort((a, b) => (a.notice!.at < b.notice!.at ? -1 : 1));
   }
 
-  dismiss(key: string): OutboxEntry | null {
+  dismiss(key: string, told = false): OutboxEntry | null {
     const entry = this.entries.get(key);
     if (!entry || entry.dismissed || entry.notice === null) return entry ?? null;
-    return this.save({ ...entry, dismissed: true });
+    return this.save({ ...entry, dismissed: true, ...(told ? { told: true as const } : {}) });
   }
 
   /**
@@ -815,6 +860,7 @@ export class InboxOutbox {
    * whatever state it is in, and queues nothing. The same key on another
    * route or machine is refused, as the door refuses it. A `draft` route is
    * refused before anything is written: draft text is never held here.
+   * `again`: one given up (`outboxGivenUp`) is sent again, with this body and these files.
    */
   submit(
     machine: string,
@@ -824,35 +870,36 @@ export class InboxOutbox {
     window = false,
     sentFrom: InboxSentFromPlace | null = null,
     auto = false,
-    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[] } = {},
+    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean; row_at?: Record<string, string> } = {},
   ): { entry: OutboxEntry; fresh: boolean } {
     if (doorWriteKind(route) === "draft") throw new InboxError("draft_not_held", "A draft is never held in the outbox.", { field: "route" });
     if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a write to another machine.", { field: "idempotency_key" });
     if (JSON.stringify(body).length > OUTBOX_MAX_BODY_BYTES) {
-      throw new InboxError("validation_error", `body: at most ${OUTBOX_MAX_BODY_BYTES} bytes are held for another machine; send files while it is online.`, { field: "body" });
+      throw new InboxError("validation_error", `Too long to send to another computer: at most ${OUTBOX_MAX_BODY_BYTES / 1024} KB. Attach the text as a file instead.`, { field: "body" });
     }
     const existing = this.entries.get(key);
     if (existing) {
       if (existing.machine !== machine || existing.route !== route) {
         throw new InboxError("idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" });
       }
-      return { entry: existing, fresh: false };
+      if (!own.again || !outboxGivenUp(existing)) return { entry: existing, fresh: false };
     }
     auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
+    const again = existing ? (existing.again ?? 0) + 1 : 0;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({
       v: 1,
       key,
       machine,
       route,
-      body: { ...body, idempotency_key: key },
+      body: { ...body, idempotency_key: again > 0 ? `${key}:${again}` : key },
       n,
       queued_at: this.now().toISOString(),
       state: "queued",
-      left: false,
+      left: !!existing && existing.state !== "refused" && existing.left,
       errors: 0,
       status: null,
       answer: null,
@@ -868,6 +915,9 @@ export class InboxOutbox {
       ...(auto && own.notify ? { notify: true as const } : {}),
       ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
+      ...(own.row_at ? { row_at: own.row_at } : {}),
+      ...(own.asked ? { asked: own.asked } : {}),
+      ...(again > 0 ? { again, files_try: (existing!.files_try ?? 0) + 1 } : {}),
     });
     return { entry, fresh: true };
   }
@@ -979,6 +1029,7 @@ export class InboxOutbox {
       this.save({
         ...entry,
         state: "dropped",
+        ...(entry.auto ? { unlinked: true as const } : {}),
         settled_at: at,
         notice: { kind: entry.left ? "may_have_been_delivered" : "not_delivered", at },
         // The machine is forgotten with its link: its name stays with what was not sent to it.
@@ -1040,7 +1091,7 @@ export class InboxOutbox {
         this.save({ ...head, state: "cancelled", settled_at: this.now().toISOString() });
         continue;
       }
-      // A reply whose held pick or mark surely never applied there is refused with it, never sent (`after`).
+      // A reply whose held pick, mark or comment surely never applied there is refused with it, never sent (`after`).
       const lost = head.left ? undefined : head.after?.map((key) => this.entries.get(key)).find((e) => !!e && !pending(e) && !outboxMayHaveApplied(e));
       if (lost) {
         this.settle(head, { status: lost.status ?? 409, body: lost.answer }, "refused");
@@ -1049,11 +1100,13 @@ export class InboxOutbox {
       // Rule 10: on disk as having left before a byte goes out.
       const leaving = head.left ? head : this.save({ ...head, state: "sending", left: true });
       let answer: OutboxAnswer;
+      let notSent = false;
       this.inFlight.add(leaving.key);
       try {
         answer = await send(leaving);
-      } catch {
+      } catch (error) {
         answer = null;
+        notSent = error instanceof OutboxNotSent;
       } finally {
         this.inFlight.delete(leaving.key);
       }
@@ -1072,6 +1125,7 @@ export class InboxOutbox {
         return "revoked";
       }
       // No answer, or a proxy's answer for an owner that never got the request: not counted toward parking.
+      if (notSent && !head.left) this.save({ ...current, state: "queued", left: false });
       if (answer === null || GATEWAY_STATUSES.has(answer.status)) return "unreachable";
       // A 5xx: counted, and parked once it keeps happening, so the queue moves on.
       const errors = current.errors + 1;
@@ -1102,7 +1156,7 @@ export class InboxOutbox {
       // Not sent because the link went: its words are the only copy, so it stays until the person dismisses it.
       if (entry.state === "dropped" && !entry.dismissed) return true;
       if (entry.notice !== null && !entry.dismissed) return now - settled < OUTBOX_KEEP_NOTICE_MS;
-      return now - settled < OUTBOX_KEEP_SETTLED_MS;
+      return now - settled < OUTBOX_KEEP_SETTLED_MS || this.stillNeeded(entry.key);
     };
     const machines = new Set([...this.entries.values()].map((e) => e.machine));
     for (const name of safeReaddir(this.dir)) {

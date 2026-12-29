@@ -1,8 +1,8 @@
 .ib-run[data-work-in-foot]:has(.ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])),
 .ib-co-runfoot:has([data-work-in-foot] .ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])) { display: none; }
 
-/* Outside the floating chat, the progress strip replaces the pending receipt.
-   The empty live region in RunLine must not keep a second, blank row. */
+/* An ordinary thread draws no line for its agent's work: RunLine's empty live region keeps no blank row, and a sent
+   message keeps the same room under it while its receipt comes and goes. */
 .ib-pane:not([data-co-chat]) { --ib-work-room: 44px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-pane:not([data-co-chat]) { --ib-work-room: 56px; }
@@ -15,9 +15,6 @@
   min-height: var(--ib-work-room);
   margin-top: 0;
   padding-top: 10px;
-}
-.ib-pane:not([data-co-chat]):has(> .ib-pfoot > [data-work-strip]) [data-send-tail] .ib-msg > .ib-send-status {
-  display: none;
 }
 
 .ib-run-main:has(.ib-work-line), .ib-run-text:has(.ib-work-line) { flex: 1; }

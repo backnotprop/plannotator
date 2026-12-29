@@ -15,6 +15,9 @@
 @source not "../../../packages/review-editor/components/treeRows.tsx";
 @source not "../../../packages/review-editor/components/SectionsPanel.tsx";
 @source not "../../../packages/review-editor/components/CommitsPanel.tsx";
-/* A guide has no video to play. */
+/* A guide opens no picture or video large. */
+@source not "../../../packages/ui/components/ImageLightbox.tsx";
+@source not "../../../packages/ui/components/media-viewer/**";
+@source not "../../../packages/ui/components/video-marks/**";
 @source not "../../../packages/ui/components/video-timeline/Film*.tsx";
 @source not "../../../packages/ui/components/video-timeline/Video*.tsx";

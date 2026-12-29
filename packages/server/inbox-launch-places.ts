@@ -19,6 +19,7 @@
  * `reader.resolve`), and a path outside home that a runtime names (another Orca project or workspace) is compared as
  * written, never resolved, so a drive that stopped answering never holds the server in a realpath here.
  */
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { realpathSync } from "node:fs";
 import { startPlaceBranchOk, startPlaceKey, startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace, InboxStartPlaceItem, InboxStartPlaces } from "@plannotator/core/inbox-types";
@@ -122,6 +123,7 @@ export function createStartPlaces(deps: StartPlacesDeps) {
    */
   const read = async (runtime: InboxStartInPlace, project: StartPlacesProject, check = false): Promise<InboxStartPlaceItem[] | null> => {
     if (runtime === "orca") {
+      if (await askFolders([project.folder])) return null;
       const listed = await within(deps.orca.workspaces(project.folder, waitMs, resolvable), check ? 2 * waitMs : waitMs);
       if (!listed) return null;
       // The folder's own workspace is the default row; the others, by Orca's names. The same path needs no realpath, and

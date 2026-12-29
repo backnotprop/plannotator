@@ -69,7 +69,11 @@ async function draw(node: ReactNode) {
   await settle();
 }
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
-const settingsOpenFor = () => $<HTMLInputElement>('[data-super-name]')?.value ?? null;
+/** The dialog loads on first use, which takes longer than `settle` on a busy machine. */
+const settingsOpenFor = async () => {
+  for (let i = 0; i < 200 && !$('[data-super-name]'); i++) await settle(10);
+  return $<HTMLInputElement>('[data-super-name]')?.value ?? null;
+};
 
 test.skipIf(!hasDom)('a super thread with no events opens its settings from its sidebar row’s right-click menu', async () => {
   adoptSuperOn(true);
@@ -88,7 +92,7 @@ test.skipIf(!hasDom)('a super thread with no events opens its settings from its 
   expect(item?.textContent).toContain('Stripe payouts settings');
   await act(async () => item!.click());
   await settle();
-  expect(settingsOpenFor()).toBe('Stripe payouts');
+  expect(await settingsOpenFor()).toBe('Stripe payouts');
 });
 
 test.skipIf(!hasDom)('its row pressed with nothing to show: the list says nothing came from it yet, and Settings opens them', async () => {
@@ -104,7 +108,7 @@ test.skipIf(!hasDom)('its row pressed with nothing to show: the list says nothin
   expect($('[data-list-filter-empty]')).toBeNull();
   await act(async () => $('[data-super-empty-settings]')!.click());
   await settle();
-  expect(settingsOpenFor()).toBe('Stripe payouts');
+  expect(await settingsOpenFor()).toBe('Stripe payouts');
 });
 
 test.skipIf(!hasDom)('with the switch off, or another pick beside it, the filter’s own “No threads match” stays', async () => {

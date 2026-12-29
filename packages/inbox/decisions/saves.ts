@@ -16,6 +16,7 @@ import { InboxApiError, InboxHeldError } from '../api';
 import { createHeldPicks, heldPickLostWords, type HeldPick } from '../heldPicks';
 import { createPickQueue } from '../pickQueue';
 import { typedBack } from '../typedBack';
+import { pickFailedWords } from '../data/actions/keptPicks';
 import { saveOverConflicts } from '../pickConflict';
 import { createTypedSaves, isTypedChange, type TypedSavesTimers } from '../typedAnswers';
 
@@ -170,7 +171,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
           return true;
         }
         kept = true;
-        if (!newer(id)) deps.onFailed(id, cause instanceof InboxApiError ? cause.message : 'The pick was not saved.');
+        if (!newer(id)) deps.onFailed(id, pickFailedWords(cause, messageId, key));
         deps.onChanged();
         return false;
       } finally {

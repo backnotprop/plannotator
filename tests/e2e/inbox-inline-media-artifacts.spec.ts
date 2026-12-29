@@ -183,6 +183,8 @@ test('a video played in a message is an artifact: the count, the grid, the viewe
     await shot(page, '02-thread-artifacts-grid-desktop');
 
     await tiles.nth(1).click();
+    await page.locator('[data-image-lightbox]').locator('[data-lightbox-more] > button').last().click();
+    await page.locator('[data-image-lightbox]').locator('[data-lightbox-open-viewer]').click();
     const pane = page.locator('[data-attachment-pane]');
     await expect(pane).toBeVisible();
     await expect(pane.locator('video')).toHaveCount(1);
@@ -213,6 +215,8 @@ test('a video played in a message is an artifact: the count, the grid, the viewe
     await openFilm.scrollIntoViewIfNeeded();
     await shot(page, '09-body-open-under-the-video-desktop');
     await openFilm.click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     const viewer = page.locator('[data-attachment-pane]');
     await expect(viewer.locator('video[data-video-player]')).toBeVisible();
     await filmReady(page);
@@ -253,6 +257,8 @@ test('a video played in a message is an artifact: the count, the grid, the viewe
     await openOnPhone.scrollIntoViewIfNeeded();
     await shot(small, '14-body-open-under-the-video-phone');
     await openOnPhone.tap();
+    await small.locator('[data-lightbox-more] > button').tap();
+    await small.locator('[data-lightbox-open-viewer]').tap();
     await expect(small.locator(PANE_VIDEO)).toBeVisible();
     await filmReady(small);
     await shot(small, '15-viewer-from-the-body-phone');

@@ -1,26 +1,36 @@
 import { focusLost } from './backFocus';
 import { actedSince, inputMark } from './lastInput';
 import { listBody } from './settle';
-import { bringRow, listRowOrder } from './listRows';
+import { bringRow, focusRow, inList, listRowOrder, rowElement } from './listRows';
 
 /** A place focus may go: a selector, or a row of the list by its thread (null: its first row), asked of the list's order (listRows.ts). */
 export type FocusTarget = string | { row: string | null };
 
-function rowTarget(id: string | null): HTMLElement | null {
+/** The list on screen and the row in it a target names. */
+function rowOf(id: string | null): { body: HTMLElement; row: string } | null {
   const body = listBody(document);
   if (!body) return null;
   const row = id ?? listRowOrder(body)[0];
-  return row ? bringRow(body, row) : null;
+  return row ? { body, row } : null;
 }
 
 /** The target's element on screen, a row drawn first when it is not yet. */
 export function targetElement(target: FocusTarget): HTMLElement | null {
-  if (typeof target !== 'string') return rowTarget(target.row);
+  if (typeof target !== 'string') {
+    const at = rowOf(target.row);
+    return at && bringRow(at.body, at.row);
+  }
   return [...document.querySelectorAll<HTMLElement>(target)].find((candidate) => candidate.getClientRects().length > 0) ?? null;
 }
 
 export function focusFirst(targets: readonly FocusTarget[]): boolean {
   for (const target of targets) {
+    // Asked from effects too: a row in the list and not drawn yet has the focus once it is (`focusRow`).
+    const at = typeof target === 'string' ? null : rowOf(target.row);
+    if (at && inList(at.body, at.row) && !rowElement(at.body, at.row)) {
+      focusRow(at.body, at.row);
+      return true;
+    }
     const el = targetElement(target);
     if (el) {
       el.focus(el.closest('.ib-pbody') ? { preventScroll: true } : undefined);

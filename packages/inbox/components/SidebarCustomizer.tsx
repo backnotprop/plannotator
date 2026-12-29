@@ -42,7 +42,7 @@ import { SwarmGlyph } from '../swarm/SwarmBadge';
 import { useSwarmSwitch } from '../swarm/swarmOn';
 import { sidebarItemIcon } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
-import { useSidebarItemLabel } from '../coordinator/foldersLabel';
+import { useSidebarItemLabel } from '../coordinator/sidebarItemLabel';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 function Grip() {

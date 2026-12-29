@@ -1,6 +1,6 @@
 import { inboxCardCarried, inboxCardOldIds, inboxCardRefsOf, inboxCardStartBody, type InboxCardRoute, type InboxCardWire } from '@plannotator/core/inbox-types';
 import { inboxApi, InboxApiError, InboxHeldError, type StartThreadInput } from '../api';
-import { rememberMachine } from '../inboxUrl';
+import { linkedMachineFacts, rememberMachine } from '../inboxUrl';
 import { newUuid } from '../uuid';
 import { cardApi } from './cardApi';
 import { routeTo, type CardAgent } from './cardRoute';
@@ -82,10 +82,26 @@ async function given(input: GiveInput): Promise<InboxCardWire> {
   return send(input, card);
 }
 
+/** Whether an agent on `reader` can read a thread `holder` keeps, now: its own Inbox's, or one across a link its Inbox can ask. */
+function agentReads(reader: string | null, holder: string | null, self: string | null): boolean {
+  if (reader === holder) return true;
+  if (reader !== self && holder !== self) return false;
+  const far = linkedMachineFacts((holder === self ? reader : holder) ?? '');
+  return far !== null && far.state === 'online' && far.marks.includes('agent-read') && (holder !== self || far.both_ways);
+}
+
+/** Who the start message names as having had the card before: nobody when that is the agent it goes to. */
+export function startEarlier({ agent, self }: Pick<GiveInput, 'agent' | 'self'>, card: InboxCardWire): { name: string; thread: string | null } | null {
+  const had = card.route?.earlier;
+  if (!had || (agent.kind === 'session' && agent.session === had.session)) return null;
+  const readable = agentReads(agent.machine ?? self, had.machine ?? farMachine(card) ?? self, self);
+  return { name: had.name, thread: (readable && had.thread) || null };
+}
+
 async function send(input: GiveInput, card: InboxCardWire): Promise<InboxCardWire> {
   const { agent, trust } = input;
   const key = card.route!.key;
-  const message = { body: inboxCardStartBody(card), idempotency_key: `card-start:${key}`, card: { id: card.id, key, ...(agent.kind === 'session' && agent.name ? { session_name: agent.name.slice(0, 200) } : {}) } };
+  const message = { body: inboxCardStartBody(card, startEarlier(input, card)), idempotency_key: `card-start:${key}`, card: { id: card.id, key, ...(agent.kind === 'session' && agent.name ? { session_name: agent.name.slice(0, 200) } : {}) } };
   try {
     if (agent.kind === 'session' && input.thread) {
       const sent = await inboxApi.newMessage(input.thread, { session: agent.session, ...message });
@@ -164,6 +180,7 @@ async function carry(input: GiveInput, from: InboxCardWire, machine: string | nu
           machine_name: input.machineName(home),
           card: card.id,
           before: inboxCardOldIds(card),
+          ...(route.earlier ? { earlier: { ...route.earlier, machine: route.earlier.machine ?? source } } : {}),
           threads: [...card.threads.map((thread) => ({ id: thread, machine: source })), ...(card.moved_from?.threads ?? [])],
           history,
         },

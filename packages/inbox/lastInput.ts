@@ -9,14 +9,23 @@
 let last: 'keyboard' | 'pointer' | null = null;
 /** How many keys and pointer presses the person has made: a timer that places focus later yields once this moves. */
 let seq = 0;
+/** The last input was a key that moves focus: Tab, an arrow, or the list's J and K. */
+let moving = false;
+const MOVES = /^(Tab|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|[jk])$/i;
 if (typeof window !== 'undefined') {
-  window.addEventListener('keydown', () => {
+  window.addEventListener('keydown', (event) => {
     last = 'keyboard';
     seq += 1;
+    moving = MOVES.test(event.key);
   }, true);
   window.addEventListener('pointerdown', () => {
     last = 'pointer';
     seq += 1;
+    moving = false;
+  }, true);
+  // Back in the window, the browser gives focus back by itself.
+  window.addEventListener('blur', (event) => {
+    if (event.target === window) moving = false;
   }, true);
   // A screen reader (or switch access) presses a control with a click that no key or pointer came
   // before, and that counts no clicks (`detail` 0): the person is not using a mouse.
@@ -27,6 +36,16 @@ if (typeof window !== 'undefined') {
 
 export function lastInput(): 'keyboard' | 'pointer' | null {
   return last;
+}
+
+/** The focus now landing is where the person moved it, not one that came back as a menu or a dialog closed. */
+export function focusMoved(): boolean {
+  return moving;
+}
+
+/** The window places focus next, after what the person opened: it opens no card. */
+export function focusFollows(): void {
+  moving = false;
 }
 
 /**

@@ -15,7 +15,7 @@ function tabName(tab: SpaceTab, className: string, hidden: boolean, detail?: str
   const suffix = !tab.mono && !tab.key.startsWith('goal:') && label.includes(' · ') && label.match(/ [^ ·]{1,12}$/u)?.[0];
   return (
     <span className={className} hidden={hidden} dir="auto">
-      {suffix ? <><span>{label.slice(0, -suffix.length)}</span><span>{suffix}</span></> : label}
+      {suffix ? <><span>{label.slice(0, -suffix.length)}</span><span className="ib-co-tab-end">{suffix}</span></> : label}
     </span>
   );
 }

@@ -69,7 +69,7 @@ export const INBOX_SWARM_USAGE = [
 export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
   "## When you are in a swarm",
   "",
-  "A swarm is agents working on one thread as one team; the person starts it from New message. You take part through one command; run `plannotator inbox swarm --help` once, it has everything.",
+  "A swarm is agents working on one thread as one team; the person starts it from New thread. You take part through one command; run `plannotator inbox swarm --help` once, it has everything.",
   "",
   "```text",
   "plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",

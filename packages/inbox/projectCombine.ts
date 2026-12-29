@@ -21,7 +21,7 @@ function folderOf(project: LabeledProject): string | null {
 /**
  * The projects `typed` names, among `others`: the ones whose window name it is
  * (case aside). Failing that, the ones whose folder it is, since two clashing
- * projects read "acme · code" and "acme · workspaces" and a person types "acme".
+ * projects read "code/acme" and "workspaces/acme" and a person types "acme".
  * A project the person renamed answers to that name only.
  */
 export function projectNameMatches<T extends LabeledProject>(typed: string, others: readonly T[]): T[] {

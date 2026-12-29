@@ -8,6 +8,7 @@ import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_BROWSER_FEEDBACK_TITLE, INBOX_GU
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
+import { imageRegionNumbers, imageRegionTitle } from '@plannotator/core/image-region';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
@@ -28,7 +29,7 @@ import {
   type InboxAttachmentKind,
   type InboxAttachmentState,
 } from '@plannotator/core/inbox-types';
-import type { FitAxis } from '@plannotator/ui/components/imageZoom';
+export { imageFitAxis, WIDE_IMAGE_RATIO } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
 import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
 import { agentWhenTime } from './format';
@@ -235,20 +236,6 @@ export function attachmentPageUrl(attachment: Pick<InboxAttachmentState, 'id'>, 
   return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/page${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
 }
 
-/** Wider than this width-to-height ratio, an image is a panorama: a message shows it whole at its full width, the viewer scrolls it sideways. */
-export const WIDE_IMAGE_RATIO = 4;
-
-/**
- * How Fit fits an image of this size, in the viewer and in the swipe's neighbour picture alike (one rule, so a
- * picture never slides in at one Fit and snaps to another): a panorama keeps a readable height (read from the left),
- * except on a phone, where it fits whole (its height there would crop most of it off the right; a pinch reads it
- * closer); a tall screenshot (taller than twice its width) fits its width (read from the top); anything else fits whole.
- */
-export function imageFitAxis(natural: { width: number; height: number }, phone: boolean): FitAxis {
-  if (natural.width > natural.height * WIDE_IMAGE_RATIO) return phone ? 'contain' : 'height';
-  return natural.height > natural.width * 2 ? 'width' : 'contain';
-}
-
 /**
  * Whether an image fits in a `box`-pixel square at its own size, by the size
  * its header gave: a thumbnail draws it as it is rather than blown up (a 1×1
@@ -262,6 +249,11 @@ export function imageFitsWithin(attachment: Pick<InboxAttachmentState, 'width' |
 /** The version a thumbnail or download should read: the sent one when the file on disk cannot be read. */
 export function readableVersion(attachment: Pick<InboxAttachmentState, 'unavailable'>): 'current' | 'sent' {
   return attachment.unavailable ? 'sent' : 'current';
+}
+
+/** The bytes a file shows at a version. */
+export function shownSha(file: Pick<InboxAttachmentState, 'sent_sha256' | 'current'>, version: 'current' | 'sent'): string {
+  return version === 'sent' ? file.sent_sha256 : (file.current?.sha256 ?? file.sent_sha256);
 }
 
 /** What a comment on code lines keeps beside Plannotator's annotation fields. */
@@ -496,6 +488,23 @@ export function recordTag(record: InboxAnnotationRecord): string | null {
   }
   if (record.message && annotationOf(record).diagramAnchor == null) return null;
   return annotationTag(annotationOf(record));
+}
+
+/**
+ * What each comment on part of a picture is called ("Pin 1", "Region 2 · 356 × 486 px"), by id: the number the picture
+ * shows on it, so `records` are all of the thread's waiting comments, not only those a list or a Send takes.
+ */
+export function pictureMarks(records: readonly InboxAnnotationRecord[]): Map<string, string> {
+  const pictures = new Map<string, string>();
+  const parts = records.flatMap((record) => {
+    const annotation = annotationOf(record);
+    if (record.message || record.guide || record.live || !annotation.imageRegion) return [];
+    const key = JSON.stringify([record.path, record.version]);
+    if (!pictures.has(key)) pictures.set(key, `picture ${pictures.size}`);
+    return [{ id: record.id, createdA: annotation.createdA, imageRegion: { ...annotation.imageRegion, src: pictures.get(key)! } }];
+  });
+  const numbers = imageRegionNumbers(parts);
+  return new Map(parts.flatMap(({ id, imageRegion }) => (numbers.has(id) ? [[id, imageRegionTitle(numbers.get(id)!, imageRegion.box)] as const] : [])));
 }
 
 /** The quoted text a row shows: a guided-review comment's first commented line, else the annotation's quote. */
@@ -996,6 +1005,9 @@ function inlineFeedbackHeading(nouns: ReadonlySet<'image' | 'video' | 'sound'>):
   return { title: ATTACHMENT_FEEDBACK_HEADING.title, intro: `The following feedback is on the files you attached and the ${list} your messages ${verb}, one section per file and version.` };
 }
 
+/** An export copy that says which pin or area it is, over its Image: and Point: lines. */
+const withMark = (annotation: Annotation, mark: string | undefined): Annotation => (mark ? ({ ...annotation, exportLocation: mark } as Annotation) : annotation);
+
 /**
  * The feedback text a Send carries after the picks: the comments on the text
  * of agents' messages (`messageFeedback`), then Plannotator's export of the
@@ -1024,10 +1036,13 @@ export function attachmentFeedback(
      * option it shows ("Prototype of "B · Total first": proto/b.html"), not only its address. Absent: by address.
      */
     prototypeNames?: PrototypeNames;
+    /** All of the thread's waiting comments, where `records` are some of them: the numbers on a picture count every one. */
+    all?: readonly InboxAnnotationRecord[];
   } = {},
 ): string {
   if (records.length === 0) return '';
   const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const marks = pictureMarks(options.all ?? records);
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number; film: boolean } }>();
   for (const record of records) {
@@ -1042,7 +1057,7 @@ export function attachmentFeedback(
       const group = groups.get(label) ?? { annotations: [], blocks: [] };
       groups.set(label, group);
       const { exportLocation: _dropped, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
-      group.annotations.push(withPictureFiles(annotation as Annotation));
+      group.annotations.push(withPictureFiles(withMark(annotation as Annotation, marks.get(record.id))));
       continue;
     }
     if (attachment.ref !== undefined) inlineNouns.add(inlineNoun(attachment.kind));
@@ -1068,7 +1083,7 @@ export function attachmentFeedback(
     const { exportLocation: _stored, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
     // A box on a picture names the picture as the agent knows it (the exporter prints its Image: and Region: lines).
     const region = annotation.imageRegion ? { ...annotation.imageRegion, src: attachmentLabel(attachment, projectRoot) } : null;
-    group.annotations.push(withPictureFiles((region ? { ...annotation, imageRegion: region } : annotation) as Annotation));
+    group.annotations.push(withPictureFiles(withMark((region ? { ...annotation, imageRegion: region } : annotation) as Annotation, marks.get(record.id))));
   }
   for (const group of groups.values()) {
     const code = codeCommentBlocks(group.annotations);

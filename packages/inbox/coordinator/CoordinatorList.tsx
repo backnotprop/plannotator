@@ -21,6 +21,7 @@ import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines }
 import { CoordinatorPeek, OpenThread, PeekHide } from './CoordinatorPeek';
 import { RowGo } from './RowGo';
 import { reasonOf } from './rowReason';
+import { useListPlace } from './listPlace';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
@@ -232,6 +233,8 @@ const NO_ANSWERS: ReadonlyMap<string, GoalAnswer> = new Map();
 export function CoordinatorList({ strip, direct, review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, askedAt = NO_TIMES, onShowMessage, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
+  const scroller = useRef<HTMLDivElement>(null);
+  useListPlace(scroller);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
   const openSubagent = subagents?.setOpen;
@@ -295,7 +298,7 @@ export function CoordinatorList({ strip, direct, review, showWorkers, selectedPl
         <h2>Threads</h2>
         <span className="ib-co-n">{shown.length + (subs?.length ?? 0)}</span>
       </div>
-      <div className="ib-co-scroll"><Direct.Provider value={direct}><div className="ib-co-rows">
+      <div className="ib-co-scroll" ref={scroller}><Direct.Provider value={direct}><div className="ib-co-rows">
         {strip}
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && !subs?.length && (

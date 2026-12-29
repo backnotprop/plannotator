@@ -77,7 +77,7 @@ async function world(body: string, subject: string, other: () => Response = () =
   const project = store.ensureProject({ name: 'ledger', root: '/work/ledger' });
   const asked = store.sendMessage({ project_id: project.id, author: WORKER, body, subject, ...extra }).message;
   const threadId = asked.thread_id;
-  const model = () => ({ serverSession: 's', cursor: 1, thread: store.windowThread(threadId)! });
+  const model = () => ({ serverSession: 's', cursor: store.cursor(), thread: store.windowThread(threadId)! });
   const replies: { messageId: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);

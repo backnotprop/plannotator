@@ -1,3 +1,4 @@
+import { THREAD_KEEP } from "../packages/inbox/data/client";
 import { expect, test } from "bun:test";
 import type { ThreadModel } from "../packages/core/inbox-wire-models";
 import { createThreadReader } from "../packages/inbox/threadUpdates";
@@ -9,7 +10,7 @@ function chat(length = 972): ThreadModel {
     cursor: 23,
     thread: {
       thread_id: "desk",
-      messages: Array.from({ length }, (_, i) => ({ id: String(i), seq: i, body: "Report " + i + " .".repeat(800) })),
+      messages: Array.from({ length }, (_, i) => ({ id: String(i), seq: i, body: "Report " + i + " .".repeat(length > 1_000 ? 1 : 800) })),
     },
   } as ThreadModel;
 }
@@ -48,7 +49,7 @@ for (const path of ["/threads/desk", "/m/other/threads/desk"]) {
 test("going back to a long thread after others brings only what changed there, not the whole thread", async () => {
   const read = createThreadReader();
   const answer = createThreadUpdates();
-  const chats = new Map(["desk", ...Array.from({ length: 8 }, (_, i) => "other" + i)].map((id) => {
+  const chats = new Map(["desk", ...Array.from({ length: THREAD_KEEP }, (_, i) => "other" + i)].map((id) => {
     const model = chat(40);
     model.thread.thread_id = id;
     return ["/threads/" + id, model] as const;
@@ -63,7 +64,7 @@ test("going back to a long thread after others brings only what changed there, n
   const [desk, ...others] = [...chats.keys()];
   const current = chats.get(desk!)!;
   await read(desk!, get);
-  for (const path of others.slice(0, 7)) await read(path, get);
+  for (const path of others.slice(0, THREAD_KEEP - 1)) await read(path, get);
   current.thread.messages.push({ ...current.thread.messages[0]!, id: "new", body: "Next" });
   expect(await read(desk!, get)).toEqual(current);
   expect(sent).toBe(1);
@@ -120,4 +121,16 @@ test("a server without patch support can still answer even when the window has a
   await read(path, async () => ({ ...chat(40), message_stamp: "previous" }));
   const current = chat(41);
   expect(await read(path, async () => current)).toEqual(current);
+});
+
+test("the server forgets the longest-unread threads once they hold too many messages, and answers whole", () => {
+  const answer = createThreadUpdates();
+  const read = (id: string, known: string | null) => {
+    const model = chat(20_000);
+    model.thread.thread_id = id;
+    return answer(model, known) as ThreadModel & { message_stamp: string; message_patch?: object };
+  };
+  const stamps = Object.fromEntries(["a", "b", "a", "c"].map((id) => [id, read(id, null).message_stamp]));
+  expect(read("a", stamps.a!).message_patch).toBeDefined();
+  expect(read("b", stamps.b!).message_patch).toBeUndefined();
 });

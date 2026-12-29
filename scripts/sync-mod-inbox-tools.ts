@@ -21,7 +21,7 @@ const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-sync-mod-to
 process.env.PLANNOTATOR_DATA_DIR = dataDir;
 
 const { startInboxServer } = await import("../packages/server/inbox");
-const { inboxToolsWithoutStyle, mcpAnswerOf, parseInboxToolList } = await import("../packages/shared/inbox/connection");
+const { INBOX_ARCHIVE_TOOL_DESCRIPTION, inboxToolsWithoutStyle, mcpAnswerOf, parseInboxToolList } = await import("../packages/shared/inbox/connection");
 
 const inbox = await startInboxServer({ dataDir, version: "sync", binaryPath: null, phones: false });
 try {
@@ -33,7 +33,9 @@ try {
   const answer = mcpAnswerOf(await response.text());
   // The bundled list is the off words: the mod adds the writing style this computer's config.json says (on by default)
   // when it uses the list (inboxToolsWithStyle in discoverInboxTools).
-  const tools = inboxToolsWithoutStyle(parseInboxToolList(answer?.result));
+  // The list is also read beside a released Inbox that never ran, which may still archive on resolve_message: its words
+  // stay the ones true of both until the running Inbox says Done.
+  const tools = inboxToolsWithoutStyle(parseInboxToolList(answer?.result)).map((tool) => (tool.name === "resolve_message" ? { ...tool, description: INBOX_ARCHIVE_TOOL_DESCRIPTION } : tool));
   if (tools.length === 0) throw new Error("the Inbox listed no tools");
   const out = resolve(import.meta.dir, "../apps/hook/hooks/mod/inbox-default-tools.ts");
   writeFileSync(

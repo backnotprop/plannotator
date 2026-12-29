@@ -14,7 +14,7 @@ import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAn
  */
 export interface SendTarget {
   message: InboxMessageWire;
-  questions: { message_id?: string; key: string; revision: number }[];
+  questions: { message_id?: string; key: string; revision: number | null }[];
   skip: { message_id?: string; key: string }[];
   /** The action items whose Done or Can't do it waits in the draft (approval "inbox-action-items-in-reply"). */
   actions: { message_id?: string; key: string }[];
@@ -114,7 +114,7 @@ export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = n
     if (picks.length === 0 && skips.length === 0 && drafted.length === 0) continue;
     const group = groupKey(m);
     const target = groups.get(group) ?? { message: m, questions: [], skip: [], actions: [] };
-    target.questions.push(...picks.map((q) => ({ message_id: m.id, key: q.key, revision: q.revision })));
+    target.questions.push(...picks.map((q) => ({ message_id: m.id, key: q.key, revision: q.answer?.unread?.includes('revision') ? null : q.revision })));
     target.skip.push(...skips.map((q) => ({ message_id: m.id, key: q.key })));
     target.actions.push(...drafted.map((a) => ({ message_id: m.id, key: a.key })));
     // The reply answers the latest message of the session it touches (thread order: the last seen).

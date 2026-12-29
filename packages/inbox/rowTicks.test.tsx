@@ -9,10 +9,12 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { adoptSavedRows, resetListLookForTests } from './listLook';
+import { reaskRowLine } from './deliveryLine';
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxListRow, InboxListSection, InboxRowDelivery } from '@plannotator/core/inbox-types';
+import { INBOX_ROWS_DEFAULT, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { shortTime, whenTime } from './format';
 
 const hasDom = typeof document !== 'undefined';
@@ -185,8 +187,31 @@ test.skipIf(!hasDom)("the state in words is in the row's name; a Sent row keeps 
   expect(accessibleName(rowEl(el, UNDELIVERED.thread_id))).toContain('Not delivered,');
   expect(accessibleName(rowEl(el, DELIVERED.thread_id))).toContain(`Delivered to Claude Code, ${shortTime(DELIVERED_AT)}`);
   expect(rowEl(el, SENDING.thread_id).querySelector('.ib-title')!.textContent).toBe('Drop the legacy share portal route?');
-  // No glyph: the older wording stays.
-  expect(rowEl(el, OLDER.thread_id).querySelector('.ib-title')!.textContent).toBe('Queued for Claude Code; it gets this as its next turn.');
+});
+
+test.skipIf(!hasDom)("a Sent row keeps its thread's name in every shape: a Re-ask's words are its glyph's, an older Inbox's are heard; with previews on they are drawn", () => {
+  const reask = { ...row('msg_k', 'Which retry window?', delivery('queued', 'working')), reask_pending: true } as InboxListRow;
+  const copy = (session: string, at: string | null) => ({ host: 'pi', session, owner: false, wakes: true, delivered_at: at });
+  const copies = { ...row('msg_c', 'Who takes the queue?', delivery('queued', 'working')), sent: { ...reask.sent!, recipients: [copy('ses_1', LAST), copy('ses_2', null)] } } as InboxListRow;
+  const said = [[copies, 'Who takes the queue?', '1 of 2 delivered · Pi queued'], [reask, 'Which retry window?', reaskRowLine('Claude Code', null, true)], [OLDER, 'From an older Inbox', 'Queued for Claude Code; it gets this as its next turn.']] as const;
+  try {
+    for (const [previews, options] of [false, true].flatMap((p) => [{}, { narrow: true }, { phone: true }].map((o) => [p, o] as const))) {
+      adoptSavedRows(previews ? ['smallNames'] : [...INBOX_ROWS_DEFAULT], 1);
+      const el = render({ ...options, sections: [{ id: 'sent', label: 'Sent', threads: said.map(([one]) => one) }] });
+      for (const [one, subject, words] of said) {
+        const where = JSON.stringify([previews, options, subject]);
+        const r = rowEl(el, one.thread_id);
+        expect(r.querySelector('.ib-title, .ib-m2')!.textContent, where).toBe(previews ? words : subject);
+        if (previews) continue;
+        expect(accessibleName(r).split(words).length - 1, where).toBe(1);
+        if (one.delivery) expect(tick(el, one.thread_id)!.getAttribute('aria-label'), where).toBe(`${words},`);
+      }
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  } finally {
+    resetListLookForTests();
+  }
 });
 
 test.skipIf(!hasDom)("the tooltip is the thread's delivery line, ui's tooltip, never a native title", async () => {

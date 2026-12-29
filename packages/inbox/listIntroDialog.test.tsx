@@ -180,16 +180,15 @@ describe.skipIf(!hasDom)('Choose how your list looks', () => {
     expect(seen).toEqual(['keep', 'keep', 'customize']);
   });
 
-  test('left alone, the demo runs to the stacked look and holds it', async () => {
+  test('left alone, the demo runs to the notes card and holds', async () => {
     motion(false);
     const { dialog } = render();
     expect(scene(dialog)).toBe('off');
     expect(dialog.querySelector('.ib-rl-stack')!.hasAttribute('data-off')).toBe(true);
-    await wait(1600);
-    expect(scene(dialog)).toBe('projects');
     await wait(1200);
+    expect(scene(dialog)).toBe('logos');
+    await wait(1000);
     expect(scene(dialog)).toBe('held');
-    expect(dialog.querySelector('.ib-rl-comp')!.getAttribute('data-marks')).toBe('both');
     expect(dialog.querySelector('.ib-rl-stack')!.hasAttribute('data-off')).toBe(false);
     await wait(600);
     expect(scene(dialog)).toBe('held');

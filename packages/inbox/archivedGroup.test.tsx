@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { act } from 'react';
+import { tallList } from '../../tests/helpers/tall-list';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
@@ -81,9 +82,11 @@ let client: QueryClient;
 let asks: { project?: string | null; limit?: number; machines?: boolean }[] = [];
 const spies: { mockRestore: () => void }[] = [];
 const events: string[] = [];
-let toasts: { lead: string; detail: string; onUndo: () => void }[] = [];
+let toasts: { lead: string; name: string; onUndo: () => unknown }[] = [];
 
+let shortList = () => {};
 beforeEach(() => {
+  if (hasDom) shortList = tallList();
   resetShowArchivedForTests();
   client = createInboxQueryClient();
   asks = [];
@@ -107,6 +110,7 @@ afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
   resetShowArchivedForTests();
   if (!hasDom) return;
+  shortList();
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -332,7 +336,7 @@ test.skipIf(!hasDom)('Unarchive from the row takes it out at once, and the toast
   await act(async () => answer!());
   await settle();
   expect(events).toContain('afterWrite:arc_0');
-  expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Back in your Inbox', '“Thread arc_0”']]);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Back in your Inbox', 'Thread arc_0']]);
   toasts[0]!.onUndo();
   expect(events).toContain('archive:arc_0');
 });
@@ -526,7 +530,9 @@ test.skipIf(!hasDom)('picking: an archived row is picked with a live one, Combin
   const combine = document.querySelector<HTMLElement>('[data-pick-bar] [data-pick-combine]')!;
   expect(combine.getAttribute('aria-disabled')).toBeNull();
 
-  click(document.querySelector('[data-pick-bar] [data-bulk-action="archive"]')!);
+  click(document.querySelector('[data-pick-bar] [data-pick-menu="more"]')!);
+  await settle();
+  click(document.querySelector('[data-pick-popup="more"] [data-bulk-action="archive"]')!);
   expect(archivedBy).toEqual([['live_1']]);
 });
 

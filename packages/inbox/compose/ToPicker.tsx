@@ -1,6 +1,7 @@
 import { placeSuffix, useAgentPlaces } from '../agents/placeMark';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
+import { ProjectName } from '../components/ProjectName';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
 import { tildePath, whenTime } from '../format';
 import { splitPath } from '../agents';
@@ -8,7 +9,7 @@ import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import { busyWord, hostLabel, splitProjectName, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineSwitch } from './MachineSwitch';
-import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
+import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, withPickedStarts, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames';
 import { apartTails } from './sessionApart';
@@ -35,7 +36,7 @@ const ASSISTANT_KEY = 'inbox-assistant:row';
  * the auto-fill compose dropped); typing or an arrow key highlights the first row.
  * Focus stays in the filter (`aria-activedescendant`).
  *
- * Launch on (`start`), or `machines` (approval "inbox-launcher-machine-switch", `toMachines.ts`): "Running" then
+ * Launch on (`start`), or `machines` (approval "inbox-launcher-machine-switch", `toMachines.ts`): "Agents" then
  * "Start new", one row per agent kind ("+ Claude Code in kiln-render"); with two or more machines a switch on top
  * shows one machine at a time, each running row ends in its state, and typing looks across every machine.
  */
@@ -51,6 +52,7 @@ export function ToPicker({
   machines,
   opensOn,
   checked,
+  onAddStart,
   includeWorkers,
   assistant,
   give,
@@ -70,6 +72,8 @@ export function ToPicker({
   machines?: readonly ToMachine[];
   /** The machine the switch opens on (the one To's pick is on). */
   opensOn?: string;
+  /** Add an agent (Swarm): a start row is ticked and picked by its key, as a session is; never To's own start. */
+  onAddStart?: (start: ComposeStart, key: string) => void;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
   includeWorkers?: boolean;
@@ -91,7 +95,10 @@ export function ToPicker({
   const [chosen, setChosen] = useState(opensOn ?? HERE);
   const typing = query.trim() !== '';
   const many = all.length > 1;
-  const items = useMemo(() => toItems({ machines: all, chosen, query, includeWorkers, current: start?.current ?? null }), [all, chosen, query, includeWorkers, start?.current]);
+  const items = useMemo(() => {
+    const list = toItems({ machines: all, chosen, query, includeWorkers, current: start?.current ?? null });
+    return onAddStart && checked ? withPickedStarts(list, checked) : list;
+  }, [all, chosen, query, includeWorkers, start?.current, checked, !onAddStart]);
   // Folders of the same name in different places ("~/work/api", "~/oss/api"): their parent stays whole too, so the
   // rows tell them apart where the path is cut.
   const twins = useMemo(() => {
@@ -129,7 +136,7 @@ export function ToPicker({
   };
   const pick = (option: ToItem | undefined) => {
     if (option) pickAssistant(false);
-    if (option?.type === 'start') onStart?.(option.start);
+    if (option?.type === 'start') onAddStart ? onAddStart(option.start, option.key) : onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
   };
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
@@ -314,7 +321,7 @@ export function ToPicker({
               <div
                 key={item.key}
                 {...props}
-                aria-label={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : `, ${tildePath(s.project.root, m.home)}`}`}
+                aria-label={`${item.another ? 'Another new' : 'New'} ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : `, ${tildePath(s.project.root, m.home)}`}`}
                 className={`ib-cp-opt ib-cp-st ib-cp-start${on ? ' ib-hl' : ''}`}
                 data-compose-start={s.agent}
                 data-compose-start-machine={m.key}
@@ -324,14 +331,14 @@ export function ToPicker({
                   <Icon name="plus" size={12} />
                 </span>
                 <HostMark host={s.agent} />
-                <span className="ib-cp-stk">{give ? `New ${s.name}` : s.name}</span>
+                <span className="ib-cp-stk">{give ? `New ${s.name}` : item.another ? `Another ${s.name}` : s.name}</span>
                 <span className="ib-cp-stin" dir="auto">
                   in {s.project.name}
                 </span>
                 {give?.model(s, m.machine)}
                 {m.asleep && !toItemOn(item, selected, typing) && <span className="ib-cp-stend">starts when it's back</span>}
                 <span className="ib-cp-check" aria-hidden="true">
-                  {toItemOn(item, selected, typing) && <Icon name="check" size={15} />}
+                  {(toItemOn(item, selected, typing) || (!!onAddStart && checked?.has(item.key))) && <Icon name="check" size={15} />}
                 </span>
               </div>
             );
@@ -410,7 +417,7 @@ export function ToPicker({
                     </Tip>
                   ) : (
                     <span className="ib-cp-op" dir="auto">
-                      {target.project.name}
+                      {phone ? target.project.name : <ProjectName name={target.project.name} />}
                     </span>
                   )}
                   <FolderPath path={folder} names={twins.has(lastFolderName(target.project.root)) ? 2 : 1} />
@@ -500,7 +507,7 @@ export function SessionDetail({ name, root, suffix, label, apart }: { name: stri
         <span className="ib-cp-tdsep">{'· '}</span>
         <span className="ib-cp-tdw">
           <bdi className="ib-cp-tdf" data-cut="">
-            {folder}
+            {label ? folder : <ProjectName name={folder} />}
           </bdi>
           {parents && (
             <span className="ib-cp-tdp" data-cut="">

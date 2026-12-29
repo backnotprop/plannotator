@@ -477,12 +477,17 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
   const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
+  const whole = (page: Page) => card(page, a).getByRole('button', { name: 'Show the whole question' });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  // On every device the card stays, as in its thread: Unskip, a note, its Send.
-  for (const page of pages) await expect(unskip(page)).toBeVisible({ timeout: 15_000 });
+  // On every device the card stays, small, as in its thread: opened, it has Unskip, a note, its Send.
+  for (const page of pages) {
+    await expect(card(page, a).locator('[data-question-status-word]')).toHaveText('Skipped', { timeout: 15_000 });
+    await whole(page).click();
+    await expect(unskip(page)).toBeVisible();
+  }
   await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
@@ -498,6 +503,7 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
 
   const before = (await questionOf(a)).revision;
   await skip(w.far).click();
+  await whole(w.far).click();
   await unskip(w.far).click();
   // Both landed, in order: the Skip, then its Undo.
   await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
@@ -507,6 +513,7 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   // Skip, a note, Send: from the other computer, and it reaches the agent's thread once.
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await whole(w.far).click();
   await card(w.far, a).getByRole('button', { name: 'Add note', exact: true }).click();
   await card(w.far, a).locator('textarea').last().fill('Not before the release.');
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('picked');
@@ -603,7 +610,8 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   const vat = await ask('vat');
   await say(`ses-own-${rounds}-vat`, null, 'VAT rounding is set by the ledger.', vat.worker.message, undefined, { supersedes: [`${vat.worker.message}/${vat.worker.key}`], reason: '  VAT rounding is set\nby the ledger.  ' });
   for (const page of pages) {
-    await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
+    await expect(mineCard(page, fee.mine).locator('[data-question-status-word]')).toHaveText('Answered', { timeout: 20_000 });
+    await expect(mineCard(page, fee.mine).locator('[data-question-status-time]')).toHaveText(/^in the agent’s thread · /);
     await expect(mineCard(page, tax.mine)).toContainText('Closed by Claude Code · ', { timeout: 20_000 });
     await expect(mineCard(page, vat.mine)).toContainText('Closed by Claude Code: VAT rounding is set by the ledger · ', { timeout: 20_000 });
   }
@@ -636,13 +644,14 @@ test("a question's picture opens over that question's options: on a computer the
     await opens();
     const file = page.locator('[data-attachment-pane]');
     const caption = page.locator('[data-option-caption]');
-    if (!(page.viewportSize()!.width < 500)) {
+    {
       await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
       await page.keyboard.press('ArrowRight');
       await expect(viewer(page)).toHaveAttribute('aria-label', 'B · Together, image 2 of 2');
       await page.keyboard.press('ArrowLeft');
       await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
       await expect(file).toHaveCount(0);
+      await viewer(page).locator('[data-lightbox-more] > button').click();
       await viewer(page).locator('[data-lightbox-open-viewer]').click();
     }
     await expect(file).toHaveClass(/ib-full/);
@@ -756,9 +765,10 @@ test('a passed-up card draws its message whole, as in its thread: its pictures w
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
       await card(page, a).locator('img[alt="The card in the first message"]').first().click();
-      if (page !== w.phone) {
-        // A computer: the lightbox over the message's three pictures, then the viewer one step away.
+      {
+        // The lightbox over the message's three pictures, then the viewer one step away.
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'The card in the first message, image 2 of 3');
+        await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
       }
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
@@ -891,10 +901,11 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       // A choice's picture: on a computer the lightbox over this question's choices, then the worker's full screen viewer, as in its thread.
       await one.locator('[data-question-zoom]').first().click();
-      if (!phone) {
+      {
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'A · Compact, image 1 of 2');
         await page.waitForTimeout(800);
         await still('9-lightbox');
+        await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
       }
       const box = page.locator('[data-attachment-pane].ib-full');

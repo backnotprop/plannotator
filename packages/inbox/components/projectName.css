@@ -1,0 +1,5 @@
+.ib-path { display: inline-flex; max-width: 100%; }
+.ib-path > span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ib-path > [data-cuts-first] { flex: 0 1 auto; min-width: 0; }
+/* With no room for a letter and its "…", a long parent hides whole: no sliver of a letter. "~" is narrower than that uncut. */
+.ib-path > [data-cuts-first="long"] { clip-path: inset(0 clamp(0px, (1.3em - 100%) * 999, 100%) 0 0); }

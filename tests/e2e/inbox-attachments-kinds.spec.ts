@@ -30,6 +30,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { openInFileViewer } from './option-viewer';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -325,6 +326,7 @@ test('the thread shows the images inline and as tiles with thumbnails; the PDF a
 test('an image opens beside the thread; it is marked up with the image annotator and commented', async () => {
   const page = world.page;
   await page.locator(`[data-gallery-image="${world.ids['retry-policy-phone.png']}"]`).click();
+  await openInFileViewer(page);
   const pane = page.locator(`[data-attachment-pane="${world.ids['retry-policy-phone.png']}"]`);
   await expect(pane).toBeVisible();
   expect(await imagesLoaded(page, '.ib-imgstage img')).toBe(1);

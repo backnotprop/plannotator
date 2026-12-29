@@ -348,6 +348,29 @@ describe("read_thread reads a window", () => {
     expect(store.pendingReplies("ses_b").filter((m) => toB.slice(0, 5).includes(m.id))).toEqual([]);
   });
 
+  test("a read while Take back is stopping the agent settles no reply whose words it did not show: once the stop fails, the agent is handed each of them", async () => {
+    const w = await world();
+    const store = w.server.store;
+    const project = store.ensureProject({ name: "api", root: "/work/api" });
+    const session = BIG_THREAD_AGENT.session!;
+    const to = { host: "claude-code", session };
+    const start = store.startPersonThread({ project_id: project.id, body: "New work.", to: { host: "claude-code", session: "launch:lch_stopping" }, idempotency_key: "start", launch: { id: "lch_stopping", agent: "claude-code", session_ref: null, folder: "/work/api", scratch: false, started_at: new Date().toISOString() } }).message;
+    store.settleLaunch(start.id, { to, session_ref: "ref" });
+    const asked = store.sendMessage({ project_id: project.id, author: BIG_THREAD_AGENT, body: "Start.", subject: "Long" }).message.id;
+    const replies = Array.from({ length: 40 }, (_, i) => store.sendReply(asked, { words: `Point ${i}.`, idempotency_key: `point-${i}` }).reply.id);
+    for (let i = 0, last = asked; i < 40; i++) last = store.sendMessage({ project_id: project.id, author: BIG_THREAD_AGENT, body: `Step ${i}.`, reply_to: last }).message.id;
+    const waits = () => store.pendingReplies(session).map((m) => m.id).filter((id) => replies.includes(id));
+    expect(waits()).toEqual(replies);
+
+    store.settleLaunch(start.id, { ending_at: new Date().toISOString() });
+    expect(waits()).toEqual([]);
+    const text = await readAs(w, asked, session, { limit: 3 });
+    store.settleLaunch(start.id, { deleted_at: null, error: null, stop_failed: true });
+    const unshown = replies.filter((_, i) => !text.includes(`Point ${i}.`));
+    expect(unshown.length).toBeGreaterThan(0);
+    expect(unshown.filter((id) => !waits().includes(id))).toEqual([]);
+  });
+
   test("the unread list and the mark follow the wake's routing: a reply to the person's own reply is nobody's, one to their message addressed to a session is that session's", async () => {
     const w = await world();
     const store = w.server.store;
@@ -750,7 +773,7 @@ describe("the review's fixes: one-line messages bounded, the person's newest mes
     const quiet = (await call(w.client, "read_thread", { thread_id: sent.thread_id, after: cursor })).structuredContent;
     expect(quiet.thread.questions).toBeUndefined();
     // The thread is archived: both questions close, with no question line, after the cursor.
-    await call(w.client, "resolve_message", { message_id: sent.thread_id });
+    w.server.store.resolveThread(sent.thread_id, true);
     const after = (await call(w.client, "read_thread", { thread_id: sent.thread_id, after: cursor })).structuredContent;
     expect(after.thread.questions.map((q: any) => [q.key, q.state])).toEqual(sent.questions.map((q: any) => [q.key, "closed"]));
   });

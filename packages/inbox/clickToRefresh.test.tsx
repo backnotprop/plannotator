@@ -29,6 +29,7 @@ import { PHONE_QUERY } from './phone';
 import { SHOW_LIT_AFTER_SLIDE_MS } from './settle';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -124,8 +125,10 @@ let slowReads: Promise<void> | null = null;
 /** The next list read waits for this before it reaches the window (its answer already read from the server). */
 let holdListRead: Promise<void> | null = null;
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   world = worlds.shift()!;
   media = { phone: false, reduce: false };
   savedFetch = globalThis.fetch;
@@ -170,6 +173,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   act(() => root?.unmount());
   host?.remove();
   root = null;

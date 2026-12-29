@@ -1,9 +1,9 @@
 /**
  * A message's live html blocks as artifacts (inbox-html-blocks.ts). What can regress: a fence the message draws as a
- * page left out (or one it does not draw counted: in a quote, a directive, a raw HTML block), the key changing
- * between reads or when ANOTHER block of the message changes (a pin then lands on the wrong block), two blocks
- * with the same source counted twice, the place not matching the comment anchor's (`HtmlBlockAnchor.index`), and
- * the tile's name read from a script or a comment instead of the page's heading.
+ * page left out (or one it does not draw counted: in a quote, a directive, a raw HTML block, a comment), the key
+ * changing between reads or when ANOTHER block of the message changes (a pin then lands on the wrong block), two
+ * blocks with the same source counted twice, the place not matching the comment anchor's (`HtmlBlockAnchor.index`),
+ * and the tile's name read from a script or a comment instead of the page's heading.
  */
 import { describe, expect, test } from "bun:test";
 import { inboxHtmlArtifactKey, inboxHtmlBlockHash, inboxHtmlBlockTitle, inboxMessageHtmlBlocks, readInboxHtmlArtifactKey } from "./inbox-html-blocks";
@@ -30,7 +30,7 @@ describe("a message's html blocks", () => {
     expect(blocks[0]!.size).toBe(new TextEncoder().encode(blocks[0]!.content).length);
   });
 
-  test("a fence the text does not draw as a page is not one: in a quote, a directive, a raw HTML block, a longer fence", () => {
+  test("a fence the text does not draw as a page is not one: in a quote, a directive, a raw HTML block, a comment, a longer fence", () => {
     const body = [
       "> " + "```html",
       "> <p>quoted</p>",
@@ -43,6 +43,10 @@ describe("a message's html blocks", () => {
       "<div>",
       fence("html", "<p>in raw html</p>"),
       "</div>",
+      "",
+      "<!--",
+      fence("html", "<p>commented out</p>"),
+      "-->",
       "",
       "````md",
       fence("html", "<p>shown as code</p>"),

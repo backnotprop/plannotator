@@ -2,6 +2,9 @@ import { guestPortOf, isGuestFrame, listenBridgeMessages } from "./guestFrame";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObject } from "react";
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
+import { openingId, openTyped } from "../../utils/typedOpening";
+import { joinCommentBoxDraft, returningMark, type DraftMark } from "../../utils/commentDraftStore";
+import { htmlCommentDraftKey } from "./htmlCommentDraft";
 import { getIdentity } from "../../utils/identity";
 import type {
   ToolbarState,
@@ -28,6 +31,10 @@ import {
 } from "@plannotator/core/html-anchor";
 
 const PREFIX = "plannotator-bridge-";
+/** How long after the first letter a key the frame sends still belongs to the comment it opened. */
+const LATE_KEY_MS = 300;
+/** How many: the focus leaves the frame with the first letter, so only the few on their way then. */
+const LATE_KEYS = 3;
 
 /** Outcome of comparing a bridge `ready` message's stamp with this parent. */
 export interface BridgeProtocolVerdict {
@@ -70,6 +77,7 @@ export function formatBridgeProtocolWarning(
 let htmlAnnSeq = 0;
 // Ids for a host's reopenComment requests (restore-draft), unique per page.
 let htmlReopenSeq = 0;
+let htmlOpenSeq = 0;
 function nextHtmlAnnId(): string {
   return `html-ann-${Date.now().toString(36)}-${(htmlAnnSeq++).toString(36)}`;
 }
@@ -80,14 +88,6 @@ function nextHtmlAnnId(): string {
 // remounted viewer restores from the host's list and never reports an id it
 // was not asked for), and a module-wide set leaked every id ever minted into
 // unrelated later instances of a long-lived host page.
-
-function htmlCommentDraftKey(
-  text: string,
-  anchor?: HtmlElementAnchor | null,
-  targetKey?: string,
-): string {
-  return `html-selection:${targetKey ?? JSON.stringify(anchor ?? null)}:${text}`;
-}
 
 interface BridgeSelectionMessage {
   type: `${typeof PREFIX}selection`;
@@ -331,6 +331,9 @@ export interface UseHtmlAnnotationOptions {
    * (`HtmlViewer` `inline`). Default false: a point, as before.
    */
   anchorSize?: boolean;
+  /** `HtmlViewer` `draftScope`, and without one a name for the page shown (`htmlCommentDraftKey`). */
+  draftScope?: string;
+  draftDocument?: () => string;
 }
 
 /** The page's laid-out width and the frame's own width, in the page's pixels. */
@@ -698,6 +701,8 @@ export function useHtmlAnnotation({
   onMarkerLayout,
   structuralAnchors = false,
   anchorSize = false,
+  draftScope,
+  draftDocument = () => "",
 }: UseHtmlAnnotationOptions): Omit<
   UseAnnotationHighlighterReturn,
   "highlighterRef" | "highlightRange" | "highlightMathElement" | "commentDrafts" | "reopenCommentDraft" | "reopenComment"
@@ -732,6 +737,8 @@ export function useHtmlAnnotation({
   armLinkOffer: (key: string | null) => void;
   clearDisplayedContext: () => void;
 } {
+  const draftKeyRef = useRef((_text: string, _anchor?: HtmlElementAnchor | null): string => "");
+  draftKeyRef.current = (text, anchor) => htmlCommentDraftKey(draftScope, draftDocument, text, anchor);
   const anchorSizeRef = useRef(anchorSize);
   anchorSizeRef.current = anchorSize;
   const structuralAnchorsRef = useRef(structuralAnchors);
@@ -784,6 +791,8 @@ export function useHtmlAnnotation({
   // tell whether the user is mid-compose and must keep the captured text alive.
   const commentPopoverRef = useRef(commentPopover);
   commentPopoverRef.current = commentPopover;
+  // The letters that opened the comment box: the frame's, then the ones that reached this page.
+  const typedRef = useRef<{ id: number; frame: string; page: string; late: number; at: number } | null>(null);
   const quickLabelPickerRef = useRef(quickLabelPicker);
   quickLabelPickerRef.current = quickLabelPicker;
 
@@ -845,7 +854,7 @@ export function useHtmlAnnotation({
   const hostDraftIdRef = useRef<string | null>(null);
   // A host's reopenComment waiting for the bridge's answer to restore-draft:
   // the selection stamped with its id opens the composer holding its words.
-  const reopenRef = useRef<{ id: string; text: string; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
+  const reopenRef = useRef<{ id: string; text: string; images: ImageAttachment[]; mark?: DraftMark; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
   // The effective cap and whether the host set one: only an explicit cap
   // rides on arm-multi-select, so an unconfigured viewer posts today's message.
   const maxTargetsRef = useRef(resolveMaxAdditionalTargets(maxAdditionalTargets));
@@ -1129,14 +1138,16 @@ export function useHtmlAnnotation({
           // Release iframe focus so the popover's textarea autofocus lands in the
           // parent (otherwise the iframe keeps focus and swallows further keys).
           iframeRef.current?.blur();
+          const draftKey = draftKeyRef.current(message.text, message.anchor);
+          // The box opens with what waits under its key: the host's words join it once, here.
+          if (reopen) joinCommentBoxDraft(draftKey, { text: reopen.text, images: reopen.images, mark: reopen.mark });
           setCommentPopover({
             anchorEl: anchor,
             contextText: message.text,
             selectedText: message.text,
-            // A reopened comment holds the host's words, under its own key so
-            // no older draft of the same pin and quote takes their place.
             ...(reopen ? { initialText: reopen.text } : {}),
-            draftKey: htmlCommentDraftKey(message.text, message.anchor, message.targetKey) + (reopen ? `:reopen:${reopen.id}` : ""),
+            draftKey,
+            opening: String(htmlOpenSeq++),
           });
           // Pinpoint drafts arm shift-click multi-select: the clicked element
           // becomes the primary target of the (single) draft comment. The
@@ -1302,22 +1313,37 @@ export function useHtmlAnnotation({
         // Type-to-comment: only when the markup toolbar is showing (matches the
         // markdown path, where AnnotationToolbar owns this keydown). Open a comment
         // pre-filled with the typed char.
-        if (!toolbarStateRef.current) return;
         const key = message.key;
         const text = pendingTextRef.current;
-        if (!key || !text) return;
+        if (!key || key.length !== 1 || !text) return;
+        if (!toolbarStateRef.current) {
+          // Pressed in the frame before the focus had left it: it comes before anything typed on this side.
+          const typed = typedRef.current;
+          if (!typed || !commentPopoverRef.current || typed.late === LATE_KEYS || Date.now() - typed.at > LATE_KEY_MS) return;
+          typed.late += 1;
+          typed.frame += key;
+          const initialText = typed.frame + typed.page;
+          openTyped(initialText, commentPopoverRef.current.anchorEl, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)), { inFrame: true, more: typed.id });
+          return;
+        }
+        if (document.activeElement?.matches("textarea, input, [contenteditable]")) return;
         const anchor = anchorRef.current ?? getOrCreateAnchor();
         // Release iframe focus so the popover textarea can take it (and the rest of
         // the typing) — otherwise the iframe keeps focus and the bridge eats keys.
         iframeRef.current?.blur();
-        setToolbarState(null);
-        setCommentPopover({
-          anchorEl: anchor,
-          contextText: text,
-          selectedText: text,
-          initialText: key,
-          draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
-        });
+        // At once: a message's state waits for a later task, and the keys until then would land on the page.
+        openTyped(key, anchor, () => {
+          typedRef.current = { id: openingId(), frame: key, page: "", late: 0, at: Date.now() };
+          setToolbarState(null);
+          setCommentPopover({
+            anchorEl: anchor,
+            contextText: text,
+            selectedText: text,
+            initialText: key,
+            draftKey: draftKeyRef.current(text, pendingAnchorRef.current),
+          });
+        }, { inFrame: true });
+        if (typedRef.current) typedRef.current.at = Date.now();
       }
 
       if (type === `${PREFIX}mark-click`) {
@@ -1440,6 +1466,7 @@ export function useHtmlAnnotation({
       if (!enabledRef.current) return;
       const text = pendingTextRef.current;
       if (!text) return;
+      typedRef.current = initialChar ? { id: openingId(), frame: "", page: initialChar, late: 0, at: Date.now() } : null;
       const anchor = anchorRef.current ?? getOrCreateAnchor();
       setToolbarState(null);
       setCommentPopover({
@@ -1447,7 +1474,7 @@ export function useHtmlAnnotation({
         contextText: text,
         selectedText: text,
         initialText: initialChar,
-        draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
+        draftKey: draftKeyRef.current(text, pendingAnchorRef.current),
       });
     },
     [getOrCreateAnchor],
@@ -1626,6 +1653,8 @@ export function useHtmlAnnotation({
     reopenRef.current = {
       id,
       text: annotation.text ?? "",
+      images: annotation.images ?? [],
+      mark: returningMark(annotation),
       displayedContext: parseHtmlDisplayedContext(annotation.displayedContext),
       onMissing,
     };

@@ -7,9 +7,9 @@
 .call-tree {
   --call-tree-row-h: 26px;
   --call-tree-indent: 4ch;
-  --call-tree-line: oklch(from var(--muted-foreground) l c h / 0.45);
-  --call-tree-hover: oklch(from var(--foreground) l c h / 0.05);
-  --call-tree-current: oklch(from var(--primary) l c h / 0.16);
+  --call-tree-line: oklab(from var(--muted-foreground) l a b / 0.45);
+  --call-tree-hover: oklab(from var(--foreground) l a b / 0.05);
+  --call-tree-current: oklab(from var(--primary) l a b / 0.16);
   container-type: inline-size;
   display: grid;
   gap: 0.5rem;
@@ -89,7 +89,7 @@
   font: 0.78125rem/var(--call-tree-row-h) var(--font-mono);
   outline: none;
 }
-.call-tree-rows:focus-visible { box-shadow: 0 0 0 2px oklch(from var(--primary) l c h / 0.45); }
+.call-tree-rows:focus-visible { box-shadow: 0 0 0 2px oklab(from var(--primary) l a b / 0.45); }
 
 .call-tree-row {
   position: relative;
@@ -113,11 +113,11 @@
 .call-tree-row-commenting { box-shadow: inset 2px 0 0 var(--primary); }
 
 /* Bands: only a call whose own line changed (core/call-tree.ts). */
-.call-tree-band-added { background: oklch(from var(--success) l c h / 0.14); }
-.call-tree-band-removed { background: oklch(from var(--destructive) l c h / 0.14); }
-.call-tree-band-added:hover { background: oklch(from var(--success) l c h / 0.2); }
-.call-tree-band-removed:hover { background: oklch(from var(--destructive) l c h / 0.2); }
-.call-tree-band.call-tree-row-current { box-shadow: inset 0 0 0 1px oklch(from var(--primary) l c h / 0.6); }
+.call-tree-band-added { background: oklab(from var(--success) l a b / 0.14); }
+.call-tree-band-removed { background: oklab(from var(--destructive) l a b / 0.14); }
+.call-tree-band-added:hover { background: oklab(from var(--success) l a b / 0.2); }
+.call-tree-band-removed:hover { background: oklab(from var(--destructive) l a b / 0.2); }
+.call-tree-band.call-tree-row-current { box-shadow: inset 0 0 0 1px oklab(from var(--primary) l a b / 0.6); }
 .call-tree-gutter {
   grid-column: 1;
   grid-row: 1;
@@ -187,12 +187,12 @@
 }
 .call-tree-receiver { color: var(--foreground); }
 .call-tree-name { color: var(--primary); }
-.call-tree-args { color: oklch(from var(--foreground) l c h / 0.82); }
+.call-tree-args { color: oklab(from var(--foreground) l a b / 0.82); }
 .call-tree-branch-label {
   font-style: italic;
   color: color-mix(in oklab, var(--accent) 70%, var(--foreground));
 }
-.call-tree-label-removed { text-decoration: line-through; text-decoration-color: oklch(from var(--destructive) l c h / 0.6); }
+.call-tree-label-removed { text-decoration: line-through; text-decoration-color: oklab(from var(--destructive) l a b / 0.6); }
 .call-tree-label-removed .call-tree-name,
 .call-tree-label-removed .call-tree-receiver,
 .call-tree-label-removed .call-tree-args { color: var(--destructive); }
@@ -278,7 +278,7 @@
 .call-tree-hunk-entry:hover,
 .call-tree-hunk-entry:focus-visible {
   color: var(--foreground);
-  border-color: oklch(from var(--primary) l c h / 0.6);
+  border-color: oklab(from var(--primary) l a b / 0.6);
 }
 .call-tree-hunk-entry-name {
   font-family: var(--font-mono);

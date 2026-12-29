@@ -4,7 +4,7 @@
  * person's own newest rows, drawn by the list's own row (`ListRow`), stays in view while they choose: beside the
  * controls on a wide page, pinned at the top on a phone (two rows, the two that show the last change best). Labelled
  * examples stand in when there are no threads. Beside it: four looks to start from (Balanced = the defaults, Dense,
- * Minimal, Detailed), eight choices, and nine more under "More choices". Every change says what it was beside the
+ * Minimal, Detailed), nine choices, and ten more under "More choices". Every change says what it was beside the
  * list's title ("Changed: Spacing → Compact", with Undo); a small change also tints the part of the rows that moved
  * for a moment (not under reduced motion, and not a change that re-lays the whole row). Undo, in the header too, steps back through this visit's changes; Reset to default is
  * Balanced.
@@ -21,7 +21,7 @@ import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
 import { LIST_LOOK_DEFAULT, LIST_LOOK_KEYS, isDefaultListLook, listLookClasses, lookWithChange, onAgentRowsChange, useListLook, type ListLook } from '../listLook';
 import { RowsAsk } from './RowsAsk';
 import { ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lookWithChoice, rowsChangeWords, rowsChangedControls, rowsPreset, type RowsControl, type RowsControlId } from '../rowsControls';
-import { ListRow, previewOf } from './InboxList';
+import { ListRow, placed, previewOf } from './InboxList';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 
@@ -125,6 +125,7 @@ function exampleRows(): RowsPreviewRow[] {
       // The grey line is the latest message (approval "inbox-row-latest-preview"): here the person's reply.
       latest_preview: 'You: Merge it once CI is green.',
       author: { kind: 'agent', host: 'pi', session: 'ses_p', name: null },
+      run: 'working',
       section: 'quiet',
       waiting_on_person: false,
       pulls: { count: 1, headline: { key: 'github.com/example/storefront#409', state: 'merged' } },
@@ -142,6 +143,8 @@ function rowShows(control: RowsControlId, row: InboxListRow): boolean {
   switch (control) {
     case 'pulls':
       return !!row.pulls;
+    case 'doing':
+      return !!row.run || !!row.waiting_on;
     case 'preview':
       return previewOf(row) !== null;
     case 'needs':
@@ -164,7 +167,7 @@ const FLASH_PARTS: Partial<Record<RowsControlId, readonly string[]>> = {
   time: ['.ib-t'],
   timeAt: ['.ib-t'],
   needs: ['.ib-qn, .ib-stm'],
-  agents: ['.ib-atiles'],
+  agents: ['.ib-atiles', '.ib-row-logos'],
   project: ['.ib-p'],
   pulls: ['.ib-prmark'],
   newer: ['.ib-title, .ib-m2'],
@@ -188,7 +191,7 @@ const FLASH_GONE: Partial<Record<RowsControlId, readonly string[]>> = {
 };
 
 /** The person's rows in one look, by the list's own row. Not interactive, not announced. */
-function LookList({ rows, look, phone, examples, projectNames, awayMachines, className = '' }: { rows: readonly RowsPreviewRow[]; look: ListLook; phone: boolean; examples: boolean; projectNames?: ReadonlyMap<string, string>; awayMachines?: ReadonlySet<string>; className?: string }) {
+function LookList({ rows, look, phone, examples, projectNames, awayMachines, machineNames, className = '' }: { rows: readonly RowsPreviewRow[]; look: ListLook; phone: boolean; examples: boolean; projectNames?: ReadonlyMap<string, string>; awayMachines?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string>; className?: string }) {
   return (
     // The examples' projects have no pictures: their badges are letters (`pictures` off asks the Inbox for none).
     <RowMarksScope look={look} pictures={!examples}>
@@ -200,11 +203,10 @@ function LookList({ rows, look, phone, examples, projectNames, awayMachines, cla
               <ListRow
                 key={row.thread_id}
                 row={row}
-                project={projectNames?.get(row.project.id) ?? row.project.name}
+                {...placed(projectNames?.get(row.project.id) ?? row.project.name, row.machine ? machineNames?.get(row.machine) : undefined)}
                 away={!!row.machine && (awayMachines?.has(row.machine) ?? false)}
                 drawn={drawn}
                 shape={phone ? 'phone' : 'narrow'}
-                full={false}
                 filtered={look.hideProject}
                 selected={false}
                 lit={false}
@@ -212,16 +214,17 @@ function LookList({ rows, look, phone, examples, projectNames, awayMachines, cla
                 day=""
                 menu={false}
                 pinned={false}
-                pinColumn={false}
                 pill={look.highlight}
                 compact={look.compact}
                 noPreview={look.hidePreview}
                 relative={look.relativeTime}
                 titleFirst={look.titleFirst}
+                pictured={look.projectPicture}
                 timeBelow={look.timeBelow}
                 statusMark={look.statusMark}
                 noAgents={look.hideAgents}
                 noPulls={look.hidePulls}
+                agentDoing={look.agentDoing}
               />
             ))}
           </div>
@@ -289,6 +292,8 @@ export interface RowsSectionProps {
   projectNames?: ReadonlyMap<string, string>;
   /** Linked machines that are away (machines.ts): their rows are greyed, as in the list. */
   awayMachines?: ReadonlySet<string>;
+  /** Linked machines' names (machines.ts): said after the project, as in the list. */
+  machineNames?: ReadonlyMap<string, string>;
 }
 
 interface Step {
@@ -299,12 +304,16 @@ interface Step {
   whole: boolean;
 }
 
-export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachines }: RowsSectionProps) {
+export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachines, machineNames }: RowsSectionProps) {
   const [look, set] = useListLook();
   const preset = rowsPreset(look);
   const [examples] = useState(exampleRows);
   const own = rows && rows.length > 0 ? rows : null;
   const source = own ?? examples;
+  // The looks differ in the message: the pictures take rows that have one, or the examples.
+  const saying = own?.filter(({ row }) => previewOf(row, true) !== null) ?? [];
+  const ownPictured = saying.length >= PRESET_ROWS;
+  const pictured = (ownPictured ? saying : examples).slice(0, PRESET_ROWS);
   // This visit's changes, oldest first: Undo takes the last. Kept here, not saved: leaving the page forgets them.
   const [steps, setSteps] = useState<readonly Step[]>([]);
   const [last, setLast] = useState<{ words: string[]; undone: boolean; by?: { host: string; name: string; session: string } } | null>(null);
@@ -462,7 +471,7 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
           </div>
           <div ref={frame} className="ib-rws-frame" inert data-rows-preview={phone ? 'phone' : 'narrow'} data-rows-source={own ? 'own' : 'examples'}>
             {!own && !phone && <p className="ib-rws-empty">You have no threads yet. These examples show the look.</p>}
-            <LookList rows={shown} look={look} phone={phone} examples={!own} projectNames={projectNames} awayMachines={awayMachines} />
+            <LookList rows={shown} look={look} phone={phone} examples={!own} projectNames={projectNames} awayMachines={awayMachines} machineNames={machineNames} />
           </div>
           {!own && phone && <p className="ib-rws-empty">You have no threads yet. These examples show the look.</p>}
           {!phone && <RowsAsk />}
@@ -479,7 +488,7 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
               <div key={choice.id} className="ib-rws-pre" data-on={preset === choice.id ? '' : undefined}>
                 <span className="ib-rws-pic" aria-hidden="true" inert>
                   <span className="ib-rws-pic-in">
-                    <LookList rows={source.slice(0, PRESET_ROWS)} look={choice.look} phone={false} examples={!own} projectNames={projectNames} awayMachines={awayMachines} />
+                    <LookList rows={pictured} look={choice.look} phone={false} examples={!ownPictured} projectNames={projectNames} awayMachines={awayMachines} machineNames={machineNames} />
                   </span>
                 </span>
                 <button type="button" className="ib-rws-pre-n" aria-pressed={preset === choice.id} data-preset={choice.id} onClick={() => whole(choice.look)}>

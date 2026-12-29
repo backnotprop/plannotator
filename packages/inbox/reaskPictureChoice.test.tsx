@@ -165,7 +165,12 @@ test.skipIf(!hasDom)('from the Artifacts view, A and B of the question asked aga
   });
   const tile = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-artifact-tile="${id}"]`);
   for (let i = 0; i < 60 && !tile(A2.id); i += 1) await settle();
-  for (const id of [A2.id, B2.id, A1.id]) await act(async () => tile(id)!.click());
+  for (const id of [A2.id, B2.id, A1.id]) {
+    await act(async () => tile(id)!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
+    for (let i = 0; i < 60 && opened.at(-1)?.id !== id; i += 1) await settle();
+  }
   expect(opened).toEqual([
     { id: A2.id, set: optionSetAddress({ id: AGAIN_SET }, 0) },
     { id: B2.id, set: optionSetAddress({ id: AGAIN_SET }, 1) },

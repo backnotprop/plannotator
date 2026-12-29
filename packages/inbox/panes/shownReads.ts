@@ -4,7 +4,7 @@ import type { InboxEvent, ListModel } from '../api';
 import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
-import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch } from '../openThreadReads';
+import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch, runLineRead } from '../openThreadReads';
 import { noteDeliveriesReads } from '../readCauses';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
@@ -27,6 +27,8 @@ export interface ShownReadsDeps {
    * moving says so. Absent: none is.
    */
   ownStart?: (threadId: string) => boolean;
+  /** Whether the held copy of this thread answers from this record of its machine, or a later one. Absent: never known. */
+  has?: (threadId: string, seq: number) => boolean;
 }
 
 /**
@@ -40,9 +42,10 @@ export interface ShownReadsDeps {
  * A pane kept off the page (ThreadPanes.tsx) is not on screen: its thread is not read, only owed the read (paneReads.ts
  * `owe`), which it gets once when it is back.
  */
-export function createShownReads({ reads, latest, filesSignals, split, open, ownStart }: ShownReadsDeps) {
-  const machineTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  let single: { timer: ReturnType<typeof setTimeout>; thread: string } | null = null;
+export function createShownReads({ reads, latest, filesSignals, split, open, ownStart, has }: ShownReadsDeps) {
+  let runsNamed = false;
+  const machineTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; seq: number }>();
+  let single: { timer: ReturnType<typeof setTimeout>; thread: string; seq: number } | null = null;
   const shown = (): readonly string[] => {
     if (split()) return reads.shown();
     const thread = open();
@@ -71,6 +74,8 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       now: Date.now(),
       settled: load === null || load.threadId !== threadId,
       listed: listsThread(latest(), threadId),
+      // A linked computer's moves gather for seconds before they are told here (inbox-peer-link.ts `deliveriesMs`): its own records read its threads.
+      runsNamed: runsNamed && machineOf(threadId) === null,
     });
   };
   /** Each thread read again; none, nothing to wait for; one, its own read, as main awaited it. */
@@ -139,33 +144,43 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
         if (read === 'files') filesSignals.emit(threadId);
         return read === 'thread';
       };
+      // Owed only because the record names the thread: a read that lands meanwhile and has the record (a Send's) will do.
+      const besides = newRecordBatch();
+      noteRecord(besides, record, true);
+      const seqFor = (threadId: string) => (readOf(besides, threadId, false) !== 'thread' && Number.isSafeInteger(record?.seq) ? record!.seq : Infinity);
       if (!split()) {
         // Main's: the open thread of that machine, on one timer whichever thread set it.
         const thread = open();
         if (!thread || !concerns(thread)) return;
         if (single) {
+          single.seq = single.thread === thread ? Math.max(single.seq, seqFor(thread)) : Infinity;
           single.thread = thread;
           return;
         }
         const timer = setTimeout(() => {
-          const latest = single?.thread;
+          const latest = single;
           single = null;
-          if (latest) void reads.refreshThread(latest);
+          if (latest && !has?.(latest.thread, latest.seq)) void reads.refreshThread(latest.thread);
         }, MACHINE_THREAD_WAIT_MS);
-        single = { thread, timer };
+        single = { thread, timer, seq: seqFor(thread) };
         return;
       }
       owe((threadId) => decide(threadId) !== 'none');
       for (const threadId of shown()) {
         if (!concerns(threadId)) continue;
-        if (machineTimers.has(threadId)) continue;
-        machineTimers.set(
-          threadId,
-          setTimeout(() => {
+        const waiting = machineTimers.get(threadId);
+        if (waiting) {
+          waiting.seq = Math.max(waiting.seq, seqFor(threadId));
+          continue;
+        }
+        const owed = {
+          seq: seqFor(threadId),
+          timer: setTimeout(() => {
             machineTimers.delete(threadId);
-            if (shown().includes(threadId)) void reads.refreshThread(threadId);
+            if (shown().includes(threadId) && !has?.(threadId, owed.seq)) void reads.refreshThread(threadId);
           }, MACHINE_THREAD_WAIT_MS),
-        );
+        };
+        machineTimers.set(threadId, owed);
       }
     },
     /** Held writes settled (or one was delivered) on these machines: their threads on screen show them now. */
@@ -173,15 +188,23 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       owe(onMachine(machines));
       return readAll(shown().filter(onMachine(machines)));
     },
-    /** The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states. */
-    launched: () => {
-      owe(isLaunched);
-      const launched = shown().filter(isLaunched);
+    /**
+     * The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states.
+     * `runs`: the threads whose run line moved, when the Inbox names them; a swarm's and an own start's are not among them.
+     */
+    launched: (runs?: ReadonlySet<string>) => {
+      runsNamed ||= runs !== undefined;
+      const moved = (id: string) => {
+        const { loaded } = reads.readOf(id);
+        return runLineRead(runs, id, loaded?.thread_id === id ? { launched: isLaunched(id), live: !!loaded.swarm || !!ownStart?.(id) } : null);
+      };
+      owe(moved);
+      const launched = shown().filter(moved);
       noteDeliveriesReads('launched', launched.length);
       return readAll(launched);
     },
     stop: () => {
-      for (const timer of machineTimers.values()) clearTimeout(timer);
+      for (const { timer } of machineTimers.values()) clearTimeout(timer);
       machineTimers.clear();
       if (single) clearTimeout(single.timer);
       single = null;

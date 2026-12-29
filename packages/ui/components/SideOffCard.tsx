@@ -93,7 +93,7 @@ export function SideOffCard({ icon, off, action, onShown }: { icon: React.ReactN
             }}
             // Hover and press as the Inbox's reaction card's filled pill (inbox.css .ib-react-done): its fill mixed toward the
             // text color, and a 0.97 press (none with reduced motion).
-            className="shrink-0 px-2 py-0.5 rounded-md font-medium bg-muted hover:bg-[color-mix(in_oklch,var(--muted)_88%,var(--foreground))] active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-[background-color,transform] duration-100 ease-out"
+            className="shrink-0 px-2 py-0.5 rounded-md font-medium bg-muted hover:bg-[color-mix(in_var(--pn-mix,oklab),var(--muted)_88%,var(--foreground))] active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-[background-color,transform] duration-100 ease-out"
           >
             {action.label}
           </button>

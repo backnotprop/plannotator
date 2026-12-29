@@ -60,17 +60,50 @@ async function snapshot() {
 
 for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
   describe(`${name} durable review progress`, () => {
-    async function open() {
+    async function open(runtime = gitRuntime, hideWhitespace = false) {
+      mkdirSync(process.env.PLANNOTATOR_DATA_DIR!, { recursive: true });
+      writeFileSync(join(process.env.PLANNOTATOR_DATA_DIR!, "config.json"), JSON.stringify({ diffOptions: { hideWhitespace } }));
       const gitContext = await getGitContext(gitRuntime, cwd);
-      const diff = await runGitDiff(gitRuntime, "since-base", "main", cwd, { captureFileIdentities: true });
+      const diff = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true, hideWhitespace });
       const server = await start({
         rawPatch: diff.patch, gitRef: diff.label, diffType: "since-base", initialBase: "main",
-        initialFileIdentities: diff.fileIdentities,
+        initialFileIdentities: diff.fileIdentities, initialFingerprint: diff.fingerprint,
         gitContext, htmlContent: "<!doctype html><title>Review</title>",
       });
       servers.push(server);
       return server;
     }
+    test("a file edited after the diff was taken is refused, not shown beside the old patch", async () => {
+      const server = await open();
+      const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+      const read = () => fetch(`${server.url}/api/file-content?path=a.txt&base=main&snapshot=${encodeURIComponent(snapshotId)}`);
+      const shown = await read();
+      expect(shown.status).toBe(200);
+      expect(await shown.json()).toMatchObject({ oldContent: "before\n", newContent: "after\n" });
+
+      writeFileSync(join(cwd, "a.txt"), "edited later\n");
+      expect((await read()).status).toBe(409);
+
+      writeFileSync(join(cwd, "a.txt"), "after\n");
+      expect((await read()).status).toBe(200);
+    });
+
+    for (const hideWhitespace of [false, true]) {
+      test(`a file saved while the diff loads makes it out of date${hideWhitespace ? ", with whitespace hidden" : ""}`, async () => {
+        const saving = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
+          const result = await gitRuntime.runGit(...args);
+          if (args[0].includes("--patch")) writeFileSync(join(cwd, "a.txt"), "saved while loading\n");
+          return result;
+        } };
+        const server = await open(saving, hideWhitespace);
+        const { rawPatch, snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+        expect(rawPatch).not.toContain("saved while loading");
+        const snapshot = encodeURIComponent(snapshotId);
+        expect((await fetch(`${server.url}/api/file-content?path=a.txt&base=main&snapshot=${snapshot}`)).status).toBe(409);
+        expect(await (await fetch(`${server.url}/api/diff/fresh?snapshot=${snapshot}`)).json()).toMatchObject({ fresh: false });
+      });
+    }
+
     async function progress(url: string) {
       const diff = await (await fetch(`${url}/api/diff`)).json();
       const endpoint = `${url}/api/review-progress?snapshot=${encodeURIComponent(diff.snapshotId)}`;
@@ -255,23 +288,33 @@ test("oversized untracked files stay bounded and cannot restore viewed marks", a
   expect(hashCalls.some(args => args.some(arg => arg.includes("large.bin")))).toBe(false);
 });
 
-test("an edit between diff rendering and worktree identity capture cannot restore a newer version", async () => {
-  const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
-    if (args[0][0] === "hash-object" && args[0].includes("--stdin-paths")) {
-      writeFileSync(join(cwd, "a.txt"), "edited after rendering\n");
-    }
-    return gitRuntime.runGit(...args);
-  } };
-  const result = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true });
-  expect(result.patch).toContain("+after");
-  expect(result.fileIdentities!["a.txt"]).toBeUndefined();
-  expect(result.fileIdentities!["b.txt"]).toBeDefined();
-});
+// Git renders the diff while the worktree is hashed, so an edit can land between the two in either order.
+for (const first of ["render", "hash"] as const) {
+  test(`an edit between the diff's ${first} and the other read cannot mark an unseen version`, async () => {
+    const firstDone = Promise.withResolvers<void>();
+    const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
+      const read = args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
+      if (!read) return gitRuntime.runGit(...args);
+      if (read === first) {
+        const result = await gitRuntime.runGit(...args);
+        writeFileSync(join(cwd, "a.txt"), "edited between the reads\n");
+        firstDone.resolve();
+        return result;
+      }
+      await firstDone.promise;
+      return gitRuntime.runGit(...args);
+    } };
+    const result = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true });
+    expect(result.patch.includes("+edited between the reads")).toBe(first === "hash");
+    expect(result.fileIdentities!["a.txt"]).toBeUndefined();
+    expect(result.fileIdentities!["b.txt"]).toBeDefined();
+  });
+}
 
 // Guards the batched identity capture (one `hash-object --stdin-paths` per
 // snapshot): unusual paths, symlinks and clean filters must still produce the
-// identity the displayed patch's index line names, and a path the line-based
-// protocol cannot carry must be left out rather than mis-hashed.
+// identity the displayed patch's index line names, also for a path the
+// line-based protocol cannot carry.
 test("worktree identities are hashed in one batch and match the displayed index lines", async () => {
   if (process.platform === "win32") return;
   writeFileSync(join(cwd, ".gitattributes"), "*.crlf text eol=crlf\n");
@@ -294,11 +337,11 @@ test("worktree identities are hashed in one batch and match the displayed index 
   // Same identity a plain `git hash-object` (filters applied) gives the file.
   const crlfId = git("hash-object", "line.crlf");
   expect(JSON.parse(ids["line.crlf"])[5]).toBe(crlfId);
-  expect(ids["new\nline.txt"]).toBeUndefined();
+  expect(JSON.parse(ids["new\nline.txt"])[5]).toBe(git("hash-object", "--", "new\nline.txt"));
   expect(result.patch).toContain("new\\nline.txt");
   expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(2); // tracked + untracked
   expect(calls.filter(args => args.includes("--stdin"))).toHaveLength(1); // the symlink
-  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(3);
+  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(4);
 });
 
 test("workspace and non-Git reviews retain legacy draft persistence", async () => {

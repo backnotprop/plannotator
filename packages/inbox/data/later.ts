@@ -11,6 +11,8 @@ import type { InboxDraft } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { hasMachineMark, inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
+import { machineAsleep } from './heard';
+import { pollThread } from './shownPoll';
 
 export type LaterArm = { at: string } | { blocked: string };
 
@@ -41,7 +43,8 @@ export async function laterRefresh(threadId?: string | null): Promise<void> {
     const { later } = await get<{ later: InboxLaterRow[] }>(far ? urlFor(far, '', `thread=${encodeURIComponent(far)}`) : urlFor(null));
     rows.set(far ?? '', later);
   } catch {
-    if (far) rows.set(far, []);
+    // What is shown stays: a computer that is away still sends it at its time.
+    if (far && !rows.has(far)) rows.set(far, []);
   }
   changed();
 }
@@ -50,7 +53,7 @@ export async function laterRefresh(threadId?: string | null): Promise<void> {
 export function onLaterFrame(): void {
   void laterRefresh(null);
   for (const id of one.keys()) void laterRecordRead(id);
-  for (const key of rows.keys()) if (key) void laterRefresh(key);
+  for (const key of rows.keys()) if (key && !machineAsleep(machineOf(key))) void laterRefresh(key);
 }
 
 function useLaterVersion(): number {
@@ -62,10 +65,8 @@ export function useLaterRows(threadId: string | null): InboxLaterRow[] {
   useLaterVersion();
   const far = threadId && machineOf(threadId) ? threadId : null;
   useEffect(() => {
-    void laterRefresh(far);
     // The clock on that computer sends without telling this window: read again now and then while it is shown.
-    const timer = setInterval(() => void laterRefresh(far), 20_000);
-    return () => clearInterval(timer);
+    return pollThread(far ?? '', 'later', () => laterRefresh(far), (answer) => answer, 20_000);
   }, [far]);
   const list = rows.get(far ?? '') ?? [];
   const mine = threadId ? list.filter((row) => row.thread_id === threadId && !(row.state === 'sent' && !row.sent?.late)) : list.filter((row) => row.kind === 'new' && row.state !== 'sent');
@@ -149,7 +150,7 @@ export const laterPutBackHere = (threadId: string, body: string): boolean => {
   return !!own && Date.now() - own.at < 15_000 && body.startsWith(own.words);
 };
 
-/** A reply's Edit opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
+/** A reply's Edit or Cancel opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
 let editedReply: ((threadId: string) => void) | null = null;
 export const laterOnEditedReply = (open: (threadId: string) => void) => void (editedReply = open);
 
@@ -163,7 +164,8 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
-  if (op === 'edit' && row.kind === 'reply' && threadId) editedReply?.(threadId);
+  // An agent's own scheduled words are not the person's reply: its Cancel opens nothing.
+  if ((op === 'edit' || (op === 'cancel' && !row.needs_ok)) && row.kind === 'reply' && threadId) editedReply?.(threadId);
   await laterRefresh(threadId && machineOf(threadId) ? threadId : null);
   return answer;
 }

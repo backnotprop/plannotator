@@ -1,16 +1,13 @@
 /**
- * A thread, an attachment or a diff is drawn once its code and math can be
- * drawn finished (#2593).
+ * A thread, an attachment or a diff is drawn once its math and diff lines can
+ * be drawn finished (#2593).
  *
  * The window's scripts are code-split (build/pack-inbox.ts): Pierre's
  * highlighter, each Shiki grammar and KaTeX are chunks the Inbox serves on
- * first use. Inlined, they were there before the first thread opened, so a
- * fence painted highlighted and math painted typeset at once. Split, ui's
- * CodeBlock and math components would paint plain code or TeX source first and
- * swap the finished markup in when the chunk lands, and Pierre's file and diff
- * views would paint their lines plain first. So a read waits for what it needs,
- * then draws: no plain frame, as before. Something with no code or math is not
- * held up, and a language or KaTeX already loaded costs nothing.
+ * first use. TeX source, or a diff or code file drawn plain, would jump when
+ * its chunk lands, so those reads wait for what they need, then draw. A code
+ * fence keeps its lines and size when its colours land, so it is not waited
+ * for: its grammar is only asked for with the read.
  *
  * A chunk that fails is asked for again on the next open (the Inbox may be
  * back), unless the Inbox answers 404 for it: the tab is older than the
@@ -159,7 +156,12 @@ function waitFor(langs: Iterable<string>, themes: readonly string[], math: boole
   return settle(loads);
 }
 
-/** Resolves when every fence of the thread can paint highlighted and its math typeset (or at the cap). Never rejects. */
+/** Asked for with the read and not waited for: a fence draws plain and gets its colours from the worker. */
+function fetchGrammars(langs: Iterable<string>): void {
+  for (const lang of langs) grammar(lang, [theme]);
+}
+
+/** Resolves when the thread's math can paint typeset (or at the cap). Never rejects. */
 export function threadDrawReady(thread: InboxThread): Promise<void> {
   const langs = new Set<string>();
   let math = false;
@@ -173,7 +175,8 @@ export function threadDrawReady(thread: InboxThread): Promise<void> {
     if (found.math) math = true;
   }
   parsed = next;
-  return waitFor(langs, [theme], math);
+  fetchGrammars(langs);
+  return waitFor([], [theme], math);
 }
 
 // A re-read can reuse a live file's parse, but closing its pane or evicting
@@ -200,7 +203,8 @@ export function attachmentDrawReady(kind: string, name: string, view: TextView, 
     read.delete(name);
     read.set(name, { view: new WeakRef(view), needs: found });
     if (read.size > READ_KEPT) read.delete(read.keys().next().value!);
-    return waitFor(found.langs, [theme], found.math);
+    fetchGrammars(found.langs);
+    return waitFor([], [theme], found.math);
   }
   return Promise.resolve();
 }

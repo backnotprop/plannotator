@@ -4,11 +4,12 @@
  * one (focus back on what opened it). App holds the state.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { InboxDecision } from '@plannotator/core/inbox-types';
+import type { InboxDecision, InboxListRow } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from '../api';
 import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
-import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
+import { batchTouches, decideKeyOf, DECISIONS_RETRY_MOST_MS, DECISIONS_RETRY_MS, threadDecisions, type DecisionWatch } from '../decisions/model';
+import { machineOf } from '../inboxUrl';
 import { readWithRetries } from '../decisions/readRetry';
 import { viewerGone } from './decideViewer';
 import { because } from '../readCauses';
@@ -44,7 +45,13 @@ export function useDecideSitting({
   refreshDecisions,
   refreshList,
   route,
+  rows,
+  back,
 }: {
+  /** The latest list's rows: a thread's decisions are read again only when its row's key moves. */
+  rows: ReadonlyMap<string, InboxListRow>;
+  /** Moves as a linked computer comes back: what it answered while away was its last. */
+  back: number;
   route: Pick<Route, 'page' | 'thread' | 'file' | 'ref'>;
   settings: SettingsModel | null;
   decisions: InboxDecision[] | null;
@@ -55,15 +62,34 @@ export function useDecideSitting({
   /** App's refreshDecisions keeps only the watched threads' decisions (decisions/model.ts `keepWatched`). */
   decisionWatch: { current: DecisionWatch };
   /** True once a read landed (decisions/keptRead.ts). */
-  refreshDecisions: () => Promise<boolean>;
+  refreshDecisions: (fresh?: boolean) => Promise<boolean>;
   refreshList: (adopt: boolean) => Promise<unknown>;
 }) {
   // Decision mode is on unless Settings → Capabilities turned it off; with it off, nothing of it renders and nothing is read.
   const decisionModeOn = settings?.decision_mode?.on === true;
   decisionWatch.current.on = decisionModeOn;
+  decisionWatch.current.keyOf = (id) => { const row = rows.get(id); return row ? `${decideKeyOf(row)}/${row.snoozed?.until ?? ''}` : null; };
+  const watched = decisionWatch.current.threads;
+  /** One that fails or is behind goes again by itself: no later record of the thread need come to ask for it. */
+  const retry = useRef<{ timer?: ReturnType<typeof setTimeout>; wait: number }>({ wait: DECISIONS_RETRY_MS });
+  decisionWatch.current.ended = (whole) => {
+    clearTimeout(retry.current.timer);
+    if (whole) retry.current.wait = DECISIONS_RETRY_MS;
+    else if (decisionWatch.current.on) {
+      retry.current.timer = setTimeout(() => void refreshDecisions(true), retry.current.wait);
+      retry.current.wait = Math.min(retry.current.wait * 2, DECISIONS_RETRY_MOST_MS);
+    }
+  };
+  useEffect(() => () => clearTimeout(retry.current.timer), []);
   useEffect(() => {
-    if (decisionModeOn) void refreshDecisions();
-    else {
+    if (decisionModeOn) {
+      void refreshDecisions();
+      if ([...decisionWatch.current.workers.keys()].some((id) => machineOf(id) !== null)) void refreshDecisions(true);
+    } else {
+      // Watched anew once it is back on, a linked one with a fresh read.
+      watched.clear();
+      decisionWatch.current.readAt = new Map();
+      decisionWatch.current.freshOwed = false;
       setDecisions(null);
       setDecide(null);
     }
@@ -85,23 +111,38 @@ export function useDecideSitting({
     }
   }, [decide?.tucked, decide?.file, decide?.viewer, decide?.thread, fileOpen, route.page, route.thread]);
   /**
-   * The threads whose decisions this window draws (a pane asked for its "Decide these N", or the sitting's). A batch of
-   * records reads the decisions (a scan of every open one) only when it touched one of them (`decisionsTouched`); a
-   * thread asked for the first time reads them once, so its count is never one the window did not keep up with. Only
+   * The threads whose decisions this window draws (a pane asked for its "Decide these N", or the sitting's). They are
+   * read again only as the key on one's row moves (`decideKeyOf`); one with no row here (archived), as a record touches
+   * it (`decisionsTouched`). A linked computer's are asked fresh: it answers with what it last gave otherwise. A thread
+   * asked for the first time reads them once, so its count is never one the window did not keep up with. Only
    * these threads' decisions are held; every other thread has its count only.
    */
-  const watched = decisionWatch.current.threads;
   const watch = (threadId: string) => {
     if (watched.has(threadId)) return;
     // Bounded: past 64 the set starts over, and the threads still on screen join again (one read each).
     if (watched.size >= 64) watched.clear();
     watched.add(threadId);
-    queueMicrotask(() => void refreshDecisions());
+    queueMicrotask(() => void refreshDecisions(machineOf(threadId) !== null));
   };
   const decisionsTouched = useCallback((records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }) => {
-    const { on, threads, workers } = decisionWatch.current;
-    return on && (batchTouches(records, threads) || (workers.size > 0 && batchTouches(records, workers)));
+    const { on, threads, workers, keyOf } = decisionWatch.current;
+    const unlisted = new Set([...threads, ...workers.keys()].filter((id) => keyOf?.(id) == null));
+    return on && unlisted.size > 0 && batchTouches(records, unlisted);
   }, [decisionWatch]);
+  const wasBack = useRef(back);
+  useEffect(() => {
+    const { on, threads, workers, readAt, keyOf } = decisionWatch.current;
+    const returned = wasBack.current !== back;
+    wasBack.current = back;
+    if (!on) return;
+    const moved = [...threads, ...workers.keys()].filter((id) => {
+      const key = keyOf?.(id) ?? null;
+      return (returned && machineOf(id) !== null) || (readAt.has(id) && readAt.get(id) !== key);
+    });
+    // This computer's own never wait for a linked one's.
+    if (moved.some((id) => machineOf(id) === null)) void refreshDecisions();
+    if (moved.some((id) => machineOf(id) !== null)) void refreshDecisions(true);
+  }, [rows, back, decisionWatch, refreshDecisions]);
   // The sitting's thread is always one of them.
   if (decisionModeOn && decide && !decide.globalQueue && !decide.question) watch(decide.thread);
   /** A thread's "Decide these N": decision mode on, no sitting going, and one or more of its decisions waiting. */
@@ -180,7 +221,7 @@ export function useDecideSitting({
     const current = decisionWatch.current;
     const count = current.workers.get(threadId) ?? 0;
     current.workers.set(threadId, count + 1);
-    if (!count) void refreshDecisions();
+    if (!count) void refreshDecisions(machineOf(threadId) !== null);
     return () => {
       const left = (current.workers.get(threadId) ?? 1) - 1;
       if (left) current.workers.set(threadId, left);

@@ -322,13 +322,13 @@ export type HomeFolderListing = {
  * that can't be opened) comes back `exists: false` with its `state` and `nearest`: the nearest folder above it that
  * is, and its folders.
  */
-export function listHomeFolders(home: string, typed: string, places: FolderPlaces = defaultPlaces()): HomeFolderListing | { refused: HomeFolderRefusal } {
+export function listHomeFolders(home: string, typed: string, places: FolderPlaces = defaultPlaces(), waits: (folder: string) => boolean = () => false): HomeFolderListing | { refused: HomeFolderRefusal } {
   const at = resolveHomeFolder(home, typed, places);
   if (!at.ok) return { refused: at.refused };
   const realHome = realOr(home) ?? home;
   const listed = at.exists && at.real ? foldersIn(at.real, realHome, places) : null;
   if (listed && at.real) {
-    const locked = listed.folders.filter((name) => !canOpen(join(at.real!, name)));
+    const locked = listed.folders.filter((name) => !waits(join(at.real!, name)) && !canOpen(join(at.real!, name)));
     return {
       path: at.shown,
       exists: true,

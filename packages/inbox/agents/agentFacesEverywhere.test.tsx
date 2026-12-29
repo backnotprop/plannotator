@@ -24,6 +24,7 @@ import type { InboxAgent, InboxAgentsGroup, InboxParticipant } from '@plannotato
 import type { InboxAgentFacesWire } from '@plannotator/core/inbox-types';
 import { createInboxAgentFacesFile } from '../../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../../server/inbox-agent-faces';
+import { withoutTip } from '../testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -131,6 +132,9 @@ function Surfaces({ sidebar }: { sidebar: InboxAgent }) {
       <div data-s="author">
         <icons.AuthorMark author={author('ses_a')} big />
       </div>
+      <div data-s="title">
+        <icons.AuthorMark author={author('ses_a')} big status />
+      </div>
       <div data-s="other-author">
         <icons.AuthorMark author={author('ses_b')} big />
       </div>
@@ -235,7 +239,7 @@ test.if(hasDom)('another host’s mark, set through the route, is that host’s 
       </div>
     </>,
   );
-  const html = (s: string) => at(host, s)!.innerHTML;
+  const html = (s: string) => withoutTip(at(host, s)!.innerHTML);
   // Before: Orca has no mark here, so its icons are the neutral one and its sidebar mark has no rig.
   expect(html('author')).toBe(html('neutral'));
   expect(at(host, 'sidebar')!.querySelector('.am')!.getAttribute('data-rig')).toBe('plain');
@@ -400,7 +404,8 @@ test.if(hasDom)('a linked launch past the cap has one place on its faces, includ
   expect(host.lastElementChild!.querySelector('.ib-place-boat')).toBeTruthy();
   expect(host.querySelector('[data-place-alt]')).toBeNull();
   act(() => setInboxAgents(listed({ ...worker, boat: { machine: 'boat-1' }, rex_mark: { state: 'working' } })));
-  expect(at(host, 'author')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
+  expect(at(host, 'author')!.querySelector('.ib-rxm')).toBeNull();
+  expect(at(host, 'title')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
   act(() => setInboxAgents(listed(agent({}))));
   expect(host.querySelector('.ib-place')).toBeNull();
 });

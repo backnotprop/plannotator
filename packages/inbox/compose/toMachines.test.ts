@@ -77,7 +77,7 @@ function read(items: ToItem[]): string[] {
 }
 
 describe('browsing: one machine at a time', () => {
-  test('coordinator workers on either machine are searchable but absent from Running and its counts', () => {
+  test('coordinator workers on either machine are searchable but absent from Agents and its counts', () => {
     const machines = [lumen(), atlas()];
     for (const machine of machines) {
       const worker = machine.groups[0]!.sessions[0]!;
@@ -99,8 +99,8 @@ describe('browsing: one machine at a time', () => {
     expect(board.filter(pickable)).toHaveLength(2);
   });
 
-  test('one machine: Running, then Start new with each agent in the default project; no machine names anywhere', () => {
-    expect(read(browse([lumen()]))).toEqual(['[Running]', 'claude-code Colour tokens', 'codex Docs pass', '[Start new]', '+ Claude Code in lantern-web', '+ Codex in lantern-web', '+ Pi in lantern-web']);
+  test('one machine: Agents, then Start new with each agent in the default project; no machine names anywhere', () => {
+    expect(read(browse([lumen()]))).toEqual(['[Agents]', 'claude-code Colour tokens', 'codex Docs pass', '[Start new]', '+ Claude Code in lantern-web', '+ Codex in lantern-web', '+ Pi in lantern-web']);
     // The project the person is looking at is where a new agent starts.
     const there = toItems({ machines: [lumen()], chosen: HERE, query: '', current: { id: 'prj_ha', root: null } });
     expect(read(there).filter((w) => w.startsWith('+'))).toEqual(['+ Claude Code in harbor-api', '+ Codex in harbor-api', '+ Pi in harbor-api']);
@@ -112,7 +112,7 @@ describe('browsing: one machine at a time', () => {
 
   test("two machines: the chosen machine's agents and starts only, a kind it lacks says so, its starts carry the machine", () => {
     const items = browse([lumen(), atlas()], ATLAS);
-    expect(read(items)).toEqual(['[Running]', 'claude-code Staging certs', 'pi Render queue', '[Start new]', '+ Claude Code in kiln-render', 'Codex: Not on Atlas', '+ Pi in kiln-render']);
+    expect(read(items)).toEqual(['[Agents]', 'claude-code Staging certs', 'pi Render queue', '[Start new]', '+ Claude Code in kiln-render', 'Codex: Not on Atlas', '+ Pi in kiln-render']);
     const start = items.find((i) => i.type === 'start');
     expect(start?.type === 'start' && (start.start.project as MachineLaunchProject).machine).toBe(ATLAS);
     expect(items.filter(pickable).map((i) => i.type)).toEqual(['session', 'session', 'start', 'start']);
@@ -167,11 +167,11 @@ describe('browsing: one machine at a time', () => {
 
 describe('typing: every machine', () => {
   test("a project's name finds every machine's agents and starts there, each machine under its name", () => {
-    expect(read(typed([lumen(), atlas()], 'tidepool'))).toEqual(['# Atlas', '[Running]', 'pi Render queue', '[Start new]', '+ Claude Code in tidepool', '+ Pi in tidepool']);
+    expect(read(typed([lumen(), atlas()], 'tidepool'))).toEqual(['# Atlas', '[Agents]', 'pi Render queue', '[Start new]', '+ Claude Code in tidepool', '+ Pi in tidepool']);
   });
 
   test("a machine's name finds its agents and its default starts; an agent's name narrows to it", () => {
-    expect(read(typed([lumen(), atlas()], 'atlas claude'))).toEqual(['# Atlas', '[Running]', 'claude-code Staging certs', '[Start new]', '+ Claude Code in kiln-render']);
+    expect(read(typed([lumen(), atlas()], 'atlas claude'))).toEqual(['# Atlas', '[Agents]', 'claude-code Staging certs', '[Start new]', '+ Claude Code in kiln-render']);
     expect(read(typed([lumen(), atlas()], 'codex atlas'))).toEqual(['# Atlas', '[Start new]', 'Codex: Not on Atlas']);
   });
 

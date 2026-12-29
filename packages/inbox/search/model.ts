@@ -15,6 +15,7 @@ import {
   type InboxSearchStatus,
   type InboxSearchThreadRow,
 } from '@plannotator/core/inbox-search';
+import { projectNameParts } from '@plannotator/core/inbox-project-labels';
 import { INBOX_SECTIONS, inboxProjectDisplayName, type InboxSectionId } from '@plannotator/core/inbox-types';
 import { threadChipName } from '../threadChip';
 import { shortTime } from '@plannotator/core/inbox-format';
@@ -139,7 +140,7 @@ export function chipText(kind: 'project' | 'status' | 'from', filters: SearchFil
 }
 
 /**
- * Project names as the person reads them: a second project with the same name gets its parent folder ("api · work").
+ * Project names as the person reads them: a second project with the same name gets its parent folder ("work/api").
  * A project the person renamed (`display_name`) reads that name as it is.
  */
 export function projectNames(projects: readonly { id: string; name: string; root: string; display_name?: unknown }[]): Map<string, string> {
@@ -154,7 +155,7 @@ export function projectNames(projects: readonly { id: string; name: string; root
     }
     const parts = p.root.split(/[\\/]+/).filter(Boolean);
     const parent = parts.length >= 2 ? parts[parts.length - 2] : null;
-    out.set(p.id, (counts.get(p.name) ?? 0) > 1 && parent ? `${p.name} · ${parent}` : p.name);
+    out.set(p.id, (counts.get(p.name) ?? 0) > 1 && parent ? `${parent}/${p.name}` : p.name);
   }
   return out;
 }
@@ -232,13 +233,14 @@ export function termMarks(text: string, terms: readonly string[]): [number, numb
 /**
  * A thread row's project marks: the words of the name the index holds
  * (`indexed`, the row's `project.name`), placed on the name this window shows
- * (`shown`: a renamed project's own name, or "api · work") only where the shown
+ * (`shown`: a renamed project's own name, or "work/api") only where the shown
  * name holds the indexed one. A project shown as "Cloud app" but found as
- * "plannotator" gets no mark; "api · work" marks "api", never "work".
+ * "plannotator" gets no mark; "work/api" marks "api", never "work".
  */
 export function projectMarks(shown: string, indexed: string, terms: readonly string[]): [number, number][] {
   if (terms.length === 0 || !indexed) return [];
-  const at = shown.indexOf(indexed);
+  const own = shown.indexOf(indexed, projectNameParts(shown).parents?.length ?? 0);
+  const at = own < 0 ? shown.indexOf(indexed) : own;
   if (at < 0) return [];
   return termMarks(indexed, terms).map(([start, length]) => [at + start, length]);
 }

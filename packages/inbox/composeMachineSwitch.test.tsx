@@ -1,6 +1,6 @@
 /**
  * New message's To as a machine switch (approval "inbox-launcher-machine-switch"), in the real dialog: with one
- * machine no switch; with two, a button per machine ("Atlas 2"), one machine's "Running" and "Start new" at a time;
+ * machine no switch; with two, a button per machine ("Atlas 2"), one machine's "Agents" and "Start new" at a time;
  * a running agent on another machine picked from it is To as any agent is (with its machine named), and Send goes
  * through that machine; an asleep machine shows a moon, since when, and its agents unpicked; five long names keep this
  * computer and the chosen machine beside "N more"; a phone gets chips.
@@ -36,6 +36,8 @@ const view = (id: string, name: string, over: Partial<MachineView> = {}): Machin
 const SELF_VIEW = view(SELF, 'Lumen', { self: true, launch: null });
 
 const live = (session: string, host: string, label: string, busy: boolean) => ({ session, host, label, busy, started_at: '2026-11-12T16:00:00.000Z', last_seen_at: '2026-11-12T17:00:00.000Z', idle_since: null, last_thread: null });
+/** False: nothing starts on this computer. */
+let startsHere = true;
 const HERE_LAUNCH: InboxComposeLaunch = {
   agents: [{ agent: 'claude-code', name: 'Claude Code' }, { agent: 'codex', name: 'Codex' }],
   projects: [{ id: 'prj_lw', name: 'lantern-web', root: '/Users/me/lantern-web', exists: true }],
@@ -81,7 +83,7 @@ beforeEach(() => {
     if (path.startsWith('/api/inbox/machines')) return Response.json({ self: SELF, machines });
     const far = /^\/api\/inbox\/m\/(ibx_\w+)\/sessions/.exec(path);
     if (far) return Response.json({ serverSession: 't', home: '/Users/atlas', projects: far[1] === ATLAS ? ATLAS_LIVE : [], launch: ATLAS_LAUNCH });
-    if (path.startsWith('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/Users/me', projects: HERE_LIVE, launch: HERE_LAUNCH });
+    if (path.startsWith('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/Users/me', projects: HERE_LIVE, launch: startsHere ? HERE_LAUNCH : undefined });
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -135,12 +137,12 @@ function write(words: string) {
   });
 }
 
-test.skipIf(!hasDom)('one machine: no machine buttons; Running, then Start new in the project', async () => {
+test.skipIf(!hasDom)('one machine: no machine buttons; Agents, then Start new in the project', async () => {
   await open();
   click(inDialog('button[data-compose-to]'));
   await until(() => inDialog('[data-compose-start]') !== null, 'the start rows');
   expect(inDialog('[data-compose-machines]')).toBeNull();
-  expect(caps()).toEqual(['Running', 'Start new']);
+  expect(caps()).toEqual(['Agents', 'Start new']);
   expect(all('[data-compose-start]').map((r) => r.textContent)).toEqual(['Claude Codein lantern-web', 'Codexin lantern-web']);
   expect(inDialog('[data-compose-session="ses_colour"] [data-compose-state]')!.textContent).toBe('Working');
 });
@@ -232,10 +234,11 @@ test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its ag
   expect(inDialog('[data-compose-start="claude-code"]')!.textContent).toContain("starts when it's back");
 });
 
-test.skipIf(!hasDom)("Swarm on, the other agents only on an asleep machine: Add an agent is disabled and says why (it would open a list with nothing to pick)", async () => {
+test.skipIf(!hasDom)("Swarm on, the other agents only on an asleep machine and nothing to start here: Add an agent is disabled and says why (it would open a list with nothing to pick)", async () => {
   const { adoptSwarmOn } = await import('./swarm/swarmOn');
   adoptSwarmOn(true);
-  restore.push(() => adoptSwarmOn(false));
+  startsHere = false;
+  restore.push(() => (adoptSwarmOn(false), (startsHere = true)));
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open();
   await until(atlasRead, "Atlas's read");
@@ -254,6 +257,36 @@ test.skipIf(!hasDom)("Swarm on, the other agents only on an asleep machine: Add 
   expect(add()!.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
 });
 
+test.skipIf(!hasDom)('a linked computer whose Plannotator no longer starts swarm agents: a new one picked for it is refused at Send, and nothing is sent or queued', async () => {
+  const { adoptSwarmOn } = await import('./swarm/swarmOn');
+  const { setSelfMachine } = await import('./inboxUrl');
+  adoptSwarmOn(true);
+  restore.push(() => (adoptSwarmOn(false), setSelfMachine(SELF, [])));
+  const known = (marks: string[]) => {
+    machines = [SELF_VIEW, view(ATLAS, 'Atlas', { marks } as Partial<MachineView>)];
+    setSelfMachine(SELF, machines);
+  };
+  const toAtlas = async () => {
+    await open();
+    await until(atlasRead, "Atlas's read");
+    click(inDialog('button[data-compose-to]'));
+    await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
+    click(inDialog(`[data-compose-switch="${ATLAS}"]`));
+    click(inDialog('[data-compose-session="ses_certs"]'));
+    click(inDialog('[data-compose-add-agent]'));
+  };
+  known(['swarm-starts']);
+  await toAtlas();
+  click(inDialog('[data-compose-start]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  setSelfMachine(SELF, [SELF_VIEW, view(ATLAS, 'Atlas', { marks: [] } as Partial<MachineView>)]);
+  write('Rotate the staging certs.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => inDialog('[role="alert"]') !== null, 'the refusal');
+  expect(inDialog('[role="alert"]')!.textContent).toBe('Update Plannotator on Atlas to start new agents there. Nothing was sent.');
+  expect(requests.filter((r) => r.method === 'POST' && r.path.endsWith('/messages'))).toEqual([]);
+});
+
 test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away, no "N more running" to press', async () => {
   const many = Array.from({ length: 6 }, (_, i) => live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false));
   ATLAS_LIVE.push({ project: { id: 'prj_tp', name: 'tidepool', root: '/Users/atlas/tidepool' }, sessions: many });
@@ -268,7 +301,7 @@ test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away
   // The owner, 2026-12-08: "half the time I am clicking more to see more". The list scrolls instead.
   expect(all('[data-compose-session]')).toHaveLength(8);
   expect(all('[role="option"]').filter((row) => /more running/.test(row.textContent ?? ''))).toEqual([]);
-  expect(caps()).toEqual(['Running', 'Start new']);
+  expect(caps()).toEqual(['Agents', 'Start new']);
 });
 
 test.skipIf(!hasDom)('five machines with long names: this computer and the chosen one keep buttons, the rest are under "3 more", and one picked there swaps in', async () => {

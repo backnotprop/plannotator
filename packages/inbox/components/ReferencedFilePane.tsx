@@ -315,7 +315,7 @@ function ReferencedFile({
               </div>
               <CodeFileView
                 key={key}
-                filepath={found.path}
+                filepath={found.path} draftScope={threadId}
                 lineScroll="vertical"
                 commentCard="plain"
                 commentMarkers="bubble"

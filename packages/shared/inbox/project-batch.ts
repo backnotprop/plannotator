@@ -38,6 +38,8 @@ export interface ProjectReadBatch {
    * again, never a Move back.
    */
   looked: string[];
+  /** The threads left as they are: an agent wrote there after the press (`movedOn`). Absent when none. */
+  skipped?: string[];
   /**
    * The loop stopped partway (a write failed): the threads above are the
    * ones it changed, which the Undo and the set-aside notes still cover; the
@@ -51,6 +53,8 @@ export interface ProjectArchiveBatch {
   resolved: string[];
   /** The threads that came back from the archive, marked read (back to the archive). */
   read: string[];
+  /** As for ProjectReadBatch. */
+  skipped?: string[];
   /** As for ProjectReadBatch: the loop stopped partway. */
   error?: string;
 }
@@ -59,6 +63,8 @@ export interface ProjectArchiveBatch {
 function failure(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+const left = (skipped: string[]) => (skipped.length > 0 ? { skipped } : {});
 
 export interface ProjectUndoResult {
   /** The threads the Undo changed or found already as it leaves them. */
@@ -72,10 +78,14 @@ function projectRows(store: InboxStore, projectId: string): InboxListRow[] {
   return store.listRows({ projectId });
 }
 
-/** Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. */
-export function markProjectRead(store: InboxStore, projectId: string): ProjectReadBatch {
+/**
+ * Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. `movedOn`: a thread an agent
+ * wrote in after the press, made on a linked computer that had not heard it: left as it is.
+ */
+export function markProjectRead(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectReadBatch {
   const read: string[] = [];
   const looked: string[] = [];
+  const skipped: string[] = [];
   // A batch never ends a snooze: those threads are out of the list the person is clearing.
   const snoozed = store.snoozedThreads();
   for (const row of projectRows(store, projectId)) {
@@ -85,24 +95,33 @@ export function markProjectRead(store: InboxStore, projectId: string): ProjectRe
       if (store.snoozes().some((entry) => entry.thread_id === row.thread_id)) store.endSnooze(row.thread_id);
       continue;
     }
+    if (movedOn(row.thread_id)) {
+      skipped.push(row.thread_id);
+      continue;
+    }
     try {
       store.markRead(row.thread_id, true);
     } catch (error) {
       // A failed write stops the batch; what was done stays done, and is answered so it can be undone.
-      return { read, looked, error: failure(error) };
+      return { read, looked, ...left(skipped), error: failure(error) };
     }
     ((row.read_at ?? null) === null ? read : looked).push(row.thread_id);
   }
-  return { read, looked };
+  return { read, looked, ...left(skipped) };
 }
 
-/** Archive all: resolve every listed open thread; Mark read on one that came back. */
-export function archiveProject(store: InboxStore, projectId: string): ProjectArchiveBatch {
+/** Archive all: resolve every listed open thread; Mark read on one that came back. `movedOn` as for Mark all as read. */
+export function archiveProject(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectArchiveBatch {
   const resolved: string[] = [];
   const read: string[] = [];
+  const skipped: string[] = [];
   const snoozed = store.snoozedThreads();
   for (const row of projectRows(store, projectId)) {
     if (inboxRowArchived(row) || snoozed.has(row.thread_id)) continue;
+    if (movedOn(row.thread_id)) {
+      skipped.push(row.thread_id);
+      continue;
+    }
     try {
       if (row.resolved_at !== null) {
         store.markRead(row.thread_id, true);
@@ -112,10 +131,10 @@ export function archiveProject(store: InboxStore, projectId: string): ProjectArc
         resolved.push(row.thread_id);
       }
     } catch (error) {
-      return { resolved, read, error: failure(error) };
+      return { resolved, read, ...left(skipped), error: failure(error) };
     }
   }
-  return { resolved, read };
+  return { resolved, read, ...left(skipped) };
 }
 
 /** The thread, when it is one of this project's threads (its root). */

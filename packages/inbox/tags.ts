@@ -13,7 +13,7 @@
  */
 import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxRecipientTag, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, INBOX_CONDUCTOR_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, inboxT3WaitLine, type InboxMessageWire, type InboxParticipant, type InboxRecipientTag, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -55,6 +55,14 @@ export interface TagOption {
   project: string | null;
   /** A session on another linked computer (packages/server/inbox-far-tags.ts): that computer's Inbox id, sent with the tag. */
   machine?: string;
+  /** For the `@` list's order and rows (atList.ts): when it last worked, whether it is in this thread, its computer when it is not the thread's, its thread. */
+  used?: number;
+  here?: boolean;
+  computer?: string;
+  thread?: string;
+  busy?: boolean;
+  /** On the list's foot, beside the other kinds it can start (`MentionPerson.inline`). */
+  inline?: true;
 }
 
 /**
@@ -69,6 +77,9 @@ function computerOf(model: FarTaggableModel, session: FarTaggable): string | nul
   if (!model.machine) return null;
   return session.machine ? (session.machine_name ?? null) : model.machine.name;
 }
+
+/** An agent that reads the Inbox, or that an Inbox started, goes by its own name; any other by its host's. */
+const agentOf = (s: TaggableSession): string => agentName(s.host, s.kind === 'mcp' || s.started ? s.name : null);
 
 function stateWords(session: TaggableSession, time: (iso: string) => string, computer: string | null = null): string {
   const parts: string[] = [];
@@ -91,7 +102,7 @@ function stateWords(session: TaggableSession, time: (iso: string) => string, com
  * read the Inbox only. `ownerSession` is the session the reply goes to anyway
  * (the window's own answer, else the server's).
  */
-export function tagOptions(model: TaggableModel | null, ownerSession: string | null, threadProjectId: string | null, time: (iso: string) => string): TagOption[] {
+export function tagOptions(model: TaggableModel | null, ownerSession: string | null, threadProjectId: string | null, time: (iso: string) => string, now = Date.now()): TagOption[] {
   if (!model || !Array.isArray(model.sessions)) return [];
   const farModel: FarTaggableModel = model;
   const owner = ownerSession ?? model.owner?.session ?? null;
@@ -114,7 +125,7 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
   const unnamedLabel = (s: TaggableSession, agent: string) => {
     // Only rows that can be tagged collide in the text: a session on an older Plannotator never makes Pi read "Pi (infra)".
     // Named sessions count too, so an unnamed one beside them reads exactly as it did.
-    const sameAgent = sorted.filter((o) => (o.taggable || o === s) && agentName(o.host, o.kind === 'mcp' ? o.name : null) === agent);
+    const sameAgent = sorted.filter((o) => (o.taggable || o === s) && agentOf(o) === agent);
     if (s.session === owner || sameAgent.length < 2) return agent;
     // Another computer's agent reads by its computer: "Claude Code (MacBook)".
     const far = (s as FarTaggable).machine ? computerOf(farModel, s) : null;
@@ -122,9 +133,9 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
     const here = !s.project || s.project.id === threadProjectId;
     return here ? `${agent} (another session)` : `${agent} (${s.project!.name})`;
   };
-  const plainLabels = new Set(sorted.filter((o) => o.taggable && !named(o)).map((o) => unnamedLabel(o, agentName(o.host, o.kind === 'mcp' ? o.name : null))));
+  const plainLabels = new Set(sorted.filter((o) => o.taggable && !named(o)).map((o) => unnamedLabel(o, agentOf(o))));
   return sorted.map((s) => {
-    const agent = agentName(s.host, s.kind === 'mcp' ? s.name : null);
+    const agent = agentOf(s);
     const own = named(s);
     let label = own ?? unnamedLabel(s, agent);
     // Two sessions named alike, or a name that reads as another row's ("Pi"): the agent after it.
@@ -139,11 +150,20 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
       const inner = label.endsWith(')') ? label.slice(label.lastIndexOf('(') + 1, -1) : null;
       label = inner === null ? `${agent} (another session)` : inner === 'another session' ? `${agent} (another session ${seen + 1})` : `${agent} (${inner}, another session)`;
     }
+    const far = s as FarTaggable;
+    const title = own ? sanitizeMentionLabel(s.label as string) + label.slice(own.length) : null;
     return {
       id: s.session,
       host: s.host,
       label,
-      full: own ? sanitizeMentionLabel(s.label as string) + label.slice(own.length) : null,
+      // One the Inbox started, with no name of its own: its thread's name, as the sidebar's Agents name it.
+      ...(!own && !s.name && s.kind === 'live' && s.started_thread ? { name: s.started_thread } : {}),
+      used: s.busy ? now : Math.max(Date.parse(s.idle_since ?? '') || 0, Date.parse(s.started_at ?? '') || 0) || Date.parse(s.last_at) || 0,
+      ...(s.busy ? { busy: true } : {}),
+      ...(s.session === owner || s.wrote_thread ? { here: true } : {}),
+      ...(far.machine && far.machine_name ? { computer: far.machine_name } : {}),
+      ...(s.thread ? { thread: s.thread } : {}),
+      full: title,
       agent,
       detail: stateWords(s, time, computerOf(farModel, s)),
       group: groupOf(s),
@@ -159,7 +179,7 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
 /** The rows as ui's mention people: agents, grouped; an older Plannotator's row cannot be picked (`canOpen: false`). */
 export function tagPeople(options: readonly TagOption[]): MentionPerson[] {
   // The name the person gave finds the row too (it leads the row); the token stays the label the agent knows.
-  return options.map((o) => ({ id: o.id, kind: 'agent' as const, label: o.label, detail: o.taggable ? o.detail : TAG_UPDATE_WORDS, group: o.group, canOpen: o.taggable, ...(o.name ? { alsoKnownAs: [o.name] } : {}) }));
+  return options.map((o) => ({ id: o.id, kind: 'agent' as const, label: o.label, detail: o.taggable ? o.detail : TAG_UPDATE_WORDS, group: o.group, canOpen: o.taggable, ...(o.name ? { alsoKnownAs: [o.name] } : {}), ...(o.inline ? { inline: true as const } : {}) }));
 }
 
 /**
@@ -208,11 +228,14 @@ export interface TagModeLine {
   links: { mode: TagMode; label: string }[];
 }
 
+/** Whether an agent can work in a thread: woken, and able to read it and write in it, which one in Conductor's cloud is not (no Inbox tool). */
+export const canJoinThread = (o: TagOption): boolean => o.wakes && o.taggable && o.host !== INBOX_CONDUCTOR_HOST;
+
 export function tagModeLine(tagged: readonly TagOption[], chosen: TagMode): TagModeLine | null {
   const others = tagged.filter((t) => !t.owner);
   if (others.length === 0) return null;
   const names = shortNamesList(others.map((t) => t.label));
-  const canAdd = others.every((t) => t.wakes && t.taggable);
+  const canAdd = others.every(canJoinThread);
   const canHandOff = canAdd && others.length === 1;
   const mode = effectiveTagMode(tagged, chosen);
   if (mode === 'add') return { mode, lead: 'Adds', names, after: ' to this thread', links: [{ mode: 'ask', label: 'Ask instead' }] };
@@ -234,7 +257,7 @@ export function tagModeLine(tagged: readonly TagOption[], chosen: TagMode): TagM
 /** The mode a Send uses: the one chosen while it is still offered for these tags, else an Ask. */
 export function effectiveTagMode(tagged: readonly TagOption[], chosen: TagMode): TagMode {
   const others = tagged.filter((t) => !t.owner);
-  if (others.length === 0 || !others.every((t) => t.wakes && t.taggable)) return 'ask';
+  if (others.length === 0 || !others.every(canJoinThread)) return 'ask';
   if (chosen === 'handoff' && others.length !== 1) return 'ask';
   return chosen;
 }
@@ -343,8 +366,10 @@ export function tagDeliveryLine(
   // An agy conversation not linked yet is never tagged as woken: its connection says what links it (`link`, with the command).
   if (connection?.link_command && !tag.delivery) return deliveryLine({ name, deliveredAt: null, time, wakes: false, sendingNow: false, connection });
   if (tag.ended && !tag.delivery) return { state: 'saved', text: `${name} was not woken. That session has ended; it gets this only if it's resumed.` };
+  const stuck = !!messageId && connection?.stuck?.includes(messageId) === true;
   // Not woken, or a Codex `codex queue` that ran out of time (it may not have gone): saved for the next read.
-  if ((!tag.wakes || (messageId && uncertainItem(connection, messageId))) && !tag.delivery) return { state: 'saved', text: `Saved for ${name}. It sees it the next time it reads this thread.` };
+  if ((!tag.wakes || (messageId && !stuck && uncertainItem(connection, messageId, tag))) && !tag.delivery) return { state: 'saved', text: `Saved for ${name}. It sees it the next time it reads this thread.` };
+  if (tag.t3_queued && !tag.delivery) return { state: 'queued', text: `${inboxT3WaitLine('queued').text} for ${name}` };
   return deliveryLine({
     name,
     deliveredAt: tag.delivery?.at ?? null,
@@ -353,6 +378,8 @@ export function tagDeliveryLine(
     sendingNow: !!tag.deliver_now_at,
     connection,
     handed: !!messageId && handedItem(connection, messageId),
+    stuck,
+    noTurn: !!messageId && connection?.no_turn?.includes(messageId) === true,
     ...(messageId ? waitInputs(connection, messageId, { ...tag, into_turn: tag.delivery?.into_turn ?? null }) : {}),
   });
 }

@@ -7,8 +7,10 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import type { FileRef } from '../fileRefs';
 import { InboxHeldError } from '../api';
+import { bringsBack } from '../broughtBack';
 import { postTakeBack } from '../data/actions/takeBack';
 import type { DecisionAwayNotice, DecisionSent } from '../decisions/DecisionMode';
+import { pickAwayWords } from '../data/actions/keptPicks';
 import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
 import type { DecideSitting } from './useDecideSitting';
@@ -59,7 +61,7 @@ export function decideAwayToast(notice: DecisionAwayNotice): Omit<InboxToastMode
       ? 'A reply was not sent. Your answers wait as drafts in the thread.'
       : notice.kind === 'reason'
         ? `Reason not saved. Your reason in "${subject}" did not reach the Inbox.`
-        : `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`;
+        : pickAwayWords(subject, !!notice.kept);
   return { icon: 'warn', lead, wrap: true, action: { label: 'Open the thread', onPress: () => writeRoute({ page: 'inbox', project: null, thread: notice.threadId }) } };
 }
 
@@ -76,7 +78,7 @@ export const decideSent =
   ({ replyId, decisionId, agent }: DecisionSent) => {
     const takeBack = async () => {
       try {
-        await postTakeBack(replyId);
+        await bringsBack(decisionId, postTakeBack(replyId));
         // The held decisions left this one out when it was sent: read again first, or the dialog opens on its end screen.
         // `fresh`: a linked computer's too, which else come as it last gave them.
         await refreshDecisions(true).catch(() => false);

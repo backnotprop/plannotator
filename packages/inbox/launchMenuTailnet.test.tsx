@@ -114,8 +114,8 @@ function undraw() {
 }
 
 /** The launch items of the open thread's ⋯ (`data-launch-item`), top to bottom. A resting agent (no run line): the owner's ⋯ offers Stop then too. */
-async function launchItems(thread: InboxThread = LAUNCHED): Promise<string[]> {
-  await draw(null, thread);
+async function launchItems(thread: InboxThread = LAUNCHED, run: InboxRun | null = null): Promise<string[]> {
+  await draw(run, thread);
   await press(host!.querySelector('[data-thread-more]')!);
   await until(() => !!document.querySelector('[data-thread-menu]'), 'the ⋯ menu');
   const items = [...document.querySelectorAll('[data-thread-menu] [data-launch-item]')].map((el) => el.getAttribute('data-launch-item')!);
@@ -154,8 +154,9 @@ async function runButtons(run: InboxRun): Promise<string[]> {
   return buttons;
 }
 
-test.skipIf(!hasDom)("the owner's run line over the tailnet has Stop (working, or waiting on a prompt) and Try again (failed)", async () => {
-  expect(await runButtons(runOf({ state: 'working' }))).toEqual(['stop']);
+test.skipIf(!hasDom)("the owner's run line over the tailnet has Stop waiting on a prompt, none while it works (it is in the ⋯), and Try again (failed)", async () => {
+  expect(await runButtons(runOf({ state: 'working' }))).toEqual([]);
+  expect(await launchItems(LAUNCHED, runOf({ state: 'working' }))).toEqual(['stop', 'delete']);
   expect(await runButtons(runOf({ state: 'waiting_terminal' }))).toEqual(['stop']);
   expect(await runButtons(runOf({ state: 'failed', cause: 'Claude Code exited.' }))).toEqual(['retry']);
 });

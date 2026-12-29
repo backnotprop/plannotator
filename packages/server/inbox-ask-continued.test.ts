@@ -17,7 +17,7 @@ import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-
 import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
 import { INBOX_ASK_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_SESSION_LIVE_MS, inboxAskBridgeBase } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createInboxAsk } from "./inbox-ask";
+import { createInboxAsk, OWN_READ_KEPT } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
 import { createInboxLiveSessions } from "./inbox-sessions";
 
@@ -42,12 +42,13 @@ function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_0
     farLive: (session) => far.includes(session),
     farConnection: (session) => (far.includes(session) ? { busy: false, send_now: true } : null),
   });
+  const told: string[] = [];
   const ask = createInboxAsk({
     store,
     serverSession: "s",
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
+    onChange: (threadId) => void told.push(threadId),
     token: TOKEN,
     askerOf: (session, host) => live.askerOf(session, host),
     // As the Inbox wires it (inbox.ts).
@@ -82,7 +83,8 @@ function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_0
     const query = await ask.aiRoute(window("/api/ai/query", { sessionId: made.sessionId, prompt: text }), "/api/ai/query", "local");
     return { answered: query!.text(), stop };
   };
-  return { ask, poll, window, route, read, canAsk, turns, question, threadId: thread.thread_id, pass: (ms: number) => void (now += ms) };
+  const another = () => store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session: "ses-other", name: "Claude Code" }, body: "And this one?", subject: "Other", wakes: true }).message.thread_id;
+  return { told, another, ask, poll, window, route, read, canAsk, turns, question, threadId: thread.thread_id, pass: (ms: number) => void (now += ms) };
 }
 
 const CONTINUES = { [INBOX_CONTINUES_POLL_FIELD]: ["ses-old"] };
@@ -264,4 +266,37 @@ test("the continuing session goes away mid-answer and another goes on: the quest
   expect(ask.waits("ses-newer")).toBe(true);
   expect(ask.waits("ses-new")).toBe(false);
   await next;
+});
+
+// The window reads a chat again only when it is told: an open thread the server forgot would keep a wrong Ask icon.
+test("a thread left open is told when its agent can be asked, however many threads were read after it; one that did not move is not told", async () => {
+  const w = world();
+  expect(await w.canAsk()).toBe(false);
+  for (let i = 0; i < OWN_READ_KEPT; i++) await w.route(w.window(`/api/inbox/threads/${w.another()}/ask`));
+  // Told as it leaves the last ones read: the window that has it open reads it again.
+  expect(w.told).toEqual([w.threadId]);
+  await w.read();
+  for (let i = 0; i < OWN_READ_KEPT + 5; i++) await w.route(w.window(`/api/inbox/threads/${w.another()}/ask`));
+  expect(w.told.filter((id) => id === w.threadId)).toHaveLength(1);
+  w.told.length = 0;
+  w.ask.recheck();
+  expect(w.told).toEqual([]);
+  await w.poll("ses-old", "claude-code", { [INBOX_ASK_POLL_FIELD]: true });
+  w.ask.recheck();
+  expect(w.told).toEqual([w.threadId]);
+});
+
+test("the agent drops, a window reads that, and it is back before the next look: the thread is told", async () => {
+  const w = world();
+  await w.poll("ses-old", "claude-code", { [INBOX_ASK_POLL_FIELD]: true });
+  expect(await w.canAsk()).toBe(true);
+  w.pass(INBOX_SESSION_LIVE_MS + 1);
+  expect(await w.canAsk()).toBe(false);
+  await w.poll("ses-old", "claude-code", { [INBOX_ASK_POLL_FIELD]: true });
+  w.told.length = 0;
+  w.ask.recheck();
+  expect(w.told).toEqual([w.threadId]);
+  await w.read();
+  w.ask.recheck();
+  expect(w.told).toEqual([w.threadId]);
 });

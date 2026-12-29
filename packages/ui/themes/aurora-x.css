@@ -30,6 +30,9 @@
 
   --code-bg: #0c0e19;
   --focus-highlight: #86a5ff;
+
+  --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-aurora-x.light {
@@ -63,4 +66,7 @@
 
   --code-bg: #0c0e19;
   --focus-highlight: #86a5ff;
+
+  --pn-mix: oklch;
+  --pn-lch: ;
 }

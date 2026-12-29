@@ -30,13 +30,13 @@ type Said = Record<string, unknown>;
 const AT = new Date(Date.now() - 3_600_000).toISOString();
 const agent = { host: 'claude-code', session: 'ses_a', name: 'Ann' };
 const FULL = {
-  thread_id: 'msg_full', project_id: 'prj_a', subject: 'Quay plan', thread_name: 'Quay', latest_preview: 'The quay plan is ready', latest_command: 0,
+  thread_id: 'msg_full', project_id: 'prj_a', subject: 'Quay plan', thread_name: 'Quay', latest_preview: 'The quay plan is ready', latest_command: 0, subject_line: 'Quay plan for spring',
   author: { kind: 'agent', ...agent }, project: { id: 'prj_a', name: 'harbour' }, created_at: AT, last_at: AT, last_author: 'agent', message_count: 2, resolved_at: null,
   questions: { open: 1, picked: 0, stopped: false, holds_up: ['the release'], prompt: 'Which berth?', actions: 0, approvals: 0, staged: 0 },
   waiting_on_person: true, waiting_since: AT, section: 'waiting', unread: true, unseen: 1, answered_not_sent: false, machine: undefined,
   plan_limit: { state: 'near', plan: 'claude', login: null, window: 'week', used_percent: 80, back_at: AT, at: AT }, ship_it: null, session_ended: false,
   unsent: { reply_at: null, picks: 0, comments: 0 }, pinned_at: null, acted_at: AT, last_sent: { at: AT, text: 'Berth 4' }, tags: ['ini_a'],
-  snoozed: null, priority: { person: true, at: AT, ask: null }, ranked: true, snooze_back: null, steps_waiting: true,
+  snoozed: null, priority: { person: true, at: AT, ask: null }, ranked: true, snooze_back: null, steps_waiting: true, steps_count: { done: 1, total: 2 },
   pulls: { count: 1, headline: { key: 'github:a/b#1', state: 'open' }, items: [] }, grid_seen: { through: 1, at: 1 }, grid_hidden: true,
   steps_progress: { done: 1, total: 2, doing: 'Paint', at: AT }, grid_nudge: { to: 'ses_a', seq: 1, agent, taken: 0, last: null }, hide_pulls: [],
   done: { at: AT, how: { kind: 'steps', done: 2, total: 2 } }, sent: { at: AT, checked_at: null, recipients: [{ ...agent, owner: true, wakes: true, delivered_at: null }] },
@@ -97,7 +97,10 @@ beforeAll(async () => {
     if (list) url.searchParams.delete('since');
     const answer = await call(url.pathname + url.search, init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
     const model = list || url.pathname.endsWith('/threads/archived') ? JSON.parse(answer.text) : null;
-    if (list) model.sections = [{ id: 'waiting', label: 'Waiting on you', threads: rows }];
+    if (list) {
+      model.sections = [{ id: 'waiting', label: 'Waiting on you', threads: rows }];
+      model.ranking = rows.map((row) => ({ thread_id: (row as Said).thread_id, name: '', project: '', since: AT, why: null, urgency: 'high', blocks: [], blocked_by: [] }));
+    }
     else if (model) Object.assign(model, { threads: archived, total: archived.length });
     return new Response(model ? JSON.stringify(model) : answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;

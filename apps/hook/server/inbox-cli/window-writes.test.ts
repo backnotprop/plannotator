@@ -76,6 +76,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/run": "person",
   "POST messages/:id/secret": "person",
   "POST messages/:id/questions/:id/dont-ask": "person",
+  "POST threads/:id/done": "not yet",
   "POST threads/:id/draft": "not yet",
   "POST threads/:id/draft/delete": "not yet",
   "POST annotations": "not yet",
@@ -108,6 +109,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST far-delivered": "n/a",
   "POST agent-close": "n/a",
   "POST coordinator-linked": "n/a",
+  // A linked machine's agent's resolve_message, sent by that machine.
+  "POST threads/:id/agent-done": "n/a",
   "POST swarm": "not yet",
   "POST threads/:id/swarm": "not yet",
   "POST threads/:id/swarm/add": "not yet",

@@ -837,6 +837,50 @@ function unwatch(el: Element) {
   }
 }
 
+/** An uploaded picture plays by itself: only its still stops it, at rest and under reduced motion. */
+const ownArtSrc = (icon: Icon, face: AgentFace) => ownIconSrc(face, icon.off || (reduceQuery?.matches ?? false));
+/** Changed only once the other one has loaded: on a dropped link the picture that shows stays. */
+function syncOwnArt(icon: Icon): void {
+  for (const [face, f] of icon.faces) {
+    const img = face.startsWith('own:') ? f.querySelector<HTMLImageElement>('img[data-own]') : null;
+    if (img && laid.has(img)) {
+      // Its layers pause with the icon's other animations.
+      if (!agentMotionStill()) continue;
+      laid.get(img)!();
+    }
+    const src = ownArtSrc(icon, face);
+    if (!img || img.getAttribute('src') === src) continue;
+    const next = new Image();
+    next.addEventListener('load', () => {
+      if (img.isConnected && ownArtSrc(icon, face) === src) img.setAttribute('src', src);
+    });
+    next.src = src;
+  }
+}
+
+/** The pictures shown in layers, and how to take the layers away again. */
+const laid = new WeakMap<HTMLImageElement, () => void>();
+/** A moving SVG goes on in layers the compositor moves (movingSvg.ts), from where it is; any other plays as it is. */
+async function layOwnArt(icon: Icon, face: AgentFace, img: HTMLImageElement): Promise<void> {
+  if (agentMotionStill() || icon.off || laid.has(img) || img.dataset.whole !== undefined) return;
+  const since = performance.now();
+  img.dataset.whole = '';
+  const moves: Animation[] = [];
+  const layers = await import('./movingSvg').then((m) => m.layOut(ownIconSrc(face, false), (el, frames, timing) => moves.push(animate(icon, el, frames, timing)))).catch(() => null);
+  if (!layers || !img.isConnected || agentMotionStill() || icons.get(icon.el) !== icon) return;
+  img.after(layers.el);
+  layers.start();
+  for (const move of moves) move.currentTime = performance.now() - since;
+  img.style.display = 'none';
+  laid.set(img, () => {
+    for (const move of moves) move.cancel();
+    layers.el.remove();
+    img.style.display = '';
+    delete img.dataset.whole;
+    laid.delete(img);
+  });
+}
+
 function syncMotion(icon: Icon, off: boolean): void {
   if (icon.off === off) return;
   icon.off = off;
@@ -851,6 +895,7 @@ function syncMotion(icon: Icon, off: boolean): void {
     if (off) inst.pause();
     else inst.resume();
   }
+  syncOwnArt(icon);
   stale = true;
   wake();
 }
@@ -899,8 +944,7 @@ function screenWatch(): IntersectionObserver | null {
 // Reduced motion turned on or off while icons show: each takes its new kind of pose, and lets go of the pointer.
 reduceQuery?.addEventListener?.('change', () => {
   for (const icon of icons.values()) {
-    // An uploaded picture that moves by itself: its still under reduced motion, itself again without.
-    for (const [face, f] of icon.faces) if (face.startsWith('own:')) f.querySelector<HTMLImageElement>('img[data-own]')?.setAttribute('src', ownIconSrc(face, reduceQuery.matches));
+    syncOwnArt(icon);
     icon.inst.get(icon.face)?.start();
   }
   watchPointer();
@@ -1103,8 +1147,8 @@ const pendingAttempt = new WeakMap<Icon, number>();
 /**
  * An uploaded picture ("Your own…"), moved as a whole like our faces: built with the DOM, never as markup, and only ever
  * an `<img>` of its address on this Inbox (an SVG in an image runs no script and loads nothing). It plays its own
- * animation here, in the sidebar; under reduced motion it shows its still, which the Inbox makes (an animation inside
- * an image does not hear the setting). A picture that does not load shows the agent's own mark.
+ * animation here, in the sidebar; at rest and under reduced motion it shows its still, which the Inbox makes (an
+ * animation inside an image does not hear either). A picture that does not load shows the agent's own mark.
  */
 function ownFaceEl(icon: Icon, f: HTMLElement, face: AgentFace): void {
   const body = document.createElement('span');
@@ -1118,8 +1162,11 @@ function ownFaceEl(icon: Icon, f: HTMLElement, face: AgentFace): void {
   img.draggable = false;
   img.decoding = 'async';
   img.dataset.own = face;
-  img.src = ownIconSrc(face, reduceQuery?.matches ?? false);
-  img.addEventListener('load', () => pendingAttempt.delete(icon));
+  img.src = ownArtSrc(icon, face);
+  img.addEventListener('load', () => {
+    pendingAttempt.delete(icon);
+    void layOwnArt(icon, face, img);
+  });
   img.addEventListener('error', () => {
     if (icons.get(icon.el) !== icon) return;
     if (icon.face === face) {

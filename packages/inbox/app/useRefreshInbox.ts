@@ -8,9 +8,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { noteRefreshByPerson } from '../components/RefreshTipCard';
 import { hasRows, showBroughtIn, shownAfter } from '../held';
-import { holdView, restoreView, type ViewHold } from '../holdView';
+import { listWindowOf } from '../listWindow/listWindow';
 import { actedSince, inputMark } from '../lastInput';
 import { sameSections } from '../listSame';
+import { onListViewSwitched } from '../listViewSwitch';
 import { nudgeInboxEvents } from '../sharedEvents';
 import { REFRESH_SPIN_MS } from './constants';
 import { refreshGate } from './refreshGate';
@@ -44,6 +45,23 @@ export function useRefreshInbox(refresh: Refresh) {
   return { refreshInbox, refreshSpin };
 }
 
+/**
+ * Another view of the list picked (New, Priority, Recent, Not seen, Last sent) refreshes it too (the owner,
+ * 2026-12-28): `press` draws what the window holds with the view, `read` brings the rest. No icon turns.
+ */
+export function useViewSwitchRefresh(press: () => void, read: () => void) {
+  const now = useRef({ press, read });
+  now.current = { press, read };
+  useEffect(
+    () =>
+      onListViewSwitched(() => {
+        now.current.press();
+        now.current.read();
+      }),
+    [],
+  );
+}
+
 /** Whether the read of a refresh pressed at the input mark `press` brings the list in whole, over `drawn`. */
 export function refreshBrings(drawn: InboxListSection[] | null, groups: InboxListSection[], keep: string | null, press: number): boolean {
   if (!drawn || !hasRows(drawn)) return true;
@@ -52,29 +70,25 @@ export function refreshBrings(drawn: InboxListSection[] | null, groups: InboxLis
   return !sameSections(drawn, shownAfter(drawn, groups, { adopt: true, keep, open: null, gone: new Set() }));
 }
 
-/** A finger leaves its `:hover` behind, so only a mouse holds the view. */
+/** A finger leaves its `:hover` behind, so only a mouse keeps the rows in view where they are. */
 const mouseOnRow = (body: HTMLElement): boolean => window.matchMedia('(hover: hover)').matches && body.querySelector('[data-thread-id]:hover') !== null;
 
 /** The read of a refresh, landing on the list its press already drew. */
 export function useRefreshLanding(shown: { readonly current: InboxListSection[] | null }, route: { readonly current: { thread: string | null } }, listBody: () => HTMLElement | null) {
   const [landing] = useState(() => {
     let press: number | null = null;
-    let hold: ViewHold | null = null;
     return {
       /** `drew`: the window held a list and the press drew it. Without one, the read is taken whole. */
-      pressed: (drew: boolean) => void (press = drew ? inputMark() : null),
+      pressed: (drew: boolean) => {
+        press = drew ? inputMark() : null;
+      },
       drew: () => press !== null,
       brings(groups: InboxListSection[]): boolean {
         if (press === null) return true;
         if (!refreshBrings(shown.current, groups, route.current.thread, press)) return false;
         const body = listBody();
-        hold = body && mouseOnRow(body) ? holdView(body) : null;
+        if (body && mouseOnRow(body)) listWindowOf(body)?.keepRows();
         return true;
-      },
-      /** In the commit that draws what it brought, before the slide is played: the rows on screen stay where they were. */
-      settle(body: HTMLElement | null) {
-        if (body && hold) restoreView(body, hold);
-        hold = null;
       },
     };
   });

@@ -52,9 +52,9 @@ export async function stopWorld(): Promise<void> {
 
 /**
  * The dropped line on `page`, on its first load only, or on every load (`everyLoad`: the module stuck again after the
- * reload). `cuts`: how many times it was cut; `loads`: how many times the page was loaded.
+ * reload). `only`: that chunk is cut instead of the pane's import. `cuts`: how many times it was cut; `loads`: how many times the page was loaded.
  */
-export async function dropLine(context: BrowserContext, page: Page, everyLoad = false): Promise<{ cuts: () => number; loads: () => number }> {
+export async function dropLine(context: BrowserContext, page: Page, everyLoad = false, only?: RegExp): Promise<{ cuts: () => number; loads: () => number }> {
   // Not the next script after the pane's chunk: on the reload the window's own start-up chunks are still arriving, and
   // cutting one of those (canvasApi) dropped the whole window, not the pane (main run 50577055237).
   let imports: Promise<Set<string>> | null = null;
@@ -74,7 +74,7 @@ export async function dropLine(context: BrowserContext, page: Page, everyLoad = 
   await page.route(/\/assets\/[^/?#]+\.js(?:[?#].*)?$/, async (route) => {
     if (down) return route.abort('internetdisconnected');
     const name = route.request().url().split('/').pop()!.replace(/[?#].*$/, '');
-    if (/^AttachmentPane-/.test(name)) {
+    if (!only && /^AttachmentPane-/.test(name)) {
       // Its imports are preloaded beside it: each waits here for the list, so none slips past before it is read.
       const fetched = route.fetch().then(async (response) => ({ response, body: await response.text() }));
       imports = fetched.then(({ body }) => new Set([...body.matchAll(/["'](?:\.\/|\/assets\/)([^"'/]+\.js)["']/g)].map((m) => m[1]!)));
@@ -82,7 +82,7 @@ export async function dropLine(context: BrowserContext, page: Page, everyLoad = 
     }
     const pane = imports && (await imports);
     if (down) return route.abort('internetdisconnected');
-    if (pane?.has(name) && !cut) {
+    if ((only ? only.test(name) : pane?.has(name)) && !cut) {
       cut = down = true;
       cuts++;
       await context.setOffline(true);

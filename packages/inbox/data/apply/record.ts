@@ -51,7 +51,24 @@ export function recordMovesFiles(model: HeldThread, event: InboxEvent): boolean 
   return root !== undefined && (record.agent_checked_seq ?? null) !== (root.agent_checked_seq ?? null);
 }
 
+function withApprovalWaits(messages: InboxMessageWire[], waits: (message: InboxMessageWire) => boolean): InboxMessageWire[] {
+  if (messages.every((m) => (m.approval_waits === true) === waits(m))) return messages;
+  return messages.map((m) => {
+    if ((m.approval_waits === true) === waits(m)) return m;
+    const { approval_waits: _was, ...rest } = m;
+    return waits(m) ? { ...rest, approval_waits: true } : rest;
+  });
+}
+
 export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome {
+  const out = placeRecord(model, event);
+  if (out.kind !== 'applied' || event.kind !== 'message') return out;
+  const { thread } = out.model;
+  const messages = withApprovalWaits(thread.messages, (m) => event.approval_waits?.includes(m.id) === true);
+  return messages === thread.messages ? out : { kind: 'applied', model: { ...out.model, thread: { ...thread, messages } } };
+}
+
+function placeRecord(model: HeldThread, event: InboxEvent): RecordOutcome {
   const thread = model.thread;
   if ((event.kind === 'message' || event.kind === 'question') && event.seq <= model.cursor) return NONE;
   if (event.kind === 'message') {
@@ -196,6 +213,8 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });
+  // A message record newer than the read said which files wait, of every message of the thread.
+  if (newer.some(([id]) => !id.includes('/') && !id.startsWith('ann:'))) messages = withApprovalWaits(messages, (m) => (heldById.get(m.id) ?? m).approval_waits === true);
   for (const m of held.thread.messages) if (!readIds.has(m.id) && keep.has(m.id)) messages = [...messages, m];
   const root = keep.has(read.thread.thread_id) ? { resolved_at: held.thread.resolved_at, thread_name: held.thread.thread_name, archive_seq: held.thread.archive_seq } : {};
   return { ...read, thread: { ...read.thread, ...root, messages }, applied: Object.fromEntries(newer), ...(held.sentWith ? { sentWith: held.sentWith } : {}) };

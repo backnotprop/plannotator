@@ -573,13 +573,6 @@ export const INBOX_PULLS_FIELD_DESCRIPTION =
 export const INBOX_THREAD_PULLS_DESCRIPTION =
   "A thread's pull/merge requests: `add`, `remove`, or neither to list them with live state and who added each. The thread's agent owns the list; the person can change it too."
 
-/**
- * Thread priority (approval "inbox-thread-priority"). send_message's `priority` field: through the MCP server's
- * field, every connection's `plannotator_inbox` tool carries it. The agent's mark is the person's own mark.
- */
-export const INBOX_PRIORITY_FIELD_DESCRIPTION =
-  "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
-
 /** The `thread_pulls` tool's `add` field (approved text). */
 export const INBOX_THREAD_PULLS_ADD_DESCRIPTION = "PRs to add, any number in one call (a whole stack, or related ones), as send_message's `pulls`."
 
@@ -637,6 +630,9 @@ export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with sev
 export const INBOX_ANSWERS_WAKE_LINE =
   'An answer that asks something back or thinks out loud is not a pick: read it back and wait for a yes. A yes covers that question only.'
 
+/** Where the agent reads the person's words: the one place it moved finished work to Done (10 of 10 runs, 0 of 10 from the tool's text alone). */
+export const INBOX_DONE_WAKE_LINE = 'When the work here is over, move the thread to Done with resolve_message. Not when you just sent something they may want changed.'
+
 /** A command's `steps` as the wake may print it, or null (absent, or not the Inbox's shape). */
 function wakeSteps(value: unknown): InboxStepsWake | null {
   if (!value || typeof value !== 'object') return null
@@ -677,6 +673,7 @@ export const INBOX_SEARCH_FIRST_RULE = 'Search before you say something was neve
 export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   send_message: "Message the person (markdown); with no reply_to or thread, it starts a new thread.",
   resolve_message: "Archive a thread once nothing in it is left to read or answer, or its questions moved (moved_to).",
+  // An Inbox through 0.29.61 archives on it: INBOX_DONE_LEAD is for one whose own words say Done.
   // What a read shows lives on `thread_id` (a field description does not count toward the 2,048).
   read_thread: 'Read a thread (thread_id); with no id, list your threads (asked_by "anyone": all).',
   search: 'Find messages by words, older ones too (read-only).',
@@ -684,6 +681,15 @@ export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   card: "A Board card for work that outlasts this reply: create it, then move it and say where it is as the work moves.",
   steps: INBOX_STEPS_ACTION_LINE,
 }
+
+/** resolve_message in the plugins' bundled list, used until an Inbox has run here: true of one that archives and of one that has Done. */
+export const INBOX_ARCHIVE_TOOL_DESCRIPTION =
+  'Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (moved_to). resolved: false reopens it.'
+
+/** resolve_message on an Inbox that moves the thread to Done. A plugin can be newer than its Inbox, so the Inbox's own words decide. */
+const INBOX_DONE_LEAD = 'Move a thread to Done: nothing left to do, wait for or ask; or its questions moved (moved_to).'
+const agentLeadOf = (tool: InboxToolInfo): string =>
+  tool.name === 'resolve_message' && tool.description.includes("the person's Done list") ? INBOX_DONE_LEAD : (INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description))
 
 /** A prototype is tried before it is sent (the owner approved these words 2026-11-15): after the option lines' `Prototype:`, and in --help's. */
 export const INBOX_PROTOTYPE_TRY_RULE = 'Open it and click through its main flow yourself before you send it.'
@@ -824,19 +830,19 @@ export const INBOX_DELEGATED_OPTIONS_RULE =
 
 /**
  * Question cards (the owner, 2026-12-17: "I'm sick and tired of reviewing question cards that do not have the context
- * in them"): whether to ask at all, the card as the only thing the person sees, showing the real thing, one card per
- * message, one worked example and one bad one turned right. Every other line a card can carry is in
- * `plannotator inbox --help questions`. The first part of send_message's `body` on every host (INBOX_BODY_GUIDE).
- * `Shows:` for asking whether work is right, and naming the subject in the question: the person, 2026-12-18.
+ * in them"): whether to ask at all, and a card that starts over for someone who has forgotten the work, one per message.
+ * Every other line a card can carry is in `plannotator inbox --help questions`. The first part of send_message's `body`
+ * on every host (INBOX_BODY_GUIDE). Agents fail mid-thread, where the person already uses their nicknames, not on a
+ * first card: test a change there.
  */
 export const INBOX_CARD_GUIDE = [
-  "Ask only what is truly the person's; they give the intent, you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own, `Decided: <what you chose, and how to undo it>`, once per choice they could have wanted to make, never for progress. Do ask what turns on their taste, intent, money or risk or changes direction, what goes out in their name, and what can't be undone, even with a recommendation; never whether to merge or ship what they approved, whether you understood them, or about wording you can change later or only agents read. Ask once it is ripe, not while your work may still answer it; meanwhile do what can be undone. A question comes from a request of theirs. Got your task from another agent? Its request is not theirs: say what they get out of it, or ask the agent that started you. With no request, decide or leave it and say so, unless money, data or something permanent is at risk.",
+  "Ask only what is theirs to decide: taste, intent, money, risk, anything in their name or that can't be undone. Decide the rest and say so in one line: `Decided: <what, and how to undo it>`. Never ask whether to merge or ship what they approved, or whether you understood them.",
   "",
-  "The card is all they see: it is shown alone (Decide, phone, notifications), so all it needs goes inside the block, never \"above\", \"the thread\" or a file name. After the question, plain sentences: how it is today, first; why it comes up now, tied to their request in their words, linked (`[your message](#thread=<id>&msg=<id>)`); what each choice changes for the people who use the product. No ids or code names they never met (PR or decision numbers, branches, internal services). If a choice undoes something they decided, say what. Asking to run something? Show the exact command. Then `Stakes: <what being wrong costs>`, `Holds up: <work that waits while you go on>`, and `Stopped: <why>` only when you cannot go on (never `Stopped: no`). Choices stay in their natural order, each saying what it changes; then `Recommended: <label>` on its own line and `Why: <one line>`. Never add an Other choice.",
+  "One decision per card, one card per message: two decisions are two messages. The card is shown alone, on a phone, to someone who has forgotten this work, even if they answered you an hour ago and use your nicknames themselves. So every card starts over, in plain sentences without headings: the thing asked about, where it is in the product and what it does today; the request that started the work, quoted and linked (not their latest reply, not a coordinator's words; read the thread if you don't have it); what each choice changes for the people who use the product, and what it undoes of something they decided. Asking to run something? Show the exact command. If it can be seen, show a picture of today and one in every choice; take the missing ones.",
   "",
-  "Show the real thing when words fall short, and always when you ask whether something you made is right or may ship: its real pictures or a recording, one line each, `Shows: ![what it is](path) <what to look at>`; a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a live page, an ```html fence; a flow or structure, a `mermaid` diagram; numbers, a short table. Pictures go in the block, not only in `attachments`. Name what you ask about in the question itself; write \"this\" or \"as shown\" only of something the block shows.",
+  "Keep it under about 120 words before the choices: cut what doesn't change the choice, never what they'd have forgotten.",
   "",
-  "One question per decision, one card per message where you can: cards sent together get worse answers. `:::question-multi`: several picks; `:::question-text`: free text.",
+  "Then reread the block. Each nickname, code, #number, \"above\", \"same as\" or \"those …\" becomes what it stands for.",
   "",
   ":::question",
   "When should the email telling fern-api customers that v1 ends on March 1 go out?",
@@ -852,9 +858,7 @@ export const INBOX_CARD_GUIDE = [
   "Why: a week less notice costs little; a dead link costs trust.",
   ":::",
   "",
-  "Not \"Merge #412 as above?\" but \"Pin the total next to Pay on harbor's phone checkout? Today it scrolls away on long orders.\"",
-  "",
-  "Every other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
+  "Pictures: `Shows: ![Today](path) <what to look at>`; in a choice, `- [ ] A · Label — ![Label](path) what changes`. When true: `Holds up: <work that waits>`, `Stopped: <why you can't go on>`. `:::question-multi` takes several picks, `:::question-text` free text. Choices stay in their natural order, the recommended one never moved first; never add an Other choice. More lines (Pros/Cons, Before/After, Details, tables, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
 ].join('\n')
 
 /** Every block the person acts on besides a question, in short; the syntax is in `plannotator inbox --help`. */
@@ -1298,7 +1302,7 @@ export function inboxAgentTool(
   const description = [
     words.lead,
     '',
-    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description)}`),
+    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${agentLeadOf(tool)}`),
     ...(options.wakes === false ? [] : ['', INBOX_TOOL_WAKE_NOTE]),
     '',
     // The Board off: no card action, one line that it exists (nothing changes while it is on).
@@ -1669,8 +1673,8 @@ export const INBOX_TEXT_COMPLETE_META_KEY = 'ai.plannotator/text-complete'
 /**
  * An MCP `tools/call` result as the text the agent tool answers with: the
  * text, then any structured content as compact JSON (no indentation: it can
- * be most of the bytes the model reads; a `hint` the text already holds is
- * left out), unless the Inbox marked the text complete
+ * be most of the bytes the model reads; a `hint` or `not_ranked` line the text
+ * already holds is left out), unless the Inbox marked the text complete
  * (INBOX_TEXT_COMPLETE_META_KEY).
  */
 export function inboxToolResultText(result: unknown): { text: string; isError: boolean } {
@@ -1684,8 +1688,8 @@ export function inboxToolResultText(result: unknown): { text: string; isError: b
   const meta = value._meta && typeof value._meta === 'object' ? (value._meta as Record<string, unknown>) : {}
   const complete = meta[INBOX_TEXT_COMPLETE_META_KEY] === true
   const shown = value.structuredContent && typeof value.structuredContent === 'object' ? (value.structuredContent as Record<string, unknown>) : null
-  const { hint, ...rest } = shown ?? {}
-  const tail = typeof hint === 'string' && hint && text.includes(hint) ? rest : shown
+  const held = (key: string, said: unknown) => (key === 'hint' || key === 'not_ranked') && typeof said === 'string' && said !== '' && text.includes(said)
+  const tail = shown && Object.fromEntries(Object.entries(shown).filter(([key, said]) => !held(key, said)))
   const structured = !complete && tail ? `\n\n${JSON.stringify(tail)}` : ''
   return { text: `${text}${value.isError === true ? '' : structured}`.trim(), isError: value.isError === true }
 }
@@ -1724,6 +1728,29 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  * with {@link inboxRequestTooLargeMessage}, never left to time out.
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
+
+/** The longest an agent's call to the Inbox waits. No tool there waits for the person; the slowest, files from a linked computer, has 45 s. */
+export const INBOX_CALL_TIMEOUT_MS = 90_000
+
+/**
+ * A call with the key that keeps it from being done twice: the agent's own, else `call-<id>`. `key` is null for a tool
+ * that takes none. The same call sent again with its key is answered with the first one's message or card.
+ */
+export function inboxKeyedCall(name: string, args: Record<string, unknown>, id: string): { args: Record<string, unknown>; key: string | null } {
+  if (name !== 'send_message' && name !== 'submit_guide' && !(name === 'card' && args.op === 'create')) return { args, key: null }
+  const own = args.idempotency_key
+  if (typeof own === 'string' && own.trim()) return { args, key: own }
+  const key = `call-${id}`
+  return { args: { ...args, idempotency_key: key }, key }
+}
+
+/** What an agent hears when its call had no answer: the Inbox closed or restarted meanwhile, or never came back to it. `field`: how its key is passed. */
+export function inboxNoAnswerText(key: string | null, field = 'idempotency_key'): string {
+  const next = key
+    ? `go on with your work and send it again later, unchanged, with ${field} ${key}. With that key it is never posted twice.`
+    : 'go on with your work and try it again later. If it changes something, check first whether it was done.'
+  return `The Plannotator Inbox did not answer. It may be restarting. This call may not have arrived: ${next}`
+}
 
 /**
  * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and
@@ -1865,6 +1892,8 @@ export interface InboxReplyCommand {
    * (`INBOX_SEND_NOW_POLL_FIELD`). Absent on every other command.
    */
   now?: boolean
+  /** With `now`: the words in it the person typed themselves (`InboxStore.ownWordsOf`). Absent when that can't be told. */
+  own?: string
   /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they
@@ -2005,12 +2034,19 @@ export interface InboxReplyCommand {
    * an older connection ignores it.
    */
   steps_start?: true
+  /** This Inbox moves a thread to Done on resolve_message (one before it archives): the wake adds INBOX_DONE_WAKE_LINE. */
+  done_known?: true
   /**
    * The person's rules changed since the receiving session last heard them
    * (server inbox-rules-told.ts): the wake adds this paragraph after the
    * person's words, as its own, before the closing line.
    */
   rules_changed?: string
+  /**
+   * The words waited for hours: one line saying when they were written (`inboxLateLine`), under the wake's first line,
+   * apart from the words. An older connection ignores it.
+   */
+  late?: string
   /**
    * What the wake's details line says about the thread (approval
    * "inbox-wake-context"). Absent on a Tidy, a 👍, a hand-off notice and a
@@ -2171,10 +2207,12 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  * `since`: the first failure, the connection's clock), or that a reply it
  * handed to Claude Code has not landed after about a minute of idle (`reason`:
  * `handover_unsettled`; `since`: the hand-over; its claim stays live, as the
- * prompt may still land). Sent on every poll
- * while it lasts; a poll without it says none. Diagnosis only: the reply still
- * waits and the window words it as any reply not taken yet. An older Inbox
- * ignores it; an older connection never sends it.
+ * prompt may still land), or that Claude Code took a reply and started no turn
+ * for it after about a minute of idle (`reason`: `taken_no_turn`; `since`: the
+ * hand-over; `id`: the newest reply of the wake). One per poll, sent while it
+ * lasts; a poll without it says none. Diagnosis only: the window reads a reply
+ * that never ran from its claim (`no_turn`), and words every other reason as any
+ * reply not taken yet. An older Inbox ignores it.
  */
 export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
 
@@ -2306,13 +2344,23 @@ export interface InboxHerdrPlace {
 }
 
 /** Where a session lives, as its connection says (INBOX_PLACE_POLL_FIELD). */
-export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string }
+export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string; hc?: InboxHcTerminal }
+
+/**
+ * A terminal that herdr-core (`hc`) runs, by its HC_TERMINAL_ID on the core at HC_TERMINAL_SOCKET. It rides on the
+ * terminal's own name, not as a kind of its own: an older Inbox still reads that name.
+ */
+export interface InboxHcTerminal {
+  terminal: string
+  socket: string
+}
 
 const REX_ID_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REX_SESSION_ID = new RegExp(`^session:${REX_ID_UUID}$`)
 const REX_BLOCK_ID = new RegExp(`^block:${REX_ID_UUID}$`)
 const HERDR_PANE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
 const HERDR_SOCKET = /^\/[^\u0000-\u001f\u007f]{1,1000}$/
+const HC_TERMINAL = /^t[0-9]{1,10}$/
 const TERMINAL_APP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/
 
 /** A place as a poll carried it, by its kind's own fields and nothing else; else null. */
@@ -2324,7 +2372,12 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
     return { kind: 'herdr', pane: place.pane, ...(typeof place.socket === 'string' && HERDR_SOCKET.test(place.socket) ? { socket: place.socket } : {}) }
   }
   if (place.kind === 'conductor') return { kind: 'conductor' }
-  if (place.kind === 'terminal') return typeof place.app === 'string' && TERMINAL_APP.test(place.app) ? { kind: 'terminal', app: place.app } : null
+  if (place.kind === 'terminal') {
+    if (typeof place.app !== 'string' || !TERMINAL_APP.test(place.app)) return null
+    const hc = place.hc as { terminal?: unknown; socket?: unknown } | null | undefined
+    const known = typeof hc?.terminal === 'string' && HC_TERMINAL.test(hc.terminal) && typeof hc.socket === 'string' && HERDR_SOCKET.test(hc.socket)
+    return { kind: 'terminal', app: place.app, ...(known ? { hc: { terminal: hc.terminal as string, socket: hc.socket as string } } : {}) }
+  }
   if (place.kind !== 'rex' || typeof place.block !== 'string' || !REX_BLOCK_ID.test(place.block)) return null
   if (place.session === undefined) return { kind: 'rex', block: place.block }
   return typeof place.session === 'string' && REX_SESSION_ID.test(place.session) ? { kind: 'rex', session: place.session, block: place.block } : null
@@ -2337,7 +2390,8 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
  * directly (TERM_PROGRAM is `rex`; REX_SERVER is never read). A tmux inside
  * either sets its own TERM_PROGRAM, and then it is that terminal, never their
  * pane: closing the pane would not end what runs in tmux. Then Conductor, and
- * any other terminal by the name it gives itself. Null when nothing says, and
+ * any other terminal by the name it gives itself, with its herdr-core id when
+ * that runs it (never inside a tmux there). Null when nothing says, and
  * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test run
  * from a pane never sends the person's pane.
  */
@@ -2348,6 +2402,8 @@ export function inboxPlaceFromEnv(env: {
   HERDR_ENV?: string | undefined
   HERDR_PANE_ID?: string | undefined
   HERDR_SOCKET_PATH?: string | undefined
+  HC_TERMINAL_ID?: string | undefined
+  HC_TERMINAL_SOCKET?: string | undefined
   CONDUCTOR_WORKSPACE_ID?: string | undefined
   NODE_ENV?: string | undefined
   PLANNOTATOR_TEST_SANDBOX?: string | undefined
@@ -2357,7 +2413,7 @@ export function inboxPlaceFromEnv(env: {
   if (app !== 'tmux' && env.HERDR_ENV === '1' && env.HERDR_PANE_ID) return parseInboxPlace({ kind: 'herdr', pane: env.HERDR_PANE_ID, socket: env.HERDR_SOCKET_PATH })
   if (app === 'rex') return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
   if (env.CONDUCTOR_WORKSPACE_ID) return { kind: 'conductor' }
-  return parseInboxPlace({ kind: 'terminal', app })
+  return parseInboxPlace({ kind: 'terminal', app, ...(app !== 'tmux' && env.HC_TERMINAL_ID ? { hc: { terminal: env.HC_TERMINAL_ID, socket: env.HC_TERMINAL_SOCKET } } : {}) })
 }
 
 /**
@@ -2521,6 +2577,9 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/** The bridge event: `{ type: 'into_turn', id, pid }`, the message is in the running turn of process `pid` and the agent reads it with its next request (`delivered` then). */
+export const INBOX_BRIDGE_INTO_TURN_EVENT = 'into_turn'
+
 /** The bridge event: `{ type: 'words', text }`, the session's last words of the turn that just ended (not one stopped). */
 export const INBOX_BRIDGE_WORDS_EVENT = 'words'
 
@@ -2531,6 +2590,8 @@ export type InboxBridgeStep =
   | { kind: 'tool'; id: string; name: string; input?: unknown }
   // `output`: the result's text; `diff`: the change as a unified patch. An older Inbox ignores both, and `plan`.
   | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string; output?: string; diff?: string }
+  // A file it edits, while the call is still being typed; `old`: the words it takes out. An older Inbox ignores it.
+  | { kind: 'edit'; id: string; path: string; old?: string }
   // The agent's whole checklist now: `{ content, status }` entries (`inboxRunPlan` reads `step`/`title` and `done` too).
   | { kind: 'plan'; entries: unknown[] }
 
@@ -2642,7 +2703,7 @@ export function inboxSubagentByPersonText(one: { id: string; name: string }, did
 
 /** The wake of a reply that goes straight to the subagent it is for: the session's own lines (its steps, its PRs) left out. */
 export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = Date.now()): string {
-  const { subagent: _subagent, steps: _steps, steps_start: _start, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
+  const { subagent: _subagent, steps: _steps, steps_start: _start, done_known: _done, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
   // When the session last wrote says nothing to its subagent.
   const { replying_to, last_agent_at: _last, ...details } = context ?? { messages: 0, open_questions: 0, open_actions: 0 }
   const target = replying_to ? (({ subagent: _by, ...own }) => own)(replying_to) : null
@@ -2738,6 +2799,37 @@ export function inboxWakeTogetherText(commands: readonly InboxReplyCommand[], no
     return index < commands.length - 1 && text.endsWith(closing) ? text.slice(0, -closing.length) : text
   })
   return `Plannotator Inbox: ${commands.length} messages from the person in one thread, oldest first. Read them all before you act; a later one can change an earlier one. One answer can cover them: reply to the newest (${commands.at(-1)!.id}).\n\n${parts.join('\n\n---\n\n')}`
+}
+
+/** What stands in the note where the person's words were. */
+export const INBOX_OWN_WORDS_SLOT = '[Their own words are the message this note goes with.]'
+
+export const INBOX_OWN_WORDS_NOTE_LEAD =
+  'This note goes with the message the person just sent you from their Plannotator Inbox. That message is their own words. This note is from Plannotator: which thread it is about, what it quotes and how to answer.'
+
+/** One command's wake for the note: our own line does not say that the words follow, as they are beside it. */
+const inboxWakeBesideWords = (command: InboxReplyCommand): string =>
+  inboxWakeText(command).replace(
+    /^((?:This is a user reply|The person) [^\n]*?) Their (?:reply|message) follows as they wrote it(?:[:;] ([a-z])|\.)/m,
+    (_all, before: string, next?: string) => (next ? `${before} ${next.toUpperCase()}` : before),
+  )
+
+/**
+ * Commands that went in with Send now, as two parts: the person's words alone, to hand over as their message, and a
+ * note with all the rest. Null when the words can't be told apart in every one of them: the wake then goes in whole.
+ */
+export function inboxOwnWordsParts(commands: readonly InboxReplyCommand[]): { words: string; note: string } | null {
+  const said: string[] = []
+  const rest: InboxReplyCommand[] = []
+  for (const command of commands) {
+    const words = typeof command.own === 'string' ? command.own.trim() : ''
+    if (!words || command.moved || command.handed_away || command.tidy || command.ack_of || command.subagent) return null
+    const pieces = command.body.split(words)
+    if (pieces.length !== 2) return null
+    said.push(words)
+    rest.push({ ...command, body: pieces.join(INBOX_OWN_WORDS_SLOT) })
+  }
+  return { words: said.join('\n\n'), note: `${INBOX_OWN_WORDS_NOTE_LEAD}\n\n${inboxWakeTogetherText(rest, Date.now(), inboxWakeBesideWords)}` }
 }
 
 /**
@@ -2986,9 +3078,9 @@ export function inboxWakeDetailsLine(threadId: unknown, context: unknown, option
   const questions = wakeCount(open_questions)
   const actions = wakeCount(open_actions)
   if (count === null || questions === null || actions === null) return ''
-  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes`}` : ''
+  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled ${questions === 1 ? 'it' : 'one'}, or it no longer matters, take it back: put its id in supersedes on your next message here`}` : ''
   const acting = actions > 0 ? `${wakePlural(actions, 'action item')} open` : ''
-  // The action count goes first: after "so its card closes" it would read as what closing the card leaves.
+  // The action count goes first: after the sentences it would read as part of them.
   const state = (options.reask ? [asked, acting] : [acting, asked]).filter(Boolean).join(', ') || (options.queued ? '' : 'nothing open')
   const ago = inboxWakeAgo(last_agent_at, options.now)
   return `[Thread ${thread}: ${wakePlural(count, 'message')}${state ? `, ${state}` : ''}${ago ? `. Your last message was ${ago}` : ''}]`
@@ -3094,7 +3186,9 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    done_known?: unknown
     rules_changed?: unknown
+    late?: unknown
     context?: unknown
     subagent?: unknown
   },
@@ -3110,13 +3204,14 @@ export function inboxWakeText(
     const thread = wakeThreadId(command.thread_id)
     return `Plannotator Inbox: ${ackSubject} (${command.id})\n${inboxAckLine(command.ack_of, command.ack_reaction)}${thread ? `\n\n[thread ${thread}]` : ''}`
   }
+  const late = typeof command.late === 'string' && command.late.length <= 400 && !/[\r\n]/.test(command.late) && command.late.trim() !== '' ? `${command.late.trim()}\n` : ''
   // The note that this session's questions moved: a notice, never a reply to answer in the archived thread. Ship's
   // note carries its own first line (`notice`).
   if (command.moved === true) {
     const movedSubject = (command.subject ?? '').replace(/\s+/g, ' ').trim() || 'a message'
     const thread = wakeThreadId(command.thread_id)
     const notice = typeof command.notice === 'string' && command.notice.trim() !== '' && command.notice.length <= 300 && !/[\r\n]/.test(command.notice) ? command.notice.trim() : INBOX_MOVED_WAKE_INSTRUCTION
-    return `Plannotator Inbox: ${movedSubject} (${command.id})\n${notice}\n\n${command.body}${thread ? `\n\n[thread ${thread}]` : ''}`
+    return `Plannotator Inbox: ${movedSubject} (${command.id})\n${late}${notice}\n\n${command.body}${thread ? `\n\n[thread ${thread}]` : ''}`
   }
   // The session's steps in this thread (approval "inbox-thread-steps"), its own paragraph before the closing line;
   // with none there yet and the person's answers in this reply, the line that says when to start one.
@@ -3128,7 +3223,7 @@ export function inboxWakeText(
   const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
   const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${command.done_known === true ? `\n\n${INBOX_DONE_WAKE_LINE}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   // Written to one subagent, and not handed to it: this session passes it on.
   const { id: forId, name: forName } = (command.subagent && typeof command.subagent === 'object' ? command.subagent : {}) as Record<string, unknown>
@@ -3141,7 +3236,7 @@ export function inboxWakeText(
   // The thread was handed to another session: the notice alone.
   if (command.handed_away && typeof command.handed_away === 'object') {
     const to = wakeName(command.handed_away.to) || 'another agent'
-    return `Plannotator Inbox: ${subject} (${command.id})\n${inboxHandedAwayLine(to)}${facts}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${inboxHandedAwayLine(to)}${facts}${closing}`
   }
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
@@ -3149,17 +3244,17 @@ export function inboxWakeText(
     // None of the person's words: the no-note sentence, then the Inbox's own lines (still open, side thread, where
     // they sent it from), which are never a note.
     if (command.handoff.no_note === true) {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
+      return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
     }
-    return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.
   if (command.tagged && typeof command.tagged === 'object') {
     const owner = wakeName(command.tagged.owner) || 'another agent'
     if (command.added === true) {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
+      return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
     }
-    return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_TAGGED_INSTRUCTION}\n${inboxTaggedLine(owner, command.id)}${facts}\n\n${body}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_TAGGED_INSTRUCTION}\n${inboxTaggedLine(owner, command.id)}${facts}\n\n${body}${closing}`
   }
   const others = Array.isArray(command.also_tagged)
     ? command.also_tagged
@@ -3190,7 +3285,7 @@ export function inboxWakeText(
   const naming = command.name_thread === true ? `\n${INBOX_NAME_THREAD_LINE}` : ''
   // A session the Inbox launched, on its first wake: where the person reads, and (in a project folder) other agents.
   const launched = inboxLaunchedLines(command.launched).map((line) => `\n${line}`).join('')
-  return `Plannotator Inbox: ${subject} (${command.id})\n${instruction}${redirected}${also}${naming}${launched}${facts}\n\n${body}${closing}`
+  return `Plannotator Inbox: ${subject} (${command.id})\n${late}${instruction}${redirected}${also}${naming}${launched}${facts}\n\n${body}${closing}`
 }
 
 /**

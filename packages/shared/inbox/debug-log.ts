@@ -6,7 +6,7 @@
  * paste the file publicly, so every value is one of these: a number, a word from a fixed list here, an id in the exact
  * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. One exception: `fns[].f` may hold a
  * function name, one identifier of up to 48 characters, from the Inbox's own scripts. A path segment that is none of those
- * becomes `*`. Query strings and bodies never enter. A window's record is rebuilt field by field, so a value that
+ * becomes `*`. Query strings and bodies never enter. Of an agent's `read_thread`, which form it was enters (`inboxMcpReadForm`). A window's record is rebuilt field by field, so a value that
  * fails its check is dropped, whoever sent it.
  *
  * The one thing a shape cannot rule out: a crafted 26-character string in the ULID alphabet passes as an id. The Inbox
@@ -41,12 +41,12 @@ export function resolveInboxDebug(config: { inboxDebug?: unknown }, env: Record<
 
 const ROUTE_WORDS = new Set(
   (
-    "api inbox ack actions agents annotations apps archived assets attachments audio board bridge cards check checks close combine " +
+    "api inbox accounts ack actions agents annotations apps archived ask assets attachments audio board bridge cards check checks close combine " +
     "connect content control debug decisions delete device devices dialog dismiss download draft drafts dropped embeds " +
-    "event events feedback fixture.json guide handoff health image intro key lan link linked-page list-intro log m " +
+    "event events feedback fixture.json guide handoff health image intro key lan link linked-page list-intro log m mcp " +
     "machines mark-unread markdown-image marks markups message messages name none notes offer open-in outbox page " +
     "pairing picks pin pins poll projects pulls reask read recent ref refs remove reopen reply resolve restart reviewed revoke search " +
-    "seen send-now sessions settings skills snooze sound status stop tailnet taggable threads tidy to tour transcribe " +
+    "seen send-now sessions settings skills snooze sound status steps stop tailnet taggable threads tidy to tour transcribe " +
     "undo unlink unread update uploads video view voice whats-new window worklet.js"
   ).split(" "),
 );
@@ -156,6 +156,7 @@ const WINDOW_EVENTS = new Set([
   "shift",
   "list_reads",
   "mem",
+  "list_minute",
   "renderer_gone",
 ]);
 /** The interactions the window times (packages/inbox/perfMarks.ts) that a `slow_ui` line may name. */
@@ -180,7 +181,7 @@ export const DEBUG_PLACES: readonly string[] = (
   "ib-side-sec ib-sidescroll ib-side data-question-key ib-att ib-atts ib-art ib-gallery ib-htmlframe ib-run ib-steps ib-earlier ib-react ib-badge " +
   "ib-delivered ib-mh ib-body ib-message ib-newdiv ib-readline ib-mfold ib-fold ib-notice ib-linkband ib-draft-pill ib-rbox ib-field-box ib-pfoot " +
   "ib-phead ib-subj data-co-chat ib-pbody ib-codebody ib-docscroll ib-imgview ib-prreview ib-pr-body ib-prd ib-bcard ib-lane ib-wall ib-activity " +
-  "ib-setrow ib-spage ib-apanel ib-cpanel ib-menu ib-sheet ib-dlg ib-toast ib-skel ib-empty ib-error ib-pane ib-main ib-shell"
+  "ib-setrow ib-spage ib-apanel ib-cpanel ib-menu ib-sheet ib-dlg ib-tell ib-skel ib-empty ib-error ib-pane ib-main ib-shell"
 ).split(" ");
 const PLACES = new Set(DEBUG_PLACES);
 /** What ran a long frame's script, as Chrome's long-animation-frame timing says (`invokerType`). */
@@ -192,6 +193,7 @@ export const INBOX_DEBUG_TOP = 5;
 /** A script of the Inbox's own build, as its server names it under `/assets/`. */
 export const DEBUG_SCRIPT = /^[A-Za-z][\w.-]{0,79}\.js$/;
 /** The timing fields of a slow moment and a `stall` (packages/inbox/perfBreakdown.ts): whole ms or counts each. */
+const LIST_MINUTE_COUNTS = ["rows", "opens", "open_p50", "open_p90", "open_max", "refreshes", "refresh_p50", "refresh_p90", "refresh_max"];
 const MOMENT_COUNTS = [
   "land",
   "apply",
@@ -221,7 +223,6 @@ const MOMENT_COUNTS = [
   "self_us",
   "clear",
   "clear_frame",
-  "reply",
   "idle",
 ] as const;
 /** A slow moment's reads: which kind (`r`, a route label), how long, the first byte, its size, how many others were out, its JSON parse. */
@@ -348,6 +349,9 @@ export function cleanWindowRecord(raw: unknown): Record<string, unknown> | null 
     heap_limit: count(record.heap_limit),
     imgs: count(record.imgs),
     nodes: count(record.nodes),
+    drawn: count(record.drawn),
+    // A minute's opens and refreshes (`list_minute`): how many, and their median, p90 and longest in ms.
+    ...Object.fromEntries(LIST_MINUTE_COUNTS.map((key) => [key, count(record[key])])),
     // A page that died without leaving (`renderer_gone`): its page id, what it had open, and whether Chrome discarded it.
     last_page: shaped(record.last_page, PAGE_ID),
     file: shaped(record.file, FILE_ID),

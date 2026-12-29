@@ -23,6 +23,11 @@
 .ib-sf-muted { color: var(--muted-foreground); font-style: italic; }
 .ib-sf-label { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; background: var(--muted); color: var(--foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; line-height: 1.5; white-space: nowrap; }
 .ib-sf-pics { flex: none; align-self: center; display: inline-flex; gap: 4px; }
+/* The words' line starts at the top of a row its 24px pictures make taller: up by half the difference, onto its middle. */
+.ib-sf:not(.ib-sf-phone) .ib-sf-words + .ib-sf-pics { position: relative; top: min(0px, (1lh - 24px) / 2); }
+/* Whole and centred in its square, never cropped: a mark may be drawn at the picture's edge. */
+.ib-body .ib-sf-pics img { object-fit: contain; }
+.ib-body .ib-sf .ib-sf-pics img[data-ib-fit] { position: absolute; inset: 0; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 100%; aspect-ratio: auto; }
 .ib-sf-tip { display: block; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 
 .ib-sf-more, .ib-sf-assent { display: inline-flex; align-items: center; gap: 5px; padding: 3px 0 !important; font-size: var(--ib-fs-12-5, 12.5px) !important; color: var(--muted-foreground) !important; white-space: nowrap; }

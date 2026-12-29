@@ -64,3 +64,10 @@ export function markOf(from: Point, points: readonly Point[] | undefined, size: 
   const kept = simplify(points.map(([x, y]) => [x * size.width, y * size.height] as const)).flatMap(([x, y]) => [round(x / size.width), round(y / size.height)]);
   return kept.length >= 4 ? { shape: 'path', points: kept } : pin;
 }
+
+/** The outline of the area between two corners, closed: a line every reader of a mark already draws. */
+export function areaOf(from: Point, to: Point): number[] {
+  const [left, right] = [Math.min(from[0], to[0]), Math.max(from[0], to[0])].map(round) as [number, number];
+  const [top, bottom] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])].map(round) as [number, number];
+  return [left, top, right, top, right, bottom, left, bottom, left, top];
+}

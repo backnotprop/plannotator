@@ -27,6 +27,7 @@ import {
   outsideRootAssetAllowsCors,
   refusesOutsideRootHtmlAsset,
 } from "@plannotator/shared/html-assets-node";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 
 export { inlineHtmlLocalAssets };
 
@@ -257,7 +258,10 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
   async function handle(req: Request, url: URL): Promise<Response | null> {
     const picture = pictureOf(url.pathname);
     if (picture === "mismatch") return assetError(404, "Not found", false);
-    if (picture) return options.pictures!.serve(picture, req);
+    if (picture) {
+      const waits = await askFolders([picture]);
+      return waits ? assetError(504, `${waits} isn't responding.`, false) : options.pictures!.serve(picture, req);
+    }
 
     const decision = resolveHtmlAssetRoute(
       { pathname: url.pathname, secFetchDest: req.headers.get("sec-fetch-dest") },
@@ -270,6 +274,8 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
 
     const { token, root, assetPath, contentType, document, asDocument, maxBytes } = decision;
     const resolved = resolvePath(root, assetPath);
+    const waits = await askFolders([resolved]);
+    if (waits) return assetError(504, `${waits} isn't responding.`, asDocument, assetPath);
     if (!isWithinDirectory(resolved, root)) {
       return assetError(403, "Access denied", asDocument, assetPath);
     }

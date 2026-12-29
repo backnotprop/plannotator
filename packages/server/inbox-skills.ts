@@ -29,6 +29,7 @@
  * `listRepoReferenceSkills`). A linked machine's thread is asked through its forward, so they come from that machine;
  * an older Inbox answers without the field. A thread this Inbox does not hold, or a folder that is gone, gives none.
  */
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { INBOX_BUILTIN_SKILL_ROOT, INBOX_REVIEW_SKILLS } from "@plannotator/core/inbox-review";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { existsSync } from "node:fs";
@@ -282,6 +283,7 @@ export function createInboxSkillsCache(options: {
     if (existing) return existing;
     const promise = (async () => {
       try {
+        if (await askFolders([repo])) return repoEntries.get(key)?.skills ?? [];
         const discovered = await discoverRepo(repo);
         if (!stopped) {
           repoEntries.delete(key);

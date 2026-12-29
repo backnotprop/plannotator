@@ -254,8 +254,7 @@ describe.skipIf(!hasDom)('the Agents view', () => {
     const el = render({ onOpen: (id) => opened.push(id) });
     const button = el.querySelector<HTMLElement>('[data-thread-id="ops-2"]')!;
     const wrap = button.closest('.ib-rw[data-row]')!;
-    expect(wrap.parentElement!.classList.contains('ib-group')).toBe(true);
-    expect(wrap.parentElement!.parentElement!.classList.contains('ib-lbody')).toBe(true);
+    expect(wrap.closest('.ib-group')!.parentElement!.classList.contains('ib-lbody')).toBe(true);
     act(() => button.click());
     expect(opened).toEqual(['ops-2']);
     // Unread reads bold.
@@ -290,7 +289,7 @@ describe.skipIf(!hasDom)('the Agents view', () => {
 });
 
 describe.skipIf(!hasDom)('what the Agents view hides stays out of reach', () => {
-  const bulk = { archive: async () => {}, snooze: async () => {}, markRead: async () => {}, markUnread: async () => {}, star: async () => {}, priority: async () => {} } as unknown as BulkWrites;
+  const bulk = { archive: async () => {}, snooze: async () => {}, markRead: async () => {}, markUnread: async () => {}, star: async () => {}, setPriority: async () => {} } as unknown as BulkWrites;
   const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
   const count = () => document.querySelector('[data-pick-bar] [role="status"]')?.textContent ?? null;
 

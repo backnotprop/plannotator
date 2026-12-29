@@ -53,21 +53,31 @@ test('the widths are the ones inbox.css draws the columns at', () => {
 test('paneGutters: the left gutter and one --ib-pane-gap per pane after the list, none on the right; none when both are 0px or missing', () => {
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = { document: Object.getOwnPropertyDescriptor(g, 'document'), getComputedStyle: Object.getOwnPropertyDescriptor(g, 'getComputedStyle') };
-  const root = {};
+  const panel = {};
+  const root = { querySelector: (sel: string) => (sel === '.ib-main' ? panel : { dataset: { state: sidebar } }) };
+  let sidebar = 'collapsed';
+  let margin = '0px';
   let gutter = '';
   let gap = '';
   try {
-    Object.defineProperty(g, 'document', { configurable: true, writable: true, value: { querySelector: (sel: string) => (sel === '.pn-inbox' ? root : null) } });
-    Object.defineProperty(g, 'getComputedStyle', { configurable: true, writable: true, value: (el: unknown) => ({ getPropertyValue: (name: string) => (el !== root ? '' : name === '--ib-gutter' ? gutter : name === '--ib-pane-gap' ? gap : '') }) });
+    Object.defineProperty(g, 'document', { configurable: true, writable: true, value: { querySelector: (sel: string) => (sel === '.ib-main' ? panel : null) } });
+    Object.defineProperty(g, 'getComputedStyle', { configurable: true, writable: true, value: (el: unknown) => ({ getPropertyValue: (name: string) => (el !== panel ? '' : name === '--ib-gutter' ? gutter : name === '--ib-pane-gap' ? gap : name === 'margin-right' ? margin : '') }) });
     gutter = ' 4px';
     gap = ' 10px';
     expect(paneGutters()).toBe(14);
-    expect(paneGutters(root as Element)).toBe(14);
+    expect(paneGutters(root as unknown as Element)).toBe(14);
     // Two thread panes: one more gap between them.
-    expect(paneGutters(root as Element, 2)).toBe(24);
+    expect(paneGutters(root as unknown as Element, 2)).toBe(24);
     gutter = '0px';
     gap = '0px';
     expect(paneGutters()).toBe(0);
+    // The window's own room: the panel's margins, on its right alone while the sidebar stands beside it.
+    margin = '8px';
+    expect(paneGutters()).toBe(0);
+    expect(paneGutters(root as unknown as Element)).toBe(16);
+    sidebar = 'expanded';
+    expect(paneGutters(root as unknown as Element)).toBe(8);
+    expect(paneGutters(root as unknown as Element, 1, true)).toBe(16);
     gutter = '';
     gap = '';
     expect(paneGutters()).toBe(0);

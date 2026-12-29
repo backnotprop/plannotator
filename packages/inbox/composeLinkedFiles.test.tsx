@@ -6,7 +6,8 @@
  * agent on the other computer, To picked after the file was there; a new session there takes files too (no "Files
  * can't go" stop); a refusal from there shows its words and keeps the message and its files; a Send held while that
  * computer sleeps, then cancelled, puts the files back in Drafts with the words; "Send to that thread" into a thread
- * there, after the Send was refused for its name, goes under its own key with the files.
+ * there, after the Send was refused for its name, goes under its own key with the files. A thread mentioned in the
+ * words goes the same ways: its reference is for the agent on that computer, not for one here.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -17,6 +18,7 @@ import type { InboxComposeLaunch, InboxComposeProject, InboxMessageWire, InboxTh
 import type { DraftView, MachineView } from './api';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './compose/ComposeDialog';
 import type { InboxToastModel } from './components/Toast';
+import { INBOX_THREAD_MENTION_WORDS as W } from '@plannotator/core/inbox-thread-mention';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
@@ -131,18 +133,34 @@ async function until(check: () => boolean, what: string) {
 }
 
 /** Compose reopened from the draft with the picture; Laptop's agents read. */
-async function openDraft() {
+async function openDraft(draft: DraftView = DRAFT) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ComposeDialog request={{ draft: DRAFT }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={(s) => sent.push(s)} onHeld={(h) => held.push(h)} onJoined={(j) => joined.push(j)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+    root.render(<ComposeDialog request={{ draft }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={(s) => sent.push(s)} onHeld={(h) => held.push(h)} onJoined={(j) => joined.push(j)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   });
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
   await until(() => requests.some((r) => r.path.startsWith(`/api/inbox/m/${ATLAS}/sessions`)), "Laptop's read");
   expect(inDialog('[data-compose-file-name="shot.png"]')).not.toBeNull();
 }
+
+/** The same draft, its words naming a thread of Laptop and one of this computer. */
+const FAR_THREAD = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FM1';
+const NEAR_THREAD = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FM2';
+const MENTIONS = [
+  { thread_id: FAR_THREAD, title: 'Certs', label: 'Certs', at: 5, machine: ATLAS },
+  { thread_id: NEAR_THREAD, title: 'Rate limit', label: 'Rate limit', at: 15, machine: SELF },
+];
+const MENTIONING = { ...DRAFT, body: 'Read Certs and Rate limit', mentions: MENTIONS } as DraftView;
+
+/** The held answer of a computer that sleeps. */
+const heldThere = () =>
+  new Response(JSON.stringify({ outbox: { key: 'k1', machine: ATLAS, route: 'messages', state: 'queued', queued_at: '2026-11-30T09:06:00.000Z', settled_at: null, status: null, answer: null }, machine: view(ATLAS, 'Laptop', { state: 'offline' }) }), {
+    status: 202,
+    headers: { 'Content-Type': 'application/json' },
+  });
 
 /** To: on Laptop, its running agent, or (`start`) a new Claude Code session there. */
 async function pickOnLaptop(start = false) {
@@ -187,11 +205,7 @@ test.skipIf(!hasDom)('the other computer refuses the file: its words show, and t
 });
 
 test.skipIf(!hasDom)('held while the other computer sleeps, then cancelled: the picture goes back in Drafts with the words', async () => {
-  sendAnswer = () =>
-    new Response(JSON.stringify({ outbox: { key: 'k1', machine: ATLAS, route: 'messages', state: 'queued', queued_at: '2026-11-30T09:06:00.000Z', settled_at: null, status: null, answer: null }, machine: view(ATLAS, 'Laptop', { state: 'offline' }) }), {
-      status: 202,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  sendAnswer = heldThere;
   await openDraft();
   await pickOnLaptop();
   click(inDialog('[data-compose-send]'));
@@ -232,4 +246,42 @@ test.skipIf(!hasDom)("Send to that thread into the other computer's thread: the 
   const keys = replies.map((r) => r.body!.idempotency_key as string);
   expect(keys[0]).not.toBe(sendKey);
   expect(keys[1]).toBe(keys[0]);
+});
+
+test.skipIf(!hasDom)("mentioned threads are referenced for the agent on the other computer: its own it reads, one of a computer it is not linked to it cannot", async () => {
+  await openDraft(MENTIONING);
+  await pickOnLaptop();
+  expect(inDialog('[data-mention-unreadable]')?.textContent).toContain('Rate limit');
+  click(inDialog('[data-compose-send]'));
+  await until(() => sent.length === 1, 'the send');
+  const body = messagePosts()[0]!.body!.body as string;
+  expect(body).toContain(W.read(FAR_THREAD));
+  expect(body).not.toContain(W.read(NEAR_THREAD));
+});
+
+test.skipIf(!hasDom)('held while the other computer sleeps, then cancelled: the draft holds the mentions again', async () => {
+  sendAnswer = heldThere;
+  await openDraft(MENTIONING);
+  await pickOnLaptop();
+  click(inDialog('[data-compose-send]'));
+  await until(() => held.length === 1, 'the held answer');
+  const { toast } = heldLaunchToast(held[0]!, () => {}, () => {});
+  const before = requests.length;
+  await act(async () => toast.action!.onPress());
+  const saved = () => requests.slice(before).find((r) => r.method === 'POST' && /^\/api\/inbox\/drafts\/drf_/.test(r.path));
+  await until(() => saved() !== undefined, 'the save');
+  expect(saved()!.body).toMatchObject({ body: MENTIONING.body, mentions: MENTIONS });
+});
+
+test.skipIf(!hasDom)('Send to that thread gives its agent the references too', async () => {
+  rememberMachine([ROOT_ID, ANSWER_ID], ATLAS);
+  sendAnswer = () => Response.json({ code: 'thread_name_taken', error: 'Another open thread in this project is already named "Export".', field: 'thread_name', thread_id: ROOT_ID }, { status: 409 });
+  await openDraft({ ...MENTIONING, thread_name: 'Export' });
+  await pickOnLaptop();
+  click(inDialog('[data-compose-send]'));
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer');
+  click(inDialog('[data-compose-thread-name-join]'));
+  await until(() => joined.length === 1, 'the press');
+  const reply = requests.find((r) => r.method === 'POST' && r.path === `/api/inbox/m/${ATLAS}/messages/${ANSWER_ID}/reply`);
+  expect(reply!.body!.words).toContain(W.read(FAR_THREAD));
 });

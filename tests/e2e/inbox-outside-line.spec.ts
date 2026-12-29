@@ -1,14 +1,13 @@
 /**
- * The line above Reply for a Claude Code session the Inbox did not start (docs/agent-guides/inbox-launch.md, "The rolling
+ * The foot of a thread whose Claude Code session the Inbox did not start (docs/agent-guides/inbox-launch.md, "The rolling
  * lines"; server inbox-outside-steps.ts), in a real browser against two compiled Inboxes linked through the real CLI
  * pairing. Each has a session opened by hand, spoken for by its connection's own calls (poll, state, steps). Each
  * computer's window shows its own session's thread and the other computer's.
  *
- *  1. The thread opens in the middle of a turn: the line is there at once with the turn's own time, then its steps as
- *     they come; pressing it opens them. No Stop: the Inbox cannot stop it.
- *     While it waits on the person in its own terminal, the line says so.
- *  2. The turn ends: the line goes. A session nobody looks at is not asked for its steps, nor once the window left.
- *  3. Such a session made a coordinator later: its chat has the same line, on its own computer and on the other.
+ *  1. While it works, the thread's foot says nothing of it. While it waits on the person in its own terminal, a line
+ *     above Reply says so, and goes once it is answered there.
+ *  2. A session nobody looks at is not asked for its steps, nor once the window left.
+ *  3. Such a session made a coordinator later: its chat has the working line, on its own computer and on the other.
  *
  * Pictures go to PLANNOTATOR_OUTSIDE_LINE_SHOTS (default .local/proof/outside-line). Temp HOME and
  * PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the binary first (see
@@ -161,7 +160,7 @@ test.afterAll(async () => {
 });
 
 for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio', 'Laptop'], ['Laptop', 'Studio']] as const) {
-  test(`${from}’s window shows what the session opened by hand on ${of} does`, async ({ browser }) => {
+  test(`${from}’s window says only when the session opened by hand on ${of} waits on the person`, async ({ browser }) => {
     const [here, there] = [from === 'Studio' ? studio : laptop, of === 'Studio' ? studio : laptop];
     const shots = `${of.toLowerCase()}-in-${from.toLowerCase()}`;
     await state(there, true);
@@ -173,47 +172,22 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
     const phone = await open(browser, true);
     for (const p of [desk, phone]) await p.goto(`${here.url}#thread=${there.thread}`);
     const strip = (p: Page) => p.locator('section.ib-pane [data-work-strip]');
-    for (const p of [desk, phone]) {
-      await expect(strip(p).locator('.ib-work-current')).toHaveText('Working', { timeout: 15_000 });
-      await expect(strip(p).locator('.ib-work-meta')).toHaveText(/^([3-9]|\d\d+) s$/);
-    }
-    await expect.poll(() => there.wanted, { timeout: 10_000 }).toBe(true);
-    await steps(there, tool('t1', 'Read', { file_path: '/w/src/berths.ts' }));
-    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Reading berths.ts');
-    await steps(there, { kind: 'tool_end', id: 't1' }, tool('t2', 'Edit', { file_path: '/w/src/BerthMenu.tsx' }), { kind: 'tool_end', id: 't2', detail: '+12 −3' }, tool('t3', 'Bash', { command: 'bun test berths' }));
-    for (const p of [desk, phone]) {
-      await expect(strip(p).locator('.ib-work-current')).toHaveText('Running the tests');
-      await expect(strip(p)).toBeInViewport({ ratio: 1 });
-      // Nothing here can stop it, so nothing offers to.
-      await expect(p.locator('[data-run-stop]')).toHaveCount(0);
-      await expect(strip(p).locator('.ib-rstop')).toHaveCount(0);
-    }
+    for (const p of [desk, phone]) await expect(p.locator('section.ib-pane [data-reply-button]')).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => there.wanted, { timeout: 15_000 }).toBe(true);
+    await steps(there, tool('t3', 'Bash', { command: 'bun test berths' }));
+    await desk.waitForTimeout(1_000);
+    for (const p of [desk, phone]) await expect(p.locator('.ib-work-line, [data-work-strip], [data-run-stop]')).toHaveCount(0);
     await shoot(desk, `${shots}-1-working.png`);
-    await phone.screenshot({ path: join(shotsDir, `${shots}-1-working-phone.png`) });
-    await desk.locator('[data-run-steps-reel]').click();
-    const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
-    await expect(list).toHaveCount(2);
-    await expect(desk.locator('[data-run-steps-pop] [data-work-now]')).toContainText('bun test berths');
-    await shoot(desk, `${shots}-2-steps.png`);
-    await desk.locator('[data-run-steps-reel]').click();
 
     // It asks in its own terminal: the line says what for, until it is answered there.
     await state(there, true, 'permission');
-    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Waiting for your permission in the agent');
+    for (const p of [desk, phone]) await expect(strip(p)).toHaveText('Waiting for your permission in the agent');
     await shoot(desk, `${shots}-3-waiting.png`);
     await phone.screenshot({ path: join(shotsDir, `${shots}-3-waiting-phone.png`) });
     await state(there, true);
-    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Running the tests');
-
-    // 2. Over: the line goes, and the next turn brings it back with nothing pressed.
+    for (const p of [desk, phone]) await expect(strip(p)).toHaveCount(0);
     await steps(there, { kind: 'tool_end', id: 't3' }, { kind: 'turn_end' });
     await state(there, false);
-    for (const p of [desk, phone]) await expect(p.locator('.ib-work-current')).toHaveCount(0);
-    await steps(there, { kind: 'turn_start' }, tool('t4', 'Grep', { pattern: 'berthTimes' }));
-    await state(there, true);
-    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toBeVisible();
-    await state(there, false);
-    for (const p of [desk, phone]) await expect(p.locator('.ib-work-current')).toHaveCount(0);
 
     for (const p of [desk, phone]) await p.context().close();
     await expect.poll(() => there.wanted, { timeout: 30_000 }).toBe(false);

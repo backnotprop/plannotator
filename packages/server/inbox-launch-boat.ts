@@ -18,7 +18,7 @@ import type { InboxCloudFacts, InboxLaunchRecord } from "@plannotator/core/inbox
 import { writeAgentFileAtomic } from "./agent-files";
 import { boatFolderSwap } from "./inbox-boat-paths";
 import type { BoatFleet } from "./inbox-boat-fleet";
-import { boatCall, BoatError, BoatLineError, boatMachine } from "./inbox-boat-machine";
+import { boatCall, BoatError, BoatLineError, boatMachine, BoatNotLinked, boatUnlinked } from "./inbox-boat-machine";
 import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 import type { BoatFiles } from "./inbox-launch-boat-files";
@@ -100,6 +100,8 @@ export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder" | "bo
 export interface BoatSeat {
   /** The Inbox's MCP server for the agent's config; null: none. */
   inbox: BoatInbox | null;
+  /** Its home is known to be whole: a new machine's, or boat said it was filled. Else what is missing there may still come. */
+  filled: boolean;
   /** The agent's process, in the launch's folder there, used as a local child. One at a time. */
   spawn(argv: readonly string[], env?: Record<string, string>): Promise<LaunchChild>;
 }
@@ -139,8 +141,24 @@ export interface LaunchBoat {
   close(): void;
 }
 
-/** Nothing can be done for a launch until the account that has its machine is linked. */
-export class BoatNotLinked extends Error {}
+export { BoatNotLinked };
+
+/**
+ * A start on boat no try by the clock can mend: no account, or another one. Everything else passes when in doubt, boat
+ * refusing the key or the credit too: a try it refuses starts no machine and costs nothing.
+ */
+export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || boatUnlinked(error);
+
+// Both are tried again by the clock too: the words never say that only the person's press goes on.
+export const BOAT_KEY_REFUSED = "boat no longer accepts your key. Replace it in Settings → Cloud agents.";
+export const BOAT_NO_CREDIT = "boat has no credit left. Add money or start a plan on boat.dev.";
+
+/** Why a start on boat failed, as its line says it. A 402 is also a member's cap in an organization, so only boat's own code for no credit is said as that. */
+export const boatStartWords = (error: unknown): string => {
+  if (error instanceof BoatError && error.status === 401) return BOAT_KEY_REFUSED;
+  if (error instanceof BoatError && error.status === 402 && error.code === "billing_required") return BOAT_NO_CREDIT;
+  return error instanceof Error ? error.message : String(error);
+};
 
 export function createLaunchBoat(options: {
   calls: BoatCalls;
@@ -240,10 +258,15 @@ export function createLaunchBoat(options: {
    */
   const stopFile = (place: BoatPlace) => join(place.dir, BOAT_STOPPED);
   const stopping = new Map<string, Promise<void>>();
+  let notEndedSaid = "";
+  const notEnded = (line: string) => {
+    if (line !== notEndedSaid) options.log?.(`Inbox: ${line}`);
+    notEndedSaid = line;
+  };
   const stopped = (place: BoatPlace): Promise<void> => {
     let one = stopping.get(place.launchId);
     if (one || !existsSync(stopFile(place))) return one ?? Promise.resolve();
-    one = endBoatProcesses(calls, place.machine)
+    one = endBoatProcesses(calls, place.machine, notEnded)
       .then(() => {
         rmSync(join(place.dir, LEFT_FILE), { force: true });
         rmSync(stopFile(place), { force: true });
@@ -361,16 +384,18 @@ export function createLaunchBoat(options: {
       if (had && had.machine !== made && owes(launch.id)) lost(had);
       keep(launch, made);
     });
+    const filled = fleet.filled(machine);
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
     await stopping.get(launch.id)?.catch(() => {});
     for (const file of [LEFT_FILE, BOAT_STOPPED]) rmSync(join(place.dir, file), { force: true });
-    await endBoatProcesses(calls, machine);
+    await endBoatProcesses(calls, machine, notEnded);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
     await meet(place);
     const inbox = tools ? await tools.ready(place, launch) : null;
     return {
       inbox,
+      filled,
       spawn: async (argv, env) => {
         // A new process has no background work yet; one the old process held ends here, whenever that one's end is heard.
         unhold(launch.id);

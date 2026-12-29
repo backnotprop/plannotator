@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Mode } from './themeModes';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 mock.module('./ThemeProvider', () => ({
   useTheme: () => {
@@ -52,7 +53,7 @@ describe.skipIf(!hasDom)('ModeToggle', () => {
     option('Dark').focus();
     act(() => option('Dark').click());
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(trigger());
+    expectFocusOn(trigger());
     act(() => trigger().click());
     expect(option('Dark').getAttribute('aria-pressed')).toBe('true');
   });
@@ -71,7 +72,7 @@ describe.skipIf(!hasDom)('ModeToggle', () => {
       act(() => { dark.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
       expect(parentEscape).not.toHaveBeenCalled();
       expect(trigger().getAttribute('aria-expanded')).toBe('false');
-      expect(document.activeElement).toBe(trigger());
+      expectFocusOn(trigger());
     } finally {
       document.removeEventListener('keydown', parentEscape);
     }
@@ -82,6 +83,6 @@ describe.skipIf(!hasDom)('ModeToggle', () => {
     outside.focus();
     act(() => { outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(outside);
+    expectFocusOn(outside);
   });
 });

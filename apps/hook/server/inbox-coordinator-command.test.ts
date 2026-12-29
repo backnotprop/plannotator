@@ -5,7 +5,7 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -27,6 +27,8 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
     expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Asked.", "--waits-on", "msg_a/q-1"])).toMatchObject({ ok: true, call: { key: "mac", keep: "Asked.", waits_on: "msg_a/q-1" } });
+    for (const argv of [["ask", "mac", "--waits-on", "msg_a/q-1"], ["ask", "mac", "--into", "x", "--waits-on", "msg_a/q-1"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
     for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });
@@ -359,6 +361,33 @@ describe("run", () => {
     expect(starts).toEqual(["started"]);
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a config or an Inbox record this process may not read is out of reach, never off", async () => {
+    const saved = { dir: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-blocked-"));
+    const config = join(dir, "config.json");
+    const record = join(dir, "inbox", "inbox.json");
+    mkdirSync(join(dir, "inbox"));
+    process.env.PLANNOTATOR_DATA_DIR = dir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    try {
+      for (const blocked of [config, record]) {
+        writeFileSync(config, "{}");
+        writeFileSync(record, "{}");
+        chmodSync(blocked, 0o000);
+        const h = harness();
+        expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], { ...h.deps, coordinatorOn: () => false, runningInbox: undefined })).toBe(1);
+        expect(h.err[0]).toStartWith("inbox_out_of_reach: ");
+        chmodSync(blocked, 0o600);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      for (const [key, value] of [["PLANNOTATOR_DATA_DIR", saved.dir], ["PLANNOTATOR_EXPERIMENTAL", saved.experimental]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   test("--help prints the coordinator's guide only to one, by the Inbox's record; any other agent gets the one for reading them", async () => {
     const entry = { pid: 1, port: 1, serverSession: "srv_stand_in" } as unknown as InboxRegistryEntry;
     const guide = async (argv: string[], answer: { status: number; json: Record<string, unknown> }) => {
@@ -451,6 +480,13 @@ test("inbox machines: all, or one by name; anything else is bad usage, never a g
   expect(read("list", "--json")).toMatchObject({ ok: true, json: true });
   expect(read("show", "Mac mini")).toMatchObject({ ok: true, call: { verb: "machines", computer: "Mac mini" } });
   for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
+});
+
+test("coordinators join: one name, then a line or --thread; anything else is bad usage, never a coordinator's name", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["coordinators", ...argv]);
+  expect(read("join", "Desk", "Fixing the export")).toMatchObject({ ok: true, call: { verb: "join", of: "Desk", line: "Fixing the export" } });
+  expect(read("join", "Desk", "--thread", "msg_01FERN")).toMatchObject({ ok: true, call: { verb: "join", of: "Desk", thread: "msg_01FERN" } });
+  for (const wrong of [["join"], ["join", "Desk"], ["join", "Desk", "Fixing", "the export"], ["join", "Desk", "Fixing", "--thread", "msg_01FERN"], ["Desk", "--thread", "msg_01FERN"]]) expect(read(...wrong).ok).toBe(false);
 });
 
 describe("the goal commands' help", () => {

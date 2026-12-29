@@ -132,6 +132,8 @@ function engine(
     },
     /** What `$.prompt.submit` resolves with; a `{ drop }` is the engine's refusal. */
     answer: undefined as unknown,
+    /** Runs a taken Inbox wake as its own turn (turn.start, turn.complete), as Claude Code does; `started` wires the hooks. */
+    runTurn: null as ((text: string) => Promise<void>) | null,
     /** Fire the Inbox tick `n` times, a second apart. */
     async ticks(n: number) {
       for (let i = 0; i < n; i++) {
@@ -250,7 +252,11 @@ function engine(
       prompt: {
         submit: async ({ text }: { text: string }) => {
           world.submits.push(text)
-          return world.answer
+          const answer = world.answer
+          // A wake taken: its turn starts just after (a wake is delivered only then, inbox-taken-wake.ts).
+          const dropped = !!answer && typeof answer === 'object' && 'drop' in answer
+          if (!dropped && text.includes('Plannotator Inbox')) void settle().then(() => world.runTurn?.(text))
+          return answer
         },
         suggest: async () => undefined,
         read: async () => ({ text: '', cursor: 0 }),
@@ -267,6 +273,12 @@ async function started(name: string, env: Record<string, string>, options: Param
   const hook = await freshHooks(name)
   const world = engine(env, options)
   await hook('session.start')(world.$, start, async () => ({ cwd: '/w' }))
+  let turns = 0
+  world.runTurn = async (text) => {
+    const turnId = `turn-wake-${++turns}`
+    await hook('turn.start')(world.$, { turnId, text: `The plannotator plugin sent a message: ${text}` }, pass)
+    await hook('turn.complete')(world.$, { turnId, answer: 'Done.' }, pass)
+  }
   await settle()
   return { hook, world }
 }

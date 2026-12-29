@@ -13,12 +13,12 @@
  * woken). Plain text, linked to the field by `aria-describedby`; they never
  * block Send.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MentionMenuState } from '@plannotator/ui/hooks/useMentionAutocomplete';
-import { inboxApi, type TaggableModel } from '../api';
+import { inboxApi, type LiveSessionsModel, type TaggableModel } from '../api';
 import type { RecipientConnection } from '../deliveryLine';
 import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /** How often an open reply box reads who can be tagged, so a session that started or stopped shows. */
 const TAGGABLE_REFRESH_MS = 10_000;
@@ -29,19 +29,19 @@ const TAGGABLE_REFRESH_MS = 10_000;
  */
 export function useTaggable(threadId: string, enabled: boolean, parked = false) {
   const [model, keepModel] = useKeptState<TaggableModel | null>(null);
-  const load = useCallback(async () => {
+  const take = useCallback(async (answer: Promise<TaggableModel>) => {
     try {
-      const next = await inboxApi.taggable(threadId);
+      const next = await answer;
       // Only a well-formed answer: an older Inbox (or a stub) leaves nobody to tag.
       keepModel(next && Array.isArray(next.sessions) ? next : null);
     } catch {
       // An older Inbox, or a failed read: nobody to tag; `@` stays text.
     }
-  }, [threadId]);
+  }, []);
   useEffect(() => {
     if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), TAGGABLE_REFRESH_MS);
-  }, [load, enabled, parked]);
+    return pollThread(threadId, 'taggable', () => inboxApi.taggable(threadId), take, TAGGABLE_REFRESH_MS);
+  }, [take, threadId, enabled, parked]);
   return model;
 }
 
@@ -53,32 +53,36 @@ export function useTaggable(threadId: string, enabled: boolean, parked = false) 
 export function useTagConnections(threadId: string, sessions: readonly string[], enabled: boolean, parked = false) {
   const key = sessions.join(',');
   const [connections, keepConnections] = useKeptState<Record<string, RecipientConnection | null>>({});
-  const load = useCallback(async () => {
+  const ask = useCallback(() => inboxApi.sessions(threadId, null, key.split(',')), [threadId, key]);
+  const load = useCallback(async (answer?: Promise<LiveSessionsModel>) => {
     if (!key) return;
     try {
-      const model = await inboxApi.sessions(threadId, null, key.split(','));
+      const model = await (answer ?? ask());
       keepConnections(model.recipients ?? {});
     } catch {
       // Unknown: the lines read "Queued … as its next turn".
     }
-  }, [threadId, key]);
+  }, [ask, key]);
   useEffect(() => {
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
     if (!enabled || !key || parked) return;
-    return pollWhileShown(() => void load(), 3_000);
-  }, [load, enabled, key, parked]);
+    return pollThread(threadId, `sessions of ${key}`, ask, load, 3_000);
+  }, [ask, load, threadId, enabled, key, parked]);
   return { connections, load };
 }
-import type { ComponentProps } from 'react';
-import { mentionGroups } from '@plannotator/ui/components/MentionPicker';
+import type { ComponentProps, ReactNode } from 'react';
+import { whenTime } from '../format';
+import { foundByThread, shownName } from '../atList';
+import { isNewAgent, newAgent, type NewAgent } from '../thread/newAgents';
 import { HostMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/hostMarks';
 import { INBOX_HOST_MARKS } from '../parts/hostMarks';
 import { TagStack as SharedTagStack } from '@plannotator/ui/components/inbox-thread/reply/recipients/TagStack';
 import { HostMark, Icon } from '../icons';
-import { TAG_READERS_GROUP, TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
+import { StartKinds } from './StartKinds';
+import { TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
 import type { TagMode } from '../api';
 import { seenBox, type VerticalBox } from '../caretMenu';
-import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, SWARM_ADD_UNDO, swarmAddReaches, type SwarmAddLink } from '../swarm/MakeSwarm';
+import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, SWARM_ADD_UNDO, swarmAddOffer, type SwarmAddLink } from '../swarm/MakeSwarm';
 
 /** One whole row and the list's padding: the least list ever shown (a sliver of a row is never shown). */
 const TAG_LIST_LEAST = 56;
@@ -131,6 +135,23 @@ export function useMenuSpot(field: HTMLTextAreaElement | null, boundary?: (menu:
   return { ref, style };
 }
 
+/** How many rows are drawn at first, and how many more once the last ones come near. */
+const ROWS_DRAWN = 24;
+
+/** The most the list has been since it opened: it keeps that height while its rows are filtered, so the first row never moves. */
+function useHeldHeight(box: { current: HTMLDivElement | null }) {
+  const held = useRef(0);
+  useLayoutEffect(() => {
+    const menu = box.current;
+    if (!menu || menu.offsetHeight <= held.current) return;
+    held.current = menu.offsetHeight;
+    menu.style.setProperty('--ib-tg-held', `${held.current}px`);
+  });
+  return held.current;
+}
+
+const rowTime = (used: number | undefined) => (used ? whenTime(new Date(used).toISOString()) : '');
+
 export function TagPicker({
   id,
   menu,
@@ -138,69 +159,121 @@ export function TagPicker({
   onSelect,
   field = null,
   boundary,
+  head,
+  label = 'Tag an agent',
+  className = '',
 }: {
   id: string;
-  menu: MentionMenuState;
+  /** Drawn over the rows and always in sight (Swarm's Add an agent: its search field). */
+  head?: ReactNode;
+  label?: string;
+  className?: string;
+  menu: Partial<Omit<MentionMenuState, 'items'>> & Pick<MentionMenuState, 'activeIndex' | 'query' | 'emptyNotice'> & { items: readonly { id: string; label: string; inline?: boolean }[] };
   options: readonly TagOption[];
   onSelect: (index: number) => void;
   /** The field the menu belongs to (the keyboard-up placement reads its foot). */
   field?: HTMLTextAreaElement | null;
   /** The room the menu stays inside, in viewport coordinates (FloatingSkillMenu's). */
-  boundary?: () => VerticalBox | null;
+  boundary?: (menu: HTMLElement) => VerticalBox | null;
 }) {
-  const byId = new Map(options.map((o) => [o.id, o]));
+  const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
+  const severalProjects = useMemo(() => new Set(options.filter((o) => o.wakes && !isNewAgent(o)).map((o) => o.project)).size > 1, [options]);
   const spot = useMenuSpot(field, boundary);
+  const held = useHeldHeight(spot.ref);
+  const [drawn, setDrawn] = useState(ROWS_DRAWN);
+  const { items, activeIndex, query } = menu;
+  const rows = items.map((person) => byId.get(person.id) ?? newAgentRow(person.id, options));
+  // The starts under the agents stay in sight on one line; led by "new", they are rows as any.
+  const line = items.findIndex((person) => person.inline);
+  const foot = line === -1 ? rows.length : line;
+  const most = Math.max(drawn, activeIndex !== null && activeIndex < foot ? activeIndex + 8 : 0);
+  useLayoutEffect(() => {
+    if (activeIndex === null) return;
+    const row = spot.ref.current?.querySelector(`[id="${id}-option-${activeIndex}"]`);
+    if (activeIndex === 0) spot.ref.current?.scrollTo?.({ top: 0 });
+    else if (activeIndex < foot) row?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, query, foot, id, spot.ref]);
+  const draw = (option: TagOption | undefined, index: number) => {
+    const person = items[index]!;
+    const start = isStart(option);
+    const blocked = option?.taggable === false;
+    const name = !option ? person.label : start ? `New ${option.agent}` : shownName(option);
+    const meta = !option ? [] : start ? [option.detail] : [
+      option.name && option.name !== option.label && !option.label.startsWith(option.agent) ? option.label : null,
+      foundByThread(option, query) ? option.thread : null,
+      severalProjects || !option.wakes || name === option.agent ? option.project : null,
+      option.computer ?? null,
+    ].filter(Boolean);
+    const aside = !option || start ? '' : blocked ? TAG_UPDATE_WORDS : !option.wakes ? 'Not woken' : option.here ? 'In this thread' : option.busy ? 'Working' : rowTime(option.used);
+    return (
+      <div
+        key={person.id}
+        id={`${id}-option-${index}`}
+        role="option"
+        aria-selected={activeIndex === index}
+        aria-disabled={blocked || undefined}
+        className={`ib-tg-opt ib-at-opt${blocked ? ' ib-tg-blocked' : ''}`}
+        data-tag-option={person.id}
+        data-tag-start={start ? '' : undefined}
+        title={option?.full ?? undefined}
+        // The pick runs before the textarea loses focus, or the blur would close the menu.
+        onMouseDown={(event) => {
+          event.preventDefault();
+          onSelect(index);
+        }}
+      >
+        {start ? <span className="ib-at-new"><Icon name="plus" size={14} /></span> : <HostMark host={option?.host ?? null} agent={person.id} tip={false} />}
+        <span className="ib-tg-on" dir="auto">{name}</span>
+        {meta.length > 0 && <span className="ib-tg-od" dir="auto">{meta.join(' · ')}</span>}
+        {aside && <span className="ib-at-aside">{aside}</span>}
+      </div>
+    );
+  };
+  const list = { id, role: 'listbox', 'aria-label': label };
+  const body = items.length === 0 ? (
+    <p className="ib-tg-empty">{menu.emptyNotice ?? 'No agent matches.'}</p>
+  ) : (
+    <>
+      <div className="ib-at-rows">{rows.slice(0, Math.min(foot, most)).map(draw)}</div>
+      {foot < rows.length && (
+        <div className="ib-at-foot">
+          <StartKinds starts={rows.slice(foot).filter((row): row is NewAgent => !!row && isNewAgent(row))} first={foot} listId={id} activeIndex={activeIndex} onPick={onSelect} />
+        </div>
+      )}
+    </>
+  );
   return (
-    <div ref={spot.ref} className="ib-tg-menu" data-tag-picker="" id={id} role="listbox" aria-label="Tag an agent" style={spot.style}>
-      {menu.items.length === 0 ? (
-        <p className="ib-tg-empty">{menu.emptyNotice ?? 'No agent matches.'}</p>
+    <div
+      ref={spot.ref}
+      className={`ib-tg-menu ib-at ${className}`.trimEnd()}
+      data-tag-picker=""
+      {...(head ? {} : list)}
+      style={{ ...spot.style, ...(held ? { '--ib-tg-held': `${held}px` } : {}) } as CSSProperties}
+      onScroll={(event) => {
+        const box = event.currentTarget;
+        if (drawn < foot && box.scrollTop + box.clientHeight * 2 > box.scrollHeight) setDrawn(drawn + ROWS_DRAWN);
+      }}
+    >
+      {head ? (
+        <>
+          <div className="ib-at-head">{head}</div>
+          <div className="ib-at-list" {...list}>{body}</div>
+        </>
       ) : (
-        mentionGroups(menu.items).map((run) => {
-          const headingId = `${id}-group-${run.start}`;
-          return (
-            <div key={`${run.group}-${run.start}`} className="ib-tg-group" role="group" aria-labelledby={headingId} data-tag-group={run.group}>
-              <div className="ib-tg-gh" id={headingId}>
-                {run.group}
-              </div>
-              {run.people.map((person, offset) => {
-                const index = run.start + offset;
-                const option = byId.get(person.id);
-                const reader = option?.group === TAG_READERS_GROUP;
-                const blocked = option?.taggable === false;
-                return (
-                  <div
-                    key={person.id}
-                    id={`${id}-option-${index}`}
-                    role="option"
-                    aria-selected={menu.activeIndex === index}
-                    aria-disabled={blocked || undefined}
-                    className={`ib-tg-opt${reader ? ' ib-tg-reader' : ''}${blocked ? ' ib-tg-blocked' : ''}`}
-                    data-tag-option={person.id}
-                    // The pick runs before the textarea loses focus, or the blur would close the menu.
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      onSelect(index);
-                    }}
-                  >
-                    <HostMark host={option?.host ?? null} big agent={person.id} />
-                    <span className="ib-tg-ol">
-                      <span className="ib-tg-on" title={option?.full ?? undefined}>
-                        {option?.name ?? person.label}
-                      </span>
-                      <span className="ib-tg-od">{blocked ? TAG_UPDATE_WORDS : person.detail}</span>
-                    </span>
-                    {option?.owner && <span className="ib-tg-badge">Owns this thread</span>}
-                    {reader && !option?.owner && <span className="ib-tg-badge ib-tg-quiet">Not woken</span>}
-                    {blocked && <span className="ib-tg-badge ib-tg-quiet">Update</span>}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })
+        body
       )}
     </div>
   );
+}
+
+const isStart = (option: TagOption | undefined): boolean => !!option && isNewAgent(option);
+
+/** A start in another folder is made as it is typed ("@new spaces"), so it is not among the options until it is picked. */
+function newAgentRow(id: string, options: readonly TagOption[]): TagOption | undefined {
+  const [, agent, at, folderId] = id.split(':');
+  const like = options.find((o): o is NewAgent => isNewAgent(o) && o.host === agent);
+  const folder = like?.start.folders.find((f) => f.id === folderId);
+  return like && folder ? newAgent({ ...like.start, folder, at: Number(at) }) : undefined;
 }
 
 /**
@@ -270,8 +343,8 @@ export function TagModeNote({ id, tagged, mode, onMode, swarm }: { id?: string; 
   if (!line) return null;
   const icon = line.mode === 'handoff' ? 'forward' : line.mode === 'add' ? 'plus' : 'eye';
   // Swarm on, not a swarm, and two or more agents once these are added: Make this a swarm (swarm/MakeSwarm.tsx).
-  const offerSwarm = !!swarm && line.mode === 'add' && swarmAddReaches(swarm.agents, tagged.filter((t) => !t.owner).map((t) => t.id));
-  const swarmed = offerSwarm && swarm.armed;
+  const offer = swarmAddOffer(swarm, tagged, mode);
+  const swarmed = !!offer?.armed;
   return (
     <p className="ib-tg-mode" id={id} data-tag-mode={line.mode} data-tag-swarm={swarmed ? '' : undefined}>
       <Icon name={icon} size={14} />
@@ -290,13 +363,13 @@ export function TagModeNote({ id, tagged, mode, onMode, swarm }: { id?: string; 
           </button>
         </span>
       ))}
-      {offerSwarm && (
+      {offer && (
         <span className="ib-tg-mode-opt">
           <span className="ib-tg-mode-sep" aria-hidden="true">
             ·
           </span>
-          <button type="button" className="ib-tg-mode-link" data-tag-make-swarm={swarm.armed ? 'on' : 'off'} onClick={swarm.toggle}>
-            {swarm.armed ? SWARM_ADD_UNDO : MAKE_SWARM_WORDS}
+          <button type="button" className="ib-tg-mode-link" data-tag-make-swarm={offer.armed ? 'on' : 'off'} onClick={offer.toggle}>
+            {offer.armed ? SWARM_ADD_UNDO : MAKE_SWARM_WORDS}
           </button>
         </span>
       )}

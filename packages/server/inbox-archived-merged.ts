@@ -5,6 +5,7 @@
  * answers with the page it last gave for the same ask (`away: true`), and one never read shows nothing.
  */
 import type { InboxListRow } from "@plannotator/core/inbox-types";
+import type { FarArchived } from "@plannotator/core/inbox-held-marks";
 import { inboxArchivedRows } from "@plannotator/shared/inbox/list";
 
 export interface ArchivedPage {
@@ -16,13 +17,6 @@ export interface ArchivedPage {
   offset: number;
   limit: number;
   threads: InboxListRow[];
-}
-
-/** One linked machine's answer for this ask: its page (null: none, ever), and whether it is the last-known one. */
-export interface FarArchived {
-  machine: string;
-  page: { total: number; threads: InboxListRow[]; projects: ArchivedPage["projects"] } | null;
-  away: boolean;
 }
 
 /**

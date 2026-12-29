@@ -5,7 +5,7 @@
  * a Send's folder, a project on a network drive) runs the folder rules (`inbox-home-folders.ts`, its own source) in a
  * child process of this same binary, and is given up after `FOLDER_READ_TIMEOUT_MS`: the answer is then "<drive>
  * isn't responding", and the same drive answers that at once for a few seconds, so typing on starts no more children.
- * Folders in home are read in process, as always.
+ * Folders in home are read in process, once the ones macOS asks about have answered (`inbox-folder-gate.ts`).
  */
 import { homeFoldersSource } from "./inbox-home-folders-source.ts";
 import type { FolderPlaces, HomeFolder, HomeFolderListing, HomeFolderRefusal } from "./inbox-home-folders";
@@ -81,6 +81,22 @@ export function testDrives(env: Readonly<Record<string, string | undefined>>): {
   }
 }
 
+/**
+ * A child of this same binary running `code`, for reads that may never answer. The compiled binary acts as Bun with
+ * BUN_BE_BUN; nothing of the Inbox's env goes to the child, and it runs at `/` so no config file of the folder it was
+ * started in is read. On Windows it gets the system folders' places too (Windows' folder rules refuse them) and its PATH
+ * by any spelling (`Path`).
+ */
+export function spawnFolderChild(code: string, options: { execPath?: string; env?: Readonly<Record<string, string | undefined>>; platform?: string } = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const childEnv: Record<string, string> = { BUN_BE_BUN: "1", PATH: envPathOf(env, platform as NodeJS.Platform) ?? "/usr/bin:/bin" };
+  if (platform === "win32") {
+    for (const name of WINDOWS_PLACES_ENV) if (env[name]) childEnv[name] = env[name]!;
+  }
+  return Bun.spawn([options.execPath ?? process.execPath, "-e", code], { cwd: "/", env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+}
+
 export function createFolderReader(options: {
   home: string;
   platform: string;
@@ -112,14 +128,7 @@ export function createFolderReader(options: {
     const hang = stub?.slow.some((root) => typed === root || typed.startsWith(`${root}/`)) ? timeoutMs + 10_000 : 0;
     const args = JSON.stringify({ call, home: options.home, typed, places, hang });
     const code = `${rules}\n;{const a=${args};if(a.hang)Bun.sleepSync(a.hang);const r=a.call==="list"?listHomeFolders(a.home,a.typed,a.places):resolveHomeFolder(a.home,a.typed,a.places);process.stdout.write(JSON.stringify(r));}`;
-    // The compiled binary acts as Bun with BUN_BE_BUN; nothing of the Inbox's env goes to the child, and it runs at `/`
-    // so no config file of the folder it was started in is read. On Windows it gets the system folders' places too
-    // (Windows' folder rules refuse them) and its PATH by any spelling (`Path`).
-    const childEnv: Record<string, string> = { BUN_BE_BUN: "1", PATH: envPathOf(env, options.platform as NodeJS.Platform) ?? "/usr/bin:/bin" };
-    if (options.platform === "win32") {
-      for (const name of WINDOWS_PLACES_ENV) if (env[name]) childEnv[name] = env[name]!;
-    }
-    const child = Bun.spawn([execPath, "-e", code], { cwd: "/", env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const child = spawnFolderChild(code, { execPath, env, platform: options.platform });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;

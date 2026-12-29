@@ -11,7 +11,8 @@ const APPLIER_KINDS = ['message:first', 'message:later', 'question', 'annotation
 
 function seedsFromEnv(): number[] {
   const text = process.env.INBOX_DIFF_SEEDS?.trim();
-  if (!text) return Array.from({ length: 16 }, (_, i) => i + 1);
+  // 47: two threads send the same changed file.
+  if (!text) return [...Array.from({ length: 16 }, (_, i) => i + 1), 47];
   const range = /^(\d+)-(\d+)$/.exec(text);
   if (range) return Array.from({ length: Number(range[2]) - Number(range[1]) + 1 }, (_, i) => Number(range[1]) + i);
   return text.split(',').map((part) => Number(part.trim()));
@@ -134,6 +135,7 @@ test(`the window's held copy equals a fresh read after every step (${SEEDS.lengt
         `shortest failing sequence (${shrunk.actions.length} steps): ${shrunk.actions.map((a) => `${a.kind}[${a.n.join(',')}]`).join(' ')}`,
         `again: INBOX_DIFF_SEEDS=${seed} INBOX_DIFF_STEPS=${STEPS} bun test packages/server/inbox-apply-differential.test.ts`,
         shrunk.drift,
+        `as it first failed: ${failed.drift}`,
       ].join('\n'),
     );
   }

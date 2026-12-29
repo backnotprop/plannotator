@@ -23,11 +23,11 @@ export function permissionAnswerReplies(prompts: readonly InboxMessageWire[]): S
 
 /**
  * The coordinator watch's note to its own agent (server inbox-coordinator-watch.ts), and a switch to another agent that
- * did not move the chat (switchNotes.ts): never drawn, counted, folded or
+ * did not move the chat (switchNotes.ts), and the Done list's reminder (server inbox-done-remind.ts): never drawn, counted, folded or
  * copied. The pane reads its thread without them (`withoutUndrawnNotes`), so the head's "N messages", the middle fold's
  * "N hidden" and Copy thread never see one. The store reads the list's row past the same notes.
  */
-export const isUndrawnNote = (message: Pick<InboxMessageWire, 'coordinator_note' | 'handoff'>) => isInboxUndrawnNote(message);
+export const isUndrawnNote = (message: Pick<InboxMessageWire, 'coordinator_note' | 'handoff' | 'ship_note'>) => isInboxUndrawnNote(message);
 
 /** The thread without the notes it never draws: the same object when it has none. */
 export function withoutUndrawnNotes<T extends { messages: readonly InboxMessageWire[] }>(thread: T): T {

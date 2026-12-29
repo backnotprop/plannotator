@@ -109,6 +109,13 @@ describe("the merged read", () => {
     await far.read();
     await settle();
     expect((await far.read())[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
+    // A fresh read says so: the window reads only as a row's key moves, so it must ask again or the old card stands.
+    expect((await far.readWorkers(new Set(), true)).behind).toBe(true);
+    studio.state = "offline";
+    expect((await far.readWorkers(new Set(), true)).behind).toBe(false);
+    studio.state = "online";
+    broken = false;
+    expect((await far.readWorkers(new Set(), true)).behind).toBe(false);
   });
 
   test("an answer that decodes past the far-read cap is read as a failed read: nothing is taken from it", async () => {

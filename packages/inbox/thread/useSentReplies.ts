@@ -58,9 +58,14 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
   const heldAnswers = useRef<ReadonlyMap<string, SentAnswerGroup[]> | null>(null);
   const sentAnswersByReply = useMemo(() => {
     const out = new Map<string, SentAnswerGroup[]>();
+    // Each reply against only the messages it answered: every reply against every message is 10,000 × 10,000 on a long thread.
+    const askedOf = new Map<string, InboxMessageWire[]>();
+    for (const m of messages) {
+      for (const id of new Set((m.questions ?? []).map((q) => q.sent_reply_id))) if (id) askedOf.set(id, [...(askedOf.get(id) ?? []), m]);
+    }
     for (const m of messages) {
       if (!isPersonAuthor(m.author)) continue;
-      const groups = sentAnswersOf(m, messages, (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
+      const groups = sentAnswersOf(m, askedOf.get(m.id) ?? [], (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
       if (groups.length > 0) out.set(m.id, groups);
     }
     return (heldAnswers.current = keepEqualByKey(heldAnswers.current, out));

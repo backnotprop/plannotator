@@ -54,6 +54,8 @@ export interface InboxVibeWake {
   waits(session: string): InboxTurnWaits | null;
   /** Every few seconds: start the clocks of what waits (`waits`) and send what is marked to go now. The sessions Send now works on. */
   tick(): string[];
+  /** Its agent is up again: what a failed start made wait goes at the next look. */
+  startedAgain(session: string): void;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -135,6 +137,8 @@ export function createInboxVibeWake(options: {
   /** Sessions whose chain is handing items now. */
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
+  /** Why each session took nothing the last time: an agent that fails for days says it once. */
+  const failedSaid = new Map<string, string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
@@ -275,6 +279,7 @@ export function createInboxVibeWake(options: {
     };
     const result = await options.deliver(session, compose, store.deliveryIdOf(first, session)).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
     if (result === "delivered") {
+      failedSaid.delete(session);
       record(went, session, false);
       return went.length > 0;
     }
@@ -297,7 +302,8 @@ export function createInboxVibeWake(options: {
     const head = went[0] ?? store.deliveryIdOf(first, session);
     const wait = Math.min((retryAt.get(`${head}.${session}`)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
     retryAt.set(`${head}.${session}`, { at: now() + wait, wait });
-    log(`the ${NAME} launch could not deliver ${head} to ${session}: ${result.failed}. Trying again later.`);
+    if (failedSaid.get(session) !== result.failed) log(`the ${NAME} launch could not deliver ${head} to ${session}: ${result.failed}. Trying again later.`);
+    failedSaid.set(session, result.failed);
     return false;
   };
 
@@ -409,6 +415,9 @@ export function createInboxVibeWake(options: {
       for (const session of ready) void steer(session);
       return ready;
     },
+    startedAgain: (session) => {
+      for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
+    },
     sweep,
     stop: () => {
       stopped = true;
@@ -427,6 +436,9 @@ export function combineInboxVibeWakes(wakes: readonly InboxVibeWake[]): InboxVib
     uncertainItems: (session) => wakes.flatMap((wake) => wake.uncertainItems(session)),
     waits: (session) => wakes.map((wake) => wake.waits(session)).find((waits) => waits !== null) ?? null,
     tick: () => wakes.flatMap((wake) => wake.tick()),
+    startedAgain: (session) => {
+      for (const wake of wakes) wake.startedAgain(session);
+    },
     sweep: async () => void (await Promise.all(wakes.map((wake) => wake.sweep()))),
     stop: () => {
       for (const wake of wakes) wake.stop();

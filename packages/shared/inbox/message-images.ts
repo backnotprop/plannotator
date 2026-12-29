@@ -41,6 +41,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
+import { askFolders } from "./folder-asks";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS, isReviewImagePath } from "../diff-paths";
@@ -52,8 +53,11 @@ export const INBOX_MESSAGE_IMAGE_PATH_MAX = 2048;
 /** The image answer's policy: an SVG opened directly never runs a script. */
 export const INBOX_MESSAGE_IMAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
-/** The markdown image grammar the window renders (InlineMarkdown): the src is everything up to the first `)`. */
-const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g;
+/**
+ * The markdown image grammar the window renders (InlineMarkdown): one pair of parentheses nests in the src
+ * (`chart_(1).png`); with an unclosed one it is everything up to the first `)`.
+ */
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\(((?:[^()]|\([^()\n]*\))+|[^)]+)\)/g;
 /** An `<img>` tag's src attribute, quoted or not. */
 const HTML_IMG_SRC_RE = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
@@ -486,6 +490,12 @@ function isOnDisk(path: string): boolean {
   }
 }
 
+/** Whether a folder the picture may be in hasn't answered, asked before `locateInboxMessageImage` looks. */
+export async function inboxMessageImageWaits({ root, base, path }: InboxMessageImageInput): Promise<boolean> {
+  if (typeof path !== "string" || hasScheme(path)) return false;
+  return (await askFolders([root, base, ...pathCandidates(path).map((each) => resolve(base ?? root, each))])) !== null;
+}
+
 /** Rule 4's last part: the bytes read are an image (not an LFS pointer), within the pixel cap. */
 function finishImage(bytes: Buffer, located: { real: string; named: string }, mtime: string): InboxMessageImageResult {
   if (isLfsPointer(bytes)) return refuse(415, "not_an_image", "That image is stored in Git LFS.");
@@ -519,6 +529,7 @@ export function readInboxMessageImage(input: InboxMessageImageInput): InboxMessa
  * holds the event loop (inline-images.ts). Never throws.
  */
 export async function readInboxMessageImageAsync(input: InboxMessageImageInput): Promise<InboxMessageImageResult> {
+  if (await inboxMessageImageWaits(input)) return failRead(403, "image_unreadable", UNREADABLE);
   const located = locateInboxMessageImage(input);
   if (!located.ok) return located;
   const read = await readImageFileAsync(located.real);
@@ -539,6 +550,7 @@ const HIDDEN_ANYWHERE = "That image is a .env file, or in a hidden folder.";
 export async function readInboxPictureAsync(named: string, refused: (path: string) => boolean): Promise<InboxMessageImageResult> {
   if (!isAbsolute(named) || /[\u0000-\u001f\u007f]/.test(named)) return refuse(400, "validation_error", "path: not a usable image path.");
   if (refused(named)) return refuse(403, "image_hidden", HIDDEN_ANYWHERE);
+  if (await askFolders([named])) return failRead(403, "image_unreadable", UNREADABLE);
   let real: string;
   try {
     real = realpathSync(named);

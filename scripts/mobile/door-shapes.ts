@@ -74,6 +74,8 @@ export interface DoorRecordFrame {
   /** `message`: true on the message's first line. */
   first?: boolean;
   message?: InboxMessageWire;
+  /** `message`: every message of its thread whose file waits for approval as of this record; absent while none does. */
+  approval_waits?: string[];
   /** `question`, `steps`, `thread_pull`, `swarm` (a swarm line or a ghost thread's message: the swarm thread's id). */
   thread_id?: string;
   question?: InboxQuestion;
@@ -194,7 +196,7 @@ export interface DoorSnoozeAnswer {
   snoozed: InboxRowSnooze | null;
 }
 
-/** `POST threads/:id/priority`: one of `priority` (add or remove) or `restore` (an Undo puts back what was). */
+/** `POST threads/:id/priority`: one of `priority` (true: Add to Priority; false: Remove from Priority) or `restore` (an Undo puts back what was). */
 export interface DoorPriorityBody {
   idempotency_key: string;
   priority?: boolean;

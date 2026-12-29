@@ -295,6 +295,12 @@ export interface PlannotatorConfig {
    */
   annotateHistory?: boolean;
   /**
+   * Folder that holds /goal packages, one `<slug>/` folder each, made by
+   * `plannotator setup-goal dir <slug>`. Relative to the working directory;
+   * `~` is the home directory. PLANNOTATOR_GOALS_DIR overrides it. Default: `goals`.
+   */
+  goalsDir?: string;
+  /**
    * The view an annotate session opens in: "wide", "focus" or "edit" (the
    * document toolbar's Wide | Focus | Edit). Unset or invalid keeps today's
    * default (panels as they are, not editing); a view the document cannot
@@ -386,6 +392,8 @@ export interface PlannotatorConfig {
    * PLANNOTATOR_PLAN_REVIEW wins over this key. Default: true.
    */
   planReview?: boolean;
+  /** Allow plan submission without browser review in Pi or Oh My Pi. Default: true. */
+  planAutoApprove?: boolean;
   /**
    * Pi: when the Plannotator extension on disk is newer than the one this
    * Pi loaded, Pi reloads itself once the session is quiet (no run, no open
@@ -524,8 +532,8 @@ export interface PlannotatorConfig {
    */
   inboxCapabilityFlips?: Record<string, { at: number; by: string | null }>;
   /**
-   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`, 2: smaller thread names on).
-   * Unset: saved before that, so an empty `inboxRows` is read as today's defaults (core `inboxRowsSaved`).
+   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`; unset: the first). A look that is
+   * exactly those, since replaced, is read as today's (core `inboxRowsSaved`).
    */
   inboxRowsDefaults?: number;
   /**
@@ -1274,7 +1282,7 @@ export function resolvePackageLookup(config: PlannotatorConfig, env: NodeJS.Proc
 function getConfigDir(): string {
   return getPlannotatorDataDir();
 }
-function getConfigPath(): string {
+export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
 }
 function getStatePath(): string {
@@ -2630,6 +2638,14 @@ export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.Process
   return parsePlanReviewEnv(env) ?? parseConfigBoolean(config.planReview) ?? true;
 }
 
+/** Whether Pi may approve a plan when interactive browser review is unavailable. */
+export function resolvePlanAutoApprove(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
+  const value = env.PLANNOTATOR_PLAN_AUTO_APPROVE?.trim().toLowerCase();
+  if (value === "1" || value === "true" || value === "on") return true;
+  if (value === "0" || value === "false" || value === "off" || value === "disabled") return false;
+  return parseConfigBoolean(config.planAutoApprove) ?? true;
+}
+
 /**
  * The hosts that register the Inbox's `plannotator_inbox` tool. The Pi
  * extension registers it as `pi` in Oh My Pi too: OMP has no Inbox host key
@@ -3099,15 +3115,12 @@ export const EXPERIMENTAL_FEATURES = {
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
   subagents: "subagents",
-  // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
-  // on by default, no Settings row; this computer's own.
-  "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/** On for everyone; their switch only turns them off. `priority-ranking`: the owner, 2026-12-21, "Yes, with the numbers". `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents", "priority-ranking"]);
+/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it
