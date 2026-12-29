@@ -342,7 +342,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
   const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
-      <span className="ib-w-proj">
+      <span className={logos ? 'ib-w-proj ib-w-logos' : 'ib-w-proj'}>
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
         {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} logos={logos} tip />}
