@@ -2557,6 +2557,8 @@ export type InboxBridgeStep =
   | { kind: 'tool'; id: string; name: string; input?: unknown }
   // `output`: the result's text; `diff`: the change as a unified patch. An older Inbox ignores both, and `plan`.
   | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string; output?: string; diff?: string }
+  // A file it edits, while the call is still being typed; `old`: the words it takes out. An older Inbox ignores it.
+  | { kind: 'edit'; id: string; path: string; old?: string }
   // The agent's whole checklist now: `{ content, status }` entries (`inboxRunPlan` reads `step`/`title` and `done` too).
   | { kind: 'plan'; entries: unknown[] }
 
