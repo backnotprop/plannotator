@@ -1043,7 +1043,8 @@ export function createInboxLaunch(options: {
   const threadLaunch = (threadId: string): InboxMessage | undefined => {
     const run = store.scheduledRunOf(threadId);
     if (run) return run;
-    const launches = launchesOf(threadId).filter((m) => m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at));
+    // An agent a reply started beside the thread's own (`started_with`) has its line under that reply.
+    const launches = launchesOf(threadId).filter((m) => !m.started_with && (m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at)));
     const switched = store.coordinatorSwitchOf(threadId);
     if (!switched) return launches.at(-1) ?? store.message(threadId) ?? undefined;
     const after = store.messageCursor(switched.id) ?? 0;
@@ -1055,7 +1056,7 @@ export function createInboxLaunch(options: {
   };
   /** Each thread's launch (`threadLaunch`), in one pass over the launches for a whole list read. */
   const latestLaunches = (): Map<string, InboxMessage> => {
-    const latest = new Map(roots().map((m) => [m.thread_id, m]));
+    const latest = new Map(roots().filter((m) => !m.started_with).map((m) => [m.thread_id, m]));
     for (const threadId of latest.keys()) {
       if (!store.hasCoordinatorSwitch(threadId)) continue;
       const own = threadLaunch(threadId);
@@ -4058,6 +4059,7 @@ ${result.text}`);
           return [{ agent: host.agent, name: host.name, scratch_trusted: host.trusts(root), ...(owner ? { untrusted: untrustedOf(host, owner.pick) } : {}), ...(choices ? { choices } : {}), ...(host.adopts && adoptable ? { adopts: true as const } : {}) }];
         }),
       );
+      const lastStarted = store.launchedRoots().findLast((m) => m.author.kind === "person" && !m.scheduled_run && !m.launch!.adopted_session)?.launch?.agent;
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).
       const notReady = named.flatMap((host, i) => {
         const last = answers[i];
@@ -4069,6 +4071,7 @@ ${result.text}`);
       });
       return {
         agents: offered.flat(),
+        ...(lastStarted ? { last_agent: lastStarted } : {}),
         projects,
         scratch: { root },
         clone: { into: defaultCloneInto() },

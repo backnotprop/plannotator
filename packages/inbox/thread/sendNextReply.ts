@@ -18,6 +18,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '.
 import { recipientTag, sendTagsByTarget, type TagOption } from '../tags';
 import { replyWordsWithMentions } from '../threadMentions';
 import { newUuid } from '../uuid';
+import type { StartToSend } from './newAgents';
 import { pendingReply } from './pendingReply';
 import { queueReply, withPicks } from './replyQueue';
 import { filesNotSent, sendable, sendFilesOf, type SendFiles } from './sendFiles';
@@ -37,6 +38,8 @@ interface NextReply {
   typedTags: readonly string[];
   tagOptions: readonly TagOption[] | null;
   mode: TagMode;
+  /** The new agents the words name (newAgents.ts). */
+  starts: readonly StartToSend[];
   skillFilter: Parameters<typeof inboxSkillsBlock>[3];
   linked: boolean;
   draw: ReturnType<typeof useSendsDrawn>['drawSend'];
@@ -84,6 +87,7 @@ export function sendNextReply(next: NextReply) {
       ...(last && uploads.length && !files.waiting.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
       ...(last && tags?.length ? { tags } : {}),
       ...(last ? ownTag : {}),
+      ...(last && next.starts.length ? { starts: [...next.starts] } : {}),
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };

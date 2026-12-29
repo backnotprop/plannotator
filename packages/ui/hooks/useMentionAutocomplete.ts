@@ -3,6 +3,7 @@ import type React from 'react';
 import {
   applyMentionPick,
   mentionMatches,
+  mentionToken,
   mentionTrigger,
   survivingMentions,
   type MentionPerson,
@@ -105,8 +106,11 @@ export function useMentionAutocomplete(options: {
 
   const trigger: MentionTrigger | null = useMemo(() => {
     if (!enabled || caret === null) return null;
-    return mentionTrigger(text, caret, source?.names ?? false);
-  }, [enabled, text, caret, source?.names]);
+    const found = mentionTrigger(text, caret, source?.names ?? false);
+    if (!found || !source?.match) return found;
+    const typed = text.slice(found.from, caret);
+    return /^@\s/u.test(typed) || tagged.some((person) => typed.startsWith(`${mentionToken(person)} `)) ? null : found;
+  }, [enabled, text, caret, source?.names, source?.match, tagged]);
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
@@ -145,6 +149,7 @@ export function useMentionAutocomplete(options: {
 
   const items = useMemo(() => {
     if (!source || !trigger) return [];
+    if (source.match) return source.match(trigger.query, taggedIds);
     const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true, source.names ?? false);
     const extra = source.offer?.(trigger.query, found);
     return extra ? [...found, extra] : found;
@@ -270,16 +275,17 @@ export function useMentionAutocomplete(options: {
         case 'ArrowUp':
           if (items.length === 0) return false; // the empty-notice row is not navigable
           e.preventDefault();
-          if (e.key === 'ArrowDown') {
-            setActiveIndex(boundedActive === null ? 0 : (boundedActive + 1) % items.length);
-          } else {
-            setActiveIndex(
-              boundedActive === null
-                ? items.length - 1
-                : (boundedActive - 1 + items.length) % items.length,
-            );
-          }
+          setActiveIndex(nextMentionRow(items, boundedActive, e.key === 'ArrowDown'));
           return true;
+        case 'ArrowLeft':
+        case 'ArrowRight': {
+          // The caret's own keys, unless the line of inline people is the active row.
+          if (e.shiftKey || boundedActive === null || !items[boundedActive]?.inline) return false;
+          e.preventDefault();
+          const next = boundedActive + (e.key === 'ArrowRight' ? 1 : -1);
+          if (items[next]?.inline) setActiveIndex(next);
+          return true;
+        }
         case 'Enter':
         case 'Tab':
           // NO row active means these keys were NOT aimed at the menu: Enter
@@ -298,7 +304,7 @@ export function useMentionAutocomplete(options: {
           return false;
       }
     },
-    [boundedActive, items.length, open, select, trigger],
+    [boundedActive, items, open, select, trigger],
   );
 
   return {
@@ -312,4 +318,13 @@ export function useMentionAutocomplete(options: {
     mentionIds,
     mentions,
   };
+}
+
+/** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
+function nextMentionRow(items: readonly MentionPerson[], active: number | null, down: boolean): number {
+  const line = items.findIndex((person) => person.inline);
+  const rows = line === -1 ? items.length : line + 1;
+  const at = active === null ? null : Math.min(active, rows - 1);
+  if (at === null) return down ? 0 : rows - 1;
+  return (at + (down ? 1 : -1) + rows) % rows;
 }
