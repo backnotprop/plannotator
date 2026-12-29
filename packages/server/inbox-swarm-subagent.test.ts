@@ -128,3 +128,24 @@ test("on a linked computer: the member's sub-agent joins for it, and its leave k
   expect((await run(ctx, { action: "say", text: "Still on it.", by: FAR })).status).toBe(200);
   expect(names(a.store, a.thread)).toEqual(["Claude Code", "Codex", "far-ops"]);
 });
+
+test("--as resolves a shared-session member within the requested swarm", async () => {
+  const { store, thread, ctx } = world();
+  const other = store.sendMessage({ project_id: store.message(thread)!.project_id, author: OWNER, body: "Second task", subject: "Task" }).message.id;
+  startSwarm(store, other);
+  for (const id of [thread, other]) {
+    await run(ctx, { action: "join", thread: id, as: "parent", by: OPS });
+    if (id === other) await run(ctx, { action: "join", thread: id, as: "writer", for: "parent", by: OPS });
+    await run(ctx, { action: "join", thread: id, as: "review", for: "parent", by: OPS });
+  }
+  const say = { action: "say", as: "review", by: OPS, text: "Checked" };
+  expect((await run(ctx, say)).json.code).toBe("several_swarms");
+  expect((await run(ctx, { ...say, thread: other })).status).toBe(200);
+  expect(store.ghostMessages(store.swarmOf(other)!.ghost_id!)[0]!.author).toMatchObject({ name: "review" });
+
+  // Removing the parent in the first swarm must not redirect its name to the second.
+  await run(ctx, { action: "join", thread: other, as: "second parent", by: OPS });
+  store.removeFromThread(thread, OPS.session);
+  expect((await run(ctx, { ...say, as: "parent" })).json.code).toBe("removed_from_swarm");
+  expect(store.ghostMessages(store.swarmOf(other)!.ghost_id!)).toHaveLength(1);
+});

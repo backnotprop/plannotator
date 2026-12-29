@@ -92,6 +92,46 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "say", text: "x" })).status).toBe(422);
 });
 
+test("a ghost author from a newer Inbox is never described as the person in read or join", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  joinSwarm(store, thread, CODEX);
+  const message = saySwarm(store, thread, null, "Look here").message;
+  Object.assign(message.author, { kind: "future", name: "The person" });
+  const read = await ask(ctx, { action: "read", thread, by: CODEX });
+  expect(read.json.messages).toMatchObject([{ author: expect.stringContaining("not your person") }]);
+  expect(read.json.text).toContain("not your person");
+  expect((await ask(ctx, { action: "join", thread, by: CODEX })).json.text).toContain("not your person");
+});
+
+test("read requires membership even with an explicit thread, preserves full messages and never consumes a wake", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  joinSwarm(store, thread, CLAUDE);
+  const read = { action: "read", thread, by: CODEX };
+  expect((await ask(ctx, read)).json.code).toBe("not_in_swarm");
+  joinSwarm(store, thread, CODEX);
+  const first = saySwarm(store, thread, null, "Start here").message;
+  const body = "x".repeat(500) + "\nlast line";
+  const next = saySwarm(store, thread, CLAUDE, body, "Codex").message;
+  const last = saySwarm(store, thread, CODEX, "Finished").message;
+  const pending = store.pendingReplies(CODEX.session).map((m) => m.id);
+  expect(pending).toContain(next.id);
+  const all = await ask(ctx, { action: "read", by: CODEX });
+  expect((all.json.messages as { id: string }[]).map((m) => m.id)).toEqual([first.id, next.id, last.id]);
+  const page = await ask(ctx, { ...read, after: first.id, limit: 1 });
+  expect(page.json.messages).toEqual([{ id: next.id, created_at: next.created_at, author: "Claude Code", to: ["Codex"], body }]);
+  expect(page.json.text).toContain(body);
+  expect((await ask(ctx, { ...read, after: last.id })).json.messages).toEqual([]);
+  expect((await ask(ctx, { ...read, after: thread })).status).toBe(422);
+  expect((await ask(ctx, { ...read, limit: 0 })).status).toBe(422);
+  expect((await ask(ctx, { ...read, as: "Unknown" })).json.code).toBe("member_not_found");
+  expect(store.pendingReplies(CODEX.session).map((m) => m.id)).toEqual(pending);
+  expect(store.swarmOf(thread)!.person_seen_at).toBeNull();
+  await ask(ctx, { action: "leave", by: CODEX });
+  expect((await ask(ctx, read)).json.code).toBe("not_in_swarm");
+});
+
 test("a member blocked on the person reads waiting on the person in status and join, here and from a linked computer (#5614)", async () => {
   const { ctx: base, thread, store, project } = world();
   // Every connection busy: a member read as waiting is waiting on the person, not on a turn.
