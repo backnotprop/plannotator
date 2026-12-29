@@ -4371,7 +4371,7 @@ ${result.text}`);
      * on) and ended, one still starting once it has, or it throws and each has its line again, an ended one with Try again.
      * Answers how to undo it, for a take-back refused after all.
      */
-    async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
+    async callOffStarts(messageIds: readonly string[], its?: true): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
         const root = store.message(id);
         if (!root?.launch || root.launch.deleted_at) return [];
@@ -4393,7 +4393,7 @@ ${result.text}`);
           const root = store.message(id)!;
           if (starting.has(root.launch!.id) && !clones.has(root.launch!.id)) throw new Error("the Inbox closed while it was starting");
           // Conductor's cloud is given the words with the start.
-          if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+          if (store.heldBy(root, its)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
           if (mustEnd && root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
           await deleteLaunch(root, host, mustEnd);
@@ -4421,13 +4421,13 @@ ${result.text}`);
     async removeStart(messageId: string): Promise<void> {
       const root = store.message(messageId);
       if (!root?.launch) return;
-      if (isAppOwned(root.launch) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      if (isAppOwned(root.launch) || store.heldBy(root, true) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
       const { id } = root.launch;
       const under = removing.get(id);
       if (under) return under;
       const done = (async () => {
         try {
-          await this.callOffStarts([messageId]);
+          await this.callOffStarts([messageId], true);
         } catch (cause) {
           if (cause instanceof InboxError && cause.code === "cannot_take_back") throw new InboxError("close_failed", "Its agent did not stop. Try again.");
           throw cause;
