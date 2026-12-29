@@ -2,6 +2,7 @@
  * Long lines wrap by themselves, and a grid's rows (a diagram, aligned columns) never do (#6138): in the file window a
  * plan opens and in an annotated data file. The window opens at its line without sliding sideways, and on wrapped
  * lines the numbers stay beside their lines and a comment lands on the line that was pressed.
+ * On a touch screen no code is drawn under the copy button, which always shows there.
  *
  * Runs against the compiled binary under a temp PLANNOTATOR_DATA_DIR and HOME, opening no browser. Build the binary
  * first (see inbox.spec.ts).
@@ -156,4 +157,28 @@ test('an annotated data file wraps its long lines and keeps its grid rows whole'
   expect(await rows('  welcome')).toBeGreaterThan(1);
   for (const line of [...DIAGRAM, ...TABLE]) expect(await rows(line), line).toBe(1);
   expect(await code.evaluate((el) => el.parentElement!.scrollWidth > el.parentElement!.clientWidth)).toBe(true);
+});
+
+test('on a touch screen no code is drawn under the copy button', async ({ browser }) => {
+  const row = (n: number) => `${`berth ${n}`.padEnd(14)}${`skipper ${n}`.padEnd(18)}${`tide 0${n}:40`.padEnd(18)}harbour office ${n}`;
+  const blocks = [
+    'git fetch origin main && git worktree add -b fix/harbour-lights ../harbour origin/main && bun install',
+    `https://harbour.example.com/${'a1b2c3d4e5f6'.repeat(9)}`,
+    [1, 2, 3, 4].map(row).join('\n'),
+  ];
+  writeFileSync(join(root, 'code.md'), `# Code\n\n${blocks.map((text) => `\`\`\`\n${text}\n\`\`\`\n`).join('\n')}`);
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
+  await open(page, ['annotate', join(root, 'code.md')]);
+  await expect(page.locator('[data-code-copy] + pre')).toHaveCount(blocks.length);
+  const seen = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-code-copy] + pre')].map((pre) => {
+    const button = pre.previousElementSibling!.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(pre.querySelector('code')!);
+    const covered = [0, 60, pre.scrollWidth].some((left) => {
+      pre.scrollLeft = left;
+      return [...text.getClientRects()].some((line) => line.right > button.left && line.left < button.right && line.top < button.bottom && line.bottom > button.top);
+    });
+    return { covered, sideways: pre.scrollWidth > pre.clientWidth };
+  }));
+  expect(seen).toEqual([{ covered: false, sideways: false }, { covered: false, sideways: false }, { covered: false, sideways: true }]);
 });

@@ -468,7 +468,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
         )}
         {showSource ? (
           <div className="relative">
-            <div data-print-hide="" className="absolute top-2 right-2 z-10 flex items-center gap-1">
+            <div data-print-hide="" data-diagram-source-tools="" className="absolute top-2 right-2 z-10 flex items-center gap-1">
               <CopySourceButton source={block.content} />
               <button
                 type="button"

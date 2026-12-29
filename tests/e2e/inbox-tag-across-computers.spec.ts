@@ -5,7 +5,7 @@
  * polls its own Inbox's bridge, as the Claude Code mod and Pi do; Laptop's agent reads and answers with
  * `plannotator inbox call` in its own shell (its session named by `PLANNOTATOR_SESSION_TAG`, as the mod sets it).
  *
- *  1. In Studio's thread, `@` lists the agents of both computers: Laptop's as "Claude Code (Laptop)", "web · Laptop".
+ *  1. In Studio's thread, `@` lists the agents of both computers: Laptop's as "Claude Code", "web · Laptop".
  *  2. Send: Laptop's agent is woken by its own Inbox with the tagged wake (whose thread, read it first, reply_to).
  *  3. It reads the thread by the reply's id and answers with reply_to: the answer is in Studio's thread, the head
  *     naming its folder and computer, on Studio.
@@ -236,9 +236,9 @@ test('1-3. Studio’s thread: @ offers Laptop’s agent; Send wakes it there; it
     await expect(page.locator(`[data-tag-option="${LAPTOP_AGENT}"]`)).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   const far = page.locator(`[data-tag-option="${LAPTOP_AGENT}"]`);
-  await expect(far).toContainText('Claude Code (Laptop)');
+  await expect(far.locator('.ib-tg-on')).toHaveText('Claude Code');
   await expect(far).toContainText('web · Laptop');
-  await expect(page.locator(`[data-tag-option="${STUDIO_PI}"]`)).toContainText('Studio');
+  await expect(page.locator(`[data-tag-option="${STUDIO_PI}"]`)).not.toContainText('Studio');
   await settled();
   await page.screenshot({ path: join(shots, '01-picker-two-computers.png') });
 

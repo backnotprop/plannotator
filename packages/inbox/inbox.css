@@ -6570,6 +6570,32 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-tg-reader .ib-tg-on { font-weight: 550; }
 .ib-tg-blocked { cursor: default; }
 .ib-tg-blocked .ib-tg-on { color: var(--muted-foreground); }
+/* The `@` list: one line a row, the whole list the height it opened at while its rows are filtered (TagPicker `held`). */
+.ib-skanchor > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
+.ib-at-rows { flex: 1 0 auto; padding: 6px; }
+.ib-at-opt { gap: 8px; height: 32px; padding: 0 10px; }
+.ib-at-opt[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.ib-at-opt > .ib-mk, .ib-at-new { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
+.ib-at-opt > .ib-mk > svg, .ib-at-opt > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
+.ib-at-new { display: inline-grid; place-items: center; color: var(--muted-foreground); }
+.ib-at-opt > .ib-tg-on { flex: 0 1 auto; min-width: 0; font-weight: 500; }
+.ib-at-opt > .ib-tg-od { flex: 0 100 auto; min-width: 0; }
+.ib-at-aside { flex: none; margin-left: auto; padding-left: 12px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-at-foot { position: sticky; bottom: 0; flex: none; padding: 4px 6px 6px; background: var(--popover); box-shadow: 0 -1px 0 color-mix(in oklab, var(--border) 60%, transparent); }
+.ib-at-kinds { display: flex; align-items: center; height: 32px; padding-left: 10px; white-space: nowrap; }
+.ib-at-newword { flex: none; margin: 0 6px 0 8px; font-weight: 500; color: var(--foreground); }
+.ib-at-kind { flex: none; gap: 6px; height: 32px; padding: 0 8px 0 6px; }
+.ib-at :is(.ib-at-opt, .ib-at-kind):not([aria-selected="true"]):hover { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
+.ib-at-kind[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.ib-at-kind > .ib-mk { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
+.ib-at-kind > .ib-mk > svg, .ib-at-kind > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
+.ib-at-kindname { font-weight: 500; color: var(--foreground); }
+.ib-at-where { flex: none; padding-left: 8px; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { padding: 0 6px; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind .ib-at-kindname { display: none; }
+.ib-at-kinds:is([data-fit="names"], [data-fit="least"], [data-fit="tight"]) .ib-at-where, .ib-at-kinds[data-fit="tight"] .ib-at-newword { display: none; }
+.ib-at-kinds[data-fit="tight"] { overflow-x: auto; scrollbar-width: none; }
+.ib-tg-started { display: block !important; }
 .ib-tg-empty { padding: 10px; color: var(--muted-foreground); margin: 0; }
 
 /* Under the field: who it goes to, and the heads-ups. */
@@ -6703,6 +6729,10 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-tg-menu { left: -1px; right: -1px; margin-bottom: 10px; max-height: min(300px, calc(var(--ib-vvh, 100dvh) * 0.45), var(--ib-tg-room, 100dvh)); }
   .ib-tg-opt { min-height: 44px; }
+  .ib-skanchor > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
+  .ib-at-opt, .ib-at-kinds, .ib-at-kind { height: 44px; }
+  .ib-at-kinds { font-size: var(--ib-fs-14, 14px); }
+  .ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { flex: 1 0 28px; padding: 0 4px; max-width: 44px; justify-content: center; }
   .ib-tg-on { font-size: var(--ib-fs-14, 14px); }
   .ib-tg-od { font-size: var(--ib-fs-12-5, 12.5px); }
   .ib-tg-goes { gap: 5px; }
@@ -6711,7 +6741,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .ib-tg-mode-link, .pn-inbox .ib-tmove-undo { min-height: 44px; }
 }
 @media (max-width: 360px) {
-  .ib-tg-opt { flex-wrap: wrap; row-gap: 2px; }
+  .ib-tg-opt:not(.ib-at-opt) { flex-wrap: wrap; row-gap: 2px; }
   .ib-tg-badge { margin-left: 36px; }
 }
 /*

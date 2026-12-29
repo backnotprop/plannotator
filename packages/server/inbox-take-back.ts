@@ -82,7 +82,7 @@ export function createInboxTakeBack(options: {
   const sentActions = (message: InboxMessage): boolean =>
     store.threadMessageIds(message.thread_id).some((id) => store.questionsOf(id).some((q) => q.kind === "action" && q.sent_reply_id === message.id));
 
-  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean): InboxReplyDraft | null => {
+  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean, starts: readonly InboxMessage[]): InboxReplyDraft | null => {
     const kept = store.replyDraft(message.thread_id);
     const recipients = [store.recipientOf(message)?.session, ...(message.tags ?? []).map((t) => t.session)].filter((s): s is string => !!s);
     // The words as the person wrote them: each thread mention its title again, kept as a mention (the list goes).
@@ -95,6 +95,7 @@ export function createInboxTakeBack(options: {
       files: filesOf(taken.body, uploads, kept),
       mentions: [...taken.mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
       all_files: true,
+      ...(starts.length > 0 ? { tags: [...starts.flatMap(({ started_with: s }) => (s?.id ? [{ session: s.id, label: s.label }] : [])), ...(kept?.tags ?? [])] } : {}),
       ...(kept ? {} : { recipients, ...(message.quote ? { quote: message.quote } : {}) }),
     });
   };
@@ -135,6 +136,7 @@ export function createInboxTakeBack(options: {
       const already = before?.taken_back_at;
       const actions = !!before && !already && sentActions(before);
       const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
+      const starts = before && !already ? store.startedBy(before.id) : [];
       let message: InboxMessage;
       try {
         message = store.takeBack(match[1]!);
@@ -145,7 +147,7 @@ export function createInboxTakeBack(options: {
       if (already) return json({ message, draft: null, compose: null });
       const uploads = await uploadsOf(message, answerFiles);
       const lone = message.id === message.thread_id;
-      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
+      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions, starts), compose: lone ? composeDraft(message, uploads) : null });
     },
   };
 }
