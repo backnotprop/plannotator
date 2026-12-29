@@ -19,8 +19,8 @@ export function swarmMemberState(member: MemberState): 'working' | 'idle' | 'wai
 }
 
 /** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
-export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined'> & MemberState): string | null {
-  if (!member.joined) return 'not joined yet';
+export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined' | 'not_started'> & MemberState): string | null {
+  if (!member.joined) return member.not_started ? "didn't start" : 'not joined yet';
   const state = swarmMemberState(member);
   return state === 'waiting' ? 'waiting on you' : state;
 }

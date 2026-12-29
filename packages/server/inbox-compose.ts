@@ -70,6 +70,7 @@ import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
 import { perfPhase, syncSection } from "./inbox-perf";
 import type { createInboxTagsRoute } from "./inbox-tags";
+import type { createInboxReplyStarts } from "./inbox-reply-starts";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -111,6 +112,8 @@ export function createInboxCompose(options: {
    * resolved as a reply's tags are (this computer's and a linked one's). Absent, or answering null: `tags` is refused.
    */
   severalAgents?: () => ((value: unknown) => Promise<InboxTag[]>) | null;
+  /** Swarm: the new agents New thread starts beside its first (`starts`, inbox-reply-starts.ts); null while it is off. */
+  newAgents?: () => ReturnType<typeof createInboxReplyStarts> | null;
   /** A folder to its project (realpath, git toplevel), created on first use: send_message's resolver. */
   resolveProject: (path: string) => Promise<InboxProject>;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -297,6 +300,9 @@ export function createInboxCompose(options: {
     if (replay) {
       // A replayed launch answers its thread and never starts a second agent.
       const result = store.startPersonThread({ project_id: replay.project_id, body: body.body, to: replay.to ?? null, idempotency_key: key, thread_name: body.thread_name, thread_name_auto: body.thread_name_auto });
+      // The Inbox ended between the thread and its other new agents: the ones not written start now, each once under its key.
+      const others = options.newAgents?.();
+      others?.begin(await others.prepare(result.message.id, { starts: body.starts, words: body.body, idempotency_key: key }, from ? { from, window: typed } : null), result.message.id, result.message, { words: body.body as string, idempotency_key: key, sent_from: sentFrom });
       // The draft it came from is done, also when the window kept it again after a lost answer.
       if (body.draft_id !== undefined && deleteInboxDraft(store.dir, body.draft_id)) options.onDraftsChange?.();
       return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message), ...(give ? givenCard(give, result.message) : {}) });
@@ -351,11 +357,15 @@ export function createInboxCompose(options: {
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
+    const newAgents = options.newAgents?.() ?? null;
+    let starting: Awaited<ReturnType<NonNullable<typeof newAgents>["prepare"]>> = null;
     // Every check passed: the pairing is made now, and the catch below removes it if the thread is not written.
     const projects = [project.id];
     const ownPaired = own ? await options.ownStarts!.prepare(own) : null;
     const to = { host: target.host, session: ownPaired?.agent.session ?? target.session };
     try {
+      if ((body.starts ?? null) !== null && !newAgents) throw new InboxError("validation_error", "starts: not taken in a New thread.", { field: "starts" });
+      starting = (await newAgents?.prepare("", { starts: body.starts, words: body.body }, from ? { from, window: typed } : null)) ?? null;
       if (setup?.looks_after) {
         for (const folder of prepared?.launch.also_folders ?? []) {
           projects.push((store.projectByRoot(folder) ?? await options.resolveProject(folder)).id);
@@ -410,6 +420,7 @@ export function createInboxCompose(options: {
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
+      newAgents?.abandon(starting);
       if (ownPaired) options.ownStarts!.abandon(ownPaired.agent.session);
       throw error;
     }
@@ -421,6 +432,8 @@ export function createInboxCompose(options: {
       made = coordinator?.byChat(result.message.thread_id);
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
+      // Each start is written once under its key: this writes only what the first Send could not.
+      newAgents?.begin(starting, result.message.id, result.message, { words: body.body, idempotency_key: key, sent_from: sentFrom });
       if (ownPaired) options.ownStarts!.abandon(ownPaired.agent.session);
     }
     // The thread is written: only now does the agent start (in the background; the answer comes at once).
@@ -439,6 +452,7 @@ export function createInboxCompose(options: {
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
+      newAgents?.begin(starting, result.message.id, result.message, { words: body.body, idempotency_key: key, sent_from: sentFrom });
       if (own && ownPaired) {
         options.ownStarts!.begin({
           thread_id: result.message.thread_id,
@@ -587,7 +601,7 @@ export function createInboxCompose(options: {
         return staleTab(body) ?? (await startThread(send, door?.machine ? door.from : null, undefined, null, note));
       }
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
-      if (door?.machine && !door.window && body.to && typeof body.to === "object" && "launch" in body.to) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      if (door?.machine && !door.window && ((body.to && typeof body.to === "object" && "launch" in body.to) || (body.starts ?? null) !== null)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (body.coordinator !== undefined && (door || !isWindowRequest(req, body, serverSession))) return json(INBOX_WINDOW_ONLY_BODY, 403);
       return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body), null, null, door ? !door.machine || door.window : isWindowRequest(req, body, serverSession)));
     }

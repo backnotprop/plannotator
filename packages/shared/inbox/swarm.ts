@@ -10,7 +10,7 @@ import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
-import { inboxMessageStartsSwarm } from "./swarm-start";
+import { inboxMessageStartsSwarm, inboxStartCalledOff } from "./swarm-start";
 import { swarmOpenAsks } from "./swarm-asks";
 import { convertedSwarmWaiting } from "./swarm-convert-members";
 
@@ -338,7 +338,7 @@ function addressed(store: InboxStore, threadId: string): { session: string; host
   const out = new Map<string, { session: string; host: string | null; name: string; machine: string | null }>();
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
-    if (!message || !isPersonAuthor(message.author)) continue;
+    if (!message || !isPersonAuthor(message.author) || inboxStartCalledOff(message)) continue;
     // `machine`: an agent on a linked computer (its tag, or a hand-off's `to`); absent for this computer's.
     const add = (session: string, named: string | null, name: string | null | undefined, machine: string | undefined) => {
       const host = named ?? store.hostOfSession(session);
@@ -381,6 +381,10 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
   // handed it since, not every agent the thread's history names (one that ended would wait forever).
   const named = swarm.converted ? convertedSwarmWaiting(store, threadId) : addressed(store, threadId);
   const waiting = named.filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
+  const failed = new Set(waiting.length === 0 ? [] : store.threadMessageIds(threadId).flatMap((id) => {
+    const m = store.message(id);
+    return m?.launch?.error && !m.delivery && m.to ? [m.to.session] : [];
+  }));
   const seen = swarm.person_seen_at ?? "";
   const unread = swarm.ghost_id ? store.ghostMessages(swarm.ghost_id).filter((m) => m.author.kind === "agent" && m.created_at > seen).length : 0;
   return {
@@ -389,7 +393,7 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     members: [
       ...joined,
       ...waiting.map((a) => {
-        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...stateOf(a), doing: null };
+        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...(failed.has(a.session) ? { not_started: true as const } : {}), ...stateOf(a), doing: null };
       }),
     ],
     ghost_unread: unread,

@@ -3950,3 +3950,7 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 
 - **Fences and code documents (`CodeBlock`, the plan diff's fences).** One aligned row used to stop the whole block wrapping (`data-keep-layout`, `codeBlockKeepsLayout`; both are gone). Now every line wraps and the `<code>` is at least as wide as its widest grid row (a diagram, aligned columns), set as an inline `min-width`; a narrower view scrolls sideways to it. `utils/codeHighlight` exports `alignedColumns(content, tabSize?)` and `codeBlockStyle(content)`. A host's own copy of the `[data-keep-layout]` rule can go.
 - **`CodeFilePopout`** wraps the same way, and opens at its line without sliding sideways. `CodeFileView` is unchanged.
+
+## Code clear of its buttons on a touch screen (next ui release; every host, CSS only)
+
+- Under `(hover: none)` a code block's lines wrap before its Copy, and a block that scrolls sideways starts under it (`theme.css`; `codeBlockStyle` also returns `--code-columns`). A `CodeBlockFrame` host whose tools are wider than 148px sets `--code-corner` on the block's `pre`. A screen with a mouse draws as before.
