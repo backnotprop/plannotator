@@ -1,11 +1,11 @@
 /** The Priority view as the list reads it while on (app/useListView.ts), as Recent activity's `useRecentActivity`. */
 import { useMemo, useRef } from 'react';
-import { inboxHostName, inboxSectionWaitsOnPerson, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
+import { inboxHostName, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
 import type { ListSort } from '../listView';
 import { useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { titleOf } from '../components/rowParts';
 import { noticeLatest } from '../archiveLeave';
-import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, waitSince, waitsLong, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
+import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, waitSince, waitsHere, waitsLong, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
 
 export interface PriorityView {
   sort: ListSort;
@@ -43,7 +43,7 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
         ? {
             sort: { ...listSort, by: key, waiting: (row) => (held.has(row.thread_id) ? null : waitsLong(row, at) ? 'old' : 'waiting'), since: (row) => (held.has(row.thread_id) ? '' : waitSince(row)) },
             sections: (sections, live) => prioritySections(sections, now, live ? now : held),
-            holds: (row) => inPriority(row, now, held) || inboxSectionWaitsOnPerson(row.section),
+            holds: (row) => inPriority(row, now, held) || waitsHere(row),
             infos: (sections) => priorityInfos(sections, key, (id) => (now.get(id) ?? held.get(id))!, titleOf, names, (id) => held.has(id)),
           }
         : null,

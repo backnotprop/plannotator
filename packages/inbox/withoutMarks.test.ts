@@ -79,3 +79,9 @@ test('a checklist step waiting on the person waits on them as a question does: P
   expect(drawn({ ...step, snoozed: { until: T(50), at: T(1) } })).toEqual([]);
   expect(drawn(row('quiet', 4, 'quiet'))).toEqual([]);
 });
+
+test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {
+  const answered = { ...row('late', 9), section: 'sent' } as InboxListRow;
+  const held = [{ id: 'waiting', label: 'waiting', threads: [answered, row('early', 2)] }] as InboxListSection[];
+  expect(prioritySections(held, new Map(), entriesOf([item('late', 'high')])).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual(['early']);
+});

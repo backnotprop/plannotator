@@ -581,6 +581,7 @@ import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxS
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxDoneRemind } from "./inbox-done-remind";
+import { createInboxPullEnds } from "./inbox-pull-ends";
 import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
@@ -3258,8 +3259,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (pullsByThread.size > 0) {
       // A thread left out for its hidden PRs is read too: a merge or close seen there brings it back.
       const onView = allOwn.filter((row) => row.pulls && !inboxRowArchived(row)).flatMap((row) => pullsByThread.get(row.thread_id) ?? []);
-      const ends = new Set(allOwn.flatMap((row) => (row.done && row.unread ? [row.thread_id] : [])));
-      if (onView.length > 0) void threadPullStates.refresh(onView, { ends });
+      if (onView.length > 0) void threadPullStates.refresh(onView);
     }
     return { allOwn, hiddenPulls, hasTaggedThreads: (allTags?.size ?? 0) > 0 };
   };
@@ -8509,6 +8509,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   shipIt.resume();
   const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: (session) => live.isSessionLive(session) || farTags.lists(session), stepsOn: agentStepsOn });
   doneRemind.start();
+  const pullEnds = createInboxPullEnds({ store, states: threadPullStates });
   /** A coordinator's held threads that are stuck now, each with why (set below, once its threads can be read). `list`: one read to share. */
   let stuckThreads: (c: InboxCoordinator, list?: { rows: InboxListRow[]; agents: InboxAgent[] }) => Record<string, string | null> = () => ({});
   // The coordinator list's stopped and failed agents (`stopped_threads`, `failed_threads` on the record's
@@ -14419,6 +14420,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     shipIt.close();
     doneRemind.close();
+    pullEnds.close();
     store.flushDoneMarks();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();

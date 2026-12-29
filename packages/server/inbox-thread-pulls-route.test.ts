@@ -268,7 +268,7 @@ describe("the state reader", () => {
     expect(gh.calls[1]!.join(" ")).not.toContain("n1: pullRequest");
   });
 
-  test("the forge's own time of the merge is kept, whenever it is read; one stored without it is asked once, for a thread that wants it", async () => {
+  test("the forge's own time of the merge is kept, whenever it is read; one stored without it is asked once, only on purpose", async () => {
     const merged: Record<number, FakeState> = { 1: { state: "OPEN" }, 2: { state: "MERGED" } };
     const w = world({ gh: fakeGh(merged) });
     w.agentAdd(w.thread, "o/r#1", "o/r#2");
@@ -289,7 +289,7 @@ describe("the state reader", () => {
     const asked = () => w.gh.calls.filter((call) => call.join(" ").includes("n3: ")).length;
     await w.states.refresh(w.store.threadPulls(w.thread));
     expect(asked()).toBe(0);
-    for (let i = 0; i < 2; i++) await w.states.refresh(w.store.threadPulls(w.thread), { ends: new Set([w.thread]) });
+    for (let i = 0; i < 2; i++) await w.states.refresh(w.store.threadPulls(w.thread), { ends: true });
     expect([asked(), ends()[3]]).toEqual([1, "2026-11-08T09:00:00.000Z"]);
   });
 

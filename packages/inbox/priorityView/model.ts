@@ -9,8 +9,8 @@ import { doneRowsOf, foldedBand } from '../held';
 const WAITS: readonly string[] = ['stopped', 'holding', 'waiting'];
 /** Two weeks: what waits longer comes last. */
 const OLD_MS = 14 * 24 * 60 * 60 * 1000;
-/** Drawn where it waits on the person, a checklist step of theirs too: answered, it stays there until the list settles. */
-const waitsHere = (row: InboxListRow, section: string): boolean => (WAITS.includes(section) || row.steps_waiting === true) && !row.snoozed && !inboxRowArchived(row);
+/** It waits on the person, a checklist step of theirs too. By the row, not the held list's section: answered, it leaves at once. */
+export const waitsHere = (row: InboxListRow): boolean => (WAITS.includes(row.section) || row.steps_waiting === true) && !row.snoozed && !inboxRowArchived(row);
 export const waitSince = (row: InboxListRow): string => row.waiting_since ?? row.last_at;
 export const waitsLong = (row: InboxListRow, now: number): boolean => Date.parse(waitSince(row)) < now - OLD_MS;
 
@@ -50,7 +50,7 @@ export function prioritySections(sections: readonly InboxListSection[], now: Pri
   const folded: InboxListRow[] = [];
   const done = new Set(doneRowsOf(sections));
   for (const section of sections) {
-    const threads = section.threads.filter((row) => waitsHere(row, section.id) || inPriority(row, now, held) && (!done.has(row) || ((now.get(row.thread_id) ?? held.get(row.thread_id))?.added ?? '') > (row.done?.marked_at ?? '')));
+    const threads = section.threads.filter((row) => waitsHere(row) || inPriority(row, now, held) && (!done.has(row) || ((now.get(row.thread_id) ?? held.get(row.thread_id))?.added ?? '') > (row.done?.marked_at ?? '')));
     if (foldedBand(section.id)) folded.push(...threads);
     else out.push({ ...section, threads });
   }
