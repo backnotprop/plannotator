@@ -6,6 +6,7 @@ import { listGroups } from './held';
 import { createListReader, listReadOrder } from './listRead';
 import { priorityAction, withoutMarks } from './priority';
 import { entriesOf, priorityInfos, priorityKeys, prioritySections } from './priorityView/model';
+import { broughtSections } from './super/quietList';
 
 const T = (n: number) => `2026-11-26T10:${String(n).padStart(2, '0')}:00.000Z`;
 const MARK = { priority: { person: true, at: T(1), ask: null } };
@@ -79,6 +80,10 @@ test('what only waits on the person is in the folded band under Priority, never 
   expect(drawn(new Map(), true)).toEqual(['asks', 'step', 'picked']);
   expect(drawn(entriesOf([item('step', 'high')]), false)).toEqual(['step']);
   expect(drawn(entriesOf([item('step', 'high')]), true)).toEqual(['asks', 'picked']);
+  // A curated super thread's list folds the groups into one; the band stays apart, as its rows have no place in the ranking.
+  const now = entriesOf([item('step', 'high')]);
+  const curated = broughtSections(prioritySections(model(rows).sections, now, now));
+  expect(curated.map((s) => [s.id, s.threads.map((r) => r.thread_id)])).toEqual([['new', ['step']], ['waits', ['asks', 'picked']]]);
 });
 
 test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {

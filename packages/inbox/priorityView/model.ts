@@ -164,15 +164,17 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread, place:
 }
 
 /** Every row's info, by thread, numbered in the order the list draws them. */
-export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, entryOf: (threadId: string) => InboxRankedThread, titleOf: (row: InboxListRow) => string, names: PriorityNames): Map<string, PriorityInfo> {
+export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, entryOf: (threadId: string) => InboxRankedThread | undefined, titleOf: (row: InboxListRow) => string, names: PriorityNames): Map<string, PriorityInfo> {
   const rows = sections.flatMap((section) => (foldedBand(section.id) ? [] : section.threads).map((row) => ({ row, key: key(row) })));
   rows.sort((a, b) => b.key.localeCompare(a.key) || a.row.thread_id.localeCompare(b.row.thread_id));
   const out = new Map<string, PriorityInfo>();
   let place = 0;
   let above: PriorityInfo['above'] = null;
   for (const { row } of rows) {
+    const entry = entryOf(row.thread_id);
+    if (!entry) continue;
     const title = titleOf(row);
-    const info: PriorityInfo = { ...priorityInfo(row, entryOf(row.thread_id), ++place, title, names), above };
+    const info: PriorityInfo = { ...priorityInfo(row, entry, ++place, title, names), above };
     out.set(row.thread_id, info);
     above = info.lead ? { title, lead: info.lead } : null;
   }

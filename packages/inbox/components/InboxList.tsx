@@ -781,7 +781,7 @@ export function InboxList(props: InboxListProps) {
     }
     return props.archived?.rowOf(threadId) ?? null;
   };
-  const sectionOf = (threadId: string) => sections.find((section) => section.threads.some((r) => r.thread_id === threadId))?.id ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
+  const sectionOf = (threadId: string) => sections.flatMap((section) => section.threads.some((r) => r.thread_id === threadId) ? [section.id === 'waits' ? rowOf(threadId)!.section : section.id] : [])[0] ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
   const onRowAction = props.onRowAction;
   // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
   const [snoozeRequest, setSnoozeRequest] = useState<{ id: string; n: number } | null>(null);
