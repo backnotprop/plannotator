@@ -92,7 +92,7 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     await page.waitForTimeout(400);
     rows = await inView(page);
     const at = rows.findIndex(({ words }, i) => i >= 2 && words.includes(`${otherName} `));
-    await agent.resolve(rows[at]!.id);
+    await fetch(`${other.url}/api/inbox/messages/${rows[at]!.id}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolved: true }) });
     await expect(body(page).locator(`[data-row="${rows[at]!.id}"]`)).toHaveCount(0, { timeout: 20_000 });
     await page.waitForTimeout(400);
     const kept = await inView(page);

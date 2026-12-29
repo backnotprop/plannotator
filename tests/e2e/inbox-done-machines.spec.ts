@@ -7,8 +7,10 @@
  *     both back, Not done takes it out, its agent's plain message leaves it there and its next question brings it back.
  *  3. A question asked there that this window has not drawn: the press is refused, the row shows it, the next press works.
  *  4. Laptop away: the press is held, drawn in Done, and lands when Laptop is back.
- *  5. An older Laptop, when PLANNOTATOR_E2E_OLDER_BINARY names a release from before Done: it says to update it and
- *     writes nothing.
+ *  5. An agent on one computer moves the other's thread to Done: it stays, new, in both windows until it is read, also
+ *     while Laptop is away and the Done waits for it.
+ *  6. An older Laptop, when PLANNOTATOR_E2E_OLDER_BINARY names a release from before Done: it says to update it and
+ *     writes nothing, for the person and for an agent.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -267,7 +269,47 @@ test('4. Laptop away: the press waits for it, the row is in Done here, and it la
   expect(errors).toEqual([]);
 });
 
-test('5. An older computer: Done says to update it, and writes nothing', async () => {
+const agentDoneOn = (m: Machine): string[] => {
+  const path = join(m.dataDir, 'inbox', 'agent-done.json');
+  return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { marks: { thread_id: string }[] }).marks.map((x) => x.thread_id) : [];
+};
+
+for (const [viewerIs, away] of [['Studio', false], ['Laptop', false], ['Studio', true]] as const)
+  test(`5. An agent's Done from ${viewerIs} on the other computer's thread${away ? ', held while that one is away' : ''}: new in both windows until it is read`, async () => {
+    const [viewer, home, page, homePage] = viewerIs === 'Studio' ? [studio, laptop, onStudio, onLaptop] : [laptop, studio, onLaptop, onStudio];
+    const agent = await agentOn(home);
+    const id = (await agent.send({ project_path: scratchProject(join(home.root, 'code'), 'harbor'), subject: `Log rotation ${viewerIs}${away ? ' away' : ''}`, body: 'The logs rotate daily now.' })).thread_id as string;
+    await onScreen(page, viewer, id);
+    if (away) {
+      await stopScratchInbox(home.dataDir);
+      await expect.poll(() => stateOf(viewer, home), { timeout: 30_000 }).toBe('offline');
+    }
+    const far = await agentOn(viewer);
+    const answer = await far.resolve(id);
+    if (away) {
+      expect(answer.held).toContain('Laptop');
+      await page.reload();
+      await inDone(page, id, false);
+      await start(home);
+      await expect.poll(() => stateOf(viewer, home), { timeout: 45_000 }).toBe('online');
+      await homePage.goto(home.url);
+    } else expect(answer.done).toBe(true);
+    await expect.poll(() => agentDoneOn(home).includes(id), { timeout: 45_000 }).toBe(true);
+    await onScreen(homePage, home, id);
+    for (const window of [page, homePage]) await inDone(window, id, false);
+
+    await row(page, id).first().click();
+    await expect(page.locator('.ib-thread')).toContainText('The logs rotate daily now.');
+    await expect.poll(async () => JSON.stringify((await read<{ sections: { threads: { thread_id: string; unread: boolean }[] }[] }>(home, '/api/inbox/threads')).sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.unread)).toBe('false');
+    for (const window of [page, homePage]) {
+      await window.goto((window === page ? viewer : home).url);
+      await window.reload();
+      await inDone(window, id, true);
+    }
+    expect(errors).toEqual([]);
+  });
+
+test('6. An older computer: Done says to update it, and writes nothing', async () => {
   test.skip(older === null, 'needs PLANNOTATOR_E2E_OLDER_BINARY, a real release from before Done');
   const mini = machine('Mini', older!);
   stillOlder = mini;
@@ -283,5 +325,8 @@ test('5. An older computer: Done says to update it, and writes nothing', async (
   await expect(toast(onStudio)).toContainText('Update Plannotator on Mini to move its threads to Done.');
   await inDone(onStudio, id, false);
   expect(doneOn(mini)).toEqual([]);
+  const refused = await (await agentOn(studio)).resolve(id).then(() => 'moved', (error: Error) => error.message);
+  expect(refused).toContain('Update Plannotator on Mini: agents cannot move its threads to Done yet. Nothing changed.');
+  expect((await read<{ sections: { threads: { thread_id: string; resolved_at: string | null }[] }[] }>(mini, '/api/inbox/threads?archived=include')).sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.resolved_at).toBeNull();
   expect((await read<{ waiting: unknown[] }>(studio, '/api/inbox/outbox')).waiting).toEqual([]);
 });
