@@ -8964,6 +8964,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     return null;
   };
+  const herdr = createInboxHerdr({ defaultSocket: process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? null : inboxHerdrSocket(homedir()) });
   // End a finished agent here (inbox-agent-close.ts): a coordinator's `close`, this computer's or a linked one's.
   const agentClose = createInboxAgentClose({
     agents: () => coordinatorAgents(),
@@ -8982,7 +8983,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     owes: owesHere,
     owesElsewhere,
     rex,
-    herdr: createInboxHerdr({ defaultSocket: process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? null : inboxHerdrSocket(homedir()) }),
+    herdr,
     t3: launch.t3Thread,
     hostPids: (host, session, listing) => launch.hostPids(host, session, listing),
     saysBusy: (session) => live.deliveryConnectionOf(session)?.busy ?? null,
@@ -10260,6 +10261,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     computer: (viaDoor) => (viaDoor ? phones?.machineDoor.computerName() : null) ?? (process.platform === "darwin" ? "your Mac" : process.platform === "win32" ? "your PC" : "your computer"),
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     openInLauncher,
+    herdr,
+    placeOf: (session) => (/^(?:herdr|terminal)$/.test(runsInNow()(session, null)?.in ?? "") ? live.saidPlaceOf(session) : null),
     changed: (messageIds) => {
       for (const listener of runStateListeners) listener(messageIds);
     },
