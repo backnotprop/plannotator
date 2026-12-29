@@ -129,7 +129,7 @@
   html:root .pn-inbox .ib-listcol .ib-lbody { --ib-row-h: calc(36px * var(--look-t)); --ib-nrow-py: 9px; }
   html:root .pn-inbox .ib-listcol.ib-lk-roomy .ib-lbody { --ib-row-h: calc(46px * var(--look-t)); --ib-nrow-py: 14px; }
   /* One line: whose it is, then the subject and how it stands, its marks, the time. One project's list has no first column to keep. */
-  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(256px, 20%, 292px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
+  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(256px, 22%, 300px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
   html:root .pn-inbox .ib-listcol.ib-noproj .ib-row.ib-row { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(max(110px, 86px * var(--look-t)), max-content); column-gap: 10px; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -455,7 +455,7 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-row-logos > .ib-mk:not(:last-child) > :is(svg, img) { width: 12px; height: 12px; }
 .pn-inbox .ib-mrow :is(.ib-m3, .ib-m4) > .ib-row-logos { order: 1; }
 /* The wide list: the logos in one line down it, nearer the agents' names than the project's; a computer's name last. */
-.pn-inbox .ib-row .ib-w-logos.ib-w-logos > .ib-from { flex: 0 0 43.5%; }
+.pn-inbox .ib-row .ib-w-logos.ib-w-logos > .ib-from { flex: 0 0 42%; }
 .pn-inbox .ib-w-logos > .ib-row-logos { margin-inline-start: 4px; }
 .pn-inbox .ib-w-logos.ib-w-logos > .ib-row-who { order: 1; margin-inline-start: -3px; clip-path: inset(0 clamp(0px, (min(1.5em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); }
 .pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name { order: 2; margin-inline-start: -4px; }
