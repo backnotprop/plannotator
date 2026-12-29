@@ -82,12 +82,15 @@
 
 /* ── The shell: the sidebar on the ground, everything else in one panel ── */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  html:root:not([data-ib-tour]) { --pn-window-controls-center-y: calc(var(--ib-bar-h) / 2); }
+  html:root:not([data-ib-tour]) { --pn-window-controls-center-y: calc(8px + var(--ib-host-head-h) / 2); }
   html:root .pn-inbox { background: var(--look-ground); }
   html:root .pn-inbox .ib-side { border-right-color: transparent; }
+  html:root .ib-drail { top: 8px; }
+  html:root:not([data-desktop]) .pn-inbox:not([data-tour]) .ib-side { padding-top: max(calc(8px + var(--ib-host-head-h, 46px)), var(--pn-window-controls-height, 0px)); }
+  html:root:not([data-desktop]) .ib-peek-strip { top: max(calc(8px + var(--ib-host-head-h, 46px)), var(--pn-window-controls-height, 0px)); }
   html:root .pn-inbox .ib-main {
     --ib-pane-r: 0px; --ib-gutter: 0px; --ib-pane-gap: 0px; --ib-main-bg: var(--look-face); --ib-head-air: 4px;
-    height: calc(100% - 8px - var(--ib-bar-h)); margin: var(--ib-bar-h) 8px 8px; position: relative; overflow: visible; background: var(--look-face);
+    height: calc(100% - 16px); margin: 8px; position: relative; overflow: visible; background: var(--look-face);
   }
   /* Its round corners and its edge are drawn over it: a rounded clip or a shadow on what scrolls is drawn again on every frame, and halves Safari's. */
   html:root .pn-inbox .ib-main::before, html:root .pn-inbox .ib-main::after { content: ""; position: absolute; inset: 0; z-index: 10; pointer-events: none; }
@@ -102,8 +105,8 @@
   html:root .pn-inbox .ib-sb[data-state="expanded"] ~ .ib-main { margin-left: 0; }
   /* As tall as the line of its buttons, so a reply on its way and the same one sent take the same room. */
   html:root .pn-inbox [data-co-chat] .ib-co-sent { min-height: 44px; }
-  /* The panel is shorter than the window, so the sections' column is too: it must not move at the page's end. */
-  html:root .pn-inbox .ib-sside { max-height: calc(100dvh - 90px - var(--ib-bar-h)); }
+  /* The panel is 16px shorter than the window, so the sections' column is too: it must not move at the page's end. */
+  html:root .pn-inbox .ib-sside { max-height: calc(100dvh - 98px - var(--pn-window-controls-height, 0px)); }
   html:root .pn-inbox .ib-main > :is(.ib-listcol, .ib-pane, .ib-view:not(.ib-full), .ib-prreview, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-co-side),
   html:root .pn-inbox .ib-main > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { border-radius: 0; background: transparent; box-shadow: none; border-color: transparent; }
   /* A face's parts take a layer when they move, not at rest: hundreds of them slow every scroll in the window. */
@@ -114,17 +117,6 @@
   html:root .pn-inbox .ib-main > :is(.ib-listcol:not(.ib-fullw), .ib-pane.ib-withfile) { border-right: 1px solid var(--look-line); }
   html:root .pn-inbox .ib-main > .ib-co-side { border-left: 1px solid var(--look-line); }
   html:root .pn-inbox :is(.ib-lhead, .ib-phead, .ib-vhead) { background: transparent; border-bottom-color: transparent; }
-  /* The Inbox's own head holds its views, on the rows' edge; its name stays for a screen reader, and the views' ↻ shows the name's focus. */
-  html:root .pn-inbox .ib-lhead[data-home] {
-    gap: 4px;
-    & > .ib-vsw { flex: 1; min-width: 0; padding: 0; }
-    & .ib-vsw-set { flex: 0 1 auto; padding-left: 0; }
-    /* Beside a thread: room for five words and the ↻ before the funnel. */
-    .ib-narrow > & .ib-vsw-set { gap: 12px; padding-right: 14px; }
-    .ib-narrow > & .ib-vsw-re { margin: 0 -4px; }
-    &:has(> .ib-vsw) > .ib-lhead-h { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-    &:has(> .ib-lhead-h :focus-visible) .ib-vsw-re { display: inline-flex; opacity: 1; outline: 2px solid var(--ring); outline-offset: 3px; }
-  }
   /* On its own the list takes the panel, its head and views on the rows' own edge. */
   html:root .pn-inbox .ib-listcol.ib-fullw > .ib-lbody { padding-inline: 10px; }
 
