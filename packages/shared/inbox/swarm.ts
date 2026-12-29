@@ -381,7 +381,10 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
   // handed it since, not every agent the thread's history names (one that ended would wait forever).
   const named = swarm.converted ? convertedSwarmWaiting(store, threadId) : addressed(store, threadId);
   const waiting = named.filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
-  const failed = new Set(waiting.length === 0 ? [] : store.threadMessages(threadId).flatMap((m) => (m.launch?.error && !m.delivery && m.to ? [m.to.session] : [])));
+  const failed = new Set(waiting.length === 0 ? [] : store.threadMessageIds(threadId).flatMap((id) => {
+    const m = store.message(id);
+    return m?.launch?.error && !m.delivery && m.to ? [m.to.session] : [];
+  }));
   const seen = swarm.person_seen_at ?? "";
   const unread = swarm.ghost_id ? store.ghostMessages(swarm.ghost_id).filter((m) => m.author.kind === "agent" && m.created_at > seen).length : 0;
   return {

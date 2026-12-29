@@ -13068,12 +13068,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const threadId = removeAgentMatch[1]!;
         // An agent this thread starts, not started yet: its start is called off, so it is stopped. One that began before
         // the press, or that a call-off can't stop, stays listed: never taken off the list while it runs with the words.
-        const starts = removeAgentMatch[2] ? undefined : store.threadMessages(threadId).find((m) => m.launch && (m.id === threadId || m.started_with) && (`launch:${m.launch.id}` === session || (m.to?.session === session && !m.delivery)));
+        const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);
+        const starts = removeAgentMatch[2] ? undefined : messages.find((m) => m.launch && (m.id === threadId || m.started_with) && (`launch:${m.launch.id}` === session || (m.to?.session === session && !m.delivery)));
         if (starts?.launch) {
           const calledOff = () => json({ thread_id: threadId, called_off: true });
           const its = starts.to?.session ?? session;
           if (!starts.delivery && store.removedFrom(threadId).has(its)) return calledOff();
-          if (!inboxCanRemove(store.threadMessages(threadId), its)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
+          if (!inboxCanRemove(messages, its)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
           try {
             if (!starts.delivery) {
               await launch.removeStart(starts.id);
