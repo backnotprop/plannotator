@@ -1,13 +1,9 @@
-// The sidebar's heading: the mark and the name, then (a computer's browser) Search and New message as icons at its
-// right end. With the heading hidden in Customize the two icons move to the window strip's row (useStripActs).
+// The sidebar's heading: the mark and the name.
 
 import { TaterMark } from '../components/TaterMark';
-import { IN_DESKTOP, useStripActs, type StripActs } from '../shell/WindowStrip';
-import { ListHeadSearchCompose } from './ListHeadSearchCompose';
+import { IN_DESKTOP } from '../shell/WindowStrip';
 
-export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & { logo: boolean; acts: boolean }) {
-  useStripActs(acts && !logo, { onSearch, onCompose });
-  if (!logo) return null;
+export function SidebarHeading() {
   return (
     <div className="ib-brand" data-sidebar-item="logo">
       <TaterMark />
@@ -17,11 +13,6 @@ export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & 
         <div className="ib-brand-name">
           <b>Plannotator</b>
           <span>Inbox</span>
-        </div>
-      )}
-      {acts && (
-        <div className="ib-head-acts">
-          <ListHeadSearchCompose phone={false} inSidebar onSearch={onSearch} onCompose={onCompose} />
         </div>
       )}
     </div>

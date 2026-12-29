@@ -1,31 +1,29 @@
-// Search and New thread as icons: the list header's on a phone always, on a wider window only while the main sidebar
-// is closed; the sidebar's heading row draws the same two (`inSidebar`). In Desktop, a header without room moves both
-// into its ⋯ (useDesktopHeadFold).
+// Search and New thread: icons in a phone's list header, a field and a button in a computer's window bar
+// (shell/WindowStrip.tsx).
 
 import { Icon } from '../icons';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
+import { hintText, shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { Tip } from '../components/Tip';
 
-export function ListHeadSearchCompose({ phone, inSidebar = false, onSearch, onCompose }: { phone: boolean; inSidebar?: boolean; onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void }) {
+export function ListHeadSearchCompose({ phone, onSearch, onCompose }: { phone: boolean; onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void }) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
-  const closedOnly = phone || inSidebar ? undefined : '';
   return (
     <>
       {onSearch && (
         <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
           <button
             type="button"
-            className={inSidebar ? 'ib-head-act' : 'ib-lhead-search'}
+            className={phone ? 'ib-lhead-search' : 'ib-bar-search'}
             data-open-search=""
-            data-sidebar-closed={closedOnly}
             aria-label="Search"
             aria-haspopup="dialog"
             aria-keyshortcuts={searchKeys}
             onClick={(event) => onSearch(event.currentTarget)}
           >
             <Icon name="search" size={phone ? 20 : 16} />
+            {!phone && <><span className="ib-bar-w">Search</span><span className="ib-bar-keys" aria-hidden="true">{hintText({ scope: inboxSearchShortcuts, action: 'openSearch' })}</span></>}
           </button>
         </Tip>
       )}
@@ -33,15 +31,15 @@ export function ListHeadSearchCompose({ phone, inSidebar = false, onSearch, onCo
         <Tip content={withShortcut('New thread', { scope: inboxAppShortcuts, action: 'compose' })}>
           <button
             type="button"
-            className={inSidebar ? 'ib-head-act' : 'ib-lhead-compose'}
+            className={phone ? 'ib-lhead-compose' : 'ib-bar-new'}
             data-open-compose=""
-            data-sidebar-closed={closedOnly}
             aria-label="New thread"
             aria-keyshortcuts={shortcutAria({ scope: inboxAppShortcuts, action: 'compose' })}
             aria-haspopup="dialog"
             onClick={(event) => onCompose(event.currentTarget)}
           >
             <Icon name="compose" size={phone ? 20 : 16} />
+            {!phone && <span className="ib-bar-w">New thread</span>}
           </button>
         </Tip>
       )}

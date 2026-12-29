@@ -1,9 +1,9 @@
-// The window's top-left strip on a computer: the sidebar button, then Back and Forward at the sidebar's right edge. It
-// follows the sidebar's animated width, so it moves with the sidebar; closed, the three sit together and the headers
-// clear them (windowStrip.css). In a browser it is the only sidebar button on a computer (a phone keeps the headers'
-// own, PhoneSidebarTrigger); in Plannotator Desktop it sits beside the window's buttons (the person, 2026-12-14).
+// The bar across the top of the window on a computer: the sidebar button, Back and Forward at its left, Search
+// and New thread at its right. Nothing in it moves when the sidebar or a thread opens. In a browser it holds the only
+// sidebar button on a computer (a phone keeps the headers' own, PhoneSidebarTrigger); in Plannotator Desktop it is the
+// window's title bar, and at a phone's width only its three buttons are drawn.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SidebarTrigger, useSidebar } from '@plannotator/ui/components/shell';
 import { Tip } from '@plannotator/ui/components/inbox-thread/Tip';
 import { holdPageMark } from '@plannotator/ui/utils/pageMarks';
@@ -38,21 +38,9 @@ const chevron = (d: string) => (
 
 /** `desktop`: drawn after the page (Blink reads app regions in layout order, so its buttons win over a header), no tips. */
 export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
-  const rail = useRef<HTMLDivElement>(null);
   const edges = useHistoryEdges();
   useSyncExternalStore(watchActs, () => actsSeen, () => 0);
-  const acts = useSidebar().open ? stripActs.at(-1)?.current : undefined;
-  // The sidebar's allocated width (`.ib-sb-gap`, animated); 0 while closed.
-  useLayoutEffect(() => {
-    const gap = document.querySelector<HTMLElement>('.ib-sb-gap');
-    const el = rail.current;
-    if (!gap || !el) return;
-    const follow = () => el.style.setProperty('--ib-drail-w', `${gap.getBoundingClientRect().width}px`);
-    follow();
-    const watch = new ResizeObserver(follow);
-    watch.observe(gap);
-    return () => watch.disconnect();
-  }, []);
+  const acts = useSidebar().isMobile ? undefined : stripActs.at(-1)?.current;
   const back = (
     <button type="button" className="ib-drail-btn" aria-label="Back" disabled={!edges.back} onClick={() => history.back()} data-history-back="">
       {chevron('m15 18-6-6 6-6')}
@@ -64,16 +52,13 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
     </button>
   );
   return (
-    <div ref={rail} className="ib-drail" data-window-strip="" data-desktop-rail={desktop ? '' : undefined}>
-      <SidebarTrigger />
-      <span className="ib-drail-sp" />
-      {acts && (
-        <span className="ib-drail-acts">
-          <ListHeadSearchCompose phone={false} inSidebar onSearch={acts.onSearch && ((at) => stripActs.at(-1)?.current.onSearch?.(at))} onCompose={acts.onCompose && ((at) => stripActs.at(-1)?.current.onCompose?.(at))} />
-        </span>
-      )}
-      {desktop ? back : <Tip content="Back">{back}</Tip>}
-      {desktop ? forward : <Tip content="Forward">{forward}</Tip>}
+    <div className="ib-drail" data-window-strip="" data-desktop-rail={desktop ? '' : undefined}>
+      <span className="ib-drail-nav">
+        <SidebarTrigger />
+        {desktop ? back : <Tip content="Back">{back}</Tip>}
+        {desktop ? forward : <Tip content="Forward">{forward}</Tip>}
+      </span>
+      {acts && <ListHeadSearchCompose phone={false} onSearch={acts.onSearch && ((at) => stripActs.at(-1)?.current.onSearch?.(at))} onCompose={acts.onCompose && ((at) => stripActs.at(-1)?.current.onCompose?.(at))} />}
     </div>
   );
 }
@@ -85,20 +70,19 @@ let actsSeen = 0;
 const watchActs = (onChange: () => void) => (actsWatchers.add(onChange), () => void actsWatchers.delete(onChange));
 const actsChanged = () => { actsSeen += 1; for (const watcher of actsWatchers) watcher(); };
 
-/** The sidebar's heading is hidden: its Search and New message sit on the strip's row while the sidebar is open. */
-export function useStripActs(on: boolean, acts: StripActs): void {
+/** What the bar's Search and New thread do: the sidebar's own actions, given while it is mounted (open or closed). */
+export function useStripActs(acts: StripActs): void {
   const held = useRef(acts);
   held.current = acts;
   const which = `${!!acts.onSearch}${!!acts.onCompose}`;
-  useEffect(() => {
-    if (!on) return undefined;
+  useLayoutEffect(() => {
     stripActs.push(held);
     actsChanged();
     return () => {
       stripActs.splice(stripActs.indexOf(held), 1);
       actsChanged();
     };
-  }, [on, which]);
+  }, [which]);
 }
 
 /** A full-screen layer covers the window and the strip with it: the strip goes, so a host's drag band over it drags (Blink reads app regions in page order, not by z-index). Focus on the strip comes back to it when the layer closes. */
@@ -117,33 +101,4 @@ export function useCoversStrip(on: boolean): void {
       if (held) requestAnimationFrame(() => { if (held.isConnected && document.activeElement === document.body) held.focus(); });
     };
   }, [on]);
-}
-
-/** Below this much room between a header's padding, its Search and New message move into its ⋯ menu. */
-const FOLD_BELOW = 340;
-
-/**
- * Desktop with the sidebar closed: the strip takes the header's first 180 px, so a narrow column (a thread open beside
- * the list in a small window) has no room for the title and every button. True while it has not.
- */
-export function useDesktopHeadFold(sidebarClosed: boolean): [RefObject<HTMLDivElement | null>, boolean] {
-  const head = useRef<HTMLDivElement>(null);
-  const [fold, setFold] = useState(false);
-  const active = IN_DESKTOP && sidebarClosed;
-  useLayoutEffect(() => {
-    const el = head.current;
-    if (!active || !el) {
-      setFold(false);
-      return;
-    }
-    const measure = () => {
-      const style = getComputedStyle(el);
-      setFold(el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < FOLD_BELOW);
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [active]);
-  return [head, fold];
 }
