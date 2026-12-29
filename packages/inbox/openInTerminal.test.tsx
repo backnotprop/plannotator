@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaunchRecord, InboxMessageWire, InboxProject, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
+import type { ThreadAttachCommand } from '@plannotator/core/inbox-wire-models';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -51,6 +52,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posted: string[] = [];
 let runReads = 0;
+let restoreClipboard: (() => void) | undefined;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -76,6 +78,8 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  restoreClipboard?.();
+  restoreClipboard = undefined;
 });
 
 async function settle() {
@@ -84,7 +88,7 @@ async function settle() {
   });
 }
 
-async function render(thread: InboxThread, run: InboxRun, where: { phone?: boolean; remote?: boolean | null } = {}) {
+async function render(thread: InboxThread, run: InboxRun, where: { phone?: boolean; remote?: boolean | null; attachCommands?: ThreadAttachCommand[] } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -115,7 +119,48 @@ async function render(thread: InboxThread, run: InboxRun, where: { phone?: boole
 const line = () => host!.querySelector<HTMLElement>('[data-run]');
 const open = () => host!.querySelector<HTMLButtonElement>('[data-run-open]');
 
+function recordClipboard(): string[] {
+  const saved = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const copied: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+  restoreClipboard = () => {
+    if (saved) Object.defineProperty(navigator, 'clipboard', saved);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  };
+  return copied;
+}
+
+async function clickMenuItem(selector: string) {
+  const item = document.querySelector<HTMLElement>(selector);
+  expect(item).not.toBeNull();
+  await act(async () => item!.click());
+  await settle();
+}
+
 if (hasDom) {
+  test.each([[false], [true]])('picks the intended session before copying an attach command (phone: %s)', async (phone) => {
+    const copied = recordClipboard();
+    const recent = { agent: 'Claude Code', session: '82ebf952', command: "cd '/work/ledger' && claude attach 82ebf952" };
+    const earlier = { agent: 'Claude Code', session: '4f1c9a2e', command: ATTACH };
+    await render(threadOf('4f1c9a2e'), runOf('working'), { phone, remote: true, attachCommands: [recent, earlier] });
+    await clickMenuItem('[data-thread-more]');
+    await clickMenuItem('[data-launch-item="attach"]');
+    expect(copied).toEqual([]);
+    const choices = document.querySelectorAll<HTMLElement>('[data-attach-session]');
+    expect([...choices].map(choice => choice.getAttribute('aria-label'))).toEqual(['Claude Code · 82ebf952', 'Claude Code · 4f1c9a2e']);
+    await act(async () => choices[phone ? 1 : 0]!.click());
+    expect(copied).toEqual([phone ? earlier.command : recent.command]);
+  });
+
+  test('copies the attach command in one click when an older Inbox provides a single command', async () => {
+    const copied = recordClipboard();
+    await render(threadOf('4f1c9a2e'), runOf('working'));
+    await clickMenuItem('[data-thread-more]');
+    await clickMenuItem('[data-launch-item="attach"]');
+    expect(copied).toEqual([ATTACH]);
+    expect(document.querySelector('[data-attach-session]')).toBeNull();
+  });
+
   test('a session waiting on Terminal has the button on the Inbox\'s computer, and its press re-reads the line', async () => {
     await render(threadOf('4f1c9a2e'), runOf('waiting_terminal'), { remote: false });
     expect(open()).not.toBeNull();

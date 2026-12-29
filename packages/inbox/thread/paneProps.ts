@@ -1,6 +1,7 @@
 import type { IconName } from '../icons';
 import type { ReactNode, Ref } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
+import type { ThreadAttachCommand } from '@plannotator/core/inbox-wire-models';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
 import type { CanvasReplyPart } from '../canvas/replyPart';
 import type { MachinesModel } from '../machines';
@@ -155,6 +156,7 @@ export interface ThreadPaneProps {
   decide?: OpenQuestionsDecide | null;
   run?: InboxRun | null;
   attachCommand?: string | null;
+  attachCommands?: readonly ThreadAttachCommand[];
   loadHistory?: () => Promise<unknown>;
   onRunChanged?: () => void;
   openedWith?: ReadonlySet<string> | null;
