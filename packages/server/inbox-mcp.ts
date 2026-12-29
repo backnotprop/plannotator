@@ -1791,12 +1791,20 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(asked.expand ? { expand: asked.expand.map((id) => ownMessageId(store, id)) } : {}),
         };
         // A thread only a linked machine holds: read there, the same read (inbox-mcp-far-read.ts).
-        const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
+        /** The session that reads for itself: not its subagent, nor the assistant's run. */
+        const readerThere = () => {
           const session = input.agent_session?.trim();
-          if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
+          return session && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session) ? session : null;
+        };
+        const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
+          const session = ids.length > 0 ? readerThere() : null;
+          if (session) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
           return answer;
         };
-        const far = await farThreadRead(context, input, wholeTo);
+        const far = await farThreadRead(context, input, wholeTo, (machine, ids) => {
+          const session = readerThere();
+          if (session) context.noteReadOnMachine?.(session, machine, ids);
+        });
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {

@@ -16,15 +16,17 @@ export type InboxStoredMessage = InboxMessage & {
   repeats?: Record<string, string>;
   /** On a reply typed in a window or on a paired device of the person's: the words are theirs alone, nothing the Inbox or an agent put in. */
   typed?: true;
+  /** The waking tags' sessions that read it: `read_by_agent` names one reader only. */
+  read_by_tagged?: string[];
 };
 
 /** Whether `message` holds a field only the store reads. */
-export const hasInboxStoreOnlyFields = (message: InboxStoredMessage): boolean => message.supersede_skipped !== undefined || message.repeats !== undefined || message.typed !== undefined;
+export const hasInboxStoreOnlyFields = (message: InboxStoredMessage): boolean => message.supersede_skipped !== undefined || message.repeats !== undefined || message.typed !== undefined || message.read_by_tagged !== undefined;
 
 /** `message` as any reader may get it: without the fields only the store reads. */
 export function withoutInboxStoreOnlyFields(message: InboxStoredMessage): InboxMessage {
   if (!hasInboxStoreOnlyFields(message)) return message;
-  const { supersede_skipped: _skipped, repeats: _repeats, typed: _typed, ...sent } = message;
+  const { supersede_skipped: _skipped, repeats: _repeats, typed: _typed, read_by_tagged: _readBy, ...sent } = message;
   return sent;
 }
 

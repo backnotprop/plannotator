@@ -589,6 +589,72 @@ describe("a reply its session's wake took and never delivered", () => {
     expect(await w.move(toCc.id, PI_B)).toBe("session_still_live");
   });
 
+  describe("read or answered by its session after all", () => {
+    /** A message for `ses-cc` whose claim was given up, with another agent's words below it: marked in the row, the thread and the message. */
+    const lost = async (kind: "message" | "tag") => {
+      const w = world();
+      await w.poll("ses-cc", "claude-code", Date.now() - 60_000);
+      await w.poll("ses-b", "pi", Date.now() - 60_000);
+      const asOwner = { kind: "agent" as const, host: "pi", session: "ses-b", name: null };
+      const tagging = () => {
+        const asked = w.store.sendMessage({ project_id: w.project.id, author: asOwner, body: "CSV or Parquet?", wakes: true }).message;
+        return w.store.sendReply(asked.id, { words: "@Claude, you pick.", idempotency_key: "r1", tags: [{ ...CC, wakes: true }] }).reply!;
+      };
+      const sent = kind === "tag" ? tagging() : w.sendTo(CC, "k1");
+      w.modClaim(sent.id, "ses-cc", { reported: "1" });
+      const note = w.store.sendMessage({ project_id: w.project.id, author: asOwner, body: "Noted.", reply_to: sent.id }).message;
+      const marked = async () => ({
+        ...(await w.reading(sent, "ses-cc")),
+        message: ((w.store.windowThread(sent.thread_id)!.messages.find((one) => one.id === sent.id) as { stuck?: string[] }).stuck ?? []).includes("ses-cc"),
+      });
+      expect(await marked()).toEqual(MARKED);
+      const reads = (session: string) => {
+        w.store.recordOwnRead(sent.thread_id, session);
+        w.store.recordAgentRead([sent.id], session);
+      };
+      const says = (reply_to: string) => w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses-cc", name: null }, body: "Done.", reply_to });
+      return { ...w, sent, note, marked, reads, says };
+    };
+    const MARKED = { row: true, thread: true, message: true };
+    const CLEAR = { row: false, thread: false, message: false };
+
+    test("a New message its resumed session read, then answered elsewhere in the thread", async () => {
+      const w = await lost("message");
+      w.reads("ses-cc");
+      expect(await w.marked()).toEqual(CLEAR);
+      w.says(w.note.id);
+      expect(await w.marked()).toEqual(CLEAR);
+    });
+
+    for (const order of [["ses-b", "ses-cc"], ["ses-cc", "ses-b"]] as const) {
+      test(`a tag read by ${order[0] === "ses-b" ? "the owner, then the tagged session" : "the tagged session, then the owner"}`, async () => {
+        const w = await lost("tag");
+        for (const session of order) {
+          expect(await w.marked()).toEqual(session === "ses-cc" || order[0] === "ses-b" ? MARKED : CLEAR);
+          w.reads(session);
+        }
+        expect(await w.marked()).toEqual(CLEAR);
+        expect(w.store.windowThread(w.sent.thread_id)!.messages.some((one) => "read_by_tagged" in one)).toBe(false);
+        expect(InboxStore.open(join(w.store.dir, "..")).hadBy(w.sent.id, "ses-cc")).toBe(true);
+      });
+    }
+
+    for (const kind of ["message", "tag"] as const) {
+      test(`a ${kind} its session answered with no read recorded`, async () => {
+        const w = await lost(kind);
+        w.says(w.sent.id);
+        expect(await w.marked()).toEqual(CLEAR);
+      });
+
+      test(`a ${kind} its session neither read nor answered still shows, whoever else read it and whatever it wrote besides`, async () => {
+        const w = await lost(kind);
+        w.reads("ses-b");
+        w.says(w.note.id);
+        expect(await w.marked()).toEqual(MARKED);
+      });
+    }
+  });
+
   test("the thread's read names only the latest item the session owes", async () => {
     const w = world();
     await w.poll("ses-a", "pi", Date.now() - 60_000);

@@ -281,6 +281,21 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     expect(w.store.thread(MSG(1))).toBeNull();
   });
 
+  test("a linked computer's later reply in the same thread counts as later here, and whether the session has it", async () => {
+    const w = laptop();
+    w.tag(2);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    w.tag(3);
+    expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: false }]);
+    w.farWakes.delivered(THREAD, MSG(3));
+    expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: true }]);
+    expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    w.tag(4, THREAD, "codex", { thread_id: MSG(9), command: { type: "reply", id: MSG(4), thread_id: MSG(9), reply_to: MSG(9), subject: "Other", body: "Another thread.", url: "http://studio/" } });
+    expect(w.farWakes.wakesOf(THREAD)).toHaveLength(3);
+    expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
+  });
+
   test("older replies that come with the newest one go into Codex in order, all or none across a restart, and never after the newest was taken", async () => {
     const w = laptop();
     const { command } = ((n: number) => ({ command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: `Can you look at the retry order? (${n})`, url: "http://studio/" } }))(2);
