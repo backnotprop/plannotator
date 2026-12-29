@@ -144,9 +144,14 @@ export function useSwarmPicks(input: {
   // Another project or computer in To: the new ones start there instead, and one that can't leaves To with a line saying so.
   const there = machines.find((m) => m.machine === input.threadMachine)?.launch;
   const kinds = there?.agents;
+  const place = `${input.threadMachine ?? ''}:${current?.id ?? ''}`;
+  const placed = useRef(place);
   useEffect(() => {
+    const moves = placed.current !== place;
+    placed.current = place;
     if (!keeps) return setNews((was) => (was.length ? [] : was));
-    if (news.length === 0) return;
+    // To as it was, its computer no longer starting any: they stay, and the Send is refused (`needSwarmStarts`).
+    if (news.length === 0 || (!moves && !startsThere)) return;
     const can = (p: SwarmNewPick) => startsThere && (!kinds || kinds.some((a) => a.agent === p.start.agent));
     const gone = news.filter((p) => !can(p));
     const project = there?.projects.find((p) => p.id === current?.id);
@@ -159,7 +164,7 @@ export function useSwarmPicks(input: {
     if (gone.length > 0) input.say(`${gone.map(newName).join(', ')} can't start there, so ${gone.length > 1 ? 'they were' : 'it was'} taken out of To.`);
     if (gone.length > 0 || moved.some((p, i) => p.key !== news[i]!.key)) setNews(moved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [input.threadMachine, current?.id, keeps, startsThere, kinds, startingKey]);
+  }, [place, keeps, startsThere, kinds, startingKey]);
   const flipNew = (start: ComposeStart, key: string) => {
     if (key === startingKey) return;
     const base = key.split('#')[0]!;
