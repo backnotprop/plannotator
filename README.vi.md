@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | Tiếng Việt
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | Tiếng Việt
 </p>
 
 <p align="center">
@@ -43,9 +43,9 @@
 
 # Plannotator
 
-**⭐️ MỚI:** [Plannotator Inbox](https://plannotator.ai/inbox/) là lớp rà soát còn thiếu giữa bạn và công việc đa agent. Nó đưa lên bề mặt các quyết định, prototype, biến thể, kế hoạch và mọi thứ bạn cần để luôn nắm bắt tình hình. Hoạt động với mọi coding agent và trợ lý cá nhân.
+**⭐️ MỚI:** [Plannotator Inbox](https://plannotator.ai/inbox/): một hộp thư quyết định là lớp rà soát còn thiếu giữa bạn và công việc đa agent. Nó đưa lên bề mặt các quyết định, prototype, biến thể, kế hoạch và mọi thứ bạn cần để luôn nắm bắt tình hình. Hoạt động với mọi coding agent và trợ lý cá nhân.
 
-Plannotator là một giao diện rà soát chạy cục bộ trên trình duyệt dành cho các coding agent AI: Claude Code, Codex, Copilot CLI, Gemini CLI, OpenCode, Kiro, Droid, Amp, DeepSeek Harness và Pi. Plannotator Inbox cũng hoạt động với các trợ lý cá nhân (Grok Bot, Muse, Hermes, OpenClaw).
+Plannotator là một giao diện rà soát chạy cục bộ trên trình duyệt dành cho các coding agent AI: Claude Code, Codex, Copilot CLI, Gemini CLI, OpenCode, Kiro, Droid, Amp, DeepSeek Harness, ZCode và Pi. Plannotator Inbox cũng hoạt động với các trợ lý cá nhân (Grok Bot, Muse, Hermes, OpenClaw).
 
 **Nó cắm thẳng vào agent của bạn** thông qua plugin, hook và lệnh. Khi agent đề xuất một quyết định, một kế hoạch, một bản html, hoặc khi nó làm xong việc, ứng dụng mở trong trình duyệt của bạn và bạn đánh dấu, bình luận, rồi gửi phản hồi trực tiếp cho agent để nó xử lý.
 
@@ -88,7 +88,7 @@ Với một thay đổi lớn, hãy bắt đầu bằng [guided review](https://
   <a href="https://plannotator.ai/inbox/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox trên máy tính và điện thoại: các thread từ nhiều agent được nhóm theo nhu cầu của từng agent, một câu hỏi với các lựa chọn bằng hình ảnh mở cạnh danh sách, và một câu hỏi kèm biểu đồ trên điện thoại" width="720" />
+      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox - một hộp thư quyết định trên máy tính và điện thoại: các thread từ nhiều agent được nhóm theo nhu cầu của từng agent, một câu hỏi với các lựa chọn bằng hình ảnh mở cạnh danh sách, và một câu hỏi kèm biểu đồ trên điện thoại" width="720" />
     </picture>
   </a>
 </p>
@@ -97,7 +97,7 @@ Với một thay đổi lớn, hãy bắt đầu bằng [guided review](https://
   <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>Xem demo</strong></a> · <a href="https://plannotator.ai/inbox/">Tìm hiểu thêm về Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">Tài liệu</a>
 </p>
 
-Plannotator Inbox là một cửa sổ cục bộ duy nhất, nơi các agent để lại cho bạn tin nhắn, câu hỏi, tệp và guided review trong khi chúng tiếp tục làm việc. Trả lời một câu hỏi bằng một cú nhấp, chú thích một tệp, và nhấn Send khi bạn sẵn sàng. Không có gì giữ phiên agent mở trong lúc bạn làm việc, và câu trả lời của bạn quay lại đúng phiên đã hỏi.
+Plannotator Inbox là một hộp thư quyết định cho AI, một cửa sổ cục bộ duy nhất, nơi các agent để lại cho bạn tin nhắn, câu hỏi, tệp và guided review trong khi chúng tiếp tục làm việc. Trả lời một câu hỏi bằng một cú nhấp, chú thích một tệp, và nhấn Send khi bạn sẵn sàng. Không có gì giữ phiên agent mở trong lúc bạn làm việc, và câu trả lời của bạn quay lại đúng phiên đã hỏi.
 
 ```
 plannotator inbox
@@ -257,7 +257,7 @@ Sau đó hoàn tất bước dành cho agent của bạn:
 |---|---|---|
 | **Amp** | Sao chép [`plannotator.ts`](apps/amp-plugin/plannotator.ts) vào `~/.config/amp/plugins/`, rồi `thread: reload configuration`. Các workflow nằm trong command palette. | [README](apps/amp-plugin/README.md) |
 | **Claude Code** | `/plugin marketplace add backnotprop/plannotator`, rồi `/plugin install plannotator@plannotator`. Khởi động lại Claude Code. | [README](apps/hook/README.md) |
-| **Codex** | Không cần làm gì. Plan review được bật tự động qua `Stop` hook thử nghiệm của Codex (macOS/Linux/WSL; trên Windows gốc, hook của Codex đang thử nghiệm và installer in ra các bước cài đặt thủ công). Đã gồm các skill `$plannotator-review`, `$plannotator-annotate` và `$plannotator-last`. | [README](apps/codex/README.md) |
+| **Codex** | Không cần làm gì. Plan review được bật tự động qua `Stop` hook thử nghiệm của Codex (macOS/Linux/WSL; trên Windows gốc, hook của Codex đang thử nghiệm và installer in ra các bước cài đặt thủ công). Đã gồm các skill `$plannotator-review`, `$plannotator-annotate` và `$plannotator-last`. Cũng có một plugin Codex với cùng các skill đó (`codex plugin marketplace add backnotprop/plannotator`, rồi `codex plugin add plannotator@plannotator`); nó chỉ thêm skill và cần lệnh `plannotator` từ installer ở trên. | [README](apps/codex/README.md) |
 | **Copilot CLI** | `/plugin marketplace add backnotprop/plannotator`, rồi `/plugin install plannotator-copilot@plannotator`. Khởi động lại. Plan review kích hoạt trong plan mode (`Shift+Tab`). | [README](apps/copilot/README.md) |
 | **DeepSeek Harness** | Thêm `@plannotator/dsh` trên trang Plugins của DSH, hoặc chạy `dsh plugin --profile <profile> add @plannotator/dsh`. Plan review mở khi `exit_plan_mode`. Plugin thêm `/plannotator-review`, `/plannotator-annotate` và `/plannotator-last`, các lệnh này mở mà không chặn phiên làm việc. | [README](apps/dsh-plugin/README.md) |
 | **Droid** | `droid plugin marketplace add https://github.com/backnotprop/plannotator`, rồi `droid plugin install plannotator@plannotator`. Chỉ có lệnh, chưa chặn được kế hoạch. | [README](apps/droid-plugin/README.md) |
@@ -266,6 +266,7 @@ Sau đó hoàn tất bước dành cho agent của bạn:
 | **OpenCode** | Thêm `"plugin": ["@plannotator/opencode@latest"]` vào `opencode.json`. Khởi động lại OpenCode. | [README](apps/opencode-plugin/README.md) |
 | **Pi** | Bỏ qua installer. Chỉ cần `pi install npm:@plannotator/pi-extension`. Khởi động Pi với `--plan`, hoặc bật/tắt bằng `/plannotator-plan-mode`. | [README](apps/pi-extension/README.md) |
 | **T3 Code** | Với các thread Claude trong T3: chạy `plannotator t3 --help` và làm theo hai bước của nó (đăng nhập T3 một lần, thêm mục MCP `--t3`). Câu trả lời trong Inbox của bạn sau đó đến trong thread dưới dạng các lượt mới. Các thread Codex trong T3 cũng nhận được khi T3 chạy trên cùng một máy, không cần cài thêm gì. | [README](packages/t3-code/README.md) |
+| **ZCode** | Không cần làm gì. Installer ghi các lệnh, bốn hook (plan review, ngữ cảnh lập kế hoạch, nhắc compact, cache Stop) và máy chủ MCP Inbox vào `~/.zcode`. ZCode Desktop và CLI. | [README](apps/zcode/README.md) |
 
 **Cập nhật:** chạy lại installer để cập nhật binary và slash command. Nó cũng cập nhật plugin Claude Code đã cài khi lệnh `claude` có trong PATH của bạn (từ chối bằng `--skip-claude-plugin`); nếu không, hãy chạy `claude plugin marketplace update plannotator`, rồi `claude plugin update plannotator@plannotator`, rồi khởi động lại Claude Code (chỉ làm mới marketplace thôi thì plugin không được cập nhật). Pi: `pi update --extensions` (một lệnh `pi update` thường chỉ cập nhật Pi).
 
@@ -310,8 +311,8 @@ thông lệ.
 Lệnh bao quát các vị trí binary thông lệ trên macOS, Linux, WSL và Windows;
 `sem` sidecar được quản lý; skill, lệnh, hook,
 policy, cache của installer, cùng các tệp Amp/Kiro nhận diện được; và các bản
-cài Claude Code, Copilot CLI, Droid, Pi và VS Code đã phát hiện thông qua CLI
-của host tương ứng. Các cài đặt JSONC dùng chung được sửa một cách phẫu thuật,
+cài Claude Code, Copilot CLI, Droid, Pi, ZCode và VS Code đã phát hiện thông qua CLI
+của host tương ứng hoặc tệp cấu hình của chúng. Các cài đặt JSONC dùng chung được sửa một cách phẫu thuật,
 còn các cập nhật JSON nghiêm ngặt giữ nguyên thụt lề, kiểu kết thúc dòng và
 kiểu dấu ngắt dòng cuối tệp của tệp. Các tệp tùy chỉnh
 hoặc không nhận diện được, skill tùy chọn cài riêng, tích hợp cục bộ theo dự
@@ -537,11 +538,12 @@ kiến trúc triển khai.
 | `PLANNOTATOR_REMOTE` | `1`/`true` cho chế độ remote, `0`/`false` cho cục bộ, không đặt để tự phát hiện SSH |
 | `PLANNOTATOR_PORT` | Cổng cố định (mặc định: ngẫu nhiên ở cục bộ, `19432` ở remote) |
 | `PLANNOTATOR_BROWSER` | Trình duyệt tùy chỉnh để mở kế hoạch. `none` (cũng như `false`, `0`, `off`, `no`, `true`, `1`, `:`) không mở trình duyệt nào; URL của phiên luôn được in ra. |
+| `PLANNOTATOR_PRESENTER` | Một chương trình presenter bên ngoài (ví dụ plugin [Herdr](https://github.com/plannotator/herdr-plannotator)) hiển thị các phiên trong bề mặt riêng của nó thay vì trình duyệt và đóng chúng khi kết thúc. Cũng là khóa `presenter` trong `~/.plannotator/config.json`. Presenter bị lỗi sẽ quay lại trình duyệt. |
 | `PLANNOTATOR_AI` | `disabled` để tắt Ask AI, Review Agents và Guided Review |
 | `PLANNOTATOR_SHARE` | `disabled` để tắt chia sẻ URL |
 | `PLANNOTATOR_SHARE_URL` | Base URL tùy chỉnh cho liên kết chia sẻ (portal tự host) |
 | `PLANNOTATOR_PASTE_URL` | Base URL của API dịch vụ paste |
-| `PLANNOTATOR_ORIGIN` | Ghi đè phát hiện agent: `claude-code`, `amp`, `droid`, `opencode`, `codex`, `copilot-cli`, `gemini-cli`, `kiro-cli`, `pi` |
+| `PLANNOTATOR_ORIGIN` | Ghi đè phát hiện agent: `claude-code`, `amp`, `droid`, `opencode`, `codex`, `copilot-cli`, `gemini-cli`, `kiro-cli`, `pi`, `oh-my-pi`, `mistral-vibe`, `qwen-code`, `dsh`, `zcode`, `antigravity` |
 | `PLANNOTATOR_JINA` | `0`/`false` để tắt Jina Reader cho chú thích URL |
 | `JINA_API_KEY` | API key của Jina Reader để có giới hạn tốc độ cao hơn |
 | `PLANNOTATOR_DATA_DIR` | Thư mục gốc cho các tệp do Plannotator quản lý (kế hoạch, lịch sử, bản nháp, `config.json`). Mặc định: `~/.plannotator`; nếu thư mục đó không tồn tại và `$XDG_DATA_HOME` được đặt thành một đường dẫn tuyệt đối, `$XDG_DATA_HOME/plannotator` được dùng thay thế (cũng dùng khi `~/.plannotator` không chứa dữ liệu nào của Plannotator nhưng thư mục XDG thì có). `plannotator data-dir` in ra thư mục đang dùng |
@@ -556,8 +558,11 @@ export PLANNOTATOR_DATA_DIR=~/.local/share/plannotator
 
 ## Phát triển
 
+Dùng Bun cho các bản build từ mã nguồn để các bản vá phụ thuộc của repo được áp dụng.
+Một phụ thuộc file-tree chưa vá có thể khiến trang Code Review trống trơn.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 bun run dev:hook       # Plan review server
 bun run dev:review     # Code review editor

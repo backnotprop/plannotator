@@ -18,7 +18,8 @@ review trong `~/.plannotator/review-skills.json`:
 { "version": 1, "enabled": ["security-review", "api-contracts"] }
 ```
 
-Tên là tên thư mục của skill. Chạy một code review, chọn skill, chạy nó.
+Tên là tên thư mục của skill, hoặc `plugin:skill` đối với skill đi kèm
+một plugin (xem bên dưới). Chạy một code review, chọn skill, chạy nó.
 Các phát hiện quay lại như hiện nay.
 
 Không có `review-skills.json`? Bạn nhận review mặc định, không đổi.
@@ -37,12 +38,49 @@ khi cần từ nơi chúng vốn đang ở.
 
 ## Điều gì được tính là một skill
 
-Tên là tên thư mục. Hướng dẫn là phần thân `SKILL.md` với
+Một skill trong một thư mục toàn cục của bạn được đặt tên theo tên thư mục của nó. Skill Claude Code đồng bộ từ claude.ai (`~/.claude/skills/synced/<account>/`) cũng vậy.
+
+Skill từ các plugin bạn đã cài và bật cho người dùng của mình cũng được liệt kê.
+Skill của một plugin Claude Code hoặc Codex, hay của một extension Qwen Code, được đặt tên
+`plugin:skill`, ví dụ `github:pr-comments`. Skill của một extension Gemini CLI,
+và skill trong một thư mục mà cấu hình OpenCode của bạn liệt kê, giữ tên thư mục
+của chúng. Một plugin bạn đã tắt, hoặc cài cho một dự án, sẽ không được liệt kê.
+
+Hướng dẫn là phần thân `SKILL.md` với
 khối frontmatter ở đầu đã bị loại bỏ. Plannotator không đọc
 frontmatter: không `name`, không `description`, không YAML.
 
-Chỉ skill toàn cục. Một skill được commit vào repo sẽ bị bỏ qua. (Nếu không, một pull request từ
-một fork có thể thả hướng dẫn thẳng vào reviewer của bạn.)
+## Skill được commit vào repo
+
+Khi bạn rà soát thay đổi của chính mình (công việc chưa commit, một nhánh cục bộ, một
+worktree khác), các skill trong cây làm việc đang được rà soát cũng được liệt kê:
+`.claude/skills/` và `.agents/skills/` ở gốc repo. Chúng được đặt tên
+theo tên thư mục và gắn nhãn `repo` trong bộ chọn. Bật một skill từ
+bộ chọn; nó được bật chỉ cho repo đó, trong mọi worktree của cùng bản clone.
+Một repo khác có skill cùng tên sẽ bắt đầu với skill đó ở trạng thái tắt. Bộ chọn
+ghi lại nó dưới thư mục của bản clone trong `review-skills.json`:
+
+```json
+{
+  "version": 1,
+  "enabled": ["security-review"],
+  "repos": { "/Users/you/code/shop": ["pr-review"] }
+}
+```
+
+Nếu một skill của chính bạn có cùng tên, cả hai đều được liệt kê, mỗi skill cho biết
+nó đến từ đâu, và bạn bật từng skill riêng. Trong trình đơn thả xuống rà soát,
+mỗi skill mang cùng nhãn như trong bộ chọn: `repo` cho skill của repo,
+thư mục harness (`claude`, `codex`, ...) cho skill của bạn.
+
+Một bản Plannotator cũ hơn không biết `repos`: nếu nó bật một skill, nó ghi lại
+tệp mà không có mục đó, và các skill của repo bạn đã bật sẽ tắt cho đến khi bạn bật
+lại chúng. Điều này xảy ra khi hai bản cài khác phiên bản dùng chung một thư mục
+dữ liệu, ví dụ một CLI và một extension Pi.
+
+Một pull request không liệt kê skill nào của repo, nên một pull request không thể thay đổi
+hướng dẫn mà nó được rà soát bằng. Plugin cài cho một
+dự án cũng vậy.
 
 ## Chuyển từ profile JSON
 
