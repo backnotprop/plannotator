@@ -142,3 +142,4 @@ test('a draft started on the computer with a picture and a file opens on the pho
   await mobile.screenshot({ path: join(shotsDir, 'phone-sent-390.png') });
   await phone.close();
 });
+// check run only

@@ -670,3 +670,4 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 600]] as const) 
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });
   });
 }
+// check run only

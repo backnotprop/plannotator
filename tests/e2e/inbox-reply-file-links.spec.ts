@@ -151,3 +151,4 @@ test('each file the sent reply commented on opens from its row; a drawing shows;
     await removeInboxScratch(root);
   }
 });
+// check run only

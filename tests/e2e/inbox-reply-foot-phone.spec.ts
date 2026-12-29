@@ -415,3 +415,4 @@ test('a computer: Send, the paperclip, Skills and the mic at the left, the bin a
   expect(await spots(page)).toEqual(before);
   await context.close();
 });
+// check run only

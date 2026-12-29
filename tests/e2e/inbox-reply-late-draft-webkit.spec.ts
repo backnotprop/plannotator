@@ -143,3 +143,4 @@ test('two devices type in one reply: every word typed on either is saved, and ne
   await ipadContext.close();
   await macContext.close();
 });
+// check run only

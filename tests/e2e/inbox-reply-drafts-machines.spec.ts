@@ -453,3 +453,4 @@ test('a peer without linked drafts gets the words only after it upgrades', async
   await expect.poll(() => onDisk(mini, id), { timeout: 60_000 }).toBe(words);
   await expect(box(page)).toHaveValue(words);
 });
+// check run only

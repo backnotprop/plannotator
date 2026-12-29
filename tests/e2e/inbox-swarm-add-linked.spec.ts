@@ -421,3 +421,4 @@ test('4. Add an agent: the list never opens under the thread header; its first r
   await expect(page.locator(`[data-swarm-member="${first.session}"] [data-swarm-state]`)).toHaveText('not joined yet');
   expect(errors).toEqual([]);
 });
+// check run only

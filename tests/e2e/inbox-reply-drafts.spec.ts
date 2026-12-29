@@ -240,3 +240,4 @@ test('Discard drops the words; typing again and Send clears them, and the row go
   await expect(row(page, threads.news).locator('[data-draft-label]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
+// check run only

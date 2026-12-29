@@ -223,3 +223,4 @@ test('the feedback in a sent reply reads at text size; an agent message keeps it
     await removeInboxScratch(root);
   }
 });
+// check run only
