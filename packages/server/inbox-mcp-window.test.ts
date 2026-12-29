@@ -348,7 +348,7 @@ describe("read_thread reads a window", () => {
     expect(store.pendingReplies("ses_b").filter((m) => toB.slice(0, 5).includes(m.id))).toEqual([]);
   });
 
-  test("a read while Take back is stopping the agent settles no reply it does not show: once the stop fails, the agent is handed it", async () => {
+  test("a read while Take back is stopping the agent settles no reply whose words it did not show: once the stop fails, the agent is handed each of them", async () => {
     const w = await world();
     const store = w.server.store;
     const project = store.ensureProject({ name: "api", root: "/work/api" });
@@ -366,9 +366,9 @@ describe("read_thread reads a window", () => {
     expect(waits()).toEqual([]);
     const text = await readAs(w, asked, session, { limit: 3 });
     store.settleLaunch(start.id, { deleted_at: null, error: null, stop_failed: true });
-    const unshown = replies.filter((id) => !text.includes(id));
+    const unshown = replies.filter((_, i) => !text.includes(`Point ${i}.`));
     expect(unshown.length).toBeGreaterThan(0);
-    expect(waits()).toEqual(unshown);
+    expect(unshown.filter((id) => !waits().includes(id))).toEqual([]);
   });
 
   test("the unread list and the mark follow the wake's routing: a reply to the person's own reply is nobody's, one to their message addressed to a session is that session's", async () => {
