@@ -1043,7 +1043,8 @@ export function createInboxLaunch(options: {
   const threadLaunch = (threadId: string): InboxMessage | undefined => {
     const run = store.scheduledRunOf(threadId);
     if (run) return run;
-    const launches = launchesOf(threadId).filter((m) => m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at));
+    // An agent a reply started beside the thread's own (`started_with`) has its line under that reply.
+    const launches = launchesOf(threadId).filter((m) => !m.started_with && (m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at)));
     const switched = store.coordinatorSwitchOf(threadId);
     if (!switched) return launches.at(-1) ?? store.message(threadId) ?? undefined;
     const after = store.messageCursor(switched.id) ?? 0;
@@ -1055,7 +1056,7 @@ export function createInboxLaunch(options: {
   };
   /** Each thread's launch (`threadLaunch`), in one pass over the launches for a whole list read. */
   const latestLaunches = (): Map<string, InboxMessage> => {
-    const latest = new Map(roots().map((m) => [m.thread_id, m]));
+    const latest = new Map(roots().filter((m) => !m.started_with).map((m) => [m.thread_id, m]));
     for (const threadId of latest.keys()) {
       if (!store.hasCoordinatorSwitch(threadId)) continue;
       const own = threadLaunch(threadId);
