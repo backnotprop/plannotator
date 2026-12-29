@@ -83,6 +83,11 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
         if (setUp) await sheet.locator('[data-claude-cloud-done]').click();
         await expect(sheet).toHaveCount(0);
         await expect(dialog(page).locator('[data-compose-repo]')).toContainText(project);
+        await page.screenshot({ path: join(shots, `08-linked-${here.name}.png`) });
+        await dialog(page).locator('[data-compose-repo]').click();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(shots, `08b-linked-menu-${here.name}.png`) });
+        await page.keyboard.press('Escape');
         await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
         await dialog(page).locator('[data-compose-send]').click();
         await expect(dialog(page)).toHaveCount(0);
