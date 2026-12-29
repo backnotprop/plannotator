@@ -13074,25 +13074,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const its = starts.to?.session ?? session;
           if (!starts.delivery && store.removedFrom(threadId).has(its)) return calledOff();
           if (!inboxCanRemove(store.threadMessages(threadId), its)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
-          const { rex, error } = starts.launch;
-          let end: (() => Promise<void>) | null = null;
           try {
-            // One in Rex keeps its tab whatever is called off here.
-            if (!starts.delivery && (!rex || rex.unavailable || rex.refused || error)) end = launch.callOff(starts.id);
+            if (!starts.delivery) {
+              await launch.removeStart(starts.id);
+              try {
+                store.removeFromThread(threadId, its, lineByOf(req, body));
+              } catch (cause) {
+                // Gone already, or never counted in the thread: it is stopped all the same.
+                if (!(cause instanceof InboxError && (cause.code === "not_in_thread" || cause.code === "last_agent"))) throw cause;
+              }
+              return calledOff();
+            }
           } catch (cause) {
             if (!(cause instanceof InboxError && cause.code === "agent_has_it")) throw cause;
           }
-          if (end) {
-            try {
-              store.removeFromThread(threadId, its, lineByOf(req, body));
-            } catch (cause) {
-              if (!(cause instanceof InboxError && cause.code === "not_in_thread")) throw cause;
-            }
-            await end();
-            return calledOff();
-          }
           // Shown as starting when it was pressed (its start's own id). By its session's name it is a running agent's Remove.
-          if (session.startsWith("launch:") && !error) throw new InboxError("agent_has_it", "The agent already has this message.");
+          if (session.startsWith("launch:") && !starts.launch.error) throw new InboxError("agent_has_it", "The agent already has this message.");
         }
         if (removeAgentMatch[2]) return json({ thread_id: threadId, removed: store.undoRemoveFromThread(threadId, session).removed ?? [] });
         // An agent's command (its `by`) is kept on the removal, so the thread says who removed it.

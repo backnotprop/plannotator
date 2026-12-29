@@ -82,7 +82,7 @@ test("an agent that would not stop stays in the thread and Remove says so; press
     const { session_ref: ref } = (await message()).launch!;
     fake.faults.stopFails = "It would not stop.";
     try {
-      expect(await remove()).toMatchObject({ status: 502, code: "close_failed", error: "Its agent did not stop. Try again." });
+      expect(await remove()).toMatchObject({ status: 400, code: "close_failed", error: "Its agent did not stop. Try again." });
     } finally {
       delete fake.faults.stopFails;
     }
