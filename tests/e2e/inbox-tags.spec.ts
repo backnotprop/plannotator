@@ -360,7 +360,7 @@ test('the thread head shows the agents in the thread overlapping, the row beside
   await shot(page, '6-thread-head-desktop', { clip: { selector: '.ib-pbody > .ib-tmeta[data-thread-meta]', pad: 40 } });
   const row = page.locator(`.ib-lbody [data-thread-id="${world.tags.ids.t3}"]`).first();
   await expect(row.locator('[data-row-agents]')).toHaveAttribute('data-row-agents', '2');
-  await expect(row.locator('[data-row-agents]')).toHaveAttribute('aria-label', 'Pi and Claude Code');
+  await expect(row.locator('[data-row-agents]')).toHaveAttribute('aria-label', 'Claude Code and Pi');
   await shot(page, '7-list-row-desktop', { clip: { selector: `.ib-lbody [data-thread-id="${world.tags.ids.t2}"]`, pad: 24 } });
   await shot(page, '7-list-desktop');
 });
