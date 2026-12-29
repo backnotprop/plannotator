@@ -23,13 +23,13 @@ const Name = ({ text }: { text: string }) => (
   </span>
 );
 
-const NEW_LABEL = 'New';
+const ALL_LABEL = 'All';
 /** The tooltip sits in the room between the row and the first thread's words, never over them. */
 const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
-  priority: 'agents ranked for you',
+  priority: 'that wait on you, what agents ranked first',
   done: 'with every pull request merged or closed',
   sent: 'you sent in, by your last message',
 };
@@ -84,12 +84,6 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
   return (
     <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
       <div className="ib-vsw-set" onPointerDown={holdThroughPress}>
-        <span className="ib-vsw-i">
-          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={() => pick(null)} data-view-switch-new="">
-            <Name text={NEW_LABEL} />
-          </button>
-        </span>
-        <span className="ib-vsw-div" aria-hidden="true" />
         {views.map((v) => (
           <span key={v.key} className="ib-vsw-i">
             <Tip content={viewTip(v.key, v.count)} side="bottom" align="start" sideOffset={TIP_GAP}>
@@ -106,6 +100,11 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
             </Tip>
           </span>
         ))}
+        <span className="ib-vsw-i">
+          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={() => pick(null)} data-view-switch-new="">
+            <Name text={ALL_LABEL} />
+          </button>
+        </span>
       </div>
       {onRefresh && (
         <button type="button" className="ib-vsw-re" aria-label="Refresh the list" onClick={onRefresh} data-view-refresh="" data-refreshing={refreshSpin != null ? '' : undefined}>

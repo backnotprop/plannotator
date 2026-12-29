@@ -1,11 +1,11 @@
 /** The Priority view as the list reads it while on (app/useListView.ts), as Recent activity's `useRecentActivity`. */
 import { useMemo, useRef } from 'react';
-import { inboxHostName, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
+import { inboxHostName, inboxSectionWaitsOnPerson, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
 import type { ListSort } from '../listView';
 import { useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { titleOf } from '../components/rowParts';
 import { noticeLatest } from '../archiveLeave';
-import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
+import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, waitsLong, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
 
 export interface PriorityView {
   sort: ListSort;
@@ -26,7 +26,9 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
     drawn.current = { sort, entries };
     return entries;
   }, [sort, now]);
-  const key = useMemo(() => (on ? priorityKeys(held) : null), [on, held]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the clock of the last whole sort: no row turns old under the pointer.
+  const at = useMemo(() => Date.now(), [sort]);
+  const key = useMemo(() => (on ? priorityKeys(held, at) : null), [on, held, at]);
   const names = useMemo<PriorityNames>(() => {
     let agents: ReturnType<typeof agentsOf> | null = null;
     return {
@@ -39,13 +41,13 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
     () =>
       key
         ? {
-            sort: { ...listSort, by: key },
+            sort: { ...listSort, by: key, waiting: (row) => (held.has(row.thread_id) ? null : waitsLong(row, at) ? 'old' : 'waiting') },
             sections: (sections, live) => prioritySections(sections, now, live ? now : held),
-            holds: (row) => inPriority(row, now, held),
-            infos: (sections) => priorityInfos(sections, key, (id) => (now.get(id) ?? held.get(id))!, titleOf, names),
+            holds: (row) => inPriority(row, now, held) || inboxSectionWaitsOnPerson(row.section),
+            infos: (sections) => priorityInfos(sections, key, (id) => (now.get(id) ?? held.get(id))!, titleOf, names, (id) => held.has(id)),
           }
         : null,
-    [key, listSort, now, held, names],
+    [key, listSort, now, held, names, at],
   );
 }
 

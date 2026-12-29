@@ -5,14 +5,14 @@
  */
 
 import { beforeDrafts } from '../data/apply/draft';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useCoordinatorListIds, withoutCoordinators } from '../coordinator/coordinatorStore';
 import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilterAt } from '../listFilter';
-import { doneAt, doneRowsOf, doneSections, filterSections, foldedBand, outsideDone, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
+import { allSections, doneAt, doneRowsOf, doneSections, filterSections, foldedBand, outsideDone, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -24,6 +24,7 @@ import { broughtSections, curatedShown } from '../super/quietList';
 import { useRecentActivity } from '../listFilterRecent';
 import { recentViewSections, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
+import { anyInPriority } from '../priorityView/model';
 import { useInPriority, usePriorityView } from '../priorityView/usePriorityView';
 import { useRecentActs } from '../recentActs';
 import { listCovered } from './focus';
@@ -129,7 +130,17 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // The list's filter (listFilter.ts): this browser's picks; on a project's page its Project picks step aside, on a
   // tag's list its Tag picks. The day is in the keys so Today and the last N days move on at midnight.
   const viewPlace = listPlaceOf(route);
-  const [listFilterPicks, setListFilter] = useListFilterAt(viewPlace);
+  const [picksKept, setListFilter] = useListFilterAt(viewPlace);
+  useRecentViewLeaves(viewPlace);
+  const recentView = useRecentView(viewPlace);
+  useSentViewLeaves(viewPlace);
+  const sentView = useSentView(viewPlace);
+  // The list opens on Priority, or on All with nothing in it: decided once each time it is opened.
+  const opens = useRef<{ place: string | null; priority: boolean }>({ place: null, priority: false });
+  if (viewPlace === null) opens.current = { place: null, priority: false };
+  else if (latest && opens.current.place !== viewPlace) opens.current = { place: viewPlace, priority: anyInPriority(latestGroups, latest.ranking, filterList) };
+  const onPriority = opens.current.priority && !recentView && !sentView && !picksKept.notSeen && !picksKept.done && !picksKept.priority && !picksKept.all;
+  const listFilterPicks = useMemo(() => (onPriority ? { ...picksKept, priority: true, viewIn: viewPlace ?? '' } : picksKept), [picksKept, onPriority, viewPlace]);
   const listFilterScoped = listProject !== null;
   const listFilterDay = localDay(Date.now());
   // Until the list is read its tags are not known: the Tag picks hold (no moment of unfiltered rows).
@@ -149,13 +160,9 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // Recent activity, a view of this list (listRecentView.ts; not a filter, kept nowhere): one list, newest first by
   // when the person last acted (listFilterRecent.ts), within the filter's picks, its rows and places as of the last
   // whole sort. Leaving this list ends it. Back to a list the thread covered sorts it whole too (`useCoveredBacks`).
-  useRecentViewLeaves(viewPlace);
-  const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
   // Last sent, Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
   // in, one list, newest send first, within the filter's picks. The two never show together.
-  useSentViewLeaves(viewPlace);
-  const sentView = useSentView(viewPlace);
   const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
   // Priority (priorityView/): what agents ranked, within the filter's picks.
   const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows);
@@ -169,7 +176,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     if (priority) return priority.sections(kept, live);
     // The age reaches back from the clock now, so a row whose act has aged past the hours is gone at the next redraw;
     // only the rows' places hold to the last whole sort, so none moves under the pointer (listFilterRecent.ts).
-    return recent.held ? recentViewSections(listed, outsideDone(kept), recent.held, Date.now()) : listFilterApplied.notSeen ? outsideDone(kept) : kept;
+    return recent.held ? recentViewSections(listed, outsideDone(kept), recent.held, Date.now()) : listFilterApplied.notSeen ? outsideDone(kept) : allSections(kept);
   };
   /** The list as the person reads it: `filterList`, then the filter. "N new" and the rows read this. */
   const filterRows = useCallback(
@@ -199,7 +206,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const listSortShown = useMemo(() => {
     if (lastSent.held) return lastSent.sort;
     if (doneView) return { ...listSort, by: doneAt };
-    return priority ? { ...priority.sort, priority: priority.infos(listSections ?? []) } : recent.sort;
+    return priority ? { ...priority.sort, priority: priority.infos(listSections ?? []) } : recentView || listFilterPicks.notSeen ? recent.sort : { ...listSort, whole: true };
   }, [lastSent, priority, recent.sort, listSections, doneView, listSort]);
   /** The filter's picks alone, before Recent activity's view or Last sent's (null while neither is on). */
   const pickedSections = useMemo(() => {

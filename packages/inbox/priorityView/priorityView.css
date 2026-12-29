@@ -74,3 +74,8 @@
   .ib-rk-card > .ib-rk-chips { margin-left: 0; }
 }
 [data-priority-list] { container: ib-rk-list / inline-size; }
+
+/* The headings under the ranked threads (parts.tsx). */
+.pn-inbox .ib-lbody .ib-part-h { background: var(--card); }
+.ib-part-h { font-weight: 500; color: var(--muted-foreground); }
+.ib-part-h:not(:first-child) { margin-top: 12px; }

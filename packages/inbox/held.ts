@@ -47,6 +47,21 @@ export function doneSections(sections: readonly InboxListSection[]): InboxListSe
   return sections.filter((section) => !foldedBand(section.id)).map((section) => ({ ...section, threads: rows.filter((row) => row.section === section.id) }));
 }
 
+const quietDone = new WeakMap<InboxListRow, InboxListRow>();
+/** A finished row where every thread is listed reads as a read one. */
+function asRead(row: InboxListRow): InboxListRow {
+  if (!row.unread) return row;
+  let quiet = quietDone.get(row);
+  if (!quiet) quietDone.set(row, (quiet = { ...row, unread: false }));
+  return quiet;
+}
+
+/** All: every thread in its own section, the snoozed and the finished too, so one run draws them by their time. */
+export function allSections(sections: readonly InboxListSection[]): InboxListSection[] {
+  const folded = sections.filter((section) => foldedBand(section.id)).flatMap((section) => (section.id === INBOX_DONE_BAND.id ? section.threads.map(asRead) : section.threads));
+  return sections.filter((section) => !foldedBand(section.id)).map((section) => ({ ...section, threads: [...section.threads, ...folded.filter((row) => row.section === section.id)] }));
+}
+
 /** The Done list's order (listView.ts `ListSort.by`): when each ended. */
 export const doneAt = (row: InboxListRow): string => row.done?.at ?? '';
 

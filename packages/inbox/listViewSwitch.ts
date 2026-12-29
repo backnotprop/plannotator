@@ -39,7 +39,7 @@ export function useViewsOn(source: ListFilterSource): ViewsOn {
 }
 
 /** Priority is offered while something is in it, and while it is on: its last thread leaving never takes the person out. */
-export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority === true || on.priority;
+export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority !== null || on.priority;
 
 export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority || on.done;
 
@@ -73,10 +73,8 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
-  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true) || (next === 'done') !== (source.filter.done === true)) {
-    const rest = withoutView(source.filter);
-    source.onChange(next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next]: true, viewIn: place } : rest);
-  }
+  const rest = withoutView(source.filter);
+  source.onChange(next === null || next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next ?? 'all']: true, viewIn: place } : rest);
   if (next === 'notSeen') {
     notSeenTurns += 1;
     for (const listener of [...listeners]) listener();
