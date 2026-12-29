@@ -28,6 +28,7 @@ const hasDom = typeof document !== 'undefined';
 const shortcut = (hasDom ? await import('./search/searchShortcut') : {}) as typeof import('./search/searchShortcut');
 const { validateShortcutRegistry } = (hasDom ? await import('@plannotator/ui/shortcuts') : {}) as typeof import('@plannotator/ui/shortcuts');
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
+const { WindowStrip } = (hasDom ? await import('./shell/WindowStrip') : {}) as typeof import('./shell/WindowStrip');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const prefs = (hasDom ? await import('./shortcuts/prefs') : {}) as typeof import('./shortcuts/prefs');
 
@@ -141,7 +142,7 @@ test.skipIf(!hasDom)('the scope holds this one shortcut, and the registry accept
   expect([shortcut.openSearchAriaKeys(true), shortcut.openSearchAriaKeys(false)]).toEqual(['Meta+K', 'Control+K']);
 });
 
-test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', () => {
+test.skipIf(!hasDom)('the bar\'s Search shows its keys and names the chord', () => {
   const host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -150,6 +151,7 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
   act(() =>
     root!.render(
       <SidebarProvider>
+        <WindowStrip />
         <Sidebar
           page="inbox"
           projectId={null}
@@ -169,11 +171,12 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
       </SidebarProvider>,
     ),
   );
-  const entry = host.querySelector<HTMLButtonElement>('.ib-side [data-open-search]')!;
+  const entry = host.querySelector<HTMLButtonElement>('[data-window-strip] [data-open-search]')!;
   // The chord, and `/` (an extra, on).
   expect(entry.getAttribute('aria-keyshortcuts')).toBe(`${shortcut.openSearchAriaKeys()} /`);
   expect(entry.getAttribute('aria-label')).toBe('Search');
-  // An icon: its keys are in its tip, never a keycap beside it, even with Show keys on buttons on.
+  expect(entry.querySelector('.ib-bar-keys')!.textContent).toMatch(/^(⌘K|Ctrl ?K)$/);
+  // Its keys are there already: Show keys on buttons adds no keycap beside them.
   act(() => prefs.setKeyHints(true));
   try {
     expect(entry.querySelector('[data-shortcut-hint]')).toBeNull();

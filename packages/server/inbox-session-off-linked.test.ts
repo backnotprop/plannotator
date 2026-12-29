@@ -287,8 +287,37 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       studio = await start(dataStudio, port);
       expect(await stuck()).toEqual([killed.id]);
       await marksRead();
+      // A later one delivered: Studio's window is still given the one before it as not delivered.
+      const later = await intoTurn("Make it tea.");
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "delivered", id: later.id });
+      await waitFor("the later one delivered on Studio", async () => !!studio.store.message(later.id)!.delivery, 20_000);
+      const shown = (await get(studio.port, `/api/inbox/threads/${asked.thread_id}`)).thread as Json;
+      expect((shown.messages as Json[]).filter((one) => one.stuck).map((one) => [one.id, one.stuck])).toEqual([[killed.id, ["ses_turn"]]]);
+      const row = ((await get(studio.port, "/api/inbox/threads")).sections as Json[]).flatMap((section) => section.threads as Json[]).find((one) => one.thread_id === asked.thread_id)!;
+      expect(row.delivery).toMatchObject({ state: "undelivered", reason: "stuck", message_id: killed.id });
       expect(await takeBack(killed.id)).toBe(200);
       expect(await stuck()).toBeUndefined();
+
+      // Given up again, then its resumed session on Laptop reads the thread, or answers that very message: not marked.
+      const client = new Client({ name: "inbox-stuck-read-linked-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+      clients.push(client);
+      const as = { agent_session: "ses_turn", agent_host: "claude-code", project_path: project };
+      const givenUp = async (words: string) => {
+        const { id } = await intoTurn(words);
+        const dir = join(dataLaptop, "claude-code-mod", "ses_turn", "inbox", "claims", id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "reported"), "1");
+        await waitFor(`${words} not delivered on Studio`, async () => ((await stuck()) as string[] | undefined)?.includes(id), 20_000);
+        return id;
+      };
+      await givenUp("Make it sake.");
+      const readThere = await client.callTool({ name: "read_thread", arguments: { thread_id: asked.thread_id, agent_session: "ses_turn" } });
+      expect(JSON.stringify(readThere.content)).toContain("Make it sake.");
+      await waitFor("sake read there", async () => (await stuck()) === undefined, 20_000);
+      const ale = await givenUp("Make it ale.");
+      await client.callTool({ name: "send_message", arguments: { body: "Ale it is.", reply_to: ale, ...as } });
+      await waitFor("ale answered there", async () => (await stuck()) === undefined, 20_000);
 
       // Laptop's Inbox restarts too, and Studio does not answer it yet: not known, asked again; then nobody could be told.
       studio.stop();

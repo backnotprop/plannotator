@@ -1,7 +1,7 @@
 /**
- * The window's corner buttons (the sidebar's, Back, Forward; Plannotator Desktop's lights too) and the bars that start at
- * the window's left edge with the sidebar closed: a coordinator's panel in full screen and in a narrow window. Nothing drawn
- * sits under the buttons there, nor on the other things that fill the window (a file, a card, Decide, Work and decisions). With the sidebar open, and on a phone, the panel's bar starts where it always did.
+ * The bar across the window's top (Plannotator Desktop's lights too) and what fills the window under it: a coordinator's
+ * panel in full screen and in a narrow window, a file, a card, Decide, Work and decisions. Nothing is drawn under the bar's
+ * buttons, and the panel's own bar starts at one place, the sidebar open or closed.
  *
  * CORNER_BEFORE=1 only takes the pictures and logs what is covered (a build from before the fix).
  * Pictures land in .local/proof/corner-buttons. Build the binary first (see inbox.spec.ts).
@@ -72,7 +72,7 @@ const under = (page: Page) =>
     const crosses = (box: DOMRect) => box.width > 1 && box.height > 1 && box.left < right && box.right > left && box.top < bottom && box.bottom > top;
     const found = new Set<string>();
     for (const el of document.querySelectorAll<HTMLElement>('.pn-inbox *')) {
-      if (strip.contains(el) || el.closest('.ib-sb, .ib-peek, [inert], [hidden]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (strip.contains(el) || el.closest('.ib-sb, .ib-peek, [inert], [hidden], [role="tooltip"], [data-pn-tooltip]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
       const control = el.matches('button, a[href], input, [role="tab"]') && crosses(el.getBoundingClientRect());
       const words = el.offsetWidth > 1 && [...el.childNodes].some((node) => {
         if (node.nodeType !== 3 || !node.textContent!.trim()) return false;
@@ -117,7 +117,7 @@ async function openWorker(page: Page, thread: string): Promise<void> {
   await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`)).toBeVisible();
 }
 
-test('a coordinator in full screen: its bar starts after the corner buttons; the sidebar open, nothing moves', async ({ browser }) => {
+test('a coordinator in full screen: its bar is under the window\'s bar, at one place with the sidebar closed or open', async ({ browser }) => {
   const context = await dark(browser);
   const page = await context.newPage();
   await openRoute(page, world, `#thread=${chat}`, 'collapsed');
@@ -127,7 +127,7 @@ test('a coordinator in full screen: its bar starts after the corner buttons; the
   await page.locator('[data-co-wide-toggle]').click();
   await clear(page, 'full screen, a thread');
   await shot(page, '1-full-screen');
-  if (!before) expect(await lead(page)).toBe(108);
+  if (!before) expect(await lead(page)).toBe(8);
   await strip(page).getByRole('tab', { name: 'Context' }).click();
   await clear(page, 'full screen, Context');
   await page.keyboard.press('ControlOrMeta+b');
@@ -171,7 +171,7 @@ test('Plannotator Desktop on a Mac: after its lights and the buttons', async ({ 
   await page.locator('[data-co-wide-toggle]').click();
   await clear(page, 'Desktop, full screen');
   await shot(page, '4-desktop');
-  if (!before) expect(await lead(page)).toBe(84 + 96);
+  if (!before) expect(await lead(page)).toBe(8);
   await page.keyboard.press('ControlOrMeta+b');
   await page.waitForTimeout(600);
   expect(await lead(page)).toBe(8);

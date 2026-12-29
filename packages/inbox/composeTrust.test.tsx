@@ -333,7 +333,7 @@ test.skipIf(!hasDom)('a press before the facts arrived still says what it saw: n
   openGate();
 });
 
-test.skipIf(!hasDom)('a read slower than the refresh still lands: New message loads and Send sends', async () => {
+test.skipIf(!hasDom)('a read slower than the refresh still lands: New thread loads and Send sends', async () => {
   sessionsMs = 6_000;
   await open();
   sessionsMs = 0;
@@ -513,7 +513,7 @@ test.skipIf(!hasDom)('a phone: button and circle in the bottom bar with no short
   const bar = inDialog('.ib-cp-bar')!;
   expect(bar.querySelector(SEND)).toBeNull();
   expect(bar.querySelector('[data-compose-cancel]')).not.toBeNull();
-  expect(bar.querySelector('h2')!.textContent).toBe('New message');
+  expect(bar.querySelector('h2')!.textContent).toBe('New thread');
   const foot = inDialog('.ib-cp-foot')!;
   expect(foot.querySelector(CIRCLE)).not.toBeNull();
   expect(foot.querySelector(SEND)!.textContent!.trim()).toBe('Trust and start');

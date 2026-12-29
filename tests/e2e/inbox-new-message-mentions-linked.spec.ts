@@ -1,5 +1,5 @@
 /**
- * `[[` in New message (issue #6622) between two linked computers, both ways: the thread mentioned is on one computer
+ * `[[` in New thread (issue #6622) between two linked computers, both ways: the thread mentioned is on one computer
  * and the agent in To on the other. What the agent is handed names the thread and how to read it, and an agent there
  * can open it with that id. A draft that mentions one keeps the mention through Delete and Undo.
  *
@@ -17,7 +17,7 @@ const mention = (page: Page) => dialog(page).locator('[data-skill-ref-token^="ib
 async function openNewMessage(page: Page, c: Computer): Promise<void> {
   await page.goto(c.url);
   await page.locator('.ib-lbody [data-thread-id]').first().waitFor();
-  await page.getByRole('button', { name: 'New message', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
 }
 

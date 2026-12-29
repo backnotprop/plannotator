@@ -6,7 +6,8 @@
  *
  *  - On the plain Inbox list with at least `REFRESH_TIP_MIN_ROWS` threads, at the reveals' calm moment (as the Sidebar
  *    tip: a thread read and left, or the page idle; 60 s into the page; not the first-run screen; nothing typed or open,
- *    no toast). Its card points at the sidebar's Inbox row while the sidebar is docked open, else at the list's title.
+ *    no toast). Its card points at the sidebar's Inbox row while the sidebar is docked open, else at the list's title,
+ *    else (the title is for screen readers only beside the views) at the view that is on: pressing it refreshes too.
  *  - One tip at a time: it waits `yieldMs`, longer than the Sidebar tip's, so every other reveal and that tip go first,
  *    and stands down unclaimed when one of them took the moment; once up, the others hold back for the gap.
  *  - The person refreshing by Inbox (or Shift+R, or a pull) before it was seen, even on their first day: not needed
@@ -20,8 +21,8 @@ import { REVEAL_TIMES, claimRevealOnce, noteOneTimeDialogShown, oneTimeDialogSho
 import { sayTipSeen, seenTipTabKey, useSeenTipTimer } from '../seenTip';
 
 export const REFRESH_TIP_WORDS = {
-  click: 'Click Inbox to refresh the list.',
-  tap: 'Tap Inbox to refresh the list.',
+  click: (name: string) => `Click ${name} to refresh the list.`,
+  tap: (name: string) => `Tap ${name} to refresh the list.`,
   ok: 'Got it',
 } as const;
 
@@ -42,12 +43,14 @@ export function refreshTipDue(settings: Pick<SettingsModel, 'reveal'> | null | u
   return !!settings && settings.reveal?.refresh_tip === true;
 }
 
-/** The control the card points at: the docked sidebar's Inbox row, else the list's title. */
-export function refreshTipAnchor(sidebar: boolean, root: ParentNode = document): { side: 'right' | 'below'; el: HTMLElement } | null {
+/** The control the card points at, by its name on screen: the docked sidebar's Inbox row, else the list's title, else the view that is on. */
+export function refreshTipAnchor(sidebar: boolean, root: ParentNode = document): { side: 'right' | 'below'; el: HTMLElement; name: string } | null {
   const row = sidebar ? root.querySelector<HTMLElement>('aside.ib-side [data-inbox-nav]') : null;
-  if (row) return { side: 'right', el: row };
+  if (row) return { side: 'right', el: row, name: 'Inbox' };
   const title = root.querySelector<HTMLElement>('[data-list-refresh]');
-  return title ? { side: 'below', el: title } : null;
+  const view = title && title.getBoundingClientRect().width <= 1 ? root.querySelector<HTMLElement>('[data-view-bar] [aria-pressed="true"]') : null;
+  if (view) return { side: 'below', el: view, name: view.textContent!.trim() };
+  return title ? { side: 'below', el: title, name: 'Inbox' } : null;
 }
 
 let unclaimed = false;

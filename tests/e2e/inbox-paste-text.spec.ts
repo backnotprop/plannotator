@@ -376,7 +376,7 @@ test('a reload brings the draft back with its long paste as the tile, past its U
 test('New message: a pasted tile and no words sends; the new thread shows the file', async () => {
   const { page } = world;
   await page.goto(world.url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn');
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 15_000 });

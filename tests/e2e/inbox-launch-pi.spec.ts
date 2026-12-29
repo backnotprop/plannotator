@@ -101,7 +101,7 @@ const pane = (page: Page) => page.locator('section.ib-pane');
 /** New message → To → "Pi New session" → words → Send; the thread opened. */
 async function launch(page: Page, words: string): Promise<{ threadId: string; launchId: string }> {
   await page.goto(world.url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const d = dialog(page);
   await expect(d).toBeVisible();
   await d.locator('[data-compose-to]').click();

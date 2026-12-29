@@ -483,7 +483,7 @@ export const ROUTINE_OP_USAGE: Record<RoutineOp, string> = {
     "  plannotator routine run <routine id> [--thread <id>]",
     "",
     "Starts one run now, outside its schedule. Only when the person asks you to. The run",
-    "starts its agent the way New message in the Inbox does, in the person's own",
+    "starts its agent the way New thread in the Inbox does, in the person's own",
     "permission mode, and replies in the routine's own thread. Until the person has",
     "turned the routine on once, it answers routine_not_approved; while a run is going,",
     "routine_running; while starting agents from the Inbox is off, launch_off: tell the",

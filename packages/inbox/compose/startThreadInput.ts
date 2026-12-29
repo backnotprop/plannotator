@@ -1,5 +1,6 @@
-import type { InboxCardGive, InboxDraft, InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartPlace } from '@plannotator/core/inbox-types';
 import type { ComposeStartIn } from './claudeCloud';
+import type { StartToSend } from '../thread/newAgents';
+import type { InboxCardGive, InboxDraft, InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartPlace } from '@plannotator/core/inbox-types';
 import type { CoordinatorLinkedProject } from '../../shared/inbox/coordinator-types';
 
 /** What compose sends: a new thread to one live session. */
@@ -31,5 +32,5 @@ export interface StartThreadInput {
   /** Asked from Settings -> Decision data: the agent also receives how to answer it. */
   decision_ask?: true;
   /** Settings → Rows' ask box: the agent also receives how to change the rows. */
-  rows_ask?: true; /** New message's other agents (Swarm, swarm/useSwarmPicks.tsx); refused while Swarm is off. */ tags?: { host: string | null; session: string; machine?: string }[];
+  rows_ask?: true; /** New message's other agents (Swarm, swarm/useSwarmPicks.tsx); refused while Swarm is off. */ tags?: { host: string | null; session: string; machine?: string }[]; /** The new agents picked beside To (Swarm): started with the thread, or nothing is sent. */ starts?: StartToSend[];
 }

@@ -161,7 +161,7 @@ async function renderApp(hash = '') {
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => !!host!.querySelector('.ib-side [data-open-compose]'), 'the window');
+  await until(() => !!host!.querySelector('[data-window-strip] [data-open-compose]'), 'the window');
   return host;
 }
 
@@ -182,7 +182,7 @@ const key = (k: string, extra: KeyboardEventInit = {}) =>
   });
 
 async function openCompose(el: HTMLElement) {
-  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
   await until(() => !!dialog()?.querySelector('[data-compose-to]'), 'compose');
 }
 
@@ -523,8 +523,10 @@ test.skipIf(!hasDom)('sent right after the last key, its answer lost: Send again
   type('Ask for the numbers behind the rate card.');
   send();
   await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
-  // The words are kept as a draft while the dialog is open.
-  await until(async () => (await drafts()).some((d) => d.body.startsWith('Ask for the numbers')), 'the draft');
+  // The words are kept while the dialog is open, and the message that went is not listed as a draft.
+  await until(() => posted.some((p) => p.path.startsWith('/api/inbox/drafts/')), 'the words kept');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(await drafts()).toEqual([]);
   send();
   await until(() => dialog() === null, 'sent');
   const keys = posted.filter((p) => p.path === '/api/inbox/messages').map((p) => p.body.idempotency_key);

@@ -15,9 +15,9 @@
  * original touches nothing; a phone adds from the viewer's toolbar or a tile's
  * 44 px ⋯, which rests on every file tile; full screen's card shows the file under
  * Reply; a linked machine's thread offers none of it (its tile's ⋯ still
- * downloads). The next thread: New message over an open thread offers that
+ * downloads). The next thread: New thread over an open thread offers that
  * thread's files, sends to an agent in another project with no word of the first;
- * an archived thread's tile ⋯ opens New message with the file. A picture copied
+ * an archived thread's tile ⋯ opens New thread with the file. A picture copied
  * from this Inbox pastes as that file, and anything else as a plain paste.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -706,7 +706,7 @@ test("a phone reaches a file that downloads through the viewer's steps: Add to r
 });
 
 for (const width of [1440, 390]) {
-  test(`New message at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
+  test(`New thread at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const compose = await context.newPage();
     const kb = 1024;
@@ -716,7 +716,7 @@ for (const width of [1440, 390]) {
       await compose.goto(studio.url);
       const band = compose.getByRole('region', { name: 'Desktop notifications' }).getByRole('button', { name: 'Hide' });
       if (await band.isVisible().catch(() => false)) await band.click();
-      await compose.locator(`${width < 768 ? '.ib-lhead' : '.ib-side'} [data-open-compose]`).first().click();
+      await compose.locator(`${width < 768 ? '.ib-lhead' : '[data-window-strip]'} [data-open-compose]`).first().click();
       const dialog = compose.locator('dialog[data-compose]');
       await dialog.locator('[data-compose-attach]').setInputFiles([
         file('hero-direction-long-name.jpg', jpeg(329 * kb), 'image/jpeg'),
@@ -972,7 +972,7 @@ test("a linked machine's thread offers no button, on any surface", async () => {
 
 const composeDialog = (p: Page) => p.locator('dialog[data-compose]');
 /**
- * Leaves New message with files in it, keeping nothing: Escape closes it and keeps a draft (approval
+ * Leaves New thread with files in it, keeping nothing: Escape closes it and keeps a draft (approval
  * "inbox-compose-escape-keeps"), so the toast's Reopen and the draft's Delete draft throw it away.
  */
 const discardCompose = async (p: Page) => {
@@ -984,7 +984,7 @@ const discardCompose = async (p: Page) => {
   await expect(composeDialog(p)).toHaveCount(0);
 };
 const openNewMessage = async (p: Page) => {
-  await p.getByRole('button', { name: /New message/ }).first().click();
+  await p.getByRole('button', { name: /New thread/ }).first().click();
   await expect(composeDialog(p)).toBeVisible();
 };
 const post = (route: string, body: Record<string, unknown>) => {
@@ -1021,7 +1021,7 @@ const openReply = async (p: Page) => {
 const idOf = async (threadId: string, name: string) =>
   ((await (await fetch(`${studio.url}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { attachments?: { id: string; name: string }[] }[] } }).thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name)!.id;
 
-test("New message with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
+test("New thread with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
@@ -1052,12 +1052,12 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect(wake).not.toContain(thread_id);
 });
 
-test("an archived thread's tile ⋯ opens New message with the file, To empty", async () => {
+test("an archived thread's tile ⋯ opens New thread with the file, To empty", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
   const add = await tileReuse(page, REF_B);
-  await expect(add).toHaveText('New message with this');
+  await expect(add).toHaveText('New thread with this');
   await add.click();
   await expect(composeDialog(page)).toBeVisible();
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
@@ -1083,7 +1083,7 @@ test('paste: a picture copied from this Inbox is that file, its name and no new 
   await expect(replyTiles(page)).toHaveCount(1);
 });
 
-test('paste into New message: the same file under its own name, no new bytes', async () => {
+test('paste into New thread: the same file under its own name, no new bytes', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   const id = await idOf(thread_id, REF_B);

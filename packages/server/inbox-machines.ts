@@ -186,6 +186,7 @@ export interface InboxMachinesContext {
   computerName: () => string;
   /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
   ownStepsWatched?: () => void;
+  ownFilesShown?: (ids: readonly string[]) => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -572,7 +573,7 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
 }
 /** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
 const LAUNCH_ROUTE = /^(launch\/settings|launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
-/** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
+/** New message, and a reply sent to a new session in place of one that ended (both carry `to.launch`), or one that starts agents (`starts`). */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
 const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
@@ -585,8 +586,9 @@ const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete|restore))?)?$/;
  */
 export function startsAgentThere(route: string, body: Record<string, unknown>): boolean {
   if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route) || SUPER_WRITE.test(route)) return true;
-  const to = body.to;
-  return LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to;
+  if (!LAUNCHES_WITH_TO.test(route)) return false;
+  const { to, starts } = body;
+  return (!!to && typeof to === "object" && "launch" in to) || (Array.isArray(starts) && starts.length > 0);
 }
 /** A thread id the window names in `X-Plannotator-Thread`: kept on the outbox entry only, never sent on. */
 const THREAD_HINT = /^[A-Za-z0-9_-]{8,80}$/;
@@ -760,6 +762,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const runStepWatch = createMachineRunSteps({
     self: links.selfId,
     ownChanged: () => context.ownStepsWatched?.(),
+    ownFiles: (ids) => context.ownFilesShown?.(ids),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;

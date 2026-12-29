@@ -195,7 +195,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   await page.goto(world.url);
   await expect(page.locator('[data-open-compose]').first()).toBeVisible();
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const dialog = page.locator('dialog[data-compose]');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('[data-compose-to="none"]')).toHaveText('No agent is running');
@@ -204,7 +204,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const text = dialog.getByRole('textbox', { name: 'Message' });
   await expect(text).toBeFocused();
   await text.fill('Idea: let the Inbox list show which agent session wrote each thread.\n\nA small chip on each row would do.');
@@ -354,7 +354,7 @@ test('Send with a thread open: the new thread is in Sent at once, without "To Cl
   const rows = () => page.locator('.ib-listcol .ib-lbody [data-thread-id]').evaluateAll((all) => all.map((r) => r.getAttribute('data-thread-id')!));
   await expect.poll(async () => (await rows()).length).toBeGreaterThan(0);
   const before = await rows();
-  await page.locator('.ib-side [data-open-compose], .ib-lhead [data-open-compose]').first().click();
+  await page.locator('[data-window-strip] [data-open-compose], .ib-lhead [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   await dialog.locator('.ib-cp-tobtn').click();
   await dialog.locator('[data-compose-session="ses-claude"]').click();
@@ -408,7 +408,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await mobile.goto(world.url);
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
-    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
+    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
     // Empty: no Save draft, and Send at the foot is disabled.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
     await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);
@@ -452,7 +452,7 @@ test('the session stops before it takes a message: Not delivered, and Send to an
   const dialog = page.locator('dialog[data-compose]');
   // A message to the session that will stop, and a draft for it.
   for (const words of ['Check the retry budget on the relay.', 'Billing: retry the Stripe webhook on a 409 instead of failing the run.']) {
-    await page.locator('.ib-side [data-open-compose]').click();
+    await page.locator('[data-window-strip] [data-open-compose]').click();
     await dialog.locator('.ib-cp-tobtn').click();
     await dialog.locator('[data-compose-session="ses-gone"]').click();
     await dialog.getByRole('textbox', { name: 'Message' }).fill(words);

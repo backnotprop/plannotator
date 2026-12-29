@@ -32,6 +32,7 @@ import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
 import { codeBlockMarkClassName } from '../utils/codeBlockMark';
+import { keepOwnTextNodes } from '../utils/ownTextNodes';
 import { positionsInCode } from '../utils/pendingCodeMark';
 import { ANNOTATION_EXCLUDED_SELECTOR, isAnnotationExcludedTextNode, textRunsIn, unwrapMark, wrapTextRuns } from '../utils/quoteMarks';
 import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
@@ -1844,8 +1845,12 @@ export function useAnnotationHighlighter({
     // structurally satisfies SelectedNodeLike, so the trimmed subset goes back through the
     // hook's own callback type rather than importing SelectedNode from the package's dist/.
     type SelectedNodesTap = Parameters<typeof highlighter.hooks.Render.SelectedNodes.tap>[0];
-    highlighter.hooks.Render.SelectedNodes.tap(((...args: unknown[]) =>
-      trimWhitespaceOnlyBoundaryNodes(dropEmptyNodes(args[1] as SelectedNodeLike[]))) as SelectedNodesTap);
+    const ownText = keepOwnTextNodes(highlighter);
+    highlighter.hooks.Render.SelectedNodes.tap(((...args: unknown[]) => {
+      const selected = args[1] as SelectedNodeLike[];
+      ownText.split(selected);
+      return ownText.standIns(trimWhitespaceOnlyBoundaryNodes(dropEmptyNodes(selected)));
+    }) as SelectedNodesTap);
 
     highlighterRef.current = highlighter;
     // Whether the library's pointer-end handler is attached (`run()`), and whether this effect was cleaned up.

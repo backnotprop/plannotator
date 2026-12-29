@@ -38,7 +38,6 @@ import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNaviga
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import {
   annotationOf,
-  attachmentBlocks,
   shownSha,
   CODE_HIGHLIGHT_MAX_CHARS,
   CODE_WRAP_LINE_CHARS,
@@ -119,6 +118,7 @@ import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, useP
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { recordKey, type FileMemory } from './fileMemory';
+import { useDrawnLive, useDrawnText } from '../thread/useDrawnText';
 import { useFileAway } from '../data/artifactMarks'; import { FileAwayStage } from './FileAway'; import { useAttachmentView } from '../thread/useAttachmentView'; import { useDraftVersion } from '../thread/useDraftVersion';
 export { unsavedComposer, unsavedComposers };
 import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
@@ -337,7 +337,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const stage = useFileStage(source);
   const {
     view, kind, effectiveVersion, currentUnavailable, readsText,
-    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored,
+    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored, showNewer, failed, refreshRef,
   } = useAttachmentView(stage, attachment, version);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
@@ -1327,7 +1327,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const annotations = useMemo(() => fileRecords.map(annotationOf), [fileRecords]);
   // The document's blocks keep their identity across saves (the Viewer re-renders on a new array);
   // only code comments, which carry their own lines, derive blocks from the annotations.
-  const documentBlocks = useMemo(() => (view && !isCode ? (source.textBlocks ?? attachmentBlocks)(kind, view.text, attachment.name) : []), [view, kind, isCode, attachment.name, source]);
+  const drawn = useDrawnText(attachment, view, kind, isCode, source);
+  const documentBlocks = drawn.blocks;
   const commentBlocks = useMemo(() => (isCode ? codeCommentBlocks(annotations) : []), [isCode, annotations]);
   const blocks = isCode ? commentBlocks : documentBlocks;
   // The file's question cards, answerable like the body's (issue #2828).
@@ -1373,7 +1374,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // a pane under 480 px), when it is hidden, and on a phone: a Contents button over the file (ContentsPanel.tsx).
   const [contentsShown, setContentsShown] = useContentsShown();
   const hasContents = view !== null && kind === 'markdown' && showsContents(documentBlocks);
-  const docKey = `${attachment.id}:${view?.version ?? ''}:${view?.attachment.current?.sha256 ?? ''}`;
+  const docKey = `${attachment.id}:${view?.version ?? ''}`;
   // What the rail last said about this document (null: not measured yet).
   const [railFit, setRailFit] = useState<{ key: string; fits: boolean } | null>(null);
   const railFits = railFit?.key === docKey ? railFit.fits : null;
@@ -1446,16 +1447,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setUnanchored(moved);
   }, [isCode, view, annotations]);
 
-  // Paint the stored text highlights once per document read; a new comment paints itself.
-  const painted = useRef<string | null>(null);
-  useEffect(() => {
-    if (!view || isHtml || isCode) return;
-    const key = `${attachment.id}\0${view.version}\0${view.text.length}`;
-    if (painted.current === key) return;
-    painted.current = key;
-    const id = requestAnimationFrame(() => viewerRef.current?.applySharedAnnotations(annotations.filter(annotationOwnsHighlight)));
-    return () => cancelAnimationFrame(id);
-  }, [view, attachment.kind, attachment.id, annotations]);
+  const liveLayer = useDrawnLive({
+    drawn, attachment, view, kind, scroll: scrollViewport, area: docAreaRef, annotations, viewerRef, lost: unanchored, showNewer, failed, refreshRef,
+    paints: !isHtml && !isCode, on: view !== null && isText && effectiveVersion === 'current' && !linkedTop && !away,
+    announce, holding: () => unsavedComposer(sectionRef.current, savedTextRef.current) !== null,
+  });
 
   // A comment that left the records another way than this pane's Remove (a Send took it, the comments list's Remove,
   // another window) leaves the page too.
@@ -2640,7 +2636,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               <ScrollViewportProvider viewport={scrollViewport}>{kind === 'markdown' && <AttachmentRefCards key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`} root={scrollViewport} />}
               <ImageResolverContext.Provider value={resolveImage}><FileQuestionEnlarge>
               <Viewer
-                key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
+                key={drawn.key}
                 ref={viewerRef}
                 blocks={blocks}
                 markdown={view.text}
@@ -2679,6 +2675,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               />
               </FileQuestionEnlarge></ImageResolverContext.Provider>
               </ScrollViewportProvider>
+              {liveLayer}
             </div>
           )}
           {view && hasContents && !phone && (

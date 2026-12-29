@@ -89,33 +89,44 @@ export async function codexRolloutShows(file: string, from: number, call: string
 /** How a removal went: taken out, no longer held (Codex had started it, or it was gone), a Codex without the request, or no answer. */
 export type CodexUnqueued = "deleted" | "gone" | "unsupported" | "failed";
 
+/** An app-server's answer to one request; null when none came. */
+export interface CodexAnswer {
+  result?: unknown;
+  error?: { code?: unknown; message?: unknown };
+}
+
 /**
- * Asks Codex to drop one queued item, on a `codex app-server` of its own run like every other Codex call. The
- * app-server drops a request whose input ends before it answered (seen on 0.177.4 and 0.178.0), so its input stays
- * open until the answer is in (at most 25 seconds).
+ * One request to Codex, on a `codex app-server` of its own run like every other Codex call. The app-server drops a
+ * request whose input ends before it answered (seen on 0.177.4 and 0.178.0), so its input stays open until the answer
+ * is in (at most 25 seconds).
  */
-export async function codexUnqueue(environment: AgentEnvironment, cli: string, thread: string, queuedId: string, signal: AbortSignal, timeoutMs = 30_000): Promise<CodexUnqueued> {
-  if (signal.aborted || environment.platform === "win32") return "failed";
+export async function codexRequest(environment: AgentEnvironment, cli: string, method: string, params: unknown, signal: AbortSignal, timeoutMs = 30_000, outputCap?: number): Promise<CodexAnswer | null> {
+  if (signal.aborted || environment.platform === "win32") return null;
   const answers = join(tmpdir(), `plannotator-codex-unqueue-${randomUUID()}.jsonl`);
   const stdin = [
     { id: 1, method: "initialize", params: { clientInfo: { name: "plannotator-inbox", version: "1" }, capabilities: { experimentalApi: true } } },
     { method: "initialized" },
-    { id: 2, method: "thread/queue/delete", params: { threadId: thread, queuedSubmissionId: queuedId } },
+    { id: 2, method, params },
   ]
     .map((message) => `${JSON.stringify(message)}\n`)
     .join("");
   const script = `{ cat; n=0; while [ "$n" -lt 250 ] && ! grep -q '"id":2' "$1" 2>/dev/null; do sleep 0.1; n=$((n+1)); done; } | "$0" app-server`;
-  const run = await environment.run(["/bin/sh", "-c", script, cli, answers], { timeoutMs, signal, stdin, stdoutFile: answers });
+  const run = await environment.run(["/bin/sh", "-c", script, cli, answers], { timeoutMs, signal, stdin, stdoutFile: answers, ...(outputCap ? { outputCap } : {}) });
   for (const line of run.stdout.split("\n")) {
-    let answer: { id?: unknown; result?: { deleted?: unknown }; error?: { code?: unknown; message?: unknown } };
     try {
-      answer = JSON.parse(line);
+      const answer = JSON.parse(line) as CodexAnswer & { id?: unknown };
+      if (answer.id === 2) return answer;
     } catch {
-      continue;
+      // Not an answer.
     }
-    if (answer.id !== 2) continue;
-    if (answer.result) return answer.result.deleted === true ? "deleted" : "gone";
-    return answer.error?.code === -32601 || /unknown variant|method not found/i.test(String(answer.error?.message ?? "")) ? "unsupported" : "failed";
   }
-  return "failed";
+  return null;
+}
+
+/** Asks Codex to drop one queued item. */
+export async function codexUnqueue(environment: AgentEnvironment, cli: string, thread: string, queuedId: string, signal: AbortSignal, timeoutMs = 30_000): Promise<CodexUnqueued> {
+  const answer = await codexRequest(environment, cli, "thread/queue/delete", { threadId: thread, queuedSubmissionId: queuedId }, signal, timeoutMs);
+  if (!answer) return "failed";
+  if (answer.result) return (answer.result as { deleted?: unknown }).deleted === true ? "deleted" : "gone";
+  return answer.error?.code === -32601 || /unknown variant|method not found/i.test(String(answer.error?.message ?? "")) ? "unsupported" : "failed";
 }

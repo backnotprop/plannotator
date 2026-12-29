@@ -657,6 +657,149 @@ describe('commands', () => {
     expect(host.logs.some((line) => line.includes('b.md closed with no annotations'))).toBe(true)
   })
 
+  // #6472: comments sent while Claude works waited for the whole turn, and Claude built on what they corrected.
+  describe('while Claude works', () => {
+    const FEEDBACK = { surface: 'annotate', decision: 'annotated', message: 'fix it', noop: false, annotationCount: 1 }
+
+    /** An engine as it is while a turn runs: `submit` settles only once the turn ends (`idle`), `submitIntoTurn` at its next step. */
+    async function working(kind: 'person' | 'plugin' = 'person', model = 'claude-opus-5-6') {
+      const host = fakeHost()
+      serveOnLaunch(host)
+      const joined: string[] = []
+      let idle = () => {}
+      const ended = new Promise<void>((resolve) => (idle = resolve))
+      host.submit = (text) => ended.then(() => void host.submits.push(text))
+      host.submitIntoTurn = async (text) => void joined.push(text)
+      host.joinsTurnAvailable = async () => true
+      const mod = new PlannotatorMod(host, { ...SESSION, model: async () => model })
+      await mod.runCommand('annotate', 'a.md')
+      await mod.runCommand('annotate', 'b.md')
+      mod.onPromptEntered({ text: 'Go on.', fromUs: false, originKind: kind === 'person' ? 'composer' : 'plugin' })
+      await mod.onTurnStart('turn-1', 'Go on.')
+      const end = async () => {
+        mod.onTurnComplete('turn-1', 'Done.', false)
+        idle()
+        await host.tick()
+      }
+      return { host, mod, joined, end }
+    }
+
+    test('feedback joins the turn, and comes again whole when it ends; an approval before it waits for the end and does not hold it up', async () => {
+      const { host, joined, end } = await working()
+      const [first, second] = launches(host)
+      decide(host, first!, { surface: 'annotate', decision: 'approved', message: 'Approved. One note.', noop: false })
+      await host.tick()
+      decide(host, second!, FEEDBACK)
+      await host.tick()
+      expect(joined).toHaveLength(1)
+      expect(joined[0]).toMatch(/^Plannotator: the user has just reviewed b\.md .+\n\nPlannotator: b\.md \(pn-\w+\) — Feedback · 1 comment\.[^]+fix it$/)
+      expect(host.submits).toEqual([])
+      // Quitting now must still say where the comments are saved.
+      const dir = launchDirOf(second!)
+      expect(host.files.has(`${dir}/settled/delivered`)).toBe(false)
+
+      await end()
+      expect(host.files.has(`${dir}/settled/delivered`)).toBe(true)
+      expect(joined).toHaveLength(1)
+      // The approval, then the comments again, whole: Claude may have left what came mid-turn.
+      expect(host.submits).toHaveLength(2)
+      expect(host.submits[0]).toStartWith('Plannotator: a.md')
+      expect(host.submits[1]).toMatch(/while you were working[^]+Feedback · 1 comment\.[^]+fix it$/)
+    })
+
+    test('feedback whose turn ended before Claude read it ran as its own turn, so it does not come again', async () => {
+      const { host, mod, end } = await working()
+      host.submitIntoTurn = async (text) => {
+        await end()
+        await mod.onTurnStart('turn-2', `The plannotator plugin sent a message:\n${text}`)
+      }
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      await host.tick()
+      mod.onTurnComplete('turn-2', 'Fixed.', false)
+      await host.tick()
+      expect(host.submits).toEqual([])
+    })
+
+    test('feedback dropped by Esc joins the next turn just before it starts, and still comes again when that turn ends', async () => {
+      const { host, mod, joined, end } = await working()
+      host.submitIntoTurn = async () => {
+        throw new PromptDropped('the prompt was removed from the queue before it ran')
+      }
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      mod.onTurnComplete('turn-1', '', true)
+      let read = () => {}
+      host.submitIntoTurn = (text) => new Promise((resolve) => (read = () => (joined.push(text), resolve())))
+      // The retry runs on their Enter, before the engine reports the turn.
+      mod.onPromptEntered({ text: 'Also this.', fromUs: false, originKind: 'composer' })
+      await host.tick()
+      await mod.onTurnStart('turn-2', 'Also this.')
+      read()
+      await host.tick()
+      expect(joined).toHaveLength(1)
+      expect(joined[0]).toContain('the user has just reviewed')
+      mod.onTurnComplete('turn-2', 'Done.', false)
+      await end()
+      expect(host.submits).toHaveLength(1)
+      expect(host.submits[0]).toMatch(/while you were working[^]+fix it$/)
+    })
+
+    test('feedback comes again, once, at the next turn end when the end of the turn it joined was never reported', async () => {
+      const { host, mod } = await working()
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      host.submit = async (text) => void host.submits.push(text)
+      for (const turn of ['turn-2', 'turn-3']) {
+        await mod.onTurnStart(turn, 'And this.')
+        mod.onTurnComplete(turn, 'Done.', false)
+        await host.tick()
+      }
+      expect(host.submits).toHaveLength(1)
+      expect(host.submits[0]).toMatch(/fix it$/)
+    })
+
+    test('the status of a review posted to GitHub waits for the end and goes in once', async () => {
+      const { host, mod, joined, end } = await working()
+      await mod.runTool({ action: 'review', target: 'https://github.com/o/r/pull/7', gate: true })
+      decide(host, launches(host).at(-1)!, { surface: 'review', decision: 'annotated', noop: true, platform: true, message: 'Pull request approved on GitHub: https://github.com/o/r/pull/7' })
+      await host.tick()
+      expect(joined).toEqual([])
+      await end()
+      expect(host.submits).toHaveLength(1)
+    })
+
+    test("requested plan changes do not come again once a newer version of that plan is open; another plan's opening does not hold them back", async () => {
+      for (const [next, times] of [['# The plan\n\n1. Better.\n', 0], ['# Another plan\n\n1. Else.\n', 1]] as const) {
+        const { host, mod, joined, end } = await working()
+        await mod.onPlanCall({ tool_use_id: 't1', plan: '# The plan\n\n1. Do it.\n' })
+        const first = launches(host).at(-1)!
+        decide(host, first, { surface: 'plan', decision: 'denied', message: 'YOUR PLAN WAS NOT APPROVED.', noop: false })
+        await host.tick()
+        expect(joined).toHaveLength(1)
+        await mod.onPlanCall({ tool_use_id: 't2', plan: next })
+        await host.tick()
+        await end()
+        expect(host.submits).toHaveLength(times)
+        expect(host.files.has(`${launchDirOf(first)}/settled/delivered`)).toBe(true)
+      }
+    })
+
+    test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model not seen to act on it", async () => {
+      const other = await working('plugin')
+      const old = await working()
+      old.host.joinsTurnAvailable = async () => false
+      for (const { host, joined, end } of [other, old, await working('person', 'claude-haiku-5-5'), await working('person', 'claude-opus-5-7')]) {
+        decide(host, launches(host)[0]!, FEEDBACK)
+        await host.tick()
+        expect(host.submits).toEqual([])
+        await end()
+        expect(joined).toEqual([])
+        expect(host.submits).toHaveLength(1)
+      }
+    })
+  })
+
   test('a server that exits without a decision is reported, not delivered', async () => {
     const host = fakeHost()
     serveOnLaunch(host)

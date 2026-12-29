@@ -88,6 +88,8 @@ export interface InboxSwarmMemberWire {
   machine_name?: string | null;
   for?: string | null;
   joined: boolean;
+  /** Its start failed (its message says why, with Try again): it is not on its way. */
+  not_started?: true;
   /**
    * `waiting` when the member has something open the person must answer in this thread (`open_asks` above zero),
    * whether or not it is busy; else working or idle from the live connection; null when not known.

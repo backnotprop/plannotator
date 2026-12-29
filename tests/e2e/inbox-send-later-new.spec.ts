@@ -1,5 +1,5 @@
 /**
- * Send later's main case, New message (docs/agent-guides/inbox-later.md), in a real browser against a compiled Inbox
+ * Send later's main case, New thread (docs/agent-guides/inbox-later.md), in a real browser against a compiled Inbox
  * with a stand-in Claude Code (tests/helpers/fake-claude): the person writes a task, picks the agent and project,
  * + → Send later → Tomorrow morning, Send. The scheduled message is a row of the list at once ("Sends tomorrow 8:00
  * AM" where a preview stands), no agent starts and no thread exists; opened, it is the waiting line (Send now, Edit,
@@ -98,7 +98,7 @@ async function seed(on: Inbox) {
   on.launchOn();
 }
 
-/** The stand-in Claude Code offered by New message, asked from the page (as inbox-launch-claude.spec.ts does); its facts printed when not. */
+/** The stand-in Claude Code offered by New thread, asked from the page (as inbox-launch-claude.spec.ts does); its facts printed when not. */
 async function startable(page: Page, on: Inbox, logs: string[]) {
   const ask = () => page.evaluate(async () => (await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: { agent: string }[] } });
   try {
@@ -127,12 +127,12 @@ async function closeSidebar(page: Page) {
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
 const laterRow = (page: Page) => page.locator('.ib-rw[data-row^="ltr_"]');
 
-/** New message: the task, Claude Code in harbor, + → Send later → Tomorrow morning, Send. `pace`: the film's calm steps. */
+/** New thread: the task, Claude Code in harbor, + → Send later → Tomorrow morning, Send. `pace`: the film's calm steps. */
 async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = false) {
   const harbor = (await on.list()).projects.find((p) => p.name === 'harbor')!;
   const calm = () => (pace ? page.waitForTimeout(pace) : Promise.resolve());
-  // The list's own New message (the closed sidebar's button can still be sliding out).
-  await page.locator('main').getByRole('button', { name: 'New message', exact: true }).first().click();
+  // The list's own New thread (the closed sidebar's button can still be sliding out).
+  await page.locator('[data-window-strip], .ib-lhead').getByRole('button', { name: 'New thread', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
   await calm();
   await dialog(page).locator('[data-compose-to]').click();
@@ -210,7 +210,7 @@ async function window(browser: Browser, on: Inbox, video?: string) {
 
 test.afterAll(async () => removeInboxScratch());
 
-test('New message: scheduled, it is a row at once with no agent and no thread; opened, the waiting line; at its time the row becomes the thread and the agent starts once', async ({ browser }) => {
+test('New thread: scheduled, it is a row at once with no agent and no thread; opened, the waiting line; at its time the row becomes the thread and the agent starts once', async ({ browser }) => {
   test.setTimeout(300_000);
   const on = inbox();
   await seed(on);
@@ -225,7 +225,7 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   expect((await on.rows()).filter((row) => row.thread_id === record.id).map((row) => row.later?.state)).toEqual(['waiting']);
   // The row, in harbor, with Claude Code's mark and the task's first words; its line where a preview stands.
   await expect(laterRow(page)).toHaveCount(1);
-  // Titled as New message named it ("Retry budget"), else by its first words.
+  // Titled as New thread named it ("Retry budget"), else by its first words.
   await expect(laterRow(page)).toContainText('Retry budget');
   await expect(laterRow(page).locator('[data-later-row="waiting"]')).toContainText(/^Sends tomorrow 8:00\sAM$/);
   // Not sent yet: under New, where a thread's Draft stands, never under "Sent".
@@ -275,7 +275,7 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   const thread = (await on.read(`/api/inbox/threads/${sent.thread_id}`)).thread as { messages: { author: { kind: string } }[] };
   expect(thread.messages.filter((m) => m.author.kind === 'person').length).toBe(1);
 
-  // Edit: New message again with its words; the row goes. Cancel: its words back as New message's draft; the row goes.
+  // Edit: New thread again with its words; the row goes. Cancel: its words back as New thread's draft; the row goes.
   const harbor = (await on.list()).projects.find((p) => p.name === 'harbor')!;
   const schedule = async (body: string) =>
     (await on.press('/api/inbox/later', { kind: 'new', request: { to: { launch: { agent: 'claude-code', project_id: harbor.id } }, body, uploads: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString() })).later as { id: string };

@@ -5,6 +5,7 @@ import { CodeAnnotation, type CodeAnnotationScope, type EditorAnnotation, type A
 import { Button } from '@plannotator/ui/components/ui/button';
 import { DecisionNoteField } from '@plannotator/ui/components/DecisionControl';
 import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopover';
+import { ClampedCommentBody } from './ClampedCommentBody';
 import { CommentMeta } from './CommentMeta';
 import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotationCard';
 import { CommentActions } from './CommentActions';
@@ -538,9 +539,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             </div>
           </div>
         ) : annotation.text && (
-          <div className="text-xs text-foreground/80 line-clamp-2 review-comment-markdown">
+          <ClampedCommentBody lines={2} className="text-xs text-foreground/80 review-comment-markdown">
             {renderInlineMarkdown(annotation.text)}
-          </div>
+          </ClampedCommentBody>
         )}
         {hasSuggestion(annotation) && !isGeneralScope && (
           <div className="mt-1.5">
@@ -608,9 +609,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           </div>
         )}
         {note && (
-          <div className="text-xs text-foreground/80 line-clamp-2 review-comment-markdown">
+          <ClampedCommentBody lines={2} className="text-xs text-foreground/80 review-comment-markdown">
             {renderInlineMarkdown(note)}
-          </div>
+          </ClampedCommentBody>
         )}
         <CommentActions copyText={note || undefined} onDelete={onDelete} selected={isSelected} />
       </div>

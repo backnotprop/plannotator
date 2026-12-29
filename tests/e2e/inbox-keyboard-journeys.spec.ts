@@ -885,7 +885,7 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
   await page.keyboard.press('ControlOrMeta+Enter');
-  const compose = page.getByRole('dialog', { name: /New message/ });
+  const compose = page.getByRole('dialog', { name: /New thread/ });
   await page.keyboard.type('abc');
   await expect(compose).toBeHidden();
   // A `/` inside words that go on is one of them.
@@ -1056,7 +1056,7 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
   // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
-  await expect(page.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
+  await expect(page.locator('[data-window-strip] [data-open-search]')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');

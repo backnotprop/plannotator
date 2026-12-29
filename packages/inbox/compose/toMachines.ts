@@ -1,6 +1,6 @@
 /**
  * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * To opens on one machine at a time. Running and its count leave coordinator workers for search.
+ * To opens on one machine at a time. Agents and its count leave coordinator workers for search.
  * Typing searches all machines. The Board's New card still lists every session.
  */
 import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
@@ -39,8 +39,8 @@ export type ToItem =
   | { type: 'cap'; key: string; words: string }
   | { type: 'head'; key: string; machine: ToMachine }
   | { type: 'session'; key: string; row: PickerRow; machine: ToMachine }
-  /** `off`: it can't start, in these words. */
-  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; off?: string }
+  /** `off`: it can't start, in these words. `another`: one of its kind is picked already (`withPickedStarts`). */
+  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; off?: string; another?: true }
   | { type: 'missing'; key: string; agent: string; name: string; machine: ToMachine }
   | { type: 'notice'; key: string; words: string };
 
@@ -74,6 +74,22 @@ export const toStartAgent = (start: Pick<ComposeStart, 'agent' | 'cloud'>): stri
 
 /** "Atlas asleep since 9:10 AM" and the "N more" list's "asleep since 9:10 AM". */
 export const asleepSince = (m: Pick<ToMachine, 'since'>): string => (m.since ? `asleep since ${whenTime(m.since)}` : 'asleep');
+
+/** New thread's other new agents (swarm/useSwarmPicks.tsx): which one of its kind a start is, on its row's key. */
+export const nthStartKey = (key: string, nth: number): string => (nth > 1 ? `${key}#${nth}` : key);
+
+/** Add an agent's list: a start row for each new agent picked already, and one more of its kind to pick. */
+export function withPickedStarts(items: readonly ToItem[], picked: ReadonlySet<string>): ToItem[] {
+  return items.flatMap((item) => {
+    if (item.type !== 'start') return [item];
+    const out: ToItem[] = [item];
+    for (let n = 1; picked.has(nthStartKey(item.key, n)); n++) {
+      const key = nthStartKey(item.key, n + 1);
+      out.push({ ...item, key, ...(picked.has(key) ? {} : { another: true as const }) });
+    }
+    return out;
+  });
+}
 
 /** What the "N more" list says under a machine's name. */
 export function machineSub(m: ToMachine): string {
@@ -156,7 +172,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
 /** Whether a machine has a "Start new" part: something starts there, or a line says why nothing does. */
 const startsThere = (m: ToMachine) => (!!m.launch && m.launch.agents.length > 0) || !!m.notice;
 
-/** The list comes in parts ("Running", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
+/** The list comes in parts ("Agents", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
 export const inParts = (machines: readonly ToMachine[]): boolean => machines.length > 1 || machines.some(startsThere);
 
 /**
@@ -184,7 +200,7 @@ export function toItems(input: {
       if (rows.length === 0 && starts.length === 0) continue;
       if (many) out.push({ type: 'head', key: `head:${m.key}`, machine: m });
       if (rows.length) {
-        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
         for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
       }
       if (starts.length) {
@@ -204,7 +220,7 @@ export function toItems(input: {
   if (m.asleep) out.push({ type: 'cap', key: `cap:asleep:${m.key}`, words: `${m.name} ${asleepSince(m)}` });
   else if (rows.length === 0) out.push({ type: 'cap', key: `cap:none:${m.key}`, words: 'Nothing running' });
   if (rows.length) {
-    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
     for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
   }
   if (startsThere(m)) {

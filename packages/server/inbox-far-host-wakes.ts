@@ -140,6 +140,13 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     agentSessionsOfHost: (host: string) => new Set([...store.agentSessionsOfHost(host), ...farWakes.sessionsOf(host)]),
     isOwner: (message: InboxMessage, session: string) => (farOf(message.id, session) ? false : store.isOwner(message, session)),
     deliveryIdOf: (message: InboxMessage, session: string) => farOf(message.id, session)?.command.id ?? store.deliveryIdOf(message, session),
+    laterFor: (id: string, session: string) => {
+      const far = farOf(id, session);
+      if (!far) return store.laterFor(id, session);
+      // The order its thread's computer wrote them in, by that computer's clock.
+      const at = (wake: FarWake) => Date.parse(wake.written_at ?? wake.received_at);
+      return farWakes.wakesOf(session).filter((w) => w.machine === far.machine && w.thread_id === far.thread_id && at(w) > at(far)).map((w) => ({ id: w.command.id, had: w.delivered_at !== null }));
+    },
     recordDelivery: (id: string, by: { host: string; session: string }) => {
       const far = farOf(id, by.session);
       if (!far) return store.recordDelivery(id, by);

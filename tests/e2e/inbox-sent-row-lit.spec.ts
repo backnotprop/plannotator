@@ -54,7 +54,7 @@ test('Send from Compose lights the new thread\'s row (data-lit), does not open i
     expect(poll.status).toBe(200);
 
     await page.goto(url);
-    await page.locator('.ib-side [data-open-compose]').click();
+    await page.locator('[data-window-strip] [data-open-compose]').click();
     const dialog = page.locator('dialog[data-compose]');
     await expect(dialog).toBeVisible();
     const to = dialog.locator('.ib-cp-tobtn');

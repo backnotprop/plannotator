@@ -70,7 +70,7 @@ export const SETTINGS: readonly Setting[] = [
   person("show-archived", "The list's menu → Show archived", "Archived threads show in the list (the same on every linked computer).", (s) => onOff(at(s, "show_archived.on")), "inboxShowArchived"),
   person("agent-status", "Settings → Appearance → Agent status", "What each agent is doing shows beside its name.", (s) => onOff(at(s, "agent_status.on")), "inboxAgentStatus"),
   person("full-permissions", "Settings → Agents → Start new sessions with full permissions", "What an agent started from the Inbox may do without asking.", (s) => onOff(at(s, "launch.full_permissions")), "inboxLaunch.fullPermissions", (s) => at(s, "launch.follows") === "claude"),
-  person("start-agents", "Settings → Agents → Start agents from New message", "Whether New message can start an agent at all.", (s) => onOff(at(s, "launch.enabled")), "inboxLaunch.enabled"),
+  person("start-agents", "Settings → Agents → Start agents from New thread", "Whether New thread can start an agent at all.", (s) => onOff(at(s, "launch.enabled")), "inboxLaunch.enabled"),
   person("inbox-tool", "Settings → Agents", "Which agents get the Inbox tool.", (s) => s.inbox_tool ?? null, "inboxTool"),
   person("notifications", "Settings → General → Notifications", "What reaches the person: desktop and phone notifications.", (s) => onOff(at(s, "notifications.enabled")), "inboxNotifications.enabled"),
   person("tailnet", "Settings → Remote devices → Over your tailnet", "Who can reach the Inbox over the person's tailnet.", (s) => onOff(at(s, "tailscale.on") ?? at(s, "tailscale.enabled")), "inboxTailscale"),

@@ -5,10 +5,10 @@ import { useSwarmSwitch } from './swarmOn';
 import { shareThreadSwarm } from './swarmThreadShare';
 import { GhostButton } from './GhostButton';
 import { GhostPane } from './GhostPane';
-import { SwarmSummary } from './SwarmSummary';
+import { SwarmSummary, type SwarmStarts } from './SwarmSummary';
 import type { SwarmRemoveHost } from './swarmRemove';
 import type { ReplyBoxRecipients } from '../components/reply/replyBoxSeams';
-import type { TaggableModel } from '../api';
+import type { MachineView, TaggableModel } from '../api';
 import { RECIPIENTS_MAX, toggleRecipient, type RecipientPerson } from '../replyRecipients';
 import { SwarmSelectAll } from './SwarmSelectAll';
 import { swarmReplyPicks } from './swarmReplyPicks';
@@ -49,7 +49,9 @@ function useGhostCovers(active: boolean): boolean {
  * the thread is drawn as before. ThreadPane only places them.
  */
 export function useThreadSwarm(input: {
-  thread: { thread_id: string; swarm?: InboxThreadSwarm };
+  thread: { thread_id: string; swarm?: InboxThreadSwarm; project?: SwarmStarts['project'] };
+  /** The thread's linked computer; null: this one. */
+  machine?: MachineView | null;
   /** The thread's title, as its bar shows it. */
   title: string;
   phone: boolean;
@@ -93,7 +95,7 @@ export function useThreadSwarm(input: {
     open: shown,
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,
-    row: <SwarmSummary threadId={threadId} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} onGhost={show} />,
+    row: <SwarmSummary threadId={threadId} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
     pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} onClose={close} /> : null,
   };
 }
@@ -139,7 +141,7 @@ export function useSwarmParticipants<P extends RecipientPerson>(thread: { swarm?
       team: others.length > 0,
       of: (taggable) =>
         others.flatMap((m) => {
-          const found = taggable?.sessions.find((s) => s.session === m.session && s.kind === 'live' && s.taggable && !s.started);
+          const found = taggable?.sessions.find((s) => s.session === m.session && s.kind === 'live' && s.taggable);
           return found ? [{ host: found.host ?? m.host, session: m.session, name: found.name }] : [];
         }),
     };
