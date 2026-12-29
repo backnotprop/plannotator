@@ -49,7 +49,7 @@ function wordRank(read: Read, word: string, common: boolean): number | null {
   if (starts(read.thread)) return 4;
   if (starts(read.computer)) return 5;
   if (starts(read.kinds)) return 6;
-  if (word.length > 1 && (read.name.includes(word) || read.project.includes(word))) return 7;
+  if (word.length > 2 && (read.name.includes(word) || read.project.includes(word))) return 7;
   return null;
 }
 

@@ -2,13 +2,30 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
+import type { TagMode } from '../api';
 import type { TagOption } from '../tags';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
 import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddReaches, type SwarmAddLink } from '../swarm/MakeSwarm';
 import { RunLine } from './RunLine';
+import { TagModeNote } from './TagPicker';
+
+/** Under the box: what Send does with the agents the words name, then the ones it starts. */
+export function ReplyTagNote({ id, tagged, mode, onMode, focusField, swarm }: { id: string; tagged: readonly TagOption[]; mode: TagMode; onMode: (mode: TagMode) => void; focusField: () => void; swarm: SwarmAddLink | undefined }) {
+  // The link pressed is gone once the line switches: focus goes back to the field, so Mod+Enter still sends.
+  const switchTo = (next: TagMode) => {
+    onMode(next);
+    focusField();
+  };
+  return (
+    <div id={id}>
+      <TagModeNote tagged={tagged.filter((t) => !isNewAgent(t))} mode={mode} swarm={swarm} onMode={switchTo} />
+      <StartNote tagged={tagged} swarm={swarm} />
+    </div>
+  );
+}
 
 /** Under the box: what Send starts. "Starts Claude Code and Codex in ledger when you send". */
-export function StartNote({ tagged, swarm }: { tagged: readonly TagOption[]; swarm?: SwarmAddLink }) {
+function StartNote({ tagged, swarm }: { tagged: readonly TagOption[]; swarm?: SwarmAddLink }) {
   const starts = tagged.filter(isNewAgent);
   if (starts.length === 0) return null;
   // With only new agents named, their line offers what the add line does (swarm/MakeSwarm.tsx).
@@ -59,10 +76,11 @@ function NoSwarm({ why }: { why: NonNullable<NonNullable<InboxMessageWire['start
 }
 
 /**
- * Under a sent reply: each agent it started. Its start and a start that failed read as any launch's run line. Gone once
+ * Under a sent reply (`of`): each agent it started. Its start and a start that failed read as any launch's run line. Gone once
  * a later message is sent and all have started, but for a swarm that was refused.
  */
-export function StartedLines({ last, starts, machine, machineName, onChanged }: { last: boolean; starts: readonly InboxMessageWire[]; machine: string | null; machineName: string | null; onChanged: () => void }) {
+export function StartedLines({ of, starts: all, last, machine, machineName, onChanged }: { of: string; starts: ReadonlyMap<string, readonly InboxMessageWire[]>; last: boolean; machine: string | null; machineName: string | null; onChanged: () => void }) {
+  const starts = all.get(of) ?? [];
   const noSwarm = starts[0]?.started_with?.no_swarm;
   const lines = last || starts.some((m) => !m.delivery) ? starts : [];
   if (!noSwarm && lines.length === 0) return null;

@@ -60,6 +60,13 @@ export function newAgents(block: InboxComposeLaunch | null | undefined, project:
   });
 }
 
+/** The new agents among `ids`, or null when one can't be started here now: then nothing is sent. */
+export function startsNamed(ids: readonly string[], options: readonly TagOption[]): StartToSend[] | null {
+  const named = ids.filter(isStartRow);
+  const starts = startsToSend(named, options);
+  return starts.length < named.length ? null : starts;
+}
+
 /** The picked ones as the reply route takes them, in the order their words stand. Model and effort: that computer's last choice. */
 export function startsToSend(ids: readonly string[], options: readonly TagOption[]): StartToSend[] {
   return ids.flatMap((id) => {
