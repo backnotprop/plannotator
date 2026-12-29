@@ -584,7 +584,7 @@ async function session(sessionId) {
     await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
   };
 
-  const poll = (waitMs) => post("/api/inbox/bridge/poll", { waitMs, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+  const poll = (waitMs) => post("/api/inbox/bridge/poll", { waitMs, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince, tags: true }).catch(() => null);
   const workIfWaiting = async (id) => {
     const response = await poll(0);
     const now = response && response.ok ? await response.json().catch(() => null) : null;

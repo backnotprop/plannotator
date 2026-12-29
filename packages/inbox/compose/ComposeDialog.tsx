@@ -782,7 +782,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(draft ? { draft_id: draft.id } : {}),
         ...(boardChip && boardRequest ? { board_request: true as const } : {}), ...shipped.send,
         // Swarm: the other agents picked ride `tags` (never through the tour's or another machine's forward).
-        ...(transport ? {} : swarm.send),
+        ...(transport ? {} : swarm.send()),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       if (!transport && (await composeSendLater(input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
@@ -1241,14 +1241,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
     nameOf,
     on: swarmOn && !transport && !box, held: co.on, // Coordinator ticked: no Swarm here; its picks come back unticked.
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
-    starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,
+    starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent, key: toStartKey(start.machine, start.agent, start.project.id) } : null, project: target?.project ?? start?.project ?? null,
     machines: toMachines,
     threadMachine: start ? start.machine : targetOn,
     selfId: selfView?.id ?? null,
     home,
     phone,
     host: dialogRef.current,
-    after: afterPicker,
+    after: afterPicker, say: setError,
     words: said, // Never a mentioned title's: it can hold `/swarm`.
     setWords: (change) => setBody((was) => aroundMentions(was, mentions.standing, change)),
     to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart, ref: toRef },
@@ -1633,7 +1633,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           hint={box ? 'Named from what it reviews until you type here.' : undefined}
           error={nameError}
           action={
-            nameError === THREAD_NAME_TAKEN && nameHolder
+            nameError === THREAD_NAME_TAKEN && nameHolder && !swarm.several // It goes to that thread's agent alone.
               ? { label: 'Send to that thread', name: `Send this message to the thread “${nameHolder.name}”, to ${nameHolder.agent}`, onPress: () => void sendToHolder(), disabled: busy !== null || voice.busy, picture: <ThreadPill name={nameHolder.name} author={nameHolder.author} agent={nameHolder.agent} state={nameHolder.state} /> }
               : null
           }

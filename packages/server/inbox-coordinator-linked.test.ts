@@ -1167,6 +1167,61 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
+  test("an agent told to join a coordinator opens one thread under it, on this computer or the other; a thread another one holds, or outside what it looks after, is refused", async () => {
+    const joins = async (m: Machine, session: string, ...args: string[]) => {
+      const proc = Bun.spawn([join(m.w.bin, "plannotator"), "inbox", "coordinators", "join", ...args], { env: { ...env(m), PLANNOTATOR_SESSION_TAG: `claude-code:${session}` }, cwd: m.project.root, stdout: "pipe", stderr: "pipe" });
+      const [out, err, exit] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { exit, err, json: exit === 0 && args.includes("--json") ? (JSON.parse(out) as Json) : null };
+    };
+    const settings = async (m: Machine, patch: Json) => {
+      const { serverSession } = await getJson(m, "/api/inbox/health");
+      expect((await post(m, `/api/inbox/coordinators/${m.coordinator}/settings`, { serverSession, settings: patch }, true)).status).toBe(200);
+    };
+    for (const [here, there] of pairs()) {
+      for (const from of [here, there]) {
+        const session = `ses-joins-${here.name}-from-${from.name}`;
+        const line = `Fixing the ledger export for ${here.name}`;
+        const first = await joins(from, session, here.coordinator, line, "--json");
+        expect(first.err).toBe("");
+        const thread = first.json!.thread as string;
+        expect((await getJson(from, `/api/inbox/threads/${thread}`)).thread.messages).toMatchObject([{ body: line, author: { host: "claude-code", session } }]);
+        // Its coordinator lists it, was told, and writes to it, as with one it started.
+        expect(((await command(here, { verb: "list" })).json.threads as Json[]).map((one) => one.id)).toContain(thread);
+        await waitFor("told of it", async () => JSON.stringify((await command(here, { verb: "inbox", kind: "handed" })).json).includes(thread));
+        expect((await command(here, { verb: "tell", thread, text: "Start with the header." })).status).toBe(200);
+        expect(((await getJson(from, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).at(-1)!.body).toContain("Start with the header.");
+        // Run again (a retry): the same thread, never a second.
+        expect((await joins(from, session, here.coordinator, line, "--json")).json!.thread).toBe(thread);
+        // Another coordinator, wherever it is, is told whose it is.
+        const other = await joins(from, session, there.coordinator, "--thread", thread);
+        expect([other.exit, other.err.split(":")[0]]).toEqual([1, "thread_held"]);
+        // The person's own agent: looked after, never stopped or started again by it, on either computer.
+        for (const verb of ["stop", "restart"]) expect([verb, (await command(here, { verb, thread, text: "Go on." })).code]).toEqual([verb, "not_started_by_you"]);
+        expect((await command(here, { verb: "release", thread })).status).toBe(200);
+        expect((await joins(from, session, there.coordinator, "--thread", thread)).err).toBe("");
+        expect(((await command(there, { verb: "list" })).json.threads as Json[]).map((one) => one.id)).toContain(thread);
+        const back = await joins(from, session, here.coordinator, "--thread", thread);
+        expect([back.exit, back.err.split(":")[0]]).toEqual([1, "thread_held"]);
+        expect((await command(there, { verb: "release", thread })).status).toBe(200);
+      }
+      // Started there, marked done, then joined to another: the first one no longer closes it.
+      const { thread: begun } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Done, then joined", body: "Go." })).json;
+      expect((await command(here, { verb: "done", thread: begun })).status).toBe(200);
+      const second = (await command(here, { verb: "create", name: "Second desk", agent: "claude-code", body: "Look after the docs.", project: here.project.id }, "ses-outside")).json.id as string;
+      expect((await joins(there, "ses-begun", second, "--thread", begun)).err).toBe("");
+      expect((await command(here, { verb: "close", thread: begun })).code).toBe("thread_held");
+      expect((await command(here, { verb: "end", of: second }, "ses-outside")).status).toBe(200);
+      // Refused before a thread is opened: outside "Looks after", and no such coordinator.
+      await settings(here, { looks_after: [here.project.id], linked: [] });
+      const outside = await joins(there, "ses-outside", here.coordinator, "Not mine to do");
+      expect([outside.exit, outside.err.split(":")[0]]).toEqual([1, "not_looked_after"]);
+      const nobody = await joins(there, "ses-outside", "No such desk", "Not mine to do");
+      expect([nobody.exit, nobody.err.split(":")[0]]).toEqual([1, "coordinator_not_found"]);
+      expect(JSON.stringify(await getJson(there, "/api/inbox/threads"))).not.toContain("Not mine to do");
+      await settings(here, { looks_after: "all" });
+    }
+  }, 120_000);
+
   test("a thread deleted there is no longer said to be working, and a command for it says it was deleted", async () => {
     for (const [here, there] of pairs()) {
       const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Deleted there", body: "Go." })).json.thread as string;

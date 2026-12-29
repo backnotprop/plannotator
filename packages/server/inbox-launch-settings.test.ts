@@ -188,6 +188,11 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
       code: "launch_off",
       message: "Starting agents is off on that computer. Turn it on in its Settings → Agents.",
     });
+    // New agents beside a running one start code here too: another computer sends them from its window only.
+    const url = new URL("http://127.0.0.1:4000/api/inbox/messages");
+    const body = { idempotency_key: "k-bare", body: "Fix the retries.", to: { host: "claude-code", session: "ses_1" }, starts: [{ label: "New Codex", launch: { agent: "codex", project_id: "prj_x" } }] };
+    const refused = await compose.route(new Request(url, { method: "POST", body: JSON.stringify(body) }), url, true, { machine: true, window: false, from: { machine: "mch_a", name: "MacBook" } });
+    expect([refused?.status, ((await refused?.json()) as { code?: string }).code]).toEqual([403, "window_only"]);
   });
 
   test("Windows: the same agents as macOS, Conductor included once it is linked, and the switch works", async () => {

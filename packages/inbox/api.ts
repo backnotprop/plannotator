@@ -5,6 +5,9 @@
  * writing into a store it did not read.
  */
 
+import type { StartToSend } from './thread/newAgents';
+import type { TaggableModel } from './data/taggable';
+export type { TaggableModel, TaggableSession } from './data/taggable';
 import type { InboxAskFailure } from './ask/askFailure';
 import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
 import type { StartThreadInput } from './compose/startThreadInput';
@@ -513,34 +516,6 @@ export interface LiveSessionsModel {
    * now). Absent from an older Inbox.
    */
   recipients?: Record<string, RecipientConnection | null>;
-}
-
-/** One session the person may tag with `@` (packages/server/inbox-tags.ts). */
-export interface TaggableSession {
-  session: string;
-  host: string | null;
-  /** `live`: its connection polls and wakes it; `mcp`: it reads the Inbox only. */
-  kind: 'live' | 'mcp';
-  name: string | null;
-  /** A live session's label (issue #2450). Absent when it has none and from an older Inbox. */
-  label?: string;
-  project: { id: string | null; name: string; root: string | null } | null;
-  started_at: string | null;
-  last_at: string;
-  busy: boolean | null;
-  idle_since: string | null;
-  /** False: a live session on an older Plannotator; update it to tag it. */
-  taggable: boolean;
-  /** Woken only because its Inbox started it: a swarm does not take it as one it wakes. */
-  started?: true;
-  owner: boolean;
-  wrote_thread: boolean;
-}
-
-export interface TaggableModel {
-  serverSession: string;
-  owner: { host: string | null; session: string } | null;
-  sessions: TaggableSession[];
 }
 
 /** A paired phone as the window lists it (adr/implementation/inbox-mobile.md, 7.36). */
@@ -1355,6 +1330,8 @@ export const inboxApi = {
       uploads?: string[];
       /** The sessions the person tagged with `@` (approval "inbox-tag-agents"): each one gets this reply too. */
       tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[]; recipient_tag?: InboxRecipientTag;
+      /** The new agents its words name (thread/newAgents.ts): started once the reply is written, or nothing is sent. `swarm`: the thread becomes a swarm with them. */
+      starts?: StartToSend[]; swarm?: true;
       /**
        * This reply carries the reply box's words: their draft goes (approval "inbox-reply-drafts"),
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these
@@ -1490,7 +1467,7 @@ export const inboxApi = {
   // Step 2: attachments (by id only), annotations, deleting.
   attachments: (threadId: string) => get<AttachmentsModel>(threadUrl(threadId, `/attachments`)).then(readableFiles),
   view: (attachmentId: string, version: 'current' | 'sent', signal?: AbortSignal) =>
-    get<AttachmentView>(attachmentUrl(attachmentId, `/view${version === 'sent' ? '?version=sent' : ''}`), signal),
+    (signal ? (path: string) => getWithin<AttachmentView>(path, 30_000, signal) : get<AttachmentView>)(attachmentUrl(attachmentId, `/view${version === 'sent' ? '?version=sent' : ''}`)),
   /** A page an attached HTML page links to (not attached itself), by a path relative to that page's folder: read-only. */
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),

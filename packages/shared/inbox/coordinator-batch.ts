@@ -29,7 +29,7 @@ export const COORDINATOR_BATCH_CHARS = 1_500;
 const NAME = 50;
 const DETAIL = 120;
 
-const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "idle", "checks", "machine", "limit", "message", "back", "closed"]);
+const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "idle", "checks", "machine", "limit", "message", "handed", "back", "closed"]);
 /** An agent that cannot go on, work that may be lost, or a question of the coordinator's that closed unanswered. */
 const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine", "closed"]);
 

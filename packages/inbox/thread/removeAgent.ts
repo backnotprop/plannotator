@@ -44,8 +44,9 @@ export function removeAgentAction(host: RemoveAgentHost) {
     const name = recipientNames(host.rows, host.labels, host.folderOf).get(row.session)?.name ?? row.label;
     /** Its Remove had focus (Tab, then Enter): it is gone after, so focus goes back to the words. */
     const focused = !!(document.activeElement as Element | null)?.matches?.('[data-recipient-remove]');
+    let calledOff = false;
     try {
-      await postRemoveAgent(host.threadId, row.session);
+      calledOff = (await postRemoveAgent(host.threadId, row.session)).called_off === true;
     } catch (cause) {
       // Held for a linked machine that is away: the thread's held writes say so, and it goes when that machine is back.
       if (cause instanceof InboxHeldError) return void (await host.changed());
@@ -71,8 +72,8 @@ export function removeAgentAction(host: RemoveAgentHost) {
       icon: 'check',
       lead: 'Removed',
       name,
-      speech: `Removed ${name} from this thread. Undo brings it back for a few seconds.`,
-      onUndo: () => undo(row.session, changedPick ? before : null),
+      speech: `Removed ${name} from this thread.${calledOff ? '' : ' Undo brings it back for a few seconds.'}`,
+      onUndo: calledOff ? undefined : () => undo(row.session, changedPick ? before : null),
     });
     await host.changed();
     // Its Remove had focus and is gone (or the whole list, with one agent left): back to the words.

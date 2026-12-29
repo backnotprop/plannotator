@@ -167,7 +167,7 @@ const FLASH_PARTS: Partial<Record<RowsControlId, readonly string[]>> = {
   time: ['.ib-t'],
   timeAt: ['.ib-t'],
   needs: ['.ib-qn, .ib-stm'],
-  agents: ['.ib-atiles'],
+  agents: ['.ib-atiles', '.ib-row-logos'],
   project: ['.ib-p'],
   pulls: ['.ib-prmark'],
   newer: ['.ib-title, .ib-m2'],

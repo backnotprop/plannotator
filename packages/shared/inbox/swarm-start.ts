@@ -8,7 +8,7 @@
 
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
-import { isInboxAssistantRelay, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { isInboxAssistantRelay, isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 
 /** send_message into a swarm's ghost thread (DRAFT, with SWARM_WORDS): refused, nothing written; `swarm say` writes there. */
 export const SWARM_GHOST_SEND_REFUSED = "That is a swarm's ghost thread: nothing was sent. Write there with plannotator inbox swarm say.";
@@ -26,3 +26,6 @@ export function inboxMessageStartsSwarm(message: { author: { kind: string }; bod
 export function inboxWrittenMessageStartsSwarm(message: Parameters<typeof isInboxAssistantRelay>[0] & Parameters<typeof inboxMessageStartsSwarm>[0]): boolean {
   return !isInboxAssistantRelay(message) && inboxMessageStartsSwarm(message);
 }
+
+/** A message that starts an agent, taken back or called off before the agent had it: that agent never comes. */
+export const inboxStartCalledOff = (message: InboxMessage): boolean => !!message.launch && !message.delivery && (!!message.taken_back_at || !!message.launch.deleted_at);

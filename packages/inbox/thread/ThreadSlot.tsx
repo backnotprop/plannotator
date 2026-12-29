@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react'; import { rowInDone } from '../doneMenu';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { useThreadCanvas } from '../canvas/useThreadCanvas';
 import { closeByPerson } from '../app/focus';
@@ -90,7 +90,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
   return (
     <DiagramThreadScope scope={scope} thread={thread} side={side} showToast={host.showToast} afterWrite={host.afterWrite}>
-      <RegionBoundary name="Thread pane" className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
+      <RegionBoundary name="Thread pane" mendsItself className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
@@ -187,7 +187,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMarkUnread={() => void host.markUnread(thread.thread_id)}
           onAck={(messageId, on, agent, reaction, was) => void host.acknowledge(thread.thread_id, messageId, on, agent, reaction, was)}
           onAction={(messageId, key, mark, threadId) => host.markAction(messageId, key, mark, threadId)}
-          onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
+          inDone={rowInDone(host.openThreadRow)} onDone={(next) => void host.moveDone(thread.thread_id, next)} onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
           priority={(() => {

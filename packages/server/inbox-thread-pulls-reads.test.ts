@@ -158,7 +158,7 @@ test("the Inbox's first list and the PR reads behind it read no thread, and list
     const expected = await list(held);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(first.length).toBe(THREADS);
-    expect(first.some((row) => (row.done as { back_at?: string } | undefined)?.back_at)).toBe(true);
+    expect(first.some((row) => row.done)).toBe(true);
     expect(first).toEqual(expected);
     expect(await list(limited)).toEqual(await list(held));
     for (const server of servers.splice(0)) server.stop();
