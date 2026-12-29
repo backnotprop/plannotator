@@ -1,5 +1,5 @@
 /**
- * New message in the list header while the main sidebar is closed (the
+ * New thread in the list header while the main sidebar is closed (the
  * owner: "If I had the sidebar closed, I need to be able to write a new
  * message. It should appear in the far right of inbox, but only when the main
  * sidebar is closed."). The whole window (InboxApp) over a REAL Inbox server
@@ -140,7 +140,7 @@ const searchDialog = () => document.querySelector('[role="dialog"][aria-label="S
 const sidebarState = (el: ParentNode) => el.querySelector('[data-collapsible]')?.getAttribute('data-state') ?? null;
 const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement | null;
 
-test.skipIf(!hasDom)('the sidebar open: no New message in the list header (the sidebar has it); closing it brings the header one, opening it takes it away', async () => {
+test.skipIf(!hasDom)('the sidebar open: no New thread in the list header (the sidebar has it); closing it brings the header one, opening it takes it away', async () => {
   const el = await renderApp();
   expect(sidebarState(el)).toBe('expanded');
   expect(el.querySelector('.ib-side [data-open-compose]')).not.toBeNull();
@@ -149,7 +149,7 @@ test.skipIf(!hasDom)('the sidebar open: no New message in the list header (the s
   act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
   await until(() => sidebarState(el) === 'collapsed', 'the sidebar closed');
   expect(headerCompose(el)).not.toBeNull();
-  // The header's right end: New message, then Tidy's ⋮ (the approved Tidy frames).
+  // The header's right end: New thread, then Tidy's ⋮ (the approved Tidy frames).
   expect(headerCompose(el)!.nextElementSibling).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
   expect(el.querySelector('.ib-lhead')!.lastElementChild).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
 
@@ -158,13 +158,13 @@ test.skipIf(!hasDom)('the sidebar open: no New message in the list header (the s
   expect(headerCompose(el)).toBeNull();
 });
 
-test.skipIf(!hasDom)('the sidebar closed, no thread open: the header New message opens compose, and focus comes back to it', async () => {
+test.skipIf(!hasDom)('the sidebar closed, no thread open: the header New thread opens compose, and focus comes back to it', async () => {
   storage.setItem(SIDEBAR_COOKIE, 'false');
   const el = await renderApp();
   expect(sidebarState(el)).toBe('collapsed');
   const button = headerCompose(el)!;
   expect(button).not.toBeNull();
-  expect(button.getAttribute('aria-label')).toBe('New message');
+  expect(button.getAttribute('aria-label')).toBe('New thread');
   expect(button.getAttribute('aria-haspopup')).toBe('dialog');
   // The component tooltip, never the browser's native one.
   expect(button.hasAttribute('title')).toBe(false);
@@ -177,10 +177,10 @@ test.skipIf(!hasDom)('the sidebar closed, no thread open: the header New message
     (dialog()!.querySelector('textarea') ?? dialog()!).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   await until(() => dialog() === null, 'compose closed');
-  await until(() => document.activeElement === headerCompose(el), 'focus back on the header New message');
+  await until(() => document.activeElement === headerCompose(el), 'focus back on the header New thread');
 });
 
-test.skipIf(!hasDom)('the sidebar closed, a thread open beside the list: the header New message is still there and opens compose', async () => {
+test.skipIf(!hasDom)('the sidebar closed, a thread open beside the list: the header New thread is still there and opens compose', async () => {
   storage.setItem(SIDEBAR_COOKIE, 'false');
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => !!el.querySelector('.ib-listcol.ib-narrow'), 'the list beside the thread');
@@ -191,7 +191,7 @@ test.skipIf(!hasDom)('the sidebar closed, a thread open beside the list: the hea
   await until(() => !!dialog()?.querySelector('[data-compose-to]'), 'compose');
 });
 
-test.skipIf(!hasDom)('Search in the list header: only while the sidebar is closed, before New message, and it opens the same search as the sidebar', async () => {
+test.skipIf(!hasDom)('Search in the list header: only while the sidebar is closed, before New thread, and it opens the same search as the sidebar', async () => {
   const el = await renderApp();
   expect(sidebarState(el)).toBe('expanded');
   expect(el.querySelector('.ib-side [data-open-search]')).not.toBeNull();
@@ -206,7 +206,7 @@ test.skipIf(!hasDom)('Search in the list header: only while the sidebar is close
   expect(search.hasAttribute('title')).toBe(false);
   // The sidebar's Search names the same shortcut.
   expect(search.getAttribute('aria-keyshortcuts')).toBe(el.querySelector('.ib-side [data-open-search]')!.getAttribute('aria-keyshortcuts'));
-  // Search, then New message, then Tidy's menu (the phone header's order).
+  // Search, then New thread, then Tidy's menu (the phone header's order).
   expect(search.nextElementSibling).toBe(headerCompose(el));
   expect(headerCompose(el)!.nextElementSibling).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
 

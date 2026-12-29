@@ -1,7 +1,7 @@
-::highlight(ib-find) { background-color: color-mix(in oklch, var(--primary) 22%, transparent); }
-::highlight(ib-find-now) { background-color: color-mix(in oklch, var(--primary) 52%, transparent); color: var(--foreground); }
+::highlight(ib-find) { background-color: color-mix(in oklab, var(--primary) 22%, transparent); }
+::highlight(ib-find-now) { background-color: color-mix(in oklab, var(--primary) 52%, transparent); color: var(--foreground); }
 
-.pn-inbox .ib-find { flex: none; display: flex; align-items: center; width: 380px; height: 34px; padding: 0 2px 0 10px; border-radius: 9px; background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); }
+.pn-inbox .ib-find { flex: none; display: flex; align-items: center; width: 380px; height: 34px; padding: 0 2px 0 10px; border-radius: 9px; background: color-mix(in oklab, var(--foreground) 6%, transparent); color: var(--foreground); }
 .pn-inbox .ib-find > svg.ib-ic { flex: none; color: var(--muted-foreground); }
 .pn-inbox .ib-find > input { flex: 1; min-width: 0; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); }
 .pn-inbox .ib-find > input:focus-visible { outline: none; }

@@ -82,6 +82,8 @@ import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
+import { FAR_WAKES_WAIT_MS } from "./inbox-far-tags";
+import { within } from "./inbox-machine-agent-find";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
 import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } from "./inbox-assistant-relay";
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
@@ -89,8 +91,8 @@ import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } fr
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
 import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
-import { INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
-import { applyPriorityItem, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
+import { INBOX_PRIORITY_LIST_DESCRIPTION, inboxNotRankedText } from "@plannotator/shared/inbox/priority";
+import { applyPriorityItem, holdsUpUnranked, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
@@ -722,7 +724,7 @@ export type AgentSendInput = {
    * Not a tool field: a session on another linked computer writing here (inbox-far-tags.ts), that computer's id and
    * name. Its paths are that computer's, so nothing in its body is read from this disk.
    */
-  agent_machine?: { id: string; name: string | null };
+  agent_machine?: { id: string; name: string | null; project?: string | null };
 };
 
 /** The project a send lands in: reply_to's, else the one at project_path. */
@@ -1116,7 +1118,7 @@ export async function sendAgentMessage(
         session: input.agent_session?.trim() || null,
         name: inboxStoredAgentName(input.agent_name),
         ...(input.subagent ? { subagent: input.subagent } : {}),
-        ...(farAuthor ? { machine: farAuthor.id, ...(farAuthor.name ? { machine_name: farAuthor.name } : {}) } : {}),
+        ...(farAuthor ? { machine: farAuthor.id, ...(farAuthor.name ? { machine_name: farAuthor.name } : {}), ...(farAuthor.project ? { machine_project: farAuthor.project } : {}) } : {}),
       },
       body: input.body,
       subject: input.subject ?? null,
@@ -1152,6 +1154,7 @@ export async function sendAgentMessage(
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
   const listed = input.priority !== undefined && !result.replayed ? applyPriorityItem(store, message, input.priority) : { priority: null, line: "" };
+  const notRanked = input.priority === undefined && !result.replayed && holdsUpUnranked(store, message) ? inboxNotRankedText(message.thread_id) : null;
   const landed = store.project(message.project_id)!;
   // A question inside an attached file (issue #2828) names the file it is in.
   const questions = (message.questions ?? []).filter((q) => q.kind !== "action").map((q) => ({ key: q.key, kind: q.kind, prompt: q.prompt, ...(q.attachment ? { file: q.attachment.name } : {}) }));
@@ -1236,7 +1239,7 @@ export async function sendAgentMessage(
     replayed: result.replayed,
     naming: result.naming ?? null,
     priority: listed.priority,
-    priorityText: listed.line,
+    priorityText: notRanked ? ` ${notRanked}` : listed.line,
     questions: questions.length,
     asked: (message.questions ?? []).map((q) => ({ key: q.key, prompt: q.prompt })),
     attachments: message.attachments?.length ?? 0,
@@ -1267,6 +1270,10 @@ export async function sendAgentMessage(
       ...(result.naming && result.naming.status !== "named" ? { name_this_thread: true } : {}),
       /** The thread's Priority after this send (inbox-mcp-priority.ts): absent when it passed no `priority`. */
       ...(listed.priority !== null ? { priority: listed.priority } : {}),
+      /** Its item taken back, the thread stays in Priority: the person added it. */
+      ...(listed.added ? { stays_added_by_person: true } : {}),
+      /** The words themselves: Claude Code shows its model the structured result alone. */
+      ...(notRanked ? { not_ranked: notRanked } : {}),
       /** Images the body shows that the window will not (missing, not an image, too large, hidden, remote). */
       ...(notShown.length > 0 ? { images_not_shown: notShown.slice(0, IMAGES_NOT_SHOWN_MAX) } : {}),
       ...(notShown.length > IMAGES_NOT_SHOWN_MAX ? { images_not_shown_more: notShown.length - IMAGES_NOT_SHOWN_MAX } : {}),
@@ -1551,7 +1558,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
+        const farReply = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) ? context.farReply : undefined;
+        const wakesHere = farReply ? senderWakes(context, ctx, input) : null;
+        const farSent = farReply ? await farReply(input, async () => replyNextStepText((await wakesHere) === true, input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined, (await within(wakesHere!, FAR_WAKES_WAIT_MS)) ?? undefined) : null;
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
@@ -1782,12 +1791,20 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(asked.expand ? { expand: asked.expand.map((id) => ownMessageId(store, id)) } : {}),
         };
         // A thread only a linked machine holds: read there, the same read (inbox-mcp-far-read.ts).
-        const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
+        /** The session that reads for itself: not its subagent, nor the assistant's run. */
+        const readerThere = () => {
           const session = input.agent_session?.trim();
-          if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
+          return session && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session) ? session : null;
+        };
+        const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
+          const session = ids.length > 0 ? readerThere() : null;
+          if (session) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
           return answer;
         };
-        const far = await farThreadRead(context, input, wholeTo);
+        const far = await farThreadRead(context, input, wholeTo, (machine, ids) => {
+          const session = readerThere();
+          if (session) context.noteReadOnMachine?.(session, machine, ids);
+        });
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {

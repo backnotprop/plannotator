@@ -291,6 +291,7 @@ export type ConventionalDecoration = 'blocking' | 'non-blocking' | 'if-minor';
 export interface CommentAnnotation {
   id: string;
   commentId: string;      // the timeline entry id (matches data-comment-id on the card)
+  commentUrl?: string;    // the comment's link on the platform, when it has one
   commentAuthor: string;
   commentBody: string;
   text: string;           // the reviewer's note

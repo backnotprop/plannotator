@@ -473,7 +473,7 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   const { WorkerHistory } = await import('./CoordinatorWorker');
   const worker = line('msg_wait', 'Sign release', { open: 3, prompt: 'Which build?', section: 'waiting' });
   const questions = ['sent', 'open', 'picked', 'open'].map((state, i) => ({
-    message_id: 'msg_ask', key: 'q-' + i, prompt: 'Question ' + i, kind: 'single', state,
+    message_id: 'msg_ask', key: 'q-' + i, prompt: 'Question ' + i, kind: 'single', state, ...(state === 'picked' ? { revision: 1, answer: { v: 1, key: 'q-' + i, kind: 'single', prompt: 'Question ' + i, selected: ['Yes'] } } : {}),
   }));
   const read = Promise.withResolvers<Response>();
   globalThis.fetch = Object.assign(() => read.promise, { preconnect: realFetch.preconnect });

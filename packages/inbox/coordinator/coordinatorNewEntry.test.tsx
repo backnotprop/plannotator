@@ -4,10 +4,10 @@
  * transport stand-in, and the coordinators route behind a fetch stand-in; no Inbox is started.
  *
  * What this catches: anything of it showing while the switch is off; no way in with the switch on and no coordinator;
- * the entry opening an ordinary New message (no chip, a draft kept, To empty); a Send that never makes the thread a
+ * the entry opening an ordinary New thread (no chip, a draft kept, To empty); a Send that never makes the thread a
  * coordinator, or makes it through another call than the "…" menu's (`POST /api/inbox/coordinators`); a To whose
  * thread cannot be a coordinator sent anyway; a make refused or failed after the Send leaving the person in the dark;
- * the chip turned off still making one, or not giving back a plain New message (its Board chip, its title); typed
+ * the chip turned off still making one, or not giving back a plain New thread (its Board chip, its title); typed
  * words lost on Escape, the chip on or off; "Send to that thread" offered with the chip on (it would reply into an old
  * thread and make nothing); To defaulting to a linked machine's project, which a coordinator cannot start in; the
  * "Coordinators" heading taking the sticky section heading's row; no way to start a second coordinator.
@@ -203,7 +203,7 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   expect(side.textContent).not.toContain('New coordinator');
 });
 
-test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
+test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New thread set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
@@ -423,7 +423,7 @@ test.skipIf(!hasDom)("made: focus goes to the chat that opened, not left on the 
   expectFocusOn(pane.querySelector('h2'), "the chat's subject");
 });
 
-test.skipIf(!hasDom)('Escape with the chip pressed keeps the typed words as a draft, as New message does', async () => {
+test.skipIf(!hasDom)('Escape with the chip pressed keeps the typed words as a draft, as New thread does', async () => {
   setCoordinatorsForTest(true, []);
   let closed = 0;
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true, onClose: () => void closed++ });
@@ -489,13 +489,13 @@ test.skipIf(!hasDom)('the same draft with the switch off: a plain draft that sen
   expect(makes).toEqual([]);
 });
 
-test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the Board chip back, Escape keeps the words)', async () => {
+test.skipIf(!hasDom)('the chip turned off: a plain New thread (its title, the Board chip back, Escape keeps the words)', async () => {
   setCoordinatorsForTest(true, []);
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
   expect(inDialog('[data-compose-board]')).toBeNull();
   act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
-  expect(inDialog('h2')?.textContent).toBe('New message');
+  expect(inDialog('h2')?.textContent).toBe('New thread');
   expect(inDialog('[data-compose-board]')).not.toBeNull();
   // Still there, unpressed: the person can press it again.
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('false');
@@ -536,9 +536,9 @@ test.skipIf(!hasDom)('a taken name with the chip pressed: no "Send to that threa
     await until(() => inDialog('[data-compose-thread-name-error]') !== null, 'the taken name said');
     await act(() => new Promise((r) => setTimeout(r, 60)));
   };
-  // The chip off (a plain New message): the offer is there, so the setup reaches it.
+  // The chip off (a plain New thread): the offer is there, so the setup reaches it.
   await refusedName(false);
-  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer for a plain New message');
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer for a plain New thread');
   act(() => root?.unmount());
   host?.remove();
   // Pressed: the name is said, and the person renames; nothing offers to reply into the old thread.
@@ -580,9 +580,9 @@ test.skipIf(!hasDom)("To starts on this computer while the chip is pressed, thou
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => document.querySelector('dialog[data-compose]')!.textContent!.includes('Nothing sent: choose a live agent first.'), 'Send asking for an agent');
   expect(makes).toEqual([]);
-  // The chip turned off: To starts as a plain New message's would, in the project shown.
+  // The chip turned off: To starts as a plain New thread's would, in the project shown.
   act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
-  await until(() => folder().includes('fern-api'), "To filled as New message's");
+  await until(() => folder().includes('fern-api'), "To filled as New thread's");
 });
 
 test.skipIf(!hasDom)('To starts in a project on this computer while the chip is pressed, the one shown when it is here', async () => {
@@ -596,7 +596,7 @@ test.skipIf(!hasDom)('To starts in a project on this computer while the chip is 
   expect(inDialog('[data-compose-folder]')?.textContent).not.toContain('harbor');
 });
 
-test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made', async () => {
+test.skipIf(!hasDom)('the chip turned off: an ordinary New thread, nothing made', async () => {
   setCoordinatorsForTest(true, []);
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
@@ -619,7 +619,7 @@ test.skipIf(!hasDom)('New coordinator asks for nothing but a goal, and an empty 
   expect(sentWords.at(-1)).toBe('');
 });
 
-test.skipIf(!hasDom)('with the chip off, an empty New message still sends nothing', async () => {
+test.skipIf(!hasDom)('with the chip off, an empty New thread still sends nothing', async () => {
   setCoordinatorsForTest(true, []);
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');

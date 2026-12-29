@@ -135,6 +135,23 @@ describe("a file a message names, on a linked machine's thread, two real Inboxes
     }
   }, 30_000);
 
+  test("a crash report pasted into a comment on a linked computer's message is saved there and goes with the Send, both ways", async () => {
+    for (const [here, there] of both()) {
+      const remote = `/api/inbox/m/${there.id}`;
+      const { id, thread } = await agentNames(there, { subject: "Try the two windows", body: "Both windows open after 15 seconds." });
+      const report = "0  libskia.dylib  SkFont::textToGlyphs + 12\n".repeat(1_200).trimEnd();
+      const comment = { id: crypto.randomUUID(), type: "COMMENT", text: report, originalText: "Both windows", blockId: "block-0", startOffset: 0, endOffset: 12, createdA: Date.now() };
+      const save = await windowPost(here, `${remote}/messages/${id}/annotations`, { idempotency_key: crypto.randomUUID(), annotation: comment });
+      expect(save.status, await save.text()).toBe(200);
+      const read = await (await windowGet(here, `${remote}/threads/${thread}`)).json();
+      const reply = await windowPost(here, `${remote}/messages/${id}/reply`, { idempotency_key: crypto.randomUUID(), words: "", feedback: `# Feedback on your messages\n\n${report}`, annotation_ids: [comment.id], seen_through_seq: read.cursor });
+      expect(reply.status, await reply.text()).toBe(200);
+      const messages = (await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+      expect(messages.at(-1)!.body).toContain(report);
+      expect((await getJson(there, `/api/inbox/threads/${thread}/attachments`)).annotations).toEqual([]);
+    }
+  }, 30_000);
+
   test("a diagram is read, annotated and questioned on its owning machine in both directions", async () => {
     for (const [here, there] of both()) {
       const source = JSON.stringify({ title: `Delivery on ${there.name}`, columns: [{ id: "queue", title: "Queue" }] });

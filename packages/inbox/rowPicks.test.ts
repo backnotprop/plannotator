@@ -53,7 +53,7 @@ function row(id: string, extra: Partial<InboxListRow> = {}): InboxListRow {
   } as InboxListRow;
 }
 
-const rules = (over: Partial<PickRules> = {}): PickRules => ({ drawn: (r) => r.section as never, snoozes: () => true, starred: () => false, prioritizes: () => true, ...over });
+const rules = (over: Partial<PickRules> = {}): PickRules => ({ drawn: (r) => r.section as never, snoozes: () => true, starred: () => false, priority: () => null, ...over });
 
 describe('bulkTargets', () => {
   test('Archive skips a row already archived', () => {

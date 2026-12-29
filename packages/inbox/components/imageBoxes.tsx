@@ -1,7 +1,7 @@
 /**
  * The boxes a comment drew on a picture (approval "image-region-comments", variant C, in the Inbox's viewer): ui's
- * region layer, numbered per picture, the selected one ringed. Loaded the first time the Box tool is pressed or a
- * picture with a box opens (ImageAttachmentView.tsx).
+ * region layer, numbered per picture, the selected one ringed. Fetched while idle once a picture
+ * shows, or at once for one with a box (ImageAttachmentView.tsx).
  */
 import type { Annotation } from '@plannotator/ui/types';
 import { imageRegionNumbers, RegionBoxLayer, regionOf, type RegionBoxItem } from '@plannotator/ui/components/ImageRegions';

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   codeBlockClassName,
-  codeBlockKeepsLayout,
+  alignedColumns,
   CODE_BLOCK_CLASS,
   applyHighlight,
   ensureHighlight,
@@ -27,22 +27,27 @@ describe('code block class', () => {
   });
 });
 
-// Plan fences wrap long lines; these pin which fences must NOT wrap because a
-// wrapped row would tear a diagram or a column layout apart.
-describe('codeBlockKeepsLayout', () => {
-  test('keeps diagrams and column-aligned fences unwrapped', () => {
-    expect(codeBlockKeepsLayout('┌────┐\n│ UI │\n└────┘')).toBe(true);
-    expect(codeBlockKeepsLayout('+------+        +------+\n| hook | -----> | srv  |')).toBe(true);
-    expect(codeBlockKeepsLayout('Name      Type     Default\nport      number   random')).toBe(true);
-    expect(codeBlockKeepsLayout('key\tvalue')).toBe(true);
+// Long lines wrap; these pin which rows hold a code box wide enough not to be torn apart.
+describe('alignedColumns', () => {
+  test('a diagram or a column layout is as wide as its widest grid row', () => {
+    expect(alignedColumns('┌────┐\n│ UI │\n└────┘')).toBe(6);
+    expect(alignedColumns('+------+        +------+\n| hook | -----> | srv  |')).toBe(24);
+    expect(alignedColumns('Name      Type     Default\nport      number   random')).toBe(26);
+    expect(alignedColumns('key\tvalue')).toBe(13);
+    expect(alignedColumns('key\tvalue', 2)).toBe(9);
+    expect(alignedColumns('名前  種類')).toBe(10);
   });
 
-  test('lets ordinary code, commands, URLs and prose wrap', () => {
-    expect(codeBlockKeepsLayout('function f() {\n    return someCall(a, b, c);\n}')).toBe(false);
-    expect(codeBlockKeepsLayout('bun build apps/hook/server/index.ts --compile --outfile ~/.local/bin/plannotator')).toBe(false);
-    expect(codeBlockKeepsLayout('https://example.com/a/very/long/path?x=1&y=2')).toBe(false);
-    expect(codeBlockKeepsLayout('First sentence.  Second sentence!  Third?  Done.')).toBe(false);
-    expect(codeBlockKeepsLayout('trailing hard break  \nnext line')).toBe(false);
+  test('ordinary code, commands, URLs and prose need no width', () => {
+    expect(alignedColumns('function f() {\n    return someCall(a, b, c);\n}')).toBe(0);
+    expect(alignedColumns('https://example.com/a/very/long/path?x=1&y=2')).toBe(0);
+    expect(alignedColumns('First sentence.  Second sentence!  Third?  Done.')).toBe(0);
+    expect(alignedColumns('trailing hard break  \nnext line')).toBe(0);
+  });
+
+  test('long lines beside a grid, and minified code holding spaces, still wrap', () => {
+    expect(alignedColumns(`text: "${'word '.repeat(80)}"\nretries: 3    # times`)).toBe(21);
+    expect(alignedColumns(`${'x'.repeat(2000)}a  b`)).toBe(0);
   });
 });
 

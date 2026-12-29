@@ -12,6 +12,7 @@ import {
   codeFenceCloseIndex,
   directiveCloseIndex,
   htmlBlockEndAt,
+  htmlCommentEndAt,
   resolveReferenceLinks,
   scanDisplayMath,
   splitFrontmatter,
@@ -88,8 +89,8 @@ function opensMultiLineBlock(lines: string[], j: number, htmlCloseCache: Map<str
 /** A `|` that is not escaped with a backslash: a cell boundary in a table row. */
 const UNESCAPED_PIPE_RE = /(?<!\\)\|/;
 
-/** A line that starts a heading, quote, fence or list item: it ends a table even when it holds a `|`. */
-const OPENS_OTHER_BLOCK_RE = /^(?:#{1,6}(?:\s|$)|>|```|~~~|[-*+]\s|\d{1,9}[.)]\s)/;
+/** A line that starts a heading, quote, fence, list item or HTML comment: it ends a table even when it holds a `|`. */
+const OPENS_OTHER_BLOCK_RE = /^(?:#{1,6}(?:\s|$)|>|```|~~~|[-*+]\s|\d{1,9}[.)]\s|<!-{2})/;
 
 // The structural helpers moved to `@plannotator/core/markdown-structure` so
 // `findQuestionBlocks` (core) splits a document exactly as this parser does.
@@ -365,12 +366,13 @@ const SENTENCE_END_RE = /[.!?:;,]["'\u2019\u201d\u00bb)\]}*_~]*$/;
 /**
  * Whether paragraph lines over a setext underline become a heading. `===`
  * always does. `---` does only under one short title line: a sentence, a
- * paragraph of several lines or a line holding `|` stays a paragraph over a
- * divider, as plans written with `---` between sections expect.
+ * paragraph of several lines, a line holding `|` or an HTML comment stays a
+ * paragraph over a divider, as plans written with `---` between sections
+ * expect.
  */
 const isSetextHeading = (buffer: string[], underline: string): boolean =>
   underline[0] === '=' ||
-  (buffer.length === 1 && !buffer[0].includes('|') && !SENTENCE_END_RE.test(buffer[0].trimEnd()));
+  (buffer.length === 1 && !buffer[0].includes('|') && !buffer[0].trimStart().startsWith('<!--') && !SENTENCE_END_RE.test(buffer[0].trimEnd()));
 
 export interface ParseMarkdownOptions {
   /**
@@ -566,9 +568,18 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
   };
 
   for (let i = 0; i < lines.length; i++) {
+    const currentLineNum = i + contentStartLine;
+    // A comment over several lines is read as one line of text, so no line in
+    // it starts or ends a block and the renderer skips it whole, as it skips
+    // any comment. A blank line in it gets a space: a list item's content is
+    // split into paragraphs at blank lines, which would cut the comment.
+    const commentEnd = htmlCommentEndAt(lines, i);
+    if (commentEnd > i) {
+      lines[commentEnd] = lines.slice(i, commentEnd + 1).map((l) => (l.trim() === '' ? ' ' : l)).join('\n');
+      i = commentEnd;
+    }
     const line = lines[i];
     const trimmed = line.trim();
-    const currentLineNum = i + contentStartLine;
     const prevLineWasBlank = lastLineWasBlank;
     lastLineWasBlank = false;
 
@@ -936,7 +947,7 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       bufferStartLine = currentLineNum;
       bufferBlankRun = 0;
       if (options?.keepBlankLines && blocks.length > 0) {
-        for (let j = i - 1; j >= 0 && lines[j].trim() === '' && bufferBlankRun < MAX_KEPT_BLANK_LINES; j--) bufferBlankRun++;
+        for (let j = currentLineNum - contentStartLine - 1; j >= 0 && lines[j].trim() === '' && bufferBlankRun < MAX_KEPT_BLANK_LINES; j--) bufferBlankRun++;
       }
     }
     buffer.push(line);

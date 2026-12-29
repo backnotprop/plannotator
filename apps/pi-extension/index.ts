@@ -1103,6 +1103,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// disable — undefined leaves the env var / config deciding.
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,
 				guide: reviewArgs.guide,
+				agentOnly: reviewArgs.agentOnly,
 				announcedInTurn: true,
 			});
 			ctx.ui.notify(sessionOpenedMessage("Code review opened", session.url), "info");

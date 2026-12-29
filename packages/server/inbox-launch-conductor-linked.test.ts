@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { fakeConductor, FAKE_CONDUCTOR_KEY } from "../../tests/helpers/fake-conductor";
@@ -107,14 +108,62 @@ describe("a Conductor agent from another linked computer", () => {
     expect(replied.status).toBe(200);
     await waitFor("the answer, read from A", async () => (((await getJson(a, `/api/inbox/m/${B}/threads/${threadId}`)).thread.messages as InboxMessage[]) ?? []).some((m) => m.body === "Done: And the CHANGELOG."), 20_000);
 
+    // Offered in A's "@", and tagged with a file in a thread of A: its words and the file, no command, which nothing in Conductor could run.
+    const client = new Client({ name: "conductor-linked", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url(a, "/mcp"))));
+    const asked = (await client.callTool({ name: "send_message", arguments: { project_path: dataA, subject: "Harbor", body: "Which colours?", agent_session: "ses-owner", agent_host: "claude-code" } })) as Json;
+    await client.close();
+    const inA = asked.structuredContent.message_id as string;
+    const session = [...fake.sessions.keys()][0]!;
+    await waitFor("offered in A's list", async () => ((await getJson(a, `/api/inbox/threads/${inA}/taggable`)).sessions as Json[]).some((row) => row.session === session && row.taggable), 20_000);
+    const up = (await (await fetch(url(a, `/api/inbox/uploads?${new URLSearchParams({ name: "notes.md", serverSession: a.serverSession })}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: "# Colours\n" })).json()) as Json;
+    const tagged = await windowPost(a, `/api/inbox/messages/${inA}/reply`, { idempotency_key: "far-conductor-tag", words: "Use these.", questions: [], seen_through_seq: (await getJson(a, `/api/inbox/threads/${inA}`)).cursor, uploads: [up.upload.upload_id], tags: [{ host: "conductor", session, machine: B }] });
+    expect(tagged.status).toBe(200);
+    await waitFor("the tag's words", () => fake.userTexts(session).includes("Use these."), 20_000);
+    expect([...fake.files.values()].map((f) => [f.name, f.sent, new TextDecoder().decode(f.bytes!)])).toEqual([["notes.md", true, "# Colours\n"]]);
+    await waitFor("its answer on B", async () => (await onB()).some((m) => m.body === "Done: Use these."), 20_000);
+
+    // It can neither read the thread nor write in it: never added to one or handed one.
+    for (const mode of ["add", "handoff"]) {
+      const refused = await windowPost(a, `/api/inbox/messages/${inA}/reply`, { idempotency_key: `far-conductor-${mode}`, words: "Take over.", questions: [], seen_through_seq: (await getJson(a, `/api/inbox/threads/${inA}`)).cursor, tags: [{ host: "conductor", session, machine: B, mode }] });
+      expect([mode, refused.status, ((await refused.json()) as Json).code]).toEqual([mode, 409, "mode_needs_live"]);
+    }
+
     // Stop from A: B cancels in Conductor.
     fake.setTurn((text) => (text.includes("SLOW") ? { slow: true } : { reply: `Done: ${text}`, ms: 30 }));
     const seen2 = (await getJson(a, `/api/inbox/m/${B}/threads/${threadId}`)).cursor as number;
-    await windowPost(a, `/api/inbox/m/${B}/messages/${rootB.id}/reply`, { idempotency_key: "far-conductor-3", words: "SLOW one", questions: [], seen_through_seq: seen2 });
+    expect((await windowPost(a, `/api/inbox/m/${B}/messages/${rootB.id}/reply`, { idempotency_key: "far-conductor-3", words: "SLOW one", questions: [], seen_through_seq: seen2 })).status).toBe(200);
     await waitFor("its turn began", () => [...fake.sessions.values()].some((s) => s.status === "working"), 20_000);
     const stopped = await windowPost(a, `/api/inbox/m/${B}/launch/${rootB.launch!.id}/stop`, { idempotency_key: "far-conductor-stop" });
     expect([stopped.status, stopped.status === 200 ? null : await stopped.text()]).toEqual([200, null]);
     await waitFor("cancelled in Conductor", () => fake.calls.some((c) => c.path.endsWith("/cancel")), 20_000);
+
+    // Stopped, a tag starts it again and its words go in once, with nothing else written meanwhile. It says nothing back:
+    // an answer would be a message.
+    fake.setTurn((text) => (text.includes("SLOW") ? { slow: true } : { reply: "", ms: 30 }));
+    // Archived in Conductor itself, its start writes nothing here that would make the waiting words be looked at.
+    for (const [name, server, dataDir, machine] of [["own", b, dataB, undefined], ["linked", a, dataA, B], ["archived", a, dataA, B]] as const) {
+      const asker = new Client({ name: "conductor-stopped", version: "1.0.0" });
+      await asker.connect(new StreamableHTTPClientTransport(new URL(url(server, "/mcp"))));
+      const other = ((await asker.callTool({ name: "send_message", arguments: { project_path: dataDir, subject: `Quay ${name}`, body: "Which size?", agent_session: `ses-quay-${name}`, agent_host: "claude-code" } })) as Json).structuredContent.message_id as string;
+      await asker.close();
+      if (name === "linked") {
+        await windowPost(b, `/api/inbox/launch/${rootB.launch!.id}/stop`, { idempotency_key: "conductor-stop-again" });
+      }
+      if (name === "archived") {
+        const archived = await fake.fetch(`${fake.origin}/v0/workspaces/${[...fake.workspaces.keys()][0]!}/archive`, { method: "POST", headers: { Authorization: `Bearer ${FAKE_CONDUCTOR_KEY}` } });
+        expect(archived.status).toBe(200);
+      }
+      // Not stopped by the person, it counts as starting for the first minute after its last start.
+      await waitFor(`${name}: stopped`, async () => (await getJson(b, `/api/inbox/threads/${threadId}`)).run?.state === "stopped", 90_000);
+      const words = `Start for these, ${name}.`;
+      const cursor = (await getJson(server, `/api/inbox/threads/${other}`)).cursor as number;
+      expect((await windowPost(server, `/api/inbox/messages/${other}/reply`, { idempotency_key: `stopped-${name}`, words, questions: [], seen_through_seq: cursor, tags: [{ host: "conductor", session, ...(machine ? { machine } : {}) }] })).status).toBe(200);
+      const got = () => fake.userTexts(session).filter((text) => text.includes(words)).length;
+      await waitFor(`${name}: its words`, () => got() > 0, 90_000);
+      await Bun.sleep(1_000);
+      expect([name, got()]).toEqual([name, 1]);
+    }
 
     // Every call to Conductor was B's; A has no account and made none. The key is in no file of either Inbox's but
     // B's vault (the sandbox's file vault), and in no thread.
@@ -124,5 +173,5 @@ describe("a Conductor agent from another linked computer", () => {
     const holding = [...files(dataA), ...files(dataB)].filter((file) => readFileSync(file, "latin1").includes(FAKE_CONDUCTOR_KEY));
     expect(holding.every((file) => /secret|vault|keychain/i.test(file))).toBe(true);
     expect(JSON.stringify(await onB())).not.toContain(FAKE_CONDUCTOR_KEY);
-  }, 120_000);
+  }, 300_000);
 });

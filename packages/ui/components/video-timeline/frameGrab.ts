@@ -34,7 +34,9 @@ export function captureVideoFrame(video: HTMLVideoElement | null, quality = 0.85
  */
 export async function frameAt(media: HTMLMediaElement | null, time: number, wait = 1000): Promise<Blob | null> {
   if (!media) return null;
-  const there = () => !media.seeking && momentOf(media.currentTime) === time;
+  // A moment past the film's end is its end.
+  const at = () => momentOf(Number.isFinite(media.duration) ? Math.min(time, media.duration) : time);
+  const there = () => !media.seeking && momentOf(media.currentTime) === at();
   if (!there()) {
     await new Promise<void>((resolve) => {
       const done = () => {

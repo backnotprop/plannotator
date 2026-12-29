@@ -10,7 +10,7 @@ import { isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
-import { Icon } from '../icons';
+import { Icon, type IconName } from '../icons';
 import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
 import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
@@ -240,6 +240,7 @@ export function MessageMenu(props: {
         aria-label={`More: ${named}`}
         data-phone={phone ? '' : undefined}
         data-message-more={message.id}
+        data-tip="More"
         onClick={() => {
           setOpen(true);
           arm.arm();
@@ -258,7 +259,15 @@ export function MessageMenu(props: {
     });
   }
   const trigger = (
-    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+    <Menu.Root
+      open={open}
+      onOpenChange={(next, { reason, event }) => {
+        // The second press of a double press does not close what the first one opened.
+        if (!next && reason === 'trigger-press' && (event as MouseEvent).detail > 1) return;
+        setOpen(next);
+      }}
+      modal={false}
+    >
       <Tip content="More">
         <Menu.Trigger
           ref={more}
@@ -267,6 +276,7 @@ export function MessageMenu(props: {
           data-open={open ? '' : undefined}
           data-phone={phone ? '' : undefined}
           data-message-more={message.id}
+          data-tip="More"
         >
           <Icon name="dots" size={16} />
         </Menu.Trigger>
@@ -318,7 +328,7 @@ export interface ThreadMoreLaunch {
  * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
  * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
- * is absent on an older one), with Clear its ranking (a ranked thread) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
+ * is absent on an older one), with Add to Priority or Remove from Priority after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
@@ -329,8 +339,8 @@ export interface ThreadMoreLaunch {
 export function ThreadMore(
   props: CopyMenuHost & {
     pin?: { pinned: boolean; onToggle: () => void };
-    /** Clear its ranking (`label`: its words, priority.ts); absent where the thread has none. */
-    priority?: { label: string; onToggle: () => void };
+    /** Its Priority item (priority.ts `PRIORITY_ITEMS`); absent where the thread offers none. */
+    priority?: { label: string; icon: IconName; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
     canMarkRead?: boolean;
@@ -352,7 +362,7 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
     /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
     details?: ThreadDetailsProps;
-    /** Search this thread, where the bar has no room for its button. */
+    /** Search this thread: the bar has no button for it. */
     find?: () => void;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
@@ -489,7 +499,7 @@ export function ThreadMore(
   );
   const priorityItem = priority && (
     <Menu.Item className="ib-pmi" label={priority.label} onClick={priority.onToggle} data-thread-priority-item="">
-      <Icon name="toBottom" size={15} />
+      <Icon name={priority.icon} size={15} />
       {priority.label}
     </Menu.Item>
   );

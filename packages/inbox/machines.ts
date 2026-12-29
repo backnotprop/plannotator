@@ -74,6 +74,9 @@ export function machineTakes(row: Pick<InboxListRow, 'machine'>, model: Machines
   return id === null || model.linked.some((machine) => machine.id === id && (machine.marks ?? []).includes(mark));
 }
 
+/** Whether the row's computer takes its Priority item (priority.ts) from this one: an older one would pin the thread, or do nothing. */
+export const takesPriority = (row: InboxListRow, machines: MachinesModel): boolean => machineTakes(row, machines, row.ranked === true ? 'priority' : 'priority-add');
+
 /**
  * The line for a machine that cannot show its threads now: "MacBook asleep since 10:42 AM", or what to do when it
  * runs an older Plannotator (rule 22: "update", never "reconnecting"). Null for a machine that is there.

@@ -570,6 +570,20 @@ describe("filters", () => {
     expect(threadIds(search(w.index, "deploy", { from: "me" }))).toEqual([w.sent.id]);
   });
 
+  test("words a coordinator wrote under the person: named after it, an agent's under From and never the person's", async () => {
+    const w = await world();
+    const start = (key: string, name?: string) =>
+      w.store.startPersonThread({ project_id: w.web.id, idempotency_key: key, to: { host: "pi", session: "ses_p" }, body: "Draft the changelog.", ...(name ? { coordinator_note: { coordinator: "coo_1", name, host: "claude-code", kind: "start" as const } } : {}) }).message.id;
+    const [noted, own] = [start("k-note", "Release desk"), start("k-own")];
+    const by = (from: "me" | "agent", q = "changelog") => {
+      const answer = search(w.index, q, { from });
+      return { messages: answer.groups!.messages.map((row) => [row.id, row.type === "message" ? row.author.name : null]), threads: threadIds(answer) };
+    };
+    expect(by("me")).toEqual({ messages: [[own, "You"]], threads: [own] });
+    expect(by("agent")).toEqual({ messages: [[noted, "Release desk"]], threads: [noted] });
+    expect(by("agent", "release desk").messages).toContainEqual([noted, "Release desk"]);
+  });
+
   test("a filter with Newest: the filtered set, by its latest message", async () => {
     const w = await world();
     const filtered = { project: w.api.id, from: "agent" } as const;
@@ -638,7 +652,7 @@ describe("text in every script", () => {
     store.ensureProject({ name: "api", root: "/home/me/work/api" });
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     const index = await built(store);
-    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["api · personal", "api · work"]);
+    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["personal/api", "work/api"]);
   });
 });
 
@@ -676,7 +690,7 @@ describe("the index follows the store", () => {
     expect(threadIds(search(index, "orders work"))).toEqual([]);
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     expect(threadIds(search(index, "orders work"))).toEqual([thread.id]);
-    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["api · work"]);
+    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["work/api"]);
   });
 
   test("a subject derived from a question follows its replacement", async () => {

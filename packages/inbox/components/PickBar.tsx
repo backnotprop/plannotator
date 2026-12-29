@@ -5,8 +5,8 @@
  * ⋯, and beside an open thread Tidy… and Combine… are its first items),
  * a phone's sheet of the same actions at the bottom edge, and the items the bar's ⋯ and a picked row's menu share.
  * Every action takes the picked rows it applies to (rowPicks.ts `bulkTargets`), with one toast and one Undo
- * (bulkWrites.ts). In a narrow list (beside an open thread) the bar keeps one line: a count of 100 or more draws
- * Archive and Snooze as their icons, named for a screen reader.
+ * (bulkWrites.ts). In a narrow list (beside an open thread) the bar keeps one line: Archive and
+ * Snooze are their icons, named by a tooltip and for a screen reader.
  */
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
@@ -15,6 +15,7 @@ import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { bulkTargets, offersPicksReask, type BoxState, type BulkAction, type PickRules } from '../rowPicks';
+import { PRIORITY_ITEMS } from '../priority';
 import type { BulkWrites } from '../bulkWrites';
 import type { GroupAction } from '../groupWrites';
 import { useToastAbove } from '../toastAbove';
@@ -120,7 +121,8 @@ const ITEMS: { action: BulkAction; label: string; icon: IconName; iconClass?: st
   { action: 'unread', label: 'Mark unread', icon: 'envelope' },
   { action: 'star', label: 'Star threads', icon: 'star' },
   { action: 'unstar', label: 'Unstar threads', icon: 'star', iconClass: 'ib-star-on' },
-  { action: 'priority-remove', label: 'Clear their ranking', icon: 'toBottom' },
+  { action: 'priority-add', ...PRIORITY_ITEMS['priority-add'] },
+  { action: 'priority-remove', ...PRIORITY_ITEMS['priority-remove'] },
   { action: 'hide-pulls', label: 'Hide pull requests', icon: 'eyeOff' },
 ];
 
@@ -136,20 +138,20 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
   else if (action === 'nudge') void bulk.nudge(rows.flatMap((row) => act.rules.nudge?.(row) ?? []));
   else if (action === 'unread') void bulk.markUnread(rows);
   else if (action === 'star' || action === 'unstar') void bulk.star(rows, action === 'star');
-  else if (action === 'priority-remove') void bulk.clearRanking(rows);
+  else if (action === 'priority-add' || action === 'priority-remove') void bulk.setPriority(rows, action === 'priority-add');
   else if (action === 'hide-pulls') void bulk.hidePulls(rows);
   if (action === 'archive' || action === 'snooze' || action === 'hide-pulls') act.onGone();
 }
 
 /**
  * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Re-ask, Nudge, Mark unread, Star or Unstar,
- * Clear their ranking, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
- * is not starred, Unstar once all are.
+ * Add to or Remove from Priority, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
+ * is not starred, Unstar once all are, and Priority's two the same way.
  */
 export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () => void; skip?: BulkAction }) {
   const has = (action: BulkAction) => bulkTargets(act.rows, action, act.rules).length > 0;
   const shown = ITEMS.filter(({ action }) => action !== skip).filter(({ action }) =>
-    action === 'unstar' ? !has('star') && has('unstar') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
+    action === 'unstar' ? !has('star') && has('unstar') : action === 'priority-remove' ? !has('priority-add') && has('priority-remove') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
   );
   const tags = useBulkTagsShown(act.rows);
   return (
@@ -214,9 +216,11 @@ function BarMenu({ kind, act, phone, trigger, label, className, skip }: { kind: 
       }}
       modal={false}
     >
-      <Menu.Trigger ref={anchor} className={className} aria-label={label} data-pick-menu={kind}>
-        {trigger}
-      </Menu.Trigger>
+      <Tip content={act.narrow && kind === 'snooze' ? label : null}>
+        <Menu.Trigger ref={anchor} className={className} aria-label={label} data-pick-menu={kind}>
+          {trigger}
+        </Menu.Trigger>
+      </Tip>
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side={phone ? 'top' : 'bottom'} align={kind === 'more' ? 'end' : 'start'} sideOffset={4} data-phone={phone ? '' : undefined}>
@@ -291,7 +295,7 @@ export function PickBar({ act, all, onAll, onDone, phone }: PickBarProps) {
   const room = useBarRoom(wantsRead, n);
   const reads = wantsRead && room.fits;
   return (
-    <div ref={room.ref} className="ib-lhead ib-pickbar" role="toolbar" aria-label="Selected threads" data-pick-bar="" data-long={n >= 100 ? '' : undefined}>
+    <div ref={room.ref} className="ib-lhead ib-pickbar" role="toolbar" aria-label="Selected threads" data-pick-bar="">
       <PickBox state={all} label="Select all" onPick={onAll} />
       {/* The count is a live region: each pick is said, as the bar shows it. */}
       <span className="ib-pick-n" role="status" data-pick-count={n}>
@@ -300,10 +304,12 @@ export function PickBar({ act, all, onAll, onDone, phone }: PickBarProps) {
       {n > 0 && !phone && (
         <>
           {archives && (
-            <button type="button" className="ib-pick-btn" aria-label="Archive" data-bulk-action="archive" onClick={() => runBulk(act, 'archive')}>
-              <Icon name="archive" size={15} className="ib-pick-i" />
-              <span className="ib-pick-l">Archive</span>
-            </button>
+            <Tip content={act.narrow ? 'Archive' : null}>
+              <button type="button" className="ib-pick-btn" aria-label="Archive" data-bulk-action="archive" onClick={() => runBulk(act, 'archive')}>
+                <Icon name="archive" size={15} className="ib-pick-i" />
+                <span className="ib-pick-l">Archive</span>
+              </button>
+            </Tip>
           )}
           {snoozes && (
             <BarMenu

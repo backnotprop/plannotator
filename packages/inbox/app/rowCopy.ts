@@ -18,7 +18,7 @@ export function copyRowLink(
   void copyTextToClipboard(text).then((ok) =>
     showToast(
       ok
-        ? { icon: 'check', lead: action === 'copy-link' ? 'Link copied' : 'Thread ID copied', detail: `“${row.subject ?? '(no subject)'}”` }
+        ? { icon: 'check', lead: action === 'copy-link' ? 'Link copied' : 'Thread ID copied', name: row.subject ?? '(no subject)' }
         : { icon: 'warn', lead: "Couldn't copy" },
       4200,
     ),

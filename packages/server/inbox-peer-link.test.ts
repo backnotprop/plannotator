@@ -47,7 +47,7 @@ interface DoorScript {
   /** Its Board (`GET cards`). */
   cards?: () => Response;
   /** Its archived threads (`GET threads/archived`). */
-  archived?: () => Response;
+  archived?: (search: string) => Response;
   /** Its Artifacts wall (`GET artifacts`). */
   artifacts?: (search: string) => Response;
 }
@@ -68,7 +68,7 @@ function door(script: DoorScript) {
         stats.threadAsks.push(url.search);
         return script.threads ? script.threads() : Response.json({ cursor: script.cursor ?? 0, sections: [{ threads: [{ thread_id: "msg_a", project: { id: "prj_a" } }] }], projects: [] });
       }
-      if (route === "threads/archived" && script.archived) return script.archived();
+      if (route === "threads/archived" && script.archived) return script.archived(url.search);
       if (route === "artifacts" && script.artifacts) return script.artifacts(url.search);
       if (route === "cards" && req.method === "GET") {
         stats.cards += 1;
@@ -404,6 +404,16 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.agents!.machine).toBe(B);
     expect(peer.list!.agents!.agents.length).toBe(INBOX_AGENTS_LISTED_MAX);
     expect(peer.list!.agents!.total).toBe(302);
+  });
+
+  test("a machine with more named sessions than are kept loses its oldest names, never its newest; a refused name takes no place", () => {
+    const { peer } = link("http://127.0.0.1:9");
+    const names = Object.fromEntries(Array.from({ length: 900 }, (_, i) => [`ses_${i}`, `Name ${i}`]));
+    const sent = { ...names, ses_refused: " ", ses_live: "Release notes" };
+    peer.acceptList({ cursor: 1, sections: [], session_labels: sent, session_titles: sent });
+    const newest = [...Object.keys(names).slice(-499), "ses_live"];
+    expect(Object.keys(peer.list!.session_labels)).toEqual(newest);
+    expect(Object.keys(peer.list!.session_titles)).toEqual(newest);
   });
 
   test("an older Inbox's list (no `rules`) says no rules, so nothing here is merged with it or taken out; a newer one's carries them and their stamp", () => {
@@ -771,13 +781,35 @@ describe("the list (rule 5)", () => {
     expect(first).toEqual({ machine: B, away: false, page: { total: 1, projects: [], threads: [expect.objectContaining({ thread_id: "msg_old", machine: B })] } });
     awake = false;
     expect(await peer.archivedPage("?limit=21")).toEqual({ ...first, away: true });
-    expect((await peer.archivedPage("?limit=41")).page).toBeNull();
+    // Asked for more, or for one, while away: what it last gave, never nothing.
+    for (const limit of [41, 1]) expect(await peer.archivedPage(`?limit=${limit}`)).toEqual({ ...first, away: true });
+    expect((await peer.archivedPage("?limit=21&project=prj_other")).page).toBeNull();
 
     const older = door({ cursor: 3 });
     const { peer: old } = link(older.url);
     old.start();
     await until("its list", () => old.list !== null);
     expect(await old.archivedPage("?limit=21")).toEqual({ machine: B, page: null, away: false });
+  });
+
+  test("more archived threads than its door gives in one page are read page by page", async () => {
+    const all = Array.from({ length: 450 }, (_, i) => ({ thread_id: `msg_${i}`, resolved_at: "2026-11-14T10:00:00Z" }));
+    const asked: string[] = [];
+    const d = door({
+      cursor: 3,
+      archived: (search: string) => {
+        asked.push(search);
+        const ask = new URLSearchParams(search);
+        const [offset, limit] = [Number(ask.get("offset") ?? 0), Number(ask.get("limit"))];
+        return limit > 200 ? new Response("", { status: 422 }) : Response.json({ total: all.length, threads: all.slice(offset, offset + limit), projects: [] });
+      },
+    });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    const read = await peer.archivedPage("?limit=500");
+    expect([read.away, read.page!.total, read.page!.threads.map((row) => row.thread_id)]).toEqual([false, 450, all.map((row) => row.thread_id)]);
+    expect(asked).toEqual(["?limit=200", "?limit=200&offset=200", "?limit=100&offset=400"]);
   });
 
   test("its pinned artifacts come from its list, and an `artifact-pins` frame reads the list again before the windows hear it", async () => {
@@ -1162,6 +1194,34 @@ describe("the outbox goes when the machine is there (rule 15)", () => {
     await until("both delivered", () => outbox.get("k-script")!.state === "delivered");
     expect(d.stats.posts).toEqual(["messages", "messages/msg_x/reply"]);
     expect(d.stats.windowMarks).toEqual(["1", null]);
+  });
+
+  test("a write whose request reached nobody is not one that may have gone; one whose connection broke off after it was made is", async () => {
+    for (const [reached, kind] of [[false, "not_delivered"], [true, "may_have_been_delivered"]] as const) {
+      const d = door({});
+      const broken = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end() } });
+      cleanups.push(() => broken.stop(true));
+      const port = broken.port;
+      if (!reached) broken.stop(true);
+      const real = openTransport({ kind: "tailnet", url: d.url });
+      let tried = 0;
+      const { peer, outbox } = link(d.url, {
+        transport: {
+          spec: real.spec,
+          describe: () => real.describe(),
+          events: (...args) => real.events(...args),
+          request: (route, search, init) => (route === "messages/msg_x/reply" ? (tried++, fetch(`http://127.0.0.1:${port}/`, init as RequestInit)) : real.request(route, search, init)),
+        },
+      });
+      outbox.submit(B, "messages/msg_x/reply", { idempotency_key: "k1", words: "yes", seen_through_seq: 1 });
+      peer.start();
+      await until("tried", () => tried > 0);
+      await Bun.sleep(100);
+      peer.stop();
+      expect(outbox.get("k1")!.left).toBe(reached);
+      outbox.dropMachine(B);
+      expect(outbox.get("k1")!.notice!.kind).toBe(kind);
+    }
   });
 
   test("a 401 device_revoked while sending drops the queue with notices", async () => {

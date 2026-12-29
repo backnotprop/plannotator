@@ -190,7 +190,7 @@ const children: { project: string; ms: number; childMs: number; maxRssMb: number
 for (const project of store.allProjects()) {
   const snapshot = compaction.snapshot(project);
   if (!snapshot || snapshot.compact.length === 0) continue;
-  const job = { snapshot, now: NOW.toISOString(), pid: process.pid };
+  const job = { snapshot, now: NOW.toISOString(), pid: process.pid, version: "dev" };
   const child = run(["inbox-compact"], JSON.stringify(job));
   const result = JSON.parse(child.out) as InboxCompactResult;
   const swapped = result.compacted.length > 0 && compaction.swap(snapshot, result.compacted);

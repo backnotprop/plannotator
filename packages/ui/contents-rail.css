@@ -58,8 +58,8 @@
   color: var(--popover-foreground);
   box-shadow: var(
     --shadow-menu,
-    0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent),
-    0 12px 32px -8px color-mix(in oklch, var(--foreground) 22%, transparent)
+    0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 22%, transparent)
   );
   transform: translateX(4px) scale(0.98);
   transform-origin: right center;
@@ -396,7 +396,7 @@
 
 .pn-contents-rail-marker[data-highlighted] .pn-contents-rail-label,
 .pn-contents-rail-marker:focus-visible .pn-contents-rail-label {
-  background: var(--surface-hover, color-mix(in oklch, var(--foreground) 6%, transparent));
+  background: var(--surface-hover, color-mix(in oklab, var(--foreground) 6%, transparent));
   color: var(--foreground);
 }
 
@@ -510,8 +510,8 @@
   color: var(--popover-foreground);
   box-shadow: var(
     --shadow-menu,
-    0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent),
-    0 12px 32px -8px color-mix(in oklch, var(--foreground) 22%, transparent)
+    0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 22%, transparent)
   );
   font-size: 13px;
   text-align: left;

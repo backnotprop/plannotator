@@ -78,6 +78,9 @@ interface World {
 
 let world: World;
 
+// They share the first test's thread: run after a failure's fresh start, or alone, the rest would fail for want of it.
+test.describe.configure({ mode: 'serial' });
+
 async function shot(page: Page, name: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -558,8 +561,10 @@ test('Actual size shows an image at its real size: a tall one scrolls, a small o
           stageHeight: s.height,
         };
       });
-    // Fit: the tall image fits inside the stage.
+    // It opens to be read: across the stage, from its top. The zoom control shows it whole.
     await expect.poll(async () => (await measure()).naturalWidth).toBe(1640);
+    await expect.poll(async () => { const m = await measure(); return m.width > m.stageWidth * 0.8 && Math.round(m.top) === 72; }).toBe(true);
+    await box.locator('[data-lightbox-zoom]').click();
     await expect.poll(async () => { const m = await measure(); return m.height > 0 && m.height <= m.stageHeight; }).toBe(true);
     await shot(page, '12-actual-size-fit');
     // Actual size: its own pixels, read from its top-left corner.
@@ -1139,6 +1144,8 @@ test('#2127: in annotate, a plain wheel zooms in, a pause, then the wheel scroll
       const image = overlay.locator('[data-lightbox-image]');
       await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1640);
       await expect(stage).toHaveAttribute('data-lightbox-stage', 'fit');
+      // Its size is known before it is placed (unseen until then).
+      await expect(image).toHaveAttribute('style', /scale\(/);
       const fit = await scaleOf(image);
       // The pointer near the image's centre, away from the toolbar.
       await page.mouse.move(720, 500);

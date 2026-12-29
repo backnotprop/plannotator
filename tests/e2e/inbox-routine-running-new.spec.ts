@@ -89,7 +89,7 @@ test.beforeAll(async () => {
   writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { hold: true, workMs: 300 } });
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxLaunch: { enabled: true, fullPermissions: false }, inboxScheduledThreads: true }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxRows: ['smallNames', 'agentDoing'], inboxLaunch: { enabled: true, fullPermissions: false }, inboxScheduledThreads: true }));
   const env: Record<string, string> = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: home,

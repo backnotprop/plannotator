@@ -19,12 +19,12 @@
 .ib-lp-opt > svg.ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-lp-op { min-width: 0; overflow: hidden; color: var(--foreground); text-overflow: ellipsis; white-space: nowrap; }
 .ib-lp-op b { font-weight: 650; }
-.ib-cp-other .ib-lp-op { color: color-mix(in oklch, var(--foreground) 55%, var(--muted-foreground)); }
+.ib-cp-other .ib-lp-op { color: color-mix(in var(--pn-mix, oklab), var(--foreground) 55%, var(--muted-foreground)); }
 .ib-lp-of { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); text-overflow: ellipsis; white-space: nowrap; }
 .ib-lp-r { flex: none; display: flex; align-items: center; gap: 10px; margin-left: auto; padding-left: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-lp-age { min-width: 26px; text-align: right; }
 /* "same as main": dimmed, still picked as any row. */
-.ib-lp-dim { color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
+.ib-lp-dim { color: color-mix(in oklab, var(--muted-foreground) 70%, transparent); }
 .ib-lp-picker .ib-cp-cap .ib-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* A project's step: the project to go back to, before the field. */
 .pn-inbox .ib-lp-back { flex: none; display: inline-flex; align-items: center; gap: 2px; max-width: 45%; height: 24px; padding: 0 7px 0 3px; border: 0; border-radius: 6px; background: var(--muted); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; cursor: pointer; }

@@ -83,7 +83,7 @@ let client: QueryClient;
 let asks: { project?: string | null; limit?: number; machines?: boolean }[] = [];
 const spies: { mockRestore: () => void }[] = [];
 const events: string[] = [];
-let toasts: { lead: string; detail: string; onUndo: () => void }[] = [];
+let toasts: { lead: string; name: string; onUndo: () => unknown }[] = [];
 
 let shortList = () => {};
 beforeEach(() => {
@@ -339,7 +339,7 @@ test.skipIf(!hasDom)('Unarchive from the row takes it out at once, and the toast
   await act(async () => answer!());
   await settle();
   expect(events).toContain('afterWrite:arc_0');
-  expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Back in your Inbox', '“Thread arc_0”']]);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Back in your Inbox', 'Thread arc_0']]);
   toasts[0]!.onUndo();
   expect(events).toContain('archive:arc_0');
 });
@@ -586,4 +586,28 @@ test.skipIf(!hasDom)('the list menu can hide Quiet in place, while New stays and
   render({ live: [{ id: 'new', label: 'New', threads: [row('quiet_row', { section: 'new', unseen: 1, unread: true })] }], threadVisibility: { visible, set } });
   await settle();
   expect(document.querySelector('[data-thread-id="quiet_row"]')).not.toBeNull();
+});
+
+// The real list grouping takes a linked checklist out of Done once a step waits on the person. The kind filter must not hide it as Quiet.
+test.skipIf(!hasDom)('a linked checklist waiting on the person returns in both list layouts', async () => {
+  const { listGroups } = await import('./held');
+  const visibility = { visible: { quiet: false, done: false }, set: () => {} };
+  // Keep the agent open via a new row, independently of the kind filter.
+  const newRow = row('new_remote', { machine: MINI, section: 'new', unseen: 1, unread: true });
+  const remote = row('remote_checklist', { machine: MINI, done: { at: '2026-11-01T10:00:00.000Z', how: { kind: 'steps', done: 2, total: 2 } } });
+  const grouped = (r: InboxListRow) => listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [r] }, { id: 'new', label: 'New', threads: [newRow] }] });
+  const before = grouped(remote);
+  expect(before.find(s => s.id === 'done')?.threads.map(r => r.thread_id)).toEqual(['remote_checklist']);
+  const after = grouped({ ...remote, steps_waiting: true, steps_count: { done: 1, total: 2 } });
+  expect(after.find(s => s.id === 'done')?.threads).toEqual([]);
+  for (const view of ['list', 'agents'] as const) {
+    act(() => writeListView(view));
+    render({ live: before, threadVisibility: visibility });
+    await settle();
+    expect(document.querySelector('[data-thread-id="remote_checklist"]')).toBeNull();
+    render({ live: after, threadVisibility: visibility });
+    await settle();
+    expect(document.querySelector('[data-thread-id="remote_checklist"]')).not.toBeNull();
+  }
+  act(() => writeListView('list'));
 });

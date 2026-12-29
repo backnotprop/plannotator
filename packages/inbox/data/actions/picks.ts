@@ -1,4 +1,5 @@
-import { useMutation, type QueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { MutationObserver, useMutation, type QueryClient } from '@tanstack/react-query';
 import { useInboxQueryClient } from '../client';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
@@ -8,6 +9,8 @@ import { withSavedQuestions, type HeldThread } from '../apply/record';
 import { picksWait } from '../heard';
 import { inboxKeys } from '../keys';
 import { changeThread } from '../queries/thread';
+import { onInboxReconnected } from '../../sessionAdopt';
+import { keepPick, keptPicks, letPickGo, pickSettledBy } from './keptPicks';
 
 export interface PickSave {
   messageId: string;
@@ -74,7 +77,7 @@ export function pickAs(q: InboxQuestion | null | undefined, before: QuestionAnsw
 
 /** What Undo on a card's Skip saves: the question opens again, keeping the note the person wrote with the skip. */
 export function unskipAnswer(answer: QuestionAnswer | null | undefined): QuestionAnswer | null {
-  if (!answer?.note?.trim()) return null;
+  if (!answer?.note?.trim() && !answer?.unread?.includes('note')) return null;
   const { skipped: _s, by_reply: _b, ...rest } = answer;
   return rest;
 }
@@ -124,15 +127,20 @@ export function pickSaveOptions(client: QueryClient) {
     mutationKey: inboxKeys.pickSave(),
     mutationFn: (save: PickSave) => inboxApi.pick(save.messageId, save.key, save.revision, save.answer, { unsentOnly: save.card !== 'reopen', keepalive: save.keepalive, skipNow: save.card === 'skip' }),
     // Drawn at the press already (`drawCardPress`); again here for a save that goes once more after a conflict.
-    onMutate: (save: PickSave) => void (save.card && drawCardPress(client, save)),
+    onMutate: (save: PickSave) => {
+      keepPick(save);
+      if (save.card) drawCardPress(client, save);
+    },
     // A failed save puts the question back as the Inbox last answered it (its error line says why), while no newer
     // answer of it landed (one landing raises the revision). A held one stays closed: it applies when that machine takes it.
     onError: (cause: unknown, save: PickSave) => {
+      if (pickSettledBy(cause)) letPickGo(save);
       const press = takePress(client, save);
       if (!press || cause instanceof InboxHeldError) return;
       drawQuestion(client, save.messageId, save.key, (q) => (q.revision === press.was.revision ? press.was : q));
     },
     onSuccess: (result: { questions: InboxQuestion[] }, save: PickSave) => {
+      letPickGo(save);
       takePress(client, save);
       keepSavedQuestions(client, save.messageId, result.questions);
     },
@@ -148,4 +156,20 @@ export function pickOnItsWay(client: QueryClient, mark: string): boolean {
 export function usePickSave() {
   const client = useInboxQueryClient();
   return { ...useMutation(pickSaveOptions(client), client), press: (save: Pick<PickSave, 'messageId' | 'key' | 'answer' | 'card'>) => drawCardPress(client, save) };
+}
+
+/** Saves the picks an earlier load kept, each once. */
+export async function saveKeptPicks(client: QueryClient): Promise<void> {
+  for (const save of keptPicks()) await new MutationObserver(client, pickSaveOptions(client)).mutate(save).catch(() => {});
+}
+
+/** Once per page load, when the page knows its Inbox. */
+export function useKeptPicks(client: QueryClient): void {
+  useEffect(() => {
+    const stop = onInboxReconnected(() => {
+      stop();
+      void saveKeptPicks(client);
+    });
+    return stop;
+  }, [client]);
 }

@@ -6,7 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
-import { CLEAR_RANKING } from '../priority';
+import { PRIORITY_ITEMS } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -50,7 +50,7 @@ export interface ThreadRowMenuProps {
    * takes no star from this one: no item.
    */
   pinnedOf?: (row: InboxListRow) => boolean | null;
-  /** Whether Clear its ranking is offered on a ranked row whose machine is another one. Absent: every row. */
+  /** Whether a row's machine takes its Priority item from this one. Absent: every row. */
   prioritizesOf?: (row: InboxListRow) => boolean;
   /** A Mark read resolves false when its set-aside warning was cancelled (App.tsx `rowAction`; a drop on Quiet reads it). */
   onAction: (row: InboxListRow, action: RowMenuAction) => unknown;
@@ -102,7 +102,7 @@ const bandOf = (id: string | null): string | null => (id?.startsWith(BAND) ? id.
 const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?: string }> = {
   pin: { label: 'Star thread', icon: 'star' },
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
-  'priority-remove': { label: CLEAR_RANKING, icon: 'toBottom' },
+  ...PRIORITY_ITEMS,
   rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
@@ -135,7 +135,7 @@ function bandElementOf(target: EventTarget | null): HTMLElement | null {
  * The thread rows' right-click menu: one menu for the whole list (its body is
  * the trigger), aimed at the row the right-click (or the platform's
  * context-menu key, or Shift+F10, on a focused row) lands on. Pin thread (or
- * Unpin thread), Clear its ranking on a ranked one and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
+ * Unpin thread), Add to Priority (Remove from Priority on one in it) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
  * (the menu swaps in place for its times), Mark read (or Mark unread) and Archive where they apply.
  * Anywhere else in the list the browser's own menu shows. Opening it never
  * opens the thread or moves the selection. Escape, Tab and an item put focus
@@ -202,7 +202,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const snoozeBlocked = target ? (props.snoozeBlockedOf?.(target) ?? null) : null;
   // A picked row: the menu is the picks' (acting on every picked row).
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
-  const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-remove');
+  const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-add' || a === 'priority-remove');
   const copies = actions.filter((a) => a === 'copy-thread' || a === 'copy-link' || a === 'copy-id');
   const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
   // Snooze swaps the menu in place for its times (approval "inbox-snooze"), and Add tag for its tags; the next menu
@@ -302,8 +302,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
         onClick={() => {
           if (!target) return;
           // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; a
-          // cleared ranking can even then (Priority sorts again).
-          if (action === 'priority-remove') menu.follow(target.thread_id, true);
+          // thread in or out of Priority can even then (that view sorts again).
+          if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
           // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx);
           // the menu's close leaves that focus to the field (as the thread's ⋯ menu does), never back on the row.
           else if (action === 'rename') {
@@ -444,7 +444,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     <Menu.Separator className="ib-pm-sep" />
                   </>
                 )}
-                {/* Pin thread first, then Clear its ranking, then Add tag (and Remove from, in a tag's list), in their own group. */}
+                {/* Pin thread first, then its Priority item, then Add tag (and Remove from, in a tag's list), in their own group. */}
                 {pinning.map(item)}
                 {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
                 {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}

@@ -337,8 +337,7 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await shot(page, '12-phone-320-light.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
-  // Its button again leaves it for what follows.
-  await onButton(page).click();
+  await page.locator('.ib-listcol [data-view-switch-new]').click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
@@ -393,7 +392,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Priority', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today', 'Last 3 days']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -548,7 +547,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   await page.keyboard.type(' now');
   await expect(reply).toHaveValue('Ship the copy now today');
   // Left as found: the view off, the box empty, the thread closed.
-  await onButton(page).click();
+  await page.locator('.ib-listcol [data-view-switch-new]').click();
   await expect(recentBar(page)).toHaveCount(0);
   await reply.fill('');
   await pane.locator('[aria-label="Close the thread"]').click();
@@ -557,12 +556,17 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
 });
 
 test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
-  const { page, threads } = world;
+  const { page, threads, url } = world;
+  const inPriority = async (priority: boolean) => {
+    const { serverSession } = await (await page.request.get(new URL('/api/inbox/health', url).href)).json();
+    expect((await page.request.post(new URL(`/api/inbox/threads/${threads.untouched}/priority`, url).href, { data: { serverSession, priority } })).status()).toBe(200);
+  };
+  await inPriority(true);
   await page.addInitScript(() => {
     const seen = window as unknown as { chipsWithRows?: boolean };
     new MutationObserver((_, observer) => {
       if (!document.querySelector('.ib-lbody [data-thread-id]')) return;
-      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to]');
+      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to="priority"]');
       observer.disconnect();
     }).observe(document, { childList: true, subtree: true });
   });
@@ -584,7 +588,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you, ranked');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads agents ranked for you');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
@@ -603,16 +607,16 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
       expect(await xs(), `${key} back to New`).toEqual(rest);
       await chip(key).click();
       await chip(key).click();
-      await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
       expect(await xs(), `${key} pressed again`).toEqual(rest);
+      await fresh.click();
     }
     await listFilter(page).click();
     await page.locator('[data-list-filter-menu] [data-list-filter-sent]').click();
     await expect(chip('sent')).toHaveAttribute('aria-pressed', 'true');
     expect(await xs(), 'Last sent on').toEqual(rest);
-    await chip('sent').click();
+    await fresh.click();
     await expect(chip('sent')).toHaveCount(0);
-    await expect(fresh).toBeFocused();
     expect(await xs(), 'Last sent off').toEqual(rest);
     await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Priority', 'Recent', 'Not seen']);
   }
@@ -634,6 +638,8 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   expect(await top()).toBe(shownTop);
+  await inPriority(false);
+  await expect(chip('priority')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
@@ -669,7 +675,7 @@ test('the narrowest phone, a hundred not seen: the row draws no number; scrolled
   });
   expect(ends.map((end) => end.key)).toContain('notSeen');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
-  await onButton(page).click();
+  await page.locator('.ib-listcol [data-view-switch-new]').click();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

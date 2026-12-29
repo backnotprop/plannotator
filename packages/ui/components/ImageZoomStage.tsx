@@ -149,6 +149,10 @@ interface Press {
   moved: boolean;
   /** `drawing`: this press draws a box instead of panning. */
   draw?: boolean;
+  /** Went down before the picture was here: whether it draws is known once it is. */
+  early?: boolean;
+  /** Went down on a mark over the image (`data-region-box`): still, the mark takes the click; moved, it pans. */
+  mark?: boolean;
 }
 
 /** A drawn box smaller than this on screen (either side) is a tap, not a box. */
@@ -196,7 +200,7 @@ function prefersReducedMotion(): boolean {
  * ease over 180 ms unless the reader prefers reduced motion; gestures never
  * animate.
  *
- * Host seams (all optional; the lightbox passes none of them): `fitAxis`
+ * Host seams (all optional; the lightbox passes only `fitAxis`): `fitAxis`
  * (Fit fills the width or height, the smallest scale stays the whole
  * image), `padding` (Fit leaves that many pixels on every side), `overlay`
  * (drawn over the image in the same transform, e.g. a marked-up copy, so it
@@ -431,12 +435,17 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     }
   };
 
+  /** Where Fit last put the picture: elsewhere at the same scale, the person moved it. */
+  const fittedRef = useRef<ZoomViewport | null>(null);
   const applyMode = useCallback(
     (next: ZoomMode, animate: boolean) => {
       if (!ready()) return;
       const image = dimsRef.current!;
       const box = boxRef.current!;
-      if (next === 'fit') apply(fitViewport(image, box, insetNow(), axisRef.current), animate);
+      if (next === 'fit') {
+        fittedRef.current = fitViewport(image, box, insetNow(), axisRef.current);
+        apply(fittedRef.current, animate);
+      }
       else if (next === 'actual') apply(actualViewport(image, box, insetNow()), animate);
       else if (viewRef.current) apply(clampViewport(viewRef.current, image, box, limits()), animate);
     },
@@ -493,7 +502,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     const copy = previewRef.current;
     if (copy && !previewFits(copy, img.naturalWidth, img.naturalHeight)) return dropPreview();
     const size = copy?.size ?? { width: img.naturalWidth, height: img.naturalHeight };
-    setDims(size);
+    // The same size again (a load event after the picture was found complete) is no new layout: it would throw a pan away.
+    setDims((was) => (was && was.width === size.width && was.height === size.height ? was : size));
     callbacks.current.onImageLoad?.(size);
   };
   // (At once when it was cached.)
@@ -524,16 +534,22 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     applyMode(modeRef.current === 'zoom' ? 'fit' : modeRef.current, false);
   }, [dims, measure, applyMode]);
 
-  // The stage resized (the window, a phone turned): Fit refits, anything else keeps its scale within the new limits.
+  // The stage resized (the window, a phone turned, a panel beside it): a picture resting at Fit refits, anything else keeps its scale within the new limits.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       measure();
       if (!ready()) return;
-      if (modeRef.current === 'fit' || !viewRef.current) applyMode('fit', false);
-      else if (modeRef.current === 'zoom') gesture(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
-      else apply(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
+      const view = viewRef.current;
+      if (modeRef.current === 'fit' && view && fittedRef.current && !sameViewport(view, fittedRef.current)) {
+        // Read down (or along) at Fit: the spot at its corner stays there at the new Fit scale.
+        const scale = fitNow();
+        const grown = scale / view.scale;
+        apply(clampViewport({ scale, x: view.x * grown, y: view.y * grown }, dimsRef.current!, boxRef.current!, limits()));
+      } else if (modeRef.current === 'fit' || !view) applyMode('fit', false);
+      else if (modeRef.current === 'zoom') gesture(clampViewport(view, dimsRef.current!, boxRef.current!, limits()));
+      else apply(clampViewport(view, dimsRef.current!, boxRef.current!, limits()));
     });
     observer.observe(stage);
     return () => observer.disconnect();
@@ -681,7 +697,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!atFit(viewRef.current, fit)) {
       reportedRef.current = 'fit';
       modeRef.current = 'fit';
-      apply(fitViewport(dimsRef.current!, boxRef.current!, insetNow(), axisRef.current), true);
+      fittedRef.current = fitViewport(dimsRef.current!, boxRef.current!, insetNow(), axisRef.current);
+      apply(fittedRef.current, true);
       callbacks.current.onModeChange('fit');
       return;
     }
@@ -725,19 +742,33 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     return { dist: Math.max(1, Math.hypot(a!.x - b!.x, a!.y - b!.y)), midX: (a!.x + b!.x) / 2, midY: (a!.y + b!.y) / 2 };
   };
 
+  const capture = (event: React.PointerEvent<HTMLDivElement>) => {
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // A synthetic pointer (tests) has nothing to capture.
+    }
+  };
+
+  const draggedMark = useRef(false);
+  /** The click some browsers still give a mark after a drag that began on it. */
+  const onClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!draggedMark.current) return;
+    draggedMark.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     closeArmed.current = 0;
     hideHint();
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     measure();
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (typeof event.currentTarget.setPointerCapture === 'function') {
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // A synthetic pointer (tests) has nothing to capture.
-      }
-    }
+    draggedMark.current = false;
+    const mark = !!(event.target as Element).closest?.('[data-region-box]');
+    // Captured at once, the click would be the stage's and never the mark's.
+    if (!mark) capture(event);
     if (pointers.current.size === 2) {
       pinch.current = pinchState();
       if (press.current) {
@@ -760,7 +791,15 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       slop: event.pointerType === 'touch' ? TAP_SLOP_TOUCH_PX : TAP_SLOP_MOUSE_PX,
       moved: false,
       draw: drawingRef.current && onImageAt(event.clientX, event.clientY),
+      early: drawingRef.current && !ready(),
+      mark,
     };
+  };
+
+  const arrived = (p: Press) => {
+    if (!p.early || !ready() || !viewRef.current) return;
+    p.early = false;
+    p.draw = drawingRef.current && onImageAt(p.startX, p.startY);
   };
 
   /** The box a draw press spans now, in the image's own pixels (null off the image or too small). */
@@ -798,9 +837,11 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     }
     const p = press.current;
     if (!p || p.id !== event.pointerId) return;
+    arrived(p);
     if (!p.moved) {
       if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) < p.slop) return;
       p.moved = true;
+      if (p.mark) capture(event);
       if (!p.draw && overflows(viewRef.current, image, box)) setPanning(true);
     }
     if (p.draw) {
@@ -833,12 +874,15 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!p || p.id !== event.pointerId) return;
     press.current = null;
     setPanning(false);
+    if (p.early) p.moved = Math.hypot(event.clientX - p.startX, event.clientY - p.startY) >= p.slop;
+    arrived(p);
     if (p.draw) {
       const drawn = cancelled ? null : p.moved ? drawnBox(p, event.clientX, event.clientY) ?? pinned(p, event.clientX, event.clientY) : pinned(p, event.clientX, event.clientY);
       callbacks.current.onDraw?.(drawn ? { box: drawn, phase: 'end' } : { box: null, phase: 'cancel' });
       return;
     }
-    if (!cancelled && !p.moved) tap(event.clientX, event.clientY);
+    if (p.mark) draggedMark.current = p.moved;
+    else if (!cancelled && !p.moved) tap(event.clientX, event.clientY);
   };
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -874,6 +918,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       role="group"
       aria-label={label}
       aria-describedby={description ? descriptionId : undefined}
+      onClickCapture={onClickCapture}
       onClick={onClick}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

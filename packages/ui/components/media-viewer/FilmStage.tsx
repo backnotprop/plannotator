@@ -8,6 +8,7 @@ import { FilmIcon } from '../video-timeline/icons';
 import { clock } from '../video-timeline/scale';
 import { pressFilm } from '../video-timeline/VideoTimeline';
 import { VideoMarkLayer, type MarkedMoment } from '../video-marks';
+import { useFilmAgain } from '../../utils/useFilmAgain';
 import { FADES, MenuRow, MoreMenu, ON_DARK, Waiting } from './chrome';
 
 export interface FilmStageHandle {
@@ -39,7 +40,7 @@ function framesKept(): boolean {
 /** The film's whole screen is the page's, so the comment box and the viewer's own controls stay over it. */
 const screen = () => document.documentElement;
 
-export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onComment, onStretch, onScrub, onReady, onOutside, draftRef }: {
+export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onComment, onStretch, onScrub, onReady, onFailed, onBack, onOutside, draftRef }: {
   ref?: Ref<FilmStageHandle>;
   film: LightboxFilm;
   name: string;
@@ -62,6 +63,9 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   onScrub?: () => void;
   /** The film's frame is laid out: the viewer grows it out of the small one. */
   onReady?: (frame: HTMLElement) => void;
+  onFailed?: () => void;
+  /** One that had failed is here after all. */
+  onBack?: () => void;
   onOutside?: () => void;
   draftRef: Ref<HTMLElement>;
 }) {
@@ -75,7 +79,8 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   const start = useRef<number | null>(null);
   const [span, setSpan] = useState<number | null>(film.span ?? null);
   const [ratio, setRatio] = useState(film.ratio ?? 16 / 9);
-  const [failed, setFailed] = useState(false);
+  const load = useFilmAgain(video, film.src);
+  const { failed } = load;
   const [waiting, setWaiting] = useState(true);
   const arrived = () => setWaiting(false);
   const [height, setHeight] = useState(0);
@@ -209,7 +214,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   const line = (
     <FilmStrip
       videoRef={video}
-      src={film.src}
+      src={load.src}
       frameKey={film.key ?? film.src}
       span={span}
       ratio={ratio}
@@ -324,7 +329,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
           <canvas ref={poster} className={`absolute inset-0 size-full bg-black object-contain ${full || touch ? '' : 'rounded-2xl'}`} aria-hidden="true" />
           <video
             ref={video}
-            src={film.src.includes('#') ? film.src : `${film.src}#t=0.001`}
+            src={load.src.includes('#') ? load.src : `${load.src}#t=0.001`}
             playsInline
             preload="metadata"
             tabIndex={-1}
@@ -332,6 +337,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             className={`absolute inset-0 size-full object-contain outline-none in-[[data-idle]]:cursor-none ${full || touch ? '' : 'rounded-2xl ring-1 ring-white/10'}`}
             onLoadedMetadata={(event) => {
               const now = event.currentTarget;
+              onBack?.();
               if (Number.isFinite(now.duration) && now.duration > 0) setSpan(now.duration);
               if (now.videoWidth && now.videoHeight) setRatio(now.videoWidth / now.videoHeight);
               if (film.rate) now.playbackRate = film.rate;
@@ -343,7 +349,10 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
               const { duration } = event.currentTarget;
               if (Number.isFinite(duration) && duration > 0) setSpan(duration);
             }}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (load.onError()) onFailed?.();
+              else setWaiting(true);
+            }}
             onWaiting={() => setWaiting(true)}
             onLoadedData={arrived}
             onCanPlay={arrived}

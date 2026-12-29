@@ -170,11 +170,11 @@ test("older than means strictly older: a thread exactly the age stays, a millise
   w.store.resolveThread(thread.id, true, "person");
   const last = Date.parse(w.store.listRows().find((row) => row.thread_id === thread.id)!.last_at);
   const exactly = last + 30 * DAY;
-  expect(oldArchivedPreview(w.store, exactly).ages.find((a) => a.days === 30)!.threads).toBe(0);
-  expect(deleteOldArchived(w.store, 30, [thread.id], exactly).deleted).toBe(0);
+  expect(oldArchivedPreview(w.store, w.store.diskUsage(), exactly).ages.find((a) => a.days === 30)!.threads).toBe(0);
+  expect(deleteOldArchived(w.store, w.store.diskUsage(), 30, [thread.id], exactly).deleted).toBe(0);
   expect(w.store.message(thread.id)).not.toBeNull();
-  expect(oldArchivedPreview(w.store, exactly + 1).ages.find((a) => a.days === 30)!.threads).toBe(1);
-  expect(deleteOldArchived(w.store, 30, [thread.id], exactly + 1).deleted).toBe(1);
+  expect(oldArchivedPreview(w.store, w.store.diskUsage(), exactly + 1).ages.find((a) => a.days === 30)!.threads).toBe(1);
+  expect(deleteOldArchived(w.store, w.store.diskUsage(), 30, [thread.id], exactly + 1).deleted).toBe(1);
   expect(w.store.message(thread.id)).toBeNull();
 });
 
@@ -276,4 +276,14 @@ test("another site's request is refused as the other delete routes refuse it, an
     expect(((await write.json()) as { code: string }).code).toBe("cross_origin");
   }
   expect(w.store.message(thread.id)).not.toBeNull();
+});
+
+test("one long project is counted in many short steps, so the Inbox answers in between", async () => {
+  const w = await world();
+  for (let i = 0; i < 600; i++) w.send(w.harbor, `Line ${i}`);
+  const steps = (w.store as unknown as { readDiskUsage(): Generator<void, unknown> }).readDiskUsage();
+  let count = 0;
+  while (!steps.next().done) count++;
+  expect(count).toBeGreaterThan(5);
+  expect(await w.store.diskUsageInTurns()).toEqual(w.store.diskUsage());
 });

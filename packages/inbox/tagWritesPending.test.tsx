@@ -52,7 +52,6 @@ function Harness({ rows, projects }: { rows: InboxListRow[]; projects: ProjectFo
     rowOf: (id) => rows.find((r) => r.thread_id === id),
     showError: (cause) => toasts.push(errorToast(cause, 'The thread did not change.')),
     showToast: (toast) => toasts.push(toast),
-    dismissToast: () => {},
     refreshList: () => new Promise<void>((resolve) => reads.push(resolve)),
     openTag: () => {},
     tagGone: () => {},

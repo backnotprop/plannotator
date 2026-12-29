@@ -307,8 +307,8 @@ PR-platform status post, which the review server marks `platform: true`
 (#1719, `classifyReviewOutcome` in `apps/pi-extension/review-outcome.ts`), is
 `Review posted` (`PLANNOTATOR_OUTCOME_REVIEW_POSTED`, shared with OpenCode 2) and delivered verbatim, without the verification
 suffix. Every review decision whose feedback has content is delivered,
-zero annotations included (PR description, PR comment and editor notes ride
-only in the feedback text); nothing is inferred from the annotation count.
+zero annotations included (PR description, PR comment and editor notes are
+never in `annotations`); nothing is inferred from the annotation count.
 Plan decisions are unchanged. Pi cannot take over an agent's
 shell `plannotator` command: its `tool_call` event can only block a call, which
 the model reads as an error, so the skill's "use the tool" line is what steers

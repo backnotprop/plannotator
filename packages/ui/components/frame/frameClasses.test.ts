@@ -184,7 +184,7 @@ describe('theme colours opt-in', () => {
     for (const tokens of [dark, light]) {
       expect(Object.keys(tokens).sort()).toEqual(OPT_IN_TOKENS);
       for (const name of MIXED_TOKENS) {
-        expect(tokens[name]).toMatch(/^color-mix\(in oklch, var\(--(primary|foreground)\) [\d.]+%, transparent\)$/);
+        expect(tokens[name]).toMatch(/^color-mix\(in oklab, var\(--(primary|foreground)\) [\d.]+%, transparent\)$/);
       }
       // Only the fill carries the accent: a theme's primary as text can fall under 4.5:1.
       expect(tokens['--frame-selected-fg']).toBe('var(--foreground)');
@@ -368,10 +368,10 @@ describe('card layout rules in frame.css', () => {
   });
 
   test('the kind tints apply only to a ready face, so an empty card well or row thumbnail stays on the neutral ground', () => {
-    const tints = [...css.matchAll(/([^{}]*)\{[^{}]*--frame-card-ground: color-mix\(in (oklab|oklch), var\(--(primary|warning|success)|([^{}]*)\{[^{}]*--frame-card-ground: color-mix\(in oklch, var\(--foreground\) 5%/g)].map(([rule]) => rule!);
+    const tints = [...css.matchAll(/([^{}]*)\{[^{}]*--frame-card-ground: color-mix\(in (oklab|oklch), var\(--(primary|warning|success)|([^{}]*)\{[^{}]*--frame-card-ground: color-mix\(in var\(--pn-mix, oklab\), var\(--foreground\) 5%/g)].map(([rule]) => rule!);
     expect(tints.length).toBe(7);
     for (const rule of tints) expect(rule).toContain('[data-frame-card-face="ready"]');
-    expect(block('[data-frame-card-well]')).toContain('--frame-card-ground: color-mix(in oklch, var(--foreground) 4%, var(--card));');
+    expect(block('[data-frame-card-well]')).toContain('--frame-card-ground: color-mix(in var(--pn-mix, oklab), var(--foreground) 4%, var(--card));');
   });
 
   test('a row title is regular weight; a card title stays medium', () => {
@@ -450,7 +450,7 @@ describe('card layout rules in frame.css', () => {
 
   test('keyboard focus on a row fills it more than hover and underlines its title; hover is unchanged', () => {
     const focused = '[data-frame-card-row]:has(:focus-visible:not([data-frame-card-action] *))';
-    expect(block(focused)).toContain('background: color-mix(in oklch, var(--primary) 16%, transparent);');
+    expect(block(focused)).toContain('background: color-mix(in oklab, var(--primary) 16%, transparent);');
     const title = block(`${focused} [data-frame-card-title]`);
     expect(title).toContain('text-decoration: underline;');
     expect(title).toContain('text-underline-offset: 3px;');

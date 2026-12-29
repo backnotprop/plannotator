@@ -48,7 +48,7 @@ export function createThreadReader() {
     const query = threadQuery(base, options);
     const read = await get(query ? path + (path.includes('?') ? '&' : '?') + query : path);
     const { message_stamp, message_patch, ...model } = read;
-    if (model.thread.message_window) return model;
+    if (!Array.isArray(model.thread?.messages) || model.thread.message_window) return model;
     if (message_patch) {
       const messages = applyPatch(base, read);
       if (!messages) {

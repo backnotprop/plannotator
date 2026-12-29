@@ -25,6 +25,9 @@ export function listenLazyFailures(listener: ((error: unknown) => void) | null):
   onLazyFailure = listener;
 }
 
+/** The same, for a part loaded without a boundary. */
+export const tellLazyFailure = (error: unknown): void => onLazyFailure?.(error);
+
 export class LazyBlockBoundary extends React.Component<
   { fallback: (notice: React.ReactNode) => React.ReactNode; children: React.ReactNode },
   { failed: boolean; error: unknown }

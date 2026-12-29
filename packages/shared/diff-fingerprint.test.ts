@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import {
@@ -98,6 +98,42 @@ describe("getGitDiffFingerprint", () => {
     writeFileSync(join(repo, "a.txt"), "one\nTWO!\nthree\n");
     const afterSecondEdit = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
     expect(afterSecondEdit).not.toBe(afterFirstEdit!);
+  });
+
+  test("uncommitted: a changed file saved again with the same content is not a change", async () => {
+    writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\n");
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    utimesSync(join(repo, "a.txt"), new Date(0), new Date(0));
+    expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).toBe(before!);
+  });
+
+  test.skipIf(process.platform === "win32")("uncommitted: a file with a line break in its name, saved unchanged, is not a change", async () => {
+    const path = join(repo, "line\nbreak.txt");
+    writeFileSync(path, "x\n");
+    await git("add", "--", path);
+    await git("commit", "-m", "line break");
+    await git("config", "diff.autoRefreshIndex", "false"); // Git then lists the touched file as changed
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    utimesSync(path, new Date(0), new Date(0));
+    expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).toBe(before!);
+    await git("config", "--unset", "diff.autoRefreshIndex");
+    await git("reset", "--soft", "HEAD~1");
+    await git("rm", "--cached", "--", path);
+    rmSync(path);
+  });
+
+  test("uncommitted: editing any one of many new files is a change, and so is making it executable", async () => {
+    const paths = Array.from({ length: 30 }, (_, n) => join(repo, `many-${String(n).padStart(2, "0")}.txt`));
+    for (const path of paths) writeFileSync(path, "new\n");
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    writeFileSync(paths[29]!, "edited\n");
+    const edited = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    expect(edited).not.toBe(before!);
+    if (process.platform !== "win32") {
+      chmodSync(paths[0]!, 0o755);
+      expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).not.toBe(edited!);
+    }
+    for (const path of paths) rmSync(path);
   });
 
   test("uncommitted: changes when an untracked file appears and when its CONTENT changes", async () => {

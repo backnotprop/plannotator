@@ -11,7 +11,7 @@
  * menu (`menuOf`, parts/AuthorNameMenu.tsx). Display only: nothing an agent reads or the store keeps changes.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { inboxAuthorShownName, type InboxAgent, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, inboxNoteAuthor, type InboxAgent, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import { renameOffers, type RecipientRename, type RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import type { MachineView, TaggableModel } from '../api';
 import type { ThreadSession } from '../agents/model';
@@ -19,7 +19,7 @@ import { agentTakesNewMessage } from '../agents/agentNewMessage';
 import type { RecipientPerson } from '../replyRecipients';
 import { sessionFolder } from '../replyRecipients';
 import { isScriptPost, messageAuthorName } from '../scriptAuthor';
-import type { SessionLabels } from '../sessionLabels';
+import { titledOnly, type SessionLabels } from '../sessionLabels';
 import { threadParticipants } from '../tags';
 import { AuthorNamesContextProvider, publishAuthorNames } from './authorNameContext';
 import { createAuthorMenuStore, ThreadAuthorMenu, type AuthorMenuStore } from '../parts/AuthorNameMenu';
@@ -154,7 +154,7 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
   );
   // Parts drawn outside the pane (the review screen, the swarm's ghost thread) read the same names (authorNameContext.ts).
   useEffect(() => publishAuthorNames(thread.thread_id, sharedName), [thread.thread_id, sharedName]);
-  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : inboxAuthorShownName(message.author)), [sharedName]);
+  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : (inboxNoteAuthor(message)?.name ?? inboxAuthorShownName(message.author))), [sharedName]);
   const models = useMemo(() => new Map(names ? sessions.flatMap((s) => s.sessions.map((id) => [id, s.model ?? null] as const)) : []), [names, sessions]);
   const menus = useMemo(() => {
     const out = new Map<string, AuthorMenu>();
@@ -182,11 +182,11 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     modelOf,
     /** The session's name (thread moves), or null. */
     sessionName: (session: string) => names?.get(session)?.name ?? null,
-    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. */
+    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. Alone in its thread, a title its host made up is no name. */
     speakerOf: (message: InboxMessageWire, coordinator: ReadonlyMap<string, string> | null, label: string | null) => {
       const session = message.author.kind === 'agent' ? (message.author.session ?? '') : '';
       const shared = message.author.kind === 'agent' && !isScriptPost(message) ? names?.get(session) : undefined;
-      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message) });
+      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), !shared && titledOnly(session) ? null : label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message), said: [thread.thread_name ?? '', thread.subject ?? '', thread.project.name], alone: coordinator?.has(session) === true });
     },
     /** The open head's name menu for a message, or null (the person's, a script's, a session nothing can be done for). */
     menuOf: (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? (menus.get(message.author.session ?? '') ?? null) : null),

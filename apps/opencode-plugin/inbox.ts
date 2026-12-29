@@ -386,6 +386,29 @@ interface SessionState {
   prompts?: Map<string, "permission" | "question">;
   /** The text of the run's latest model step: its last words when the run succeeds. */
   words?: string;
+  model?: OpenCodeModelRef;
+  /** What its latest model step used, all told; absent after a compaction until the next step. */
+  tokens?: number;
+}
+
+interface OpenCodeModelRef {
+  id: string;
+  providerID: string;
+  variant?: string;
+}
+
+function openCodeModelRef(value: unknown): OpenCodeModelRef | null {
+  const { id, providerID, variant } = (value ?? {}) as Record<string, unknown>;
+  if (typeof id !== "string" || typeof providerID !== "string") return null;
+  return { id, providerID, ...(typeof variant === "string" ? { variant } : {}) };
+}
+
+/** A step's tokens as OpenCode adds them up for its own context line (`TokenUsage.total`). */
+function openCodeStepTokens(value: unknown): number | undefined {
+  const { input, output, reasoning, cache } = (value ?? {}) as Record<string, any>;
+  const all = [input, output, reasoning, cache?.read, cache?.write];
+  if (!all.every((one) => typeof one === "number" && Number.isFinite(one))) return undefined;
+  return all.reduce((sum, one) => sum + one, 0) || undefined;
 }
 
 /** The session's terminal prompts, as the Inbox hears them: a permission prompt first, then a question; null when none. */
@@ -660,6 +683,16 @@ class OpenCode2Wakes {
         return;
       case "session.step.started":
         state.words = "";
+        this.noteModel(state, data?.model);
+        return;
+      case "session.model.selected":
+        this.noteModel(state, data?.model);
+        return;
+      case "session.step.ended":
+        state.tokens = openCodeStepTokens(data?.tokens) ?? state.tokens;
+        return;
+      case "session.compaction.ended":
+        state.tokens = undefined;
         return;
       case "session.text.ended":
         if (typeof data?.text === "string" && data.text.trim()) state.words = state.words ? `${state.words}\n\n${data.text}` : data.text;
@@ -703,6 +736,33 @@ class OpenCode2Wakes {
   /** The events' word on a watched session's title (a child session's has no poll to go on). */
   private noteTitle(sessionID: string, title: unknown): void {
     if (this.wakes.has(sessionID)) this.titles.set(sessionID, openCodeSessionLabel(title));
+  }
+
+  private noteModel(state: SessionState, said: unknown): void {
+    const model = openCodeModelRef(said);
+    if (!model) return;
+    state.model = model;
+    void this.window(model);
+  }
+
+  /** Each model's context window, from OpenCode's own list, asked until it is found; null: being asked. */
+  private readonly windows = new Map<string, number | null>();
+
+  private async window({ providerID, id }: OpenCodeModelRef): Promise<void> {
+    const key = `${providerID}/${id}`;
+    const list = this.v2.model?.list;
+    if (this.windows.has(key) || typeof list !== "function") return;
+    this.windows.set(key, null);
+    try {
+      const answer = await list();
+      const models = Array.isArray(answer) ? answer : (answer as { data?: unknown } | null)?.data;
+      const found = Array.isArray(models) ? models.find((one) => one?.id === id && one?.providerID === providerID) : null;
+      const context = found?.limit?.context;
+      if (typeof context === "number" && context > 0) this.windows.set(key, context);
+      else this.windows.delete(key);
+    } catch {
+      this.windows.delete(key);
+    }
   }
 
   private readonly listed = new Set<string>();
@@ -840,6 +900,16 @@ class OpenCode2Wakes {
       projectPath: () => this.directory(sessionID),
       // The session's own title, nothing for a default one.
       label: () => this.title(sessionID),
+      sessionFacts: () => {
+        const { model, tokens } = this.states.get(sessionID) ?? {};
+        if (!model) return {};
+        const window = this.windows.get(`${model.providerID}/${model.id}`);
+        return {
+          model: model.id,
+          ...(model.variant ? { effort: model.variant } : {}),
+          ...(window && tokens ? { context: Math.min(100, Math.round((tokens / window) * 100)) } : {}),
+        };
+      },
       // What this service loaded and what is on disk now: the Inbox says `opencode2 reload` when it is behind.
       plugin: () => this.pluginReport(),
     };
@@ -918,7 +988,10 @@ class OpenCode2Wakes {
     if (!pending) {
       pending = (async () => {
         try {
-          return (await this.v2.session?.get?.({ sessionID }))?.location?.directory ?? this.v2.location?.directory ?? null;
+          const session = await this.v2.session?.get?.({ sessionID });
+          const state = this.state(sessionID);
+          if (!state.model) this.noteModel(state, session?.model);
+          return session?.location?.directory ?? this.v2.location?.directory ?? null;
         } catch {
           return this.v2.location?.directory ?? null;
         }

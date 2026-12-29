@@ -69,6 +69,8 @@ import {
 	handleReferenceSkillContentRequest,
 	readDraftGenerationFromBody,
 	sendMissingDraft,
+	refuseDraftKey,
+	sayDraftKey,
 	readDraftGenerationFromUrl,
 	handleSaveNotesRequest,
 	handleUploadRequest,
@@ -1313,6 +1315,8 @@ export async function startAnnotateServer(options: {
 			// so any linked doc the user can view can also be opened.
 			await handleOpenInRequest(req, res, { serverSession, resolveRoot: getReferenceRootPaths });
 		} else if (url.pathname === "/api/draft") {
+			if (refuseDraftKey(url, res, annotateDrafts.identity)) return;
+			sayDraftKey(res, annotateDrafts.identity);
 			if (req.method === "POST") {
 				try {
 					const result = annotateDrafts.saveRequest(await parseBody(req));

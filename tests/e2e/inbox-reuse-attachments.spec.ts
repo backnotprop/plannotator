@@ -15,9 +15,9 @@
  * original touches nothing; a phone adds from the viewer's toolbar or a tile's
  * 44 px ⋯, which rests on every file tile; full screen's card shows the file under
  * Reply; a linked machine's thread offers none of it (its tile's ⋯ still
- * downloads). The next thread: New message over an open thread offers that
+ * downloads). The next thread: New thread over an open thread offers that
  * thread's files, sends to an agent in another project with no word of the first;
- * an archived thread's tile ⋯ opens New message with the file. A picture copied
+ * an archived thread's tile ⋯ opens New thread with the file. A picture copied
  * from this Inbox pastes as that file, and anything else as a plain paste.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -30,6 +30,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeComman
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { fakeTailscale } from './fake-tailscale';
+import { openInFileViewer } from './option-viewer';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -325,6 +326,7 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   expect(spot.y).toBeGreaterThanOrEqual(picture.y);
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await expect(await viewerReuse(page)).toBeVisible();
   await page.keyboard.press('Escape');
 });
@@ -480,6 +482,7 @@ test('full screen: More offers Add to reply, and the card shows the file under R
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await page.locator('[data-full-screen-toggle]').first().click();
   const bar = await viewerReuse(page);
   await expect(bar).toBeVisible();
@@ -508,6 +511,7 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     // More scales in from 95%. Measure the settled touch target.
@@ -570,6 +574,7 @@ test("a phone's tiles: Open sits clear of the ⋯ inside the tile, a size is who
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     const bar = await viewerReuse(phone);
     await bar.tap();
     await expectAdded(phone);
@@ -684,6 +689,7 @@ test("a phone reaches a file that downloads through the viewer's steps: Add to r
   try {
     await open(phone, thread_id);
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     await phone.locator('[data-full-view-position].ib-fvpill').tap();
     await phone.getByRole('gridcell', { name: new RegExp(SHEET.replace('.', '\\.')) }).first().tap();
     await expect(phone.locator('[data-download-card]')).toBeVisible();
@@ -700,7 +706,7 @@ test("a phone reaches a file that downloads through the viewer's steps: Add to r
 });
 
 for (const width of [1440, 390]) {
-  test(`New message at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
+  test(`New thread at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const compose = await context.newPage();
     const kb = 1024;
@@ -810,6 +816,7 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   await open(page, thread_id);
   await tile(page, 'versions.png').scrollIntoViewIfNeeded();
   await tile(page, 'versions.png').click();
+  await openInFileViewer(page);
   const pane = page.locator('[data-attachment-pane]').first();
   await expect(pane).toHaveAttribute('data-version', 'current');
   await pane.locator('[data-versions], [data-full-view-more]').click();
@@ -958,13 +965,14 @@ test("a linked machine's thread offers no button, on any surface", async () => {
   await page.keyboard.press('Escape');
   await expect(tileMenu(page)).toHaveCount(0);
   await preview(page, 'away.png').click();
+  await openInFileViewer(page);
   await expect(page.locator('[data-attachment-pane], [data-full-view-bar]').first()).toBeVisible();
   await expect(page.locator('[data-reuse]')).toHaveCount(0);
 });
 
 const composeDialog = (p: Page) => p.locator('dialog[data-compose]');
 /**
- * Leaves New message with files in it, keeping nothing: Escape closes it and keeps a draft (approval
+ * Leaves New thread with files in it, keeping nothing: Escape closes it and keeps a draft (approval
  * "inbox-compose-escape-keeps"), so the toast's Reopen and the draft's Delete draft throw it away.
  */
 const discardCompose = async (p: Page) => {
@@ -976,7 +984,7 @@ const discardCompose = async (p: Page) => {
   await expect(composeDialog(p)).toHaveCount(0);
 };
 const openNewMessage = async (p: Page) => {
-  await p.getByRole('button', { name: /New message/ }).first().click();
+  await p.getByRole('button', { name: /New thread/ }).first().click();
   await expect(composeDialog(p)).toBeVisible();
 };
 const post = (route: string, body: Record<string, unknown>) => {
@@ -1013,7 +1021,7 @@ const openReply = async (p: Page) => {
 const idOf = async (threadId: string, name: string) =>
   ((await (await fetch(`${studio.url}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { attachments?: { id: string; name: string }[] }[] } }).thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name)!.id;
 
-test("New message with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
+test("New thread with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
@@ -1044,12 +1052,12 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect(wake).not.toContain(thread_id);
 });
 
-test("an archived thread's tile ⋯ opens New message with the file, To empty", async () => {
+test("an archived thread's tile ⋯ opens New thread with the file, To empty", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
   const add = await tileReuse(page, REF_B);
-  await expect(add).toHaveText('New message with this');
+  await expect(add).toHaveText('New thread with this');
   await add.click();
   await expect(composeDialog(page)).toBeVisible();
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
@@ -1075,7 +1083,7 @@ test('paste: a picture copied from this Inbox is that file, its name and no new 
   await expect(replyTiles(page)).toHaveCount(1);
 });
 
-test('paste into New message: the same file under its own name, no new bytes', async () => {
+test('paste into New thread: the same file under its own name, no new bytes', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   const id = await idOf(thread_id, REF_B);

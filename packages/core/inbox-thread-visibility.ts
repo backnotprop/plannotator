@@ -11,7 +11,7 @@ export function threadVisibilityKind(group: InboxListGroupId, row: InboxListRow)
   // A snooze deliberately sets a thread aside, including unread agent messages. Its return to the list is handled by held.ts.
   if (group === 'snoozed' && row.snoozed) return 'snoozed';
   // The list can keep its old band while a row changes in place. Never hide new work or a question under an old quiet/sent/done band.
-  if (row.section === 'new' || inboxGroupWaitsOnPerson(row.section) || group === 'new' || inboxGroupWaitsOnPerson(group)) return null;
+  if (row.steps_waiting || row.section === 'new' || inboxGroupWaitsOnPerson(row.section) || group === 'new' || inboxGroupWaitsOnPerson(group)) return null;
   if (group === 'done') return 'done';
   if (group === 'shipping' || (group === 'quiet' && shipItOn(row.ship_it))) return 'shipping';
   if (group === 'quiet' || group === 'sent') return group;

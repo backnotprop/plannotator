@@ -46,6 +46,17 @@ test("one another woke whose home is still being filled is waited for too, but n
   expect(clock).toBe(again);
 });
 
+test("one that is up already is known to be filled only while it cannot have slept since: boat may still say so of the sleep before", async () => {
+  const boat = await fakeBoat();
+  let clock = Date.now();
+  const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { now: () => clock, wait: async (ms) => void ((clock += ms), await Bun.sleep(1)) });
+  stops.push(() => fleet.close(), () => boat.stop());
+  const id = await fleet.up(null, "harbor");
+  expect([await fleet.up(id, "harbor"), fleet.filled(id)]).toEqual([id, true]);
+  clock += 3 * 60 * 60_000;
+  expect([await fleet.up(id, "harbor"), fleet.filled(id)]).toEqual([id, false]);
+});
+
 // boat takes no new time for a machine that is still starting, so the one a wake gave up on came up for two hours, for nobody.
 test("a machine that comes up after its wake gave up is left to sleep soon", async () => {
   const boat = await fakeBoat();

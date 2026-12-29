@@ -1,7 +1,8 @@
 /**
  * A video in a pull request's Artifacts opens in the media viewer. What regresses: a comment made there before spots
  * existed lost, moved or reworded; a new one's spot lost by a reload; copy, cut, paste and select all dead in the
- * viewer's comment box inside VS Code, whose panel does them from its own listener on the window.
+ * viewer's comment box inside VS Code, whose panel does them from its own listener on the window; one undo there taking
+ * back a paste and the cut before it.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -126,6 +127,10 @@ test('a comment from before spots keeps its moment and words beside a new one on
     expect(await asked()).toContainEqual({ type: 'plannotator-clipboard-write', text: 'Say how long the wait is.' });
     await words.press('ControlOrMeta+v');
     await expect(words).toHaveValue('From VS Code.');
+    await words.press('ControlOrMeta+z');
+    await expect(words, 'one undo takes the paste back, not the cut').toHaveValue('');
+    await words.press('ControlOrMeta+z');
+    await expect(words).toHaveValue('Say how long the wait is.');
     await words.press('ControlOrMeta+b');
     await page.waitForTimeout(100);
     expect((await asked()).flatMap((message) => message.event?.key ?? []).filter((key) => key === 'b'), 'no other key reaches the page behind').toEqual([]);

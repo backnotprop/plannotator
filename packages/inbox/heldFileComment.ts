@@ -16,6 +16,7 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { ViewerHandle } from '@plannotator/ui/components/Viewer';
+import { KEPT_BY_HOST, withoutSpending } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxHeldError } from './api';
 import type { HeldThen } from './components/heldWrite';
@@ -53,7 +54,7 @@ export type FileSent = { annotation: Annotation; save?: RowSave; press?: number 
 const pictures = (annotation: Annotation) => (annotation.images ?? []).map((image) => image.path).join('\u0000');
 const isEdit = (one: HeldComment) => one.row.on?.startsWith('edit:') === true;
 const draftOf = (one: HeldComment): FileCommentDraft =>
-  isEdit(one) ? { kind: 'edit', id: one.annotation.id, text: one.annotation.text ?? '' } : { kind: 'comment', annotation: one.annotation };
+  isEdit(one) ? { kind: 'edit', id: one.annotation.id, text: one.annotation.text ?? '' } : { kind: 'comment', annotation: one.annotation, mark: KEPT_BY_HOST };
 // Listed with its words (a later write of the same id, still on its way, is not landed when the earlier one is listed).
 const landedIn = (one: HeldComment, listed: readonly Annotation[]) =>
   listed.some((annotation) => annotation.id === one.annotation.id && (annotation.text ?? '').trim() === one.row.text.trim());
@@ -174,7 +175,7 @@ export function useHeldFileComments(pane: Pane) {
           for (const area of boxesOf(p, landed)) {
             if (area.value.trim() !== landed.row.text.trim()) continue;
             own.current.delete(area);
-            pressEnter(area);
+            withoutSpending(() => pressEnter(area));
           }
         } finally {
           p.capturing.current = null;

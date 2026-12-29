@@ -29,6 +29,9 @@
 
   --code-bg: oklch(0.22 0.003 106.6);
   --focus-highlight: oklch(0.70 0.20 200);
+
+  --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-claude-plus.light {

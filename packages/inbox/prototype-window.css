@@ -3,11 +3,11 @@
    v8 C1 bar). Imported after inbox.css. */
 
 /* The options' tray (ui QuestionBlock `renderAfterChoices` marks it) and the tab hanging from its bottom edge, one tint. */
-.pn-inbox { --ib-qtray: color-mix(in oklch, var(--foreground) 7%, transparent); }
-:root.light .pn-inbox { --ib-qtray: color-mix(in oklch, var(--foreground) 4.5%, transparent); }
+.pn-inbox { --ib-qtray: color-mix(in oklab, var(--foreground) 7%, transparent); }
+:root.light .pn-inbox { --ib-qtray: color-mix(in oklab, var(--foreground) 4.5%, transparent); }
 .pn-inbox [data-question-tray-host] { margin-left: -6px; margin-right: -6px; }
-.pn-inbox [data-question-tray-host]:has(.ib-qtab:hover) { --ib-qtray: color-mix(in oklch, var(--foreground) 11%, transparent); }
-:root.light .pn-inbox [data-question-tray-host]:has(.ib-qtab:hover) { --ib-qtray: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.pn-inbox [data-question-tray-host]:has(.ib-qtab:hover) { --ib-qtray: color-mix(in oklab, var(--foreground) 11%, transparent); }
+:root.light .pn-inbox [data-question-tray-host]:has(.ib-qtab:hover) { --ib-qtray: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .pn-inbox [data-question-tray] { padding: 6px; border-radius: 10px; background: var(--ib-qtray); }
 .pn-inbox .ib-qtab-row { display: flex; justify-content: flex-end; padding-right: 20px; }
 .pn-inbox .ib-qtab {
@@ -27,9 +27,9 @@
   position: fixed; inset: 0; z-index: 45; display: grid; grid-template-rows: 48px minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr);
   background: var(--background); color: var(--foreground);
 }
-.pn-inbox .ib-pw-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 10px 0 14px; background: var(--card); box-shadow: 0 1px 0 color-mix(in oklch, var(--border) 70%, transparent); }
+.pn-inbox .ib-pw-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 10px 0 14px; background: var(--card); box-shadow: 0 1px 0 color-mix(in oklab, var(--border) 70%, transparent); }
 .pn-inbox .ib-pw-name { min-width: 0; font-size: 13.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pn-inbox .ib-pw-pill { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 7%, transparent); color: var(--muted-foreground); white-space: nowrap; }
+.pn-inbox .ib-pw-pill { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in oklab, var(--foreground) 7%, transparent); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-pw-sp { flex: 1; }
 .pn-inbox .ib-pw-bar .ib-seg { flex: none; flex-wrap: nowrap; }
 .pn-inbox .ib-pw-stage { position: relative; min-height: 0; display: flex; }
@@ -37,7 +37,7 @@
 .pn-inbox .ib-pw-line { flex: 0 1 auto; margin: auto; max-width: 520px; padding: 24px; text-align: center; font-size: 14px; color: var(--muted-foreground); }
 .pn-inbox .ib-pw-web { display: block; width: 100%; height: 100%; border: 0; }
 .pn-inbox .ib-pw-again { padding: 0; border: 0; background: none; font: inherit; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.pn-inbox .ib-pw-foot { display: flex; justify-content: center; padding: 10px 16px; background: var(--card); box-shadow: 0 -1px 0 color-mix(in oklch, var(--border) 70%, transparent); }
+.pn-inbox .ib-pw-foot { display: flex; justify-content: center; padding: 10px 16px; background: var(--card); box-shadow: 0 -1px 0 color-mix(in oklab, var(--border) 70%, transparent); }
 .pn-inbox .ib-pw-cap {
   display: flex; align-items: center; gap: 10px; width: min(600px, 100%); height: 42px; padding: 0 6px; border-radius: 12px;
   background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border);
@@ -55,8 +55,8 @@
   flex: none; margin-left: 6px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; cursor: pointer;
   font: inherit; font-size: 13px; font-weight: 600; background: var(--primary); color: var(--primary-foreground); white-space: nowrap;
 }
-.pn-inbox .ib-pw-pick:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
-.pn-inbox .ib-pw-pick[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 16%, transparent); color: color-mix(in oklch, var(--primary) 60%, var(--foreground)); }
+.pn-inbox .ib-pw-pick:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
+.pn-inbox .ib-pw-pick[aria-pressed="true"] { background: color-mix(in oklab, var(--primary) 16%, transparent); color: color-mix(in oklab, var(--primary) 60%, var(--foreground)); }
 @media (max-width: 600px) {
   .pn-inbox .ib-pw-foot { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
   .pn-inbox .ib-pw-cap { height: 52px; gap: 4px; padding-left: 4px; }

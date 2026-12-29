@@ -263,9 +263,10 @@ export function goneRows(shown: readonly InboxListSection[] | null, latest: read
 }
 
 /**
- * The rows that left the list on screen because their thread was archived elsewhere (`goneRows`), until it settles.
- * One whose archive is undone there comes back at once, as it left: nothing else says it is back. An agent's message
- * since waits behind "N new" as any does.
+ * What changed elsewhere (another window, the phone, a linked computer) that no "N new" tells of, so the held list
+ * takes it at once. `gone`: archived or deleted there (`goneRows`). `back`: an archive undone there, the row as it left,
+ * and a thread the list lacks with no agent news in it, as `settleOwn` would put it in: a New message the person sent
+ * there, say. An agent's message waits behind "N new" as any does.
  */
 export function createLeftRows() {
   const left = new Map<string, InboxListRow>();
@@ -282,6 +283,7 @@ export function createLeftRows() {
       const gone = goneRows(shown, latest, open);
       const drawn = rowsById(shown ?? []);
       for (const id of gone) left.set(id, drawn.get(id)!);
+      if (hasRows(shown)) for (const [id, row] of listed) if (!drawn.has(id) && !row.snoozed && !back.includes(id) && !hasNewAgentActivity(undefined, row)) back.push(id);
       return { gone, back };
     },
     clear: () => left.clear(),

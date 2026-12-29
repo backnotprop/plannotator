@@ -589,6 +589,35 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await waitFor("it went in", () => fake.turnTexts().some((text) => text.includes("OFF2")), 30_000);
   }, 180_000);
 
+  test("a linked computer's thread whose Codex lost its conversation: a new one starts in it, reads the thread first, and gets each reply once", async () => {
+    const forward = `/api/inbox/m/${studio.id}`;
+    const { thread_id } = (await (await windowPost(laptop, `${forward}/messages`, send(project.id, "Before it is lost LOST1", { start_in: "boat" }))).json()) as Json;
+    await answered(thread_id, "Before it is lost LOST1");
+    const old = launchOf(thread_id).session_ref!;
+    const machine = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine as string;
+    await Bun.sleep(INBOX_RUN_START_GRACE_MS + 1_000);
+    fake.set({ noThread: true });
+    try {
+      boat.sleepLost(machine);
+      for (const [key, words] of [["lost-2", "To the next LOST2"], ["lost-3", "And this LOST3"]]) {
+        const { cursor } = await getJson(laptop, `${forward}/threads/${thread_id}`);
+        const sent = await windowPost(laptop, `${forward}/messages/${thread_id}/reply`, { words, questions: [], seen_through_seq: cursor, idempotency_key: key });
+        expect([200, 202]).toContain(sent.status);
+      }
+      // Well inside a minute: the delivery's own failed try is no start under way.
+      const told = (word: string) => fake.turnTexts().filter((text) => text.includes(word));
+      await waitFor("both went in", () => told("LOST2").length > 0 && told("LOST3").length > 0, 30_000);
+      expect([told("LOST2").length, told("LOST3").length]).toEqual([1, 1]);
+      expect(told("LOST2")[0]).toContain("you have not seen it. Read it first with read_thread");
+      const all = fake.turnTexts().join("\n");
+      expect(all.indexOf("LOST2")).toBeLessThan(all.indexOf("LOST3"));
+      expect(launchOf(thread_id).session_ref).not.toBe(old);
+      expect(launchOf(thread_id).lost_sessions).toEqual([old]);
+    } finally {
+      fake.set({});
+    }
+  }, 180_000);
+
   // A machine whose thread is gone costs the person money and no window shows it.
   describe("a deleted thread leaves no machine on the account", () => {
     const machineOf = (launch: string): string | null => {

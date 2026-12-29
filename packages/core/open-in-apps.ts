@@ -9,7 +9,7 @@
  * app per platform:
  *   - mac.appName  -> `open -a "<appName>" <target>` (or `open -na … --args`, openInMacArgv)
  *   - win.bin      -> `<bin> <target>` (resolved against PATH; `exeOnly`: a real .exe only)
- *   - linux.bin    -> `<bin> <target>`
+ *   - linux.bin    -> `<bin> <target>` (a terminal: openInLinuxTerminalArgv)
  * Where each is installed is decided by `locateOpenInApp` (packages/shared/open-in-locate.ts).
  *
  * `kind` drives launch semantics:
@@ -221,6 +221,24 @@ export const OPEN_IN_APPS: OpenInApp[] = [
     kind: 'terminal',
     icon: 'terminal',
     mac: { appName: 'Terminal' },
+    // The person's own default first (xdg-terminal-exec, Debian's x-terminal-emulator), then the common ones.
+    linux: {
+      bin: 'xdg-terminal-exec',
+      also: [
+        'x-terminal-emulator',
+        'ghostty',
+        'kitty',
+        'alacritty',
+        'wezterm',
+        'foot',
+        'ptyxis',
+        'kgx',
+        'gnome-terminal',
+        'konsole',
+        'xfce4-terminal',
+        'xterm',
+      ],
+    },
   },
   {
     id: 'iterm2',
@@ -316,6 +334,34 @@ export function openInFileArgv(app: OpenInApp, target: string, line?: number): s
   if (app.line?.cli === 'suffix') return [`${target}:${line}`];
   if (app.line?.cli === 'line-flag') return ['--line', String(line), target];
   return [target];
+}
+
+/**
+ * The argv that opens a new window of the Linux terminal `bin` in `dir`. The launch also runs in `dir`, which is all
+ * the two default-terminal launchers need: `--dir` is newer than the xdg-terminal-exec some distributions ship.
+ */
+export function openInLinuxTerminalArgv(bin: string, dir: string): string[] {
+  switch (bin) {
+    case 'ghostty':
+      return ['--gtk-single-instance=false', `--working-directory=${dir}`];
+    case 'wezterm':
+      return ['start', '--cwd', dir];
+    case 'ptyxis':
+      return ['--new-window', `--working-directory=${dir}`];
+    case 'kgx':
+    case 'gnome-terminal':
+    case 'xfce4-terminal':
+      return [`--working-directory=${dir}`];
+    case 'konsole':
+      return ['--workdir', dir];
+    default:
+      return [];
+  }
+}
+
+/** Whether this environment has a screen a Linux app can open on. */
+export function linuxHasDisplay(env: Record<string, string | undefined>): boolean {
+  return !!(env.WAYLAND_DISPLAY || env.DISPLAY);
 }
 
 /**

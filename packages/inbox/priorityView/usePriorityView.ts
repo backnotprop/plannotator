@@ -1,24 +1,31 @@
 /** The Priority view as the list reads it while on (app/useListView.ts), as Recent activity's `useRecentActivity`. */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { inboxHostName, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
 import type { ListSort } from '../listView';
 import { useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { titleOf } from '../components/rowParts';
-import { entriesOf, priorityInfos, priorityKeys, prioritySections, type PriorityInfo, type PriorityNames } from './model';
+import { noticeLatest } from '../archiveLeave';
+import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
 
 export interface PriorityView {
   sort: ListSort;
   /** Only the rows Priority draws; `live`: of the latest read, the threads ranked since the last sort too ("N new"). */
   sections: (sections: InboxListSection[], live: boolean) => InboxListSection[];
+  holds: (row: InboxListRow) => boolean;
   infos: (sections: readonly InboxListSection[]) => ReadonlyMap<string, PriorityInfo>;
 }
 
 export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread[] | undefined, listSort: ListSort, rows: ReadonlyMap<string, InboxListRow>): PriorityView | null {
   const labels = useSessionLabels();
   const now = useMemo(() => entriesOf(on ? ranking : undefined), [on, ranking]);
-  // The order holds until the list is sorted whole.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const held = useMemo(() => now, [on, ranking === undefined, listSort.epoch]);
+  // The order holds until the list is sorted whole; what the person adds meanwhile takes its place in it.
+  const sort = `${on} ${ranking === undefined} ${listSort.epoch}`;
+  const drawn = useRef({ sort: '', entries: now });
+  const held = useMemo(() => {
+    const entries = drawn.current.sort === sort ? withOwnAdds(drawn.current.entries, now) : now;
+    drawn.current = { sort, entries };
+    return entries;
+  }, [sort, now]);
   const key = useMemo(() => (on ? priorityKeys(held) : null), [on, held]);
   const names = useMemo<PriorityNames>(() => {
     let agents: ReturnType<typeof agentsOf> | null = null;
@@ -29,9 +36,22 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
     };
   }, [rows, labels]);
   return useMemo(
-    () => (key ? { sort: { ...listSort, by: key }, sections: (sections, live) => prioritySections(sections, now, live ? now : held), infos: (sections) => priorityInfos(sections, key, now, titleOf, names) } : null),
+    () =>
+      key
+        ? {
+            sort: { ...listSort, by: key },
+            sections: (sections, live) => prioritySections(sections, now, live ? now : held),
+            holds: (row) => inPriority(row, now, held),
+            infos: (sections) => priorityInfos(sections, key, (id) => (now.get(id) ?? held.get(id))!, titleOf, names),
+          }
+        : null,
     [key, listSort, now, held, names],
   );
+}
+
+/** Something is in this list's Priority as of the latest read, a thread behind "N new" too; one archived here is out at once. */
+export function useInPriority(latest: InboxListSection[], leaving: ReadonlySet<string> | undefined, ranking: readonly InboxRankedThread[] | undefined, cut: (sections: InboxListSection[]) => InboxListSection[]): boolean {
+  return useMemo(() => anyInPriority(noticeLatest(latest, leaving), ranking, cut), [latest, leaving, ranking, cut]);
 }
 
 /** Every agent the list knows, by session id and by its name. */

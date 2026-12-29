@@ -74,7 +74,7 @@ export const HOST_LINE_MARKS_CSS = `
 [data-overflow="wrap"] ${MARKED} { padding-inline-end: ${W}; }
 [data-overflow="wrap"] [${HOST_LINE_MARK_ATTR}] { display: block; position: absolute; top: 0; right: 0; ${BOX} }
 [${HOST_LINE_MARK_ATTR}]:focus { outline: none; }
-[${HOST_LINE_MARK_ATTR}]:focus-visible { outline: 2px solid color-mix(in oklch, var(--primary, #3b82f6) 70%, transparent); outline-offset: -2px; }
+[${HOST_LINE_MARK_ATTR}]:focus-visible { outline: 2px solid color-mix(in oklab, var(--primary, #3b82f6) 70%, transparent); outline-offset: -2px; }
 `;
 
 /** Each button's mark id (a line drawn again gets the same button back, so a card anchored to it stays). */

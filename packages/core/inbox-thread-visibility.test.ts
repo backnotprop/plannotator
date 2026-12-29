@@ -31,6 +31,13 @@ describe('Inbox thread kind visibility', () => {
     const rowNowNew = row('new-work', 'new');
     expect(ids(filterThreadKinds([group('quiet', rowNowWaiting), group('done', rowNowNew)], hidden))).toEqual(['asking', 'new-work']);
   });
+  test('a linked checklist waiting on the person stays visible even in a held Quiet or Done band', () => {
+    const remote = row('remote-checklist', 'quiet', { machine: 'ibx_remote', steps_waiting: true });
+    for (const band of ['quiet', 'done'] as const) {
+      expect(ids(filterThreadKinds([group(band, remote)], hidden))).toEqual(['remote-checklist']);
+      expect(ids(filterThreadKinds([group(band, { ...remote, steps_waiting: undefined })], hidden))).toEqual([]);
+    }
+  });
   test('a snoozed unread row can be hidden, and comes back once it returns', () => {
     const sleeping = row('zz', 'waiting', { snoozed });
     expect(ids(filterThreadKinds([group('snoozed', sleeping)], { snoozed: false }))).toEqual([]);

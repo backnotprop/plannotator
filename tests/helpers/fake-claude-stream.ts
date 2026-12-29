@@ -51,6 +51,7 @@ import { createRunSteps, type RunSteps } from "../../packages/server/inbox-run-s
 import { fakeBoat, FAKE_BOAT_KEY } from "./fake-boat";
 import { installFakeClaude, type FakeClaudeConfig } from "./fake-claude";
 import { stubBridge } from "./stub-bridge";
+import { writeWhole } from "./write-whole";
 
 export interface FakeClaudeStreamPrompt {
   tool_name: string;
@@ -74,10 +75,18 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
+  /** `false`: a message refused for the sign-in as its turn began is not kept in the conversation (what a real refusal leaves is not known); `"queued"`: kept as one taken into a running turn is. */
+  revokedKeeps?: boolean | "queued";
   /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
   limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
+  /** How long `--resume` takes to say that it finds no conversation. */
+  noConversationMs?: number;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
+  /** Claude Code takes a message and does not say so: `"late"`, only once it is interrupted; `"never"`, not before it ends. */
+  replay?: "late" | "never";
+  /** What is written to it now is never read. */
+  deaf?: boolean;
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -136,7 +145,7 @@ if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-jso
 }
 log("starts.jsonl", { pid: process.pid, argv, cwd: process.cwd(), env: { ...process.env } });
 if (fresh && fs.existsSync(path.join(sessions, fresh))) { process.stderr.write("Error: Session ID " + fresh + " is already in use.\n"); process.exit(1); }
-if (resumed && !fs.existsSync(path.join(sessions, resumed))) { process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
+if (resumed && !fs.existsSync(path.join(sessions, resumed))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().noConversationMs || 0); process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
 fs.appendFileSync(path.join(sessions, session), "");
 let mode = flag("--permission-mode") || "default";
 const model = flag("--model") || "claude-default";
@@ -151,7 +160,9 @@ const waiting = new Map();
 let interrupted = null;
 const turns = [];
 const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split("\n").filter(Boolean));
-const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
+const unsaid = [];
+const replay = (uuid) => config().replay ? void unsaid.push(uuid) : says(uuid);
+const says = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
 const startedAt = Date.now();
@@ -210,7 +221,13 @@ async function turn({ text, uuid }) {
   let first = words.split("\n")[0].slice(0, 60);
   if (cut && !cut.own) ({ first, replyTo } = cut);
   const limit = c.limit && (!c.limit.startedBefore || startedAt < c.limit.startedBefore) ? c.limit : null;
-  if (!limit || limit.keeps) saysTo(text, uuid);
+  if (c.revokedKeeps === false && c.revokedBefore && startedAt < c.revokedBefore) {
+    if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
+  }
+  if (c.revokedKeeps === "queued") fs.mkdirSync(path.dirname(transcript), { recursive: true }), fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "attachment", attachment: { type: "queued_command", prompt: text }, uuid, sessionId: session }) + "\n");
+  else if (!limit || limit.keeps) saysTo(text, uuid);
   if (limit) {
     if (limit.keeps) cutOff(cut || { first, replyTo });
     else if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
@@ -275,6 +292,7 @@ async function drain() {
 
 let buffer = "";
 process.stdin.on("data", (chunk) => {
+  if (config().deaf) return;
   buffer += chunk.toString("utf8");
   for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
     const line = buffer.slice(0, at);
@@ -299,6 +317,7 @@ process.stdin.on("data", (chunk) => {
     } else if (message.type === "control_request" && message.request && message.request.subtype === "interrupt") {
       interrupted = true;
       turns.length = 0;
+      if (config().replay === "late") for (const uuid of unsaid.splice(0)) says(uuid);
       process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id } }) + "\n");
     }
   }
@@ -331,7 +350,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   return {
     bin,
     state,
-    set: (config) => writeFileSync(join(state, "config.json"), JSON.stringify(config)),
+    set: (config) => writeWhole(join(state, "config.json"), JSON.stringify(config)),
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
@@ -368,7 +387,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter" | "limit">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "deaf" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

@@ -14,6 +14,7 @@ import {
 	hasReviewBrowserHtml,
 	loadPlannotatorBrowser,
 } from "./plannotator-browser-runtime.ts";
+import type { PRNoteLists } from "./generated/pr-types.ts";
 import { isBrowserSessionStoppedError } from "./browser-session-error.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
 import {
@@ -193,7 +194,7 @@ export interface PlannotatorCodeReviewPayload {
 	guide?: string;
 }
 
-export interface PlannotatorCodeReviewResult {
+export interface PlannotatorCodeReviewResult extends PRNoteLists {
 	approved: boolean;
 	feedback?: string;
 	annotations?: unknown[];
@@ -202,7 +203,7 @@ export interface PlannotatorCodeReviewResult {
 	 * Present (true) only when the reviewer posted the review to the PR
 	 * platform; `feedback` is then just the status line. Use this, never an
 	 * empty `annotations`, to tell it apart: PR description, PR comment and
-	 * editor comments ride only in `feedback`.
+	 * editor comments are never in `annotations`.
 	 */
 	platform?: true;
 }

@@ -1705,8 +1705,8 @@ export const INBOX_TEXT_COMPLETE_META_KEY = 'ai.plannotator/text-complete'
 /**
  * An MCP `tools/call` result as the text the agent tool answers with: the
  * text, then any structured content as compact JSON (no indentation: it can
- * be most of the bytes the model reads; a `hint` the text already holds is
- * left out), unless the Inbox marked the text complete
+ * be most of the bytes the model reads; a `hint` or `not_ranked` line the text
+ * already holds is left out), unless the Inbox marked the text complete
  * (INBOX_TEXT_COMPLETE_META_KEY).
  */
 export function inboxToolResultText(result: unknown): { text: string; isError: boolean } {
@@ -1720,8 +1720,8 @@ export function inboxToolResultText(result: unknown): { text: string; isError: b
   const meta = value._meta && typeof value._meta === 'object' ? (value._meta as Record<string, unknown>) : {}
   const complete = meta[INBOX_TEXT_COMPLETE_META_KEY] === true
   const shown = value.structuredContent && typeof value.structuredContent === 'object' ? (value.structuredContent as Record<string, unknown>) : null
-  const { hint, ...rest } = shown ?? {}
-  const tail = typeof hint === 'string' && hint && text.includes(hint) ? rest : shown
+  const held = (key: string, said: unknown) => (key === 'hint' || key === 'not_ranked') && typeof said === 'string' && said !== '' && text.includes(said)
+  const tail = shown && Object.fromEntries(Object.entries(shown).filter(([key, said]) => !held(key, said)))
   const structured = !complete && tail ? `\n\n${JSON.stringify(tail)}` : ''
   return { text: `${text}${value.isError === true ? '' : structured}`.trim(), isError: value.isError === true }
 }
@@ -1924,6 +1924,8 @@ export interface InboxReplyCommand {
    * (`INBOX_SEND_NOW_POLL_FIELD`). Absent on every other command.
    */
   now?: boolean
+  /** With `now`: the words in it the person typed themselves (`InboxStore.ownWordsOf`). Absent when that can't be told. */
+  own?: string
   /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they
@@ -2587,6 +2589,9 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/** The bridge event: `{ type: 'into_turn', id, pid }`, the message is in the running turn of process `pid` and the agent reads it with its next request (`delivered` then). */
+export const INBOX_BRIDGE_INTO_TURN_EVENT = 'into_turn'
+
 /** The bridge event: `{ type: 'words', text }`, the session's last words of the turn that just ended (not one stopped). */
 export const INBOX_BRIDGE_WORDS_EVENT = 'words'
 
@@ -2804,6 +2809,37 @@ export function inboxWakeTogetherText(commands: readonly InboxReplyCommand[], no
     return index < commands.length - 1 && text.endsWith(closing) ? text.slice(0, -closing.length) : text
   })
   return `Plannotator Inbox: ${commands.length} messages from the person in one thread, oldest first. Read them all before you act; a later one can change an earlier one. One answer can cover them: reply to the newest (${commands.at(-1)!.id}).\n\n${parts.join('\n\n---\n\n')}`
+}
+
+/** What stands in the note where the person's words were. */
+export const INBOX_OWN_WORDS_SLOT = '[Their own words are the message this note goes with.]'
+
+export const INBOX_OWN_WORDS_NOTE_LEAD =
+  'This note goes with the message the person just sent you from their Plannotator Inbox. That message is their own words. This note is from Plannotator: which thread it is about, what it quotes and how to answer.'
+
+/** One command's wake for the note: our own line does not say that the words follow, as they are beside it. */
+const inboxWakeBesideWords = (command: InboxReplyCommand): string =>
+  inboxWakeText(command).replace(
+    /^((?:This is a user reply|The person) [^\n]*?) Their (?:reply|message) follows as they wrote it(?:[:;] ([a-z])|\.)/m,
+    (_all, before: string, next?: string) => (next ? `${before} ${next.toUpperCase()}` : before),
+  )
+
+/**
+ * Commands that went in with Send now, as two parts: the person's words alone, to hand over as their message, and a
+ * note with all the rest. Null when the words can't be told apart in every one of them: the wake then goes in whole.
+ */
+export function inboxOwnWordsParts(commands: readonly InboxReplyCommand[]): { words: string; note: string } | null {
+  const said: string[] = []
+  const rest: InboxReplyCommand[] = []
+  for (const command of commands) {
+    const words = typeof command.own === 'string' ? command.own.trim() : ''
+    if (!words || command.moved || command.handed_away || command.tidy || command.ack_of || command.subagent) return null
+    const pieces = command.body.split(words)
+    if (pieces.length !== 2) return null
+    said.push(words)
+    rest.push({ ...command, body: pieces.join(INBOX_OWN_WORDS_SLOT) })
+  }
+  return { words: said.join('\n\n'), note: `${INBOX_OWN_WORDS_NOTE_LEAD}\n\n${inboxWakeTogetherText(rest, Date.now(), inboxWakeBesideWords)}` }
 }
 
 /**

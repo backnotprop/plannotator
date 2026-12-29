@@ -20,6 +20,7 @@ import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
+import { createHostFacts } from "./inbox-host-facts";
 import { createInboxLaunch } from "./inbox-launch";
 import { CODEX_SIGNED_OUT, codexAlsoFolders, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
@@ -74,6 +75,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const clock = { ahead: 0 };
   const logs: string[] = [];
   const limits: unknown[] = [];
+  const facts = createHostFacts();
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -91,6 +93,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
     codexLimits: (params) => void limits.push(params),
+    hostFacts: (session, said) => facts.note(session, "codex", said),
     // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
     lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
@@ -131,7 +134,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.sweep(true);
     void wake.sweep();
   };
-  return { limits, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
+  return { limits, facts, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -243,6 +246,14 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await t.send("Go.");
     await until("the limits", () => t.limits.length > 0);
     expect(t.limits).toEqual([{ rateLimits: { limitId: "codex", primary } }]);
+  });
+
+  test("the model, effort and context it runs on are the ones Codex says, from its thread's start and each turn", async () => {
+    const t = setup({ state: { runsOn: { model: "gpt-6.3-astra", reasoningEffort: "xhigh" } } });
+    await until("offered", () => t.launch.target({ launch: { agent: "codex", project_id: t.project.id } }));
+    const root = await t.send("Go.");
+    await until("its context", () => t.facts.of(t.store.message(root.id)?.delivery?.session ?? "")?.context);
+    expect(t.facts.of(t.store.message(root.id)!.delivery!.session!)).toEqual({ model: "gpt-6.3-astra", effort: "xhigh", context: 25 });
   });
 
   test("a reply is a new turn on the same app-server; Stop interrupts the turn and ends it; the next reply resumes the thread", async () => {

@@ -23,7 +23,7 @@ export interface ReviewOutput {
 /**
  * Whether request-changes feedback gets the denied suffix. Everything the
  * reviewer sent does, including feedback with no code annotations (PR
- * description, PR comment and editor comments ride only in `feedback`); the
+ * description, PR comment and editor comments are never in `annotations`); the
  * one exception is the platform path's status post, which the review server
  * marks with `platform: true` and which only reports where the review went.
  * Never inferred from an empty annotation list.

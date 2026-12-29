@@ -79,7 +79,7 @@ import {
 import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch, parseLfsPointerDiff } from '@plannotator/shared/diff-paths';
 import { OversizedFileNotice } from './OversizedFileNotice';
 import { ToolbarHost, type ToolbarHostHandle } from './ToolbarHost';
-import type { DiffSelectionActions } from './SelectionChooser';
+import type { DiffSelectionActions } from '../utils/diffSelectionActions';
 import { FileHeader } from './FileHeader';
 import { createKeptWholeFiles, warmsUpAtRest, wholeFileLines, type WholeFileText } from '../utils/wholeFileText';
 import { loadReviewFileContents } from '../utils/loadReviewFileContents';
@@ -535,9 +535,8 @@ export interface AllFilesCodeViewProps {
    */
   askOnly?: boolean;
   /**
-   * A host's choices for selected lines before the comment box (the Inbox's
-   * code review: Comment · Ask). Absent: a selection opens the
-   * comment box at once, as always.
+   * A host's own Ask inside the comment box selected lines open (the Inbox's
+   * code review). Absent: no such Ask.
    */
   selectionActions?: DiffSelectionActions;
   /** EXPERIMENTAL flag-gated edit-to-suggestion mode. Only the plain all-files
@@ -3384,8 +3383,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   useEffect(() => {
     const handle = viewerRef.current;
     const prev = prevAnnotationsRef.current;
+    // If the worker-pool gate still hides CodeView, retain the old snapshot; workerPoolReady replays this sync.
+    if (handle == null) return;
     prevAnnotationsRef.current = annotations;
-    if (handle == null || prev === annotations) return;
+    if (prev === annotations) return;
 
     const signatures = (list: CodeAnnotation[]) => {
       const map = new Map<string, string>();
@@ -3429,7 +3430,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         syncItemAnnotations(path, itemId, annotations, aiMessages);
       }
     }
-  }, [annotations, aiMessages, prUrl, prDiffScope, filePathToItemIds, syncItemAnnotations]);
+  }, [annotations, aiMessages, prUrl, prDiffScope, filePathToItemIds, syncItemAnnotations, workerPoolReady]);
 
   // AI answers stream independently of review annotations. Any message change
   // republishes only the files represented by the previous or next message set;

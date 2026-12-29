@@ -1,9 +1,9 @@
-/** The small box over a comment's pin when it is pointed at: its words, and when it was sent. Its parent is a `group/pin`. */
+/** The small box over a comment's pin when it is pointed at or has the keyboard's focus: its words, and when it was sent. Its parent is a `group/pin`. */
 export function PlaceNote({ text, sent, left, below }: { text?: string; sent?: string; left: boolean; below: boolean }) {
   if (!text && !sent) return null;
   return (
     <span
-      className={`pointer-events-none absolute z-10 w-max max-w-[260px] rounded-lg bg-popover px-2.5 py-2 text-left text-[12.5px] font-normal leading-snug text-popover-foreground opacity-0 shadow-xl ring-1 ring-foreground/10 transition-opacity duration-150 ease-out [@media(hover:hover)]:group-hover/pin:opacity-100 ${left ? 'right-0' : 'left-0'} ${below ? 'top-full mt-2' : 'bottom-full mb-2'}`}
+      className={`pointer-events-none absolute z-10 w-max max-w-[260px] rounded-lg bg-popover px-2.5 py-2 text-left text-[12.5px] font-normal leading-snug text-popover-foreground opacity-0 shadow-xl ring-1 ring-foreground/10 transition-opacity duration-150 ease-out [@media(hover:hover)]:group-hover/pin:opacity-100 group-focus-visible/pin:opacity-100 ${left ? 'right-0' : 'left-0'} ${below ? 'top-full mt-2' : 'bottom-full mb-2'}`}
       data-place-note=""
     >
       {text && <span className="line-clamp-4 break-words">{text}</span>}

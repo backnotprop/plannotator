@@ -14,9 +14,10 @@
  */
 
 import { INBOX_CONDUCTOR_HOST, INBOX_HOST_NAMES, type InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxHandedAwayLine } from "@plannotator/shared/inbox/connection";
 import { agentCommandLeadOf } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { LaunchDelivery } from "./inbox-launch-host";
+import type { LaunchDelivery, LaunchTurnText } from "./inbox-launch-host";
 
 const RETRY_FIRST_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
@@ -45,7 +46,7 @@ export function conductorWords(store: Pick<InboxStore, "questionsOf" | "message"
 
 export function createInboxConductorWake(options: {
   store: InboxStore;
-  deliver: (session: string, text: string, item: string) => Promise<LaunchDelivery>;
+  deliver: (session: string, text: LaunchTurnText, item: string) => Promise<LaunchDelivery>;
   /** Every session of a Conductor launch of this Inbox that is not deleted. */
   launched: () => ReadonlySet<string>;
   log?: (line: string) => void;
@@ -59,17 +60,33 @@ export function createInboxConductorWake(options: {
 
   const run = async (session: string, items: InboxMessage[]) => {
     chains.add(session);
+    let went = false;
+    /** The item as it is now; null: the person took it back, or it is gone. */
+    const still = (id: string) => ((now) => (now && !now.taken_back_at ? now : null))(store.message(id));
     try {
       for (const item of items) {
         if (stopped) return;
-        const now = store.message(item.id);
-        if (!now || now.taken_back_at) continue;
-        const words = store.withStepNotice(now, session, conductorWords(store, now));
+        const now = still(item.id);
+        if (!now) continue;
+        const id = store.deliveryIdOf(now, session);
+        let handed = false;
+        // As its turn begins: until then the person can take it back.
+        const words: LaunchTurnText = () => {
+          const fresh = still(item.id);
+          if (!fresh || (id === item.id && !store.handover.hand(fresh, session, INBOX_CONDUCTOR_HOST))) return null;
+          handed = true;
+          // The thread was handed on: never the words or, under the item's own id, the files for the agent that has it now.
+          if (id !== item.id) return { text: inboxHandedAwayLine((fresh.to?.host && INBOX_HOST_NAMES[fresh.to.host]) || "another agent"), item: id };
+          return { text: store.withStepNotice(fresh, session, conductorWords(store, fresh)), item: item.id };
+        };
         const result = await options.deliver(session, words, item.id).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+        if (handed) store.handover.giveBack(id, session);
+        if (result === "hold" && !handed && !still(item.id)) continue;
         if (result === "delivered") {
           retryAt.delete(session);
           try {
-            store.recordDelivery(store.deliveryIdOf(now, session), { host: INBOX_CONDUCTOR_HOST, session });
+            store.recordDelivery(id, { host: INBOX_CONDUCTOR_HOST, session });
+            went = true;
           } catch (error) {
             log(`the Conductor wake could not record a delivery: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -90,6 +107,8 @@ export function createInboxConductorWake(options: {
       }
     } finally {
       chains.delete(session);
+      // What came meanwhile.
+      if (went) void sweep();
     }
   };
 
@@ -97,7 +116,7 @@ export function createInboxConductorWake(options: {
     if (stopped) return;
     const sessions = options.launched();
     if (sessions.size === 0) return;
-    const pending = store.pendingRepliesFor(new Set(sessions));
+    const pending = store.pendingRepliesFor(new Set(sessions), { tags: true });
     for (const [session, items] of pending) {
       if (chains.has(session) || (retryAt.get(session)?.at ?? 0) > Date.now()) continue;
       void run(session, items);

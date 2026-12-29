@@ -813,7 +813,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
 
   function activate(index: number, newTab: boolean) {
     const option = options[index];
-    if (!option || !answered) return;
+    if (!option) return;
     if (option.kind === 'more') {
       void expand(option, index);
       return;
@@ -829,6 +829,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
       inputRef.current?.focus();
       return;
     }
+    if (!answered) return;
     const target = resultTarget(option.row, answered.model.terms ?? []);
     if (newTab) {
       // A new tab opens the same place; this palette stays open (as Workspaces').

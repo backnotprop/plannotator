@@ -162,10 +162,11 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   await expect(rides.locator('[data-question-row="stakes"] [data-question-irreversible]')).toContainText('Can’t be undone');
   await expect(rides.locator('[data-question-row="holds-up"]')).toContainText('the hosting plan downgrade; the cost report');
 
-  // 2. A hairline leads into the choices. The recommendation and its explanation are one description.
+  // 2. Room leads into the choices. The recommendation and its explanation are one description.
   await expect(card.locator('[data-question-group-caption="options"]')).toHaveCount(0);
-  await expect(card.locator('[data-question-divider]')).toHaveCSS('border-top-width', '1px');
-  await expect(card.locator('[data-question-divider]')).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+  await expect(card.locator('[data-question-divider]')).toHaveCount(1);
+  const above = (await rides.boundingBox())!;
+  expect((await card.locator('label[data-question-option]').first().boundingBox())!.y - above.y - above.height).toBeGreaterThanOrEqual(16);
   const recommended = card.getByRole('radio', { name: 'Yes, delete all 8 previews', exact: true });
   await expect(recommended).toHaveAccessibleDescription(/Recommended.*none of them had a visit in 30 days/);
   await expect(card.getByRole('radio').nth(1)).toHaveAccessibleDescription('');

@@ -60,27 +60,25 @@ const rowOf = async (server: InboxServer, threadId: string, query?: string): Pro
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
 describe("the Priority route", () => {
-  test("an older window's Add is answered, no row ever shows it and nothing is written; its Remove, Undo and an archive answer too", async () => {
+  test("Add puts the thread in the ranking as the person's, Remove takes it out, each answer is what Undo writes back; an archived thread is refused", async () => {
     const { server, send } = await setup();
-    const a = await send(ASK, "ses_a");
+    const a = await send("Release notes draft", "ses_a");
+    const before = async (body: Record<string, unknown>) => ((await (await priority(server, a.thread_id, body)).json()) as Json).before;
+    const ranking = async () => ((await (await fetch(url(server, "/api/inbox/threads"))).json()) as Json).ranking as Json[];
     const section = (await rowOf(server, a.thread_id))!.section;
-    const plain = async () => {
-      const row = (await rowOf(server, a.thread_id))!;
-      expect(row.priority).toBeNull();
-      expect(row.ranked).toBeUndefined();
-      expect(row.section).toBe(section);
-    };
-    await plain();
-    const added = await priority(server, a.thread_id, { priority: true });
-    expect(((await added.json()) as Json).before).toEqual({ at: null, off_at: null });
-    await plain();
-    const removed = (await (await priority(server, a.thread_id, { priority: false })).json()) as Json;
-    expect(removed.before).toEqual({ at: null, off_at: null });
-    // The Undo of a Remove made before the update still holds the mark's time.
-    expect((await priority(server, a.thread_id, { restore: { at: "2026-11-12T09:00:00.000Z", off_at: null } })).status).toBe(200);
-    expect(server.store.priorities()).toEqual({ threads: [], off: [], items: [] });
-    await plain();
+    expect(await before({ priority: true })).toEqual({ at: null, off_at: null });
+    const [entry] = await ranking();
+    expect(entry).toMatchObject({ thread_id: a.thread_id, why: null, urgency: null });
+    expect(Number.isNaN(Date.parse(entry!.added))).toBe(false);
+    expect(await rowOf(server, a.thread_id)).toMatchObject({ priority: null, ranked: true, section });
+    const removed = await before({ priority: false });
+    expect(removed).toEqual({ at: entry!.added, off_at: null });
+    expect(await ranking()).toEqual([]);
+    expect((await rowOf(server, a.thread_id))!.ranked).toBeUndefined();
+    await before({ restore: removed });
+    expect((await ranking())[0]!.added).toBe(entry!.added);
     expect((await post(server, `/api/inbox/messages/${a.thread_id}/resolve`, { resolved: true })).status).toBe(200);
+    expect(await ranking()).toEqual([]);
     expect(((await (await priority(server, a.thread_id, { priority: true })).json()) as Json).code).toBe("thread_resolved");
   });
 
@@ -118,7 +116,7 @@ describe("the Priority route", () => {
     expect((await post(server, path, { priority: true, restore: { at: null, off_at: null } })).status).toBe(422);
     expect((await post(server, path, { restore: { at: "later", off_at: null } })).status).toBe(422);
     expect((await fetch(url(server, path))).status).toBe(405);
-    expect(server.store.priorities()).toEqual({ threads: [], off: [], items: [] });
+    expect(server.store.priorities()).toEqual({ threads: [], off: [], items: [], added: [] });
   });
 
   test("every open window and a linked machine that asks (`priority=1`) hear `event: priority`; the phone's stream does not", async () => {
@@ -174,7 +172,7 @@ describe("the Priority route", () => {
     expect((await rowOf(server, threadId))!.ranked).toBeUndefined();
   });
 
-  test("a phone clears a ranking through its door, and an older one's Add is answered; a repeated key is answered from the door's log", async () => {
+  test("a phone removes and adds through its door; a repeated key is answered from the door's log", async () => {
     const { server, send } = await setup({ phones: true });
     const a = await send("Add me", "ses_a");
     const made = (await (await fetch(url(server, "/api/inbox/pairing"), { method: "POST", body: "{}" })).json()) as Json;
@@ -202,6 +200,7 @@ describe("the Priority route", () => {
     expect((await write({ restore: cleared.before, idempotency_key: "k2" })).status).toBe(200);
     expect(ranked()).toBe(true);
     expect((await write({ priority: true, idempotency_key: "k3" })).status).toBe(200);
+    expect(server.store.priorities().added).toHaveLength(1);
     expect((await doorRow()).priority).toBeNull();
 
     // A command sent twice (a retry) is answered from the door's log and writes nothing again.

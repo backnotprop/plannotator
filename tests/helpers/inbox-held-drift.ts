@@ -17,8 +17,10 @@ interface ListLike {
 const MAX_LINES = 24;
 
 export function comparableThread(model: ThreadLike): Json {
-  const { repo: _repo, repo_known: _known, ...project } = model.thread.project ?? {};
-  return { ...model.thread, project };
+  // What git says of a folder arrives on its own time, between two reads too.
+  const { repos_pending: _pending, ...thread } = model.thread;
+  const { repo: _repo, repo_known: _known, ...project } = thread.project ?? {};
+  return { ...thread, project };
 }
 
 export function comparableList(list: ListLike, only?: ReadonlySet<string>): Record<string, string | null> {

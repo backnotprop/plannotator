@@ -23,7 +23,8 @@ const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { readSuperThreads, resetSuperStoreForTests, turnSuperThread, deleteSuperThread } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
-const { LIST_FILTER_COOKIE, parseListFilter, resetListFilterForTests, writeListFilter, NO_LIST_FILTER } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
+const { LIST_FILTER_COOKIE, parseListFilter, resetListFilterForTests, useListFilter, writeListFilter, NO_LIST_FILTER } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
+const { recentViewShown, showRecentView } = (hasDom ? await import('../listRecentView') : {}) as typeof import('../listRecentView');
 const { resetMachineRoutes, setLinkedMachines } = (hasDom ? await import('../inboxUrl') : {}) as typeof import('../inboxUrl');
 const { storage, setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
@@ -147,6 +148,20 @@ test.skipIf(!hasDom)("the group lists the linked computer's super threads with i
   await click($(`[data-super-row="${FERN}"]`));
   expect(parseListFilter(stored.get(LIST_FILTER_COOKIE) ?? null).supers).toEqual([FERN]);
   expect($(`[data-super-row="${FERN}"]`)?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test.skipIf(!hasDom)('a super thread pressed opens its list on New, whichever view was on', async () => {
+  let shown = NO_LIST_FILTER;
+  const Shown = () => ((shown = useListFilter()[0]), null);
+  await draw(<><SuperSection rows={ROWS} pick={(go) => go} phone={false} /><Shown /></>);
+  for (const view of [{ priority: true }, { notSeen: true }]) {
+    await act(async () => writeListFilter({ ...NO_LIST_FILTER, ...view, viewIn: '' }));
+    await click($(`[data-super-row="${FERN}"]`));
+    expect(shown).toEqual({ ...NO_LIST_FILTER, supers: [FERN] });
+  }
+  await act(async () => showRecentView(''));
+  await click($(`[data-super-row="${HARBOR}"]`));
+  expect(recentViewShown()).toBe(false);
 });
 
 test.skipIf(!hasDom)('an away computer: its super threads as it last said, dimmed, its name, and "away" for a screen reader only', async () => {

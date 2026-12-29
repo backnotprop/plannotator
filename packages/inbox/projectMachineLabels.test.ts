@@ -5,7 +5,7 @@
  *
  * What this catches: the default no longer naming every other machine (today's look changed for everyone who
  * never touched the switch); off, another machine's project reading bare beside this machine's same-named projects that a
- * folder already tells apart ("api · work", "api · srv": the person could not tell where the bare "api" is); a
+ * folder already tells apart ("work/api", "srv/api": the person could not tell where the bare "api" is); a
  * name nobody else has carrying its machine; this machine's own projects gaining a machine.
  */
 import { expect, test } from 'bun:test';
@@ -33,21 +33,21 @@ test('off: a name only one machine has reads bare; a name on two machines keeps 
 
 test("off: another machine's project says where it is beside this machine's same-named projects told apart by folder", () => {
   const labels = projectMachineLabels([
-    { names: names([['own-1', 'api · work'], ['own-2', 'api · srv']]) },
+    { names: names([['own-1', 'work/api'], ['own-2', 'srv/api']]) },
     { names: names([['far-1', 'api']]), machine: 'Laptop' },
   ], true);
   expect(labels.get('far-1')).toBe('api · Laptop');
-  expect(labels.get('own-1')).toBe('api · work');
-  expect(labels.get('own-2')).toBe('api · srv');
+  expect(labels.get('own-1')).toBe('work/api');
+  expect(labels.get('own-2')).toBe('srv/api');
 });
 
 test('off: two same-named projects on one other machine, and nobody else with the name, keep their folders and no machine', () => {
   const labels = projectMachineLabels([
     { names: names([['own-1', 'harbor']]) },
-    { names: names([['far-1', 'api · work'], ['far-2', 'api · srv']]), machine: 'Laptop' },
+    { names: names([['far-1', 'work/api'], ['far-2', 'srv/api']]), machine: 'Laptop' },
   ], true);
-  expect(labels.get('far-1')).toBe('api · work');
-  expect(labels.get('far-2')).toBe('api · srv');
+  expect(labels.get('far-1')).toBe('work/api');
+  expect(labels.get('far-2')).toBe('srv/api');
 });
 
 test('off: names compare with case aside, across three machines', () => {

@@ -11,7 +11,7 @@ import {
   type InboxToolHostId,
 } from '@plannotator/core/inbox-types';
 import { inboxApi, type InboxLaunchSettings } from '../api';
-import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers } from '../agents';
+import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers, sentence, tidyReason } from '../agents';
 import { HARNESSES, type ConnectContext } from '../harnesses';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
@@ -29,7 +29,7 @@ import { StartInLogo } from '../compose/StartsIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
-/** The agents New message starts, as Settings names them in "Start new agents in". */
+/** The agents New thread starts, as Settings names them in "Start new agents in". */
 const REX_LAUNCH_AGENTS = ['claude-code', 'pi', 'codex', 'opencode'];
 /** "Claude Code and Pi", "Codex, OpenCode and Pi". */
 const listWords = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
@@ -510,6 +510,8 @@ function AgentGroup({
   const cost = row.id === 'pi' || row.id === 'opencode' ? `Adds the tool to every ${row.label} request: ${inboxToolCostText(row.id)}.` : null;
   // Claude Code's mod off: its plugin gives no tool, so there is nothing to switch (the reason shows instead).
   const modOff = row.tool?.mod_off === true;
+  // Why the last try at connecting it by itself failed.
+  const failedWhy = reach.kind === 'mcp' && reach.state === 'not_connected' && reach.reason ? `Couldn't connect: ${sentence(tidyReason(reach.reason))}` : null;
   // Claude Code's MCP entry is one the person added by hand (`claude mcp add`): Plannotator never writes or removes it.
   const handMcp = row.id === 'claude-code' && reach.kind === 'mcp';
   const replies = repliesOf(row);
@@ -561,7 +563,7 @@ function AgentGroup({
         // Connected under another QWEN_HOME still reaches the Inbox from there: its value says where, so no off line.
         off={reachSwitchable && !reach.on && reach.state !== 'elsewhere' ? offLine('reach', offWords.reach(row.label)) : null}
         // Oh My Pi without Plannotator's extension: turning it on runs `omp plugin install` (the reason names it).
-        sub={withShared((modOff || reach.state === 'not_connected' || (row.id === 'oh-my-pi' && reach.reason !== null)) && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null, reach.kind === 'tool' ? shared : undefined)}
+        sub={failedWhy ?? withShared((modOff || reach.state === 'not_connected' || (row.id === 'oh-my-pi' && reach.reason !== null)) && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null, reach.kind === 'tool' ? shared : undefined)}
         warn={modOff && reach.kind === 'tool'}
         r={
           reachSwitchable ? (
@@ -680,7 +682,7 @@ export function AgentsSettings({
   context: ConnectContext | null;
   /** The Inbox for code review only (reviewOnly.ts): no Reminder at session start rows. */
   reviewOnly?: boolean;
-  /** Starting agents from New message (`SettingsModel.launch`): its switch, and while on the launch rows. Absent: no launch rows. */
+  /** Starting agents from New thread (`SettingsModel.launch`): its switch, and while on the launch rows. Absent: no launch rows. */
   launch?: InboxLaunchSettings | null;
 }) {
   const [launchState, setLaunchState] = useState(launch ?? null);
@@ -708,7 +710,7 @@ export function AgentsSettings({
       ...(next.t3_here !== undefined ? {} : { t3_here: was?.t3_here, t3_open: was?.t3_open }),
       ...(next.orca_here !== undefined ? {} : { orca_here: was?.orca_here, orca_open: was?.orca_open, orca_old: was?.orca_old }),
     }));
-  // "Start agents from New message": config.json `inboxLaunch.enabled`, read live (New message's New session rows follow).
+  // "Start agents from New thread": config.json `inboxLaunch.enabled`, read live (New thread's New session rows follow).
   const toggleEnabled = async () => {
     if (!launchState || launchBusy) return;
     setLaunchBusy(true);
@@ -758,7 +760,7 @@ export function AgentsSettings({
   const orcaNames = (launchState?.orca_agents ?? []).map(hostLabel);
   const notOrcaNames = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.orca_agents ?? []).includes(id)).map(hostLabel);
   const offersOrca = orcaNames.length > 0 && (!!launchState?.orca_here || inOrca);
-  // boat, as New message's "Starts in": while this computer has it linked (`boat_here`) or while it is the choice.
+  // boat, as New thread's "Starts in": while this computer has it linked (`boat_here`) or while it is the choice.
   const offersBoat = (launchState?.boat_agents ?? []).length > 0 && (!!launchState?.boat_here || launchState?.start_in === 'boat');
   const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : []), ...(offersBoat ? ['boat' as const] : [])];
   const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca', boat: 'boat' } as const;
@@ -842,7 +844,7 @@ export function AgentsSettings({
       v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
       sub={
         <>
-          Agents you start from New message work without asking first. Applies to the next session you start.
+          Agents you start from New thread work without asking first. Applies to the next session you start.
           {!launchState.full_permissions && (
             <span className="block" data-launch-claude-mode={launchState.own_mode ? 'own' : 'auto'}>
               {launchState.own_mode ? 'Claude Code: starts in your default mode.' : 'Claude Code: starts in auto mode.'}
@@ -877,11 +879,11 @@ export function AgentsSettings({
   const enabledRow = launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
-        k="Start agents from New message"
+        k="Start agents from New thread"
         v={launchNames}
-        sub={`New message can start ${launchState.supported_agents ? launchNames : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI or Droid'} in a folder you pick. Turn off to only message sessions that are already running.`}
+        sub={`New thread can start ${launchState.supported_agents ? launchNames : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI or Droid'} in a folder you pick. Turn off to only message sessions that are already running.`}
         data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
-        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
+        r={<Switch on={launchState.enabled} label="Start agents from New thread" busy={launchBusy} onClick={() => void toggleEnabled()} />}
       />
       {fullRow}
       {startInRow}
@@ -889,7 +891,7 @@ export function AgentsSettings({
   ) : fullRow ? (
     <div className="ib-agent ib-aglaunch">{fullRow}</div>
   ) : null;
-  // "Scratch folders": where New message's "New scratch folder" makes each one (`inboxLaunch.scratchDir`).
+  // "Scratch folders": where New thread's "New scratch folder" makes each one (`inboxLaunch.scratchDir`).
   const [scratchEdit, setScratchEdit] = useState<string | null>(null);
   const saveScratch = async () => {
     if (scratchEdit === null || launchBusy) return;

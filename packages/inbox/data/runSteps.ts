@@ -80,6 +80,14 @@ export const runSteps = {
   get(launchId: string, machine: string | null = null): InboxRunSteps | null {
     return turns.get(keyOf(launchId, farMachine(machine))) ?? null;
   },
+  /** The turn an agent is in, of those held: its launch's, or its own under a thread the window shows. Asks for nothing. */
+  of(agent: { launch: string | null; sessions: readonly string[] }, machine: string | null): InboxRunSteps | null {
+    const far = farMachine(machine);
+    const own = agent.launch ? turns.get(keyOf(agent.launch, far)) : undefined;
+    if (own) return own.ended_at === undefined ? own : null;
+    for (const [key, turn] of turns) if (turn.session && turn.ended_at === undefined && agent.sessions.includes(turn.session) && key === keyOf(turn.launch_id, far)) return turn;
+    return null;
+  },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => listeners.delete(listener);

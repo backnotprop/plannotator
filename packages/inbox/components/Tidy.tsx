@@ -286,7 +286,7 @@ export function TidyMenu({
   tagColours?: { on: boolean; onChange: (on: boolean) => void };
   /** "Edit columns" (the Board's, board/EditColumnsDialog.tsx), after Refresh. Absent (the list, the tour): no item. */
   onEditColumns?: () => void;
-  /** Desktop, a header with no room (useDesktopHeadFold): its Search and New message, first. Absent: no items. */
+  /** Desktop, a header with no room (useDesktopHeadFold): its Search and New thread, first. Absent: no items. */
   folded?: { onSearch?: (opener: HTMLElement) => void; onCompose?: (opener: HTMLElement) => void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -339,9 +339,9 @@ export function TidyMenu({
                   </Menu.Item>
                 )}
                 {folded?.onCompose && (
-                  <Menu.Item className="ib-pmi" label="New message" data-open-compose="" onClick={() => trigger.current && folded.onCompose?.(trigger.current)}>
+                  <Menu.Item className="ib-pmi" label="New thread" data-open-compose="" onClick={() => trigger.current && folded.onCompose?.(trigger.current)}>
                     <Icon name="compose" size={15} />
-                    New message
+                    New thread
                     <ShortcutHint scope={inboxAppShortcuts} action="compose" className="ib-kbd ib-pmi-kbd" />
                   </Menu.Item>
                 )}

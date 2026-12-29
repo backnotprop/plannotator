@@ -214,7 +214,7 @@ export interface ReviewState {
     commentAuthor: string,
     commentBody: string,
     text: string,
-    options?: { id?: string; artifact?: ArtifactAnnotationMeta },
+    options?: { id?: string; commentUrl?: string; artifact?: ArtifactAnnotationMeta },
   ) => void;
   onSelectCommentAnnotation: (id: string | null) => void;
   onDeleteCommentAnnotation: (id: string) => void;

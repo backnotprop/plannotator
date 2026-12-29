@@ -1,8 +1,7 @@
 /**
- * The agent's face beside a thread's title on a computer never comes, goes or moves once the header is drawn
- * (thread/TitleFace.tsx: the face's box is fixed): opening a thread, switching to another and the agent changing its
- * picture. Every animation frame from the first load is read, the agents' pictures held back two seconds.
- * A phone's bar draws no face. TITLE_FACE_LOADS sets the loads (proof runs use 20). Build the binary first (see inbox.spec.ts).
+ * A thread's title and the project beside it never come, go or move on a computer once the header is drawn: opening a
+ * thread, switching to another and the agent changing its picture. Every animation frame from the first load is read, the agents' pictures held back two seconds.
+ * TITLE_FACE_LOADS sets the loads (proof runs use 20). Build the binary first (see inbox.spec.ts).
  */
 
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -62,7 +61,7 @@ test.afterAll(async () => {
   }
 });
 
-/** Each frame: the open thread, the face's box (or "-"), the title's left edge; from the document's start. */
+/** Each frame: the open thread, the project's box (or "-"), the title's left edge; from the document's start. */
 async function record(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const frames: string[] = [];
@@ -72,9 +71,9 @@ async function record(page: Page): Promise<void> {
       const h2 = head?.querySelector('h2.ib-phsubj');
       if (head && h2) {
         const r = (el: Element) => (({ x, y, width, height }) => `${Math.round(x)},${Math.round(y)},${Math.round(width)},${Math.round(height)}`)(el.getBoundingClientRect());
-        const face = head.querySelector(':scope > [data-title-face] .ib-mk');
-        const shown = face && face.getClientRects().length > 0 && getComputedStyle(face).visibility !== 'hidden';
-        frames.push(`${head.closest('section')?.getAttribute('data-thread-id')}|${shown ? r(face) : '-'}|${Math.round(h2.getBoundingClientRect().x)}`);
+        const project = head.querySelector(':scope > [data-header-project]');
+        const shown = project && project.getClientRects().length > 0 && getComputedStyle(project).visibility !== 'hidden';
+        frames.push(`${head.closest('section')?.getAttribute('data-thread-id')}|${shown ? r(project) : '-'}|${Math.round(h2.getBoundingClientRect().x)}`);
       }
       requestAnimationFrame(tick);
     };
@@ -84,7 +83,7 @@ async function record(page: Page): Promise<void> {
 const framesOf = (page: Page) => page.evaluate(() => (window as unknown as { __frames: string[] }).__frames.slice());
 const changes = (frames: readonly string[]) => frames.filter((f, i) => i > 0 && f !== frames[i - 1]);
 
-test('a computer: opening, switching threads and a new picture move neither the face nor the title', async ({ browser }: { browser: Browser }) => {
+test('a computer: opening, switching threads and a new picture move neither the title nor its project', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000 + LOADS * 30_000);
   const { url, threads } = inboxOff;
   for (let load = 0; load < LOADS; load++) {
@@ -102,25 +101,25 @@ test('a computer: opening, switching threads and a new picture move neither the 
       // Opening a thread over the list, then switching to another (by their links: a read thread may leave the list's first group), the pictures still held back.
       await expect(page.locator('.ib-lbody')).toBeVisible();
       await page.evaluate((id) => (location.hash = `thread=${id}`), a);
-      await expect(page.locator(`section.ib-pane[data-thread-id="${a}"] .ib-phead [data-title-face]`)).toBeVisible();
+      await expect(page.locator(`section.ib-pane[data-thread-id="${a}"] .ib-phead [data-header-project]`)).toBeVisible();
       await page.waitForTimeout(1200);
       await page.evaluate((id) => (location.hash = `thread=${id}`), b);
-      await expect(page.locator(`section.ib-pane[data-thread-id="${b}"] .ib-phead [data-title-face]`)).toBeVisible();
+      await expect(page.locator(`section.ib-pane[data-thread-id="${b}"] .ib-phead [data-header-project]`)).toBeVisible();
       await page.waitForTimeout(2200);
       hold = false;
       // The one agent of this Inbox.
       const session = /"session":"([^"]+)"/.exec(await (await fetch(new URL('/api/inbox/threads', url))).text())?.[1];
       expect(session).toBeTruthy();
-      const before = await page.locator('.ib-phead [data-title-face] .ib-mk').innerHTML();
+      const before = await page.locator('section.ib-pane [data-message-article] .ib-fline .ib-mk').first().innerHTML();
       const saved = await fetch(new URL('/api/inbox/agent-faces', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: session, face: load % 2 ? 'transparent' : 'totman' }) });
       expect(saved.status, await saved.clone().text()).toBe(200);
-      await expect.poll(() => page.locator('.ib-phead [data-title-face] .ib-mk').innerHTML(), { timeout: 10_000 }).not.toBe(before);
+      await expect.poll(() => page.locator('section.ib-pane [data-message-article] .ib-fline .ib-mk').first().innerHTML(), { timeout: 10_000 }).not.toBe(before);
       await page.waitForTimeout(800);
       const frames = await framesOf(page);
       for (const id of [a, b]) {
         const own = frames.filter((f) => f.startsWith(`${id}|`));
         expect(own.length, `load ${load}: ${id} frames`).toBeGreaterThan(20);
-        expect(own[0], `load ${load}: a face from the first frame`).not.toContain('|-|');
+        expect(own[0], `load ${load}: the project from the first frame`).not.toContain('|-|');
         expect(changes(own), `load ${load}: first ${own[0]}`).toEqual([]);
       }
     } finally {

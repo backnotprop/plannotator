@@ -34,7 +34,7 @@
 .ib-rvpick .ib-pick-btn[aria-pressed='true'] { background: var(--ib-sel); color: var(--primary); }
 .ib-rvpick .ib-pick-btn:disabled { opacity: 0.5; cursor: default; }
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
-:is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm]:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
+:is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm]:hover { background: color-mix(in oklab, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
 .ib-pm .ib-pmi.ib-rvpick-danger { color: var(--destructive); }
 /* Approve and Merge are as wide as the wider of their word and "Confirm" from the start (a hidden, zero-high second
    line, out of the button's name), so arming moves nothing: a second press where the first was is Confirm. */
@@ -62,6 +62,6 @@
 /* A row a Merge from the picks just took (pulls/mergedHere.ts, mergedTurn.ts): a hint of the merged ink over its pill
    as its icon turns, fading in 600 ms, a row answered with others a beat behind them (`--ib-merged-delay`). Only a
    colour fades, so reduced motion keeps it (as `ib-lit`); hover and the selection paint over it. */
-@keyframes ib-merged-tint { from { background-color: color-mix(in oklch, var(--ib-merged-ink) 14%, transparent); } to { background-color: transparent; } }
+@keyframes ib-merged-tint { from { background-color: color-mix(in oklab, var(--ib-merged-ink) 14%, transparent); } to { background-color: transparent; } }
 .ib-nrow.ib-prrow[data-merged-here]::before,
 .ib-mrow.ib-prrow[data-merged-here] { animation: ib-merged-tint 600ms ease-out var(--ib-merged-delay, 0ms) backwards; }

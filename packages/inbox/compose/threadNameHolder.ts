@@ -2,7 +2,9 @@ import type { InboxAuthor } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { wordsMessage } from '../sendTargets';
 import { pinnedState, type PinnedState } from '../pins';
-import { hostLabel } from './model';
+import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
+import type { ComposeJoined } from './composeResults';
+import { hostLabel, joinThreadKey } from './model';
 
 export const THREAD_NAME_TAKEN = 'Another open thread in this project has this name.';
 
@@ -26,4 +28,22 @@ export async function threadNameHolder(threadId: string): Promise<ThreadNameHold
   } catch {
     return null;
   }
+}
+
+/**
+ * The message, with its files, into the open thread that has the typed name, as a reply typed in that thread would go
+ * (`wordsMessage`, `POST …/reply`): nothing is started and no thread is made. `sent`: `words` as the agent reads them,
+ * the mentioned threads referenced. Its draft is done, as after a Send.
+ */
+export async function replyToHolder(holder: ThreadNameHolder, message: { sendKey: string; words: string; sent: string; uploads: string[]; draftId: string | null }): Promise<ComposeJoined> {
+  const feedback = withSkillsBlock('', await inboxSkillsBlock([message.words], INBOX_REPLY_SKILL_AUDIENCE));
+  await inboxApi.reply(holder.messageId, {
+    idempotency_key: joinThreadKey(message.sendKey),
+    words: message.sent,
+    questions: [],
+    ...(feedback ? { feedback } : {}),
+    ...(message.uploads.length > 0 ? { uploads: message.uploads } : {}),
+  });
+  if (message.draftId) await inboxApi.deleteDraft(message.draftId).catch(() => {});
+  return { threadId: holder.threadId, threadName: holder.name, agent: holder.agent, draftId: message.draftId };
 }

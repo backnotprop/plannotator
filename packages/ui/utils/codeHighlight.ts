@@ -45,21 +45,53 @@ export function codeBlockClassName(language?: string): string {
 }
 
 /**
- * Plan fences soft-wrap long lines (`white-space: pre-wrap`), but a fence laid
- * out as a grid — box-drawing diagrams, `+---+` boxes, space-aligned columns —
- * is unreadable once a row wraps. Those keep the old unwrapped, horizontally
- * scrolling layout: the renderers mark them with `data-keep-layout`, which the
- * editor stylesheet turns back into `white-space: pre`.
+ * Code wraps its long lines, but a row laid out as a grid (a box-drawing
+ * diagram, a `+---+` box, space-aligned columns) is unreadable once it wraps.
+ * So a code box is never narrower than its widest such row: those rows stay
+ * whole and scroll sideways when the view is narrower, and every other line
+ * wraps at the box's edge.
  *
  * Signals: any box-drawing or block-element character, a tab between two
  * words, or a run of two or more spaces between two words (column alignment).
  * A double space after sentence punctuation is prose, not alignment, and
  * leading indentation is never interior, so ordinary code still wraps.
  */
-const ALIGNED_LAYOUT = /[\u2500-\u259F]|\S\t+\S|[^\s.!?] {2,}\S/;
+const ALIGNED_ROW = /[\u2500-\u259F]|\S\t+\S|[^\s.!?] {2,}\S/;
 
-export function codeBlockKeepsLayout(content: string): boolean {
-  return ALIGNED_LAYOUT.test(content);
+/** A longer line is text or minified code whatever spaces it holds, so it always wraps. */
+const ALIGNED_ROW_MAX_CHARS = 1000;
+
+const TWO_COLUMNS_WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Emoji_Presentation}/u;
+
+function columnsOf(row: string, tabSize: number): number {
+  let columns = 0;
+  for (const char of row) {
+    if (char === '\t') columns += tabSize - (columns % tabSize);
+    else columns += TWO_COLUMNS_WIDE.test(char) ? 2 : 1;
+  }
+  return columns;
+}
+
+/** The width in characters of the widest grid row in `content`, 0 when it has none. `tabSize`: the view's CSS `tab-size`. */
+export function alignedColumns(content: string, tabSize = 8): number {
+  let widest = 0;
+  let start = 0;
+  while (start < content.length) {
+    let end = content.indexOf('\n', start);
+    if (end === -1) end = content.length;
+    if (end - start <= ALIGNED_ROW_MAX_CHARS) {
+      const row = content.slice(start, end).trimEnd();
+      if (ALIGNED_ROW.test(row)) widest = Math.max(widest, columnsOf(row, tabSize));
+    }
+    start = end + 1;
+  }
+  return widest;
+}
+
+/** A fence's style: its text is at least as wide as its widest grid row. */
+export function codeBlockStyle(content: string): { boxSizing: 'content-box'; minWidth: string } | undefined {
+  const columns = alignedColumns(content);
+  return columns > 0 ? { boxSizing: 'content-box', minWidth: `${columns}ch` } : undefined;
 }
 
 let pierre: PierreModule | undefined;
@@ -381,6 +413,11 @@ function findMade(fence: Fence): string | undefined {
 /** The fence whose colours an element last showed. */
 const coloured = new WeakMap<HTMLElement, Fence>();
 
+/** Text already there is not written again: as a thread opens, Safari takes that for the fence going away and loses the place the thread opened at. */
+function writeText(el: HTMLElement, code: string): void {
+  if (el.childNodes.length !== 1 || el.firstChild!.nodeType !== Node.TEXT_NODE || el.textContent !== code) el.textContent = code;
+}
+
 /**
  * What `el` shows until `fence` is highlighted: its text, in the colours the element already has for the text that
  * did not change (a new theme, an answer still being written).
@@ -389,7 +426,7 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
   const before = coloured.get(el);
   const html = before?.lang === fence.lang ? made.get(madeKey(before)) : undefined;
   if (!before || html === undefined) {
-    el.textContent = fence.code;
+    writeText(el, fence.code);
     return;
   }
   const text = before.code.split('\n');
@@ -478,6 +515,22 @@ function writeColoured(el: HTMLElement, fence: Fence, html: string): void {
   notifyHighlightSwap(el);
 }
 
+/** Safari 27 and later: Safari's engine, with scroll anchoring of its own. */
+const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
+
+/**
+ * In Safari a swap gets a layout of its own. Laid out together with another change of the thread's view (its style, its
+ * scroll anchoring), WebKit can take the view for shorter by the fence and pull someone who is scrolling up by it.
+ */
+function swapInPlace(swap: () => void): void {
+  const layOut = () => {
+    if (safariAnchors()) document.documentElement.getBoundingClientRect();
+  };
+  layOut();
+  swap();
+  layOut();
+}
+
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
   if (job.asked) return;
   job.asked = true;
@@ -512,7 +565,9 @@ function highlightNear(): void {
     else if (highlightWorker && job.html === undefined) ask(highlightWorker, el, job);
     else if (!inUse(el)) due.push([el, job]);
   }
-  for (const [el, job] of due) highlightPending(el, job);
+  if (due.length > 0) swapInPlace(() => {
+    for (const [el, job] of due) highlightPending(el, job);
+  });
   if (farther) scheduleBacklog();
   settle();
 }
@@ -540,11 +595,13 @@ function drainBacklog(): boolean {
   }
   const end = performance.now() + BACKLOG_SLICE_MS;
   let done = 0;
-  for (const [el, job] of order) {
-    highlightPending(el, job);
-    done++;
-    if (performance.now() >= end) break;
-  }
+  if (order.length > 0) swapInPlace(() => {
+    for (const [el, job] of order) {
+      highlightPending(el, job);
+      done++;
+      if (performance.now() >= end) break;
+    }
+  });
   return done < order.length;
 }
 
@@ -656,7 +713,7 @@ export function applyHighlight(
   // #1212: a fence with no language stays plain. Never guess.
   if (!lang) {
     if (pending.has(el)) forgetPending(el);
-    el.textContent = code;
+    writeText(el, code);
     notifyHighlightSwap(el);
     return;
   }
@@ -689,7 +746,7 @@ export function applyHighlight(
     return;
   }
 
-  el.textContent = code;
+  writeText(el, code);
   notifyHighlightSwap(el);
   void ensureHighlight(grammar, theme).then((ok) => {
     if (!ok || renderSeq.get(el) !== seq || !el.isConnected) return;

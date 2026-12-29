@@ -204,6 +204,29 @@ export function checkInboxGuide(input: { snapshot?: unknown; guide?: unknown; pa
   return keepNotes ? withAuthoredNotes(withDiagrams.snapshot, raw) : withDiagrams;
 }
 
+/** Whether a guide or snapshot, as the agent sent it, carries a note on lines. */
+function sentGuideNotes(input: { snapshot?: unknown; guide?: unknown }): boolean {
+  let raw = input.snapshot ?? input.guide;
+  if (typeof raw === "string") {
+    if (!raw.includes('"notes"')) return false;
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+  }
+  const sections = ((input.snapshot === undefined ? raw : (raw as { guide?: unknown } | null)?.guide) as { sections?: unknown } | null | undefined)?.sections;
+  return Array.isArray(sections) && sections.some((section) => Array.isArray(section?.diffs) && section.diffs.some((ref: { notes?: unknown } | null) => Array.isArray(ref?.notes) && ref.notes.length > 0));
+}
+
+/** submit_guide's words when a guide was sent without a review and its notes on lines were left out; else "". */
+export function guideNotesLeftOutText(input: { snapshot?: unknown; guide?: unknown }, review: boolean, codeReviewOn: boolean): string {
+  if (review || !sentGuideNotes(input)) return "";
+  return codeReviewOn
+    ? " The person does not see your `notes` on the lines: they show only on a guide sent with `review: true`."
+    : " The person does not see your `notes` on the lines: they show only while Code review is on in this Inbox (Settings → Capabilities), and it is off.";
+}
+
 /** A snapshot with its notes left out, at the version it has without them (unchanged when it has none); null if that fails its parse. */
 function snapshotWithoutNotes(snapshot: GuideSnapshot): GuideSnapshot | null {
   if (!snapshot.guide.sections.some((section) => section.diffs.some((ref) => ref.notes !== undefined))) return snapshot;
@@ -742,7 +765,7 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
         const firstSend = sent.replayed ? inboxFirstSendText(input) : "";
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
+          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${sent.priorityText}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${guideNotesLeftOutText(input, guide.review === true, !!context.codeReviewOn?.())}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
           { ...sent.structured, guide },
         );
       }),

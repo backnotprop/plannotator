@@ -15,10 +15,10 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 /* "Your own…": a large drop area, the pictures beneath. */
 /* Its scroll box clips at its edge: 4 px of room (taken back by the margin) keeps the drop area's focus ring whole. */
 .ib-agi-own { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; padding: 4px; margin: -4px; }
-.ib-agi-drop { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 168px; border: 1.5px dashed color-mix(in oklch, var(--foreground) 24%, transparent); border-radius: 12px; background: color-mix(in oklch, var(--foreground) 3%, transparent); color: var(--muted-foreground); font: inherit; cursor: pointer; transition: background 120ms linear, border-color 120ms linear; }
-.ib-agi-drop:hover, .ib-agi-own[data-over] .ib-agi-drop { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 7%, transparent); }
+.ib-agi-drop { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 168px; border: 1.5px dashed color-mix(in oklab, var(--foreground) 24%, transparent); border-radius: 12px; background: color-mix(in oklab, var(--foreground) 3%, transparent); color: var(--muted-foreground); font: inherit; cursor: pointer; transition: background 120ms linear, border-color 120ms linear; }
+.ib-agi-drop:hover, .ib-agi-own[data-over] .ib-agi-drop { border-color: var(--primary); background: color-mix(in oklab, var(--primary) 7%, transparent); }
 /* Focused as the dialog opens: a quiet ring, not the drop's own highlight. */
-.ib-agi-drop:focus-visible { outline: 2px solid color-mix(in oklch, var(--primary) 55%, transparent); outline-offset: 2px; }
+.ib-agi-drop:focus-visible { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: 2px; }
 .ib-agi-drop .am-own-add { width: 28px; height: 28px; border-radius: 8px; }
 .ib-agi-drop-l { font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
 .ib-agi-drop-b { font-size: var(--ib-fs-12-5, 12.5px); color: var(--primary); font-weight: 550; }
@@ -34,7 +34,7 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 .ib-agi .am-own-i:hover, .ib-agi .am-own-i:focus-visible { background: var(--ib-side-hover, var(--muted)); outline: none; }
 .ib-agi .am-own-i:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
 .ib-agi .am-own-i > img { display: block; width: 40px; height: 40px; object-fit: contain; }
-.ib-agi .am-own-i[aria-checked="true"] { box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--foreground) 55%, transparent); }
+.ib-agi .am-own-i[aria-checked="true"] { box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--foreground) 55%, transparent); }
 .ib-agi .am-own-x { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--foreground); color: var(--background); cursor: pointer; opacity: 0; transition: opacity 100ms linear; }
 .ib-agi .am-own-x > svg { width: 8px; height: 8px; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; fill: none; }
 .ib-agi .am-own-c:hover > .am-own-x, .ib-agi .am-own-c:focus-within > .am-own-x { opacity: 1; }
@@ -45,7 +45,7 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 }
 
 /* "Animate it" (AnimateIt.tsx), on an icon's page: one line, one button. */
-.ib-agi-anim { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: color-mix(in oklch, var(--foreground) 3%, transparent); }
+.ib-agi-anim { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: color-mix(in oklab, var(--foreground) 3%, transparent); }
 .ib-agi-anim-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ib-agi-anim-l { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.4; color: var(--muted-foreground); text-wrap: pretty; }
 .ib-agi-anim-e { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive, #dc2626); }
@@ -68,17 +68,17 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 .am-sets-i { height: 58px; padding: 6px 0 4px; border: 0; border-radius: 9px; background: none; display: flex; flex-direction: column; align-items: center; justify-content: space-between; cursor: pointer; color: var(--foreground); -webkit-tap-highlight-color: transparent; position: relative; }
 .am-sets-i:hover, .am-sets-i:focus-visible { background: var(--ib-side-hover, var(--muted)); outline: none; }
 .am-sets-i:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
-.am-sets-i[aria-checked="true"] { box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--foreground) 55%, transparent); }
+.am-sets-i[aria-checked="true"] { box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--foreground) 55%, transparent); }
 .am-sets-i:disabled { cursor: default; }
 .am-sets-n { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; line-height: 1; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* Not here yet (a set still downloading) or still loading (a slow link): a faint tile, not an empty space. */
-.am-sets-i[data-missing] .am-sets-art, .am-sets-i > .am-sets-art:not([data-mono]):not([data-loaded]) { border-radius: 6px; background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.am-sets-i[data-missing] .am-sets-art, .am-sets-i > .am-sets-art:not([data-mono]):not([data-loaded]) { border-radius: 6px; background: color-mix(in oklab, var(--foreground) 6%, transparent); }
 /* One that did not load waits behind that tile to be asked again (SetsBody.tsx), never a broken picture. */
 .am-sets-art > img[data-failed] { visibility: hidden; }
 .am-sets-get { display: flex; align-items: center; gap: 10px; padding: 2px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; flex: none; }
 .am-sets-getb { height: 28px; padding: 0 14px; border: 0; border-radius: 7px; background: var(--primary); color: var(--primary-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 600; cursor: pointer; }
 .am-sets-getb:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--primary); }
-.am-sets-bar { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
+.am-sets-bar { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in oklab, var(--foreground) 10%, transparent); overflow: hidden; }
 .am-sets-bar > i { display: block; height: 100%; background: var(--primary); transition: width 200ms linear; }
 .am-sets-credit { padding: 0 2px; font-size: 11px; color: var(--muted-foreground); flex: none; }
 .am-sets-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
@@ -137,13 +137,13 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 .ib-pgi-l { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-pgi-sw { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px 0 8px; }
 .ib-pgi .ib-pgi-swb.ib-lm { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.ib-pgi .ib-pgi-swb:focus-visible { outline: 2px solid color-mix(in oklch, var(--primary) 55%, transparent); outline-offset: 2px; }
+.ib-pgi .ib-pgi-swb:focus-visible { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: 2px; }
 .ib-pgi-swb > svg { width: 14px; height: 14px; stroke-width: 2.6; }
 .ib-pgi-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 2px 6px; scrollbar-width: thin; }
 .ib-pgi-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; }
 .ib-pgi-t { height: 52px; padding: 0; border: 0; border-radius: 10px; background: none; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-pgi-t:hover { background: var(--ib-side-hover, var(--muted)); }
-.ib-pgi-t[aria-checked="true"] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
+.ib-pgi-t[aria-checked="true"] { background: color-mix(in oklab, var(--primary) 16%, transparent); }
 .ib-pgi-t:focus-visible { outline: none; box-shadow: 0 0 0 1.5px var(--primary); }
 .ib-pgi-own { width: var(--ib-mark-30); height: var(--ib-mark-30); border-radius: var(--ib-mark-30-r); display: grid; place-items: center; background: var(--muted); color: var(--muted-foreground); }
 .ib-pgi-foot { display: flex; align-items: center; gap: 16px; padding-top: 6px; }

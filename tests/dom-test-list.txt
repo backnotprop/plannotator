@@ -146,6 +146,7 @@ packages/inbox/coordinator/coordinatorTot.test.tsx
 packages/inbox/coordinator/floatingFoot.test.tsx
 packages/inbox/coordinator/visibleRows.test.tsx
 packages/inbox/coordinator/goalPage.test.tsx
+packages/inbox/coordinator/replyLinkKept.test.tsx
 packages/inbox/coordinator/reviewSeen.test.tsx
 packages/inbox/coordinator/reviewPicture.test.tsx
 packages/inbox/coordinator/reviewQuestionFoot.test.tsx
@@ -168,6 +169,7 @@ packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
 packages/inbox/composeAutosave.test.tsx
+packages/inbox/composeMentions.test.tsx
 packages/inbox/issueRefs.test.tsx
 packages/inbox/attachmentKinds.test.tsx
 packages/inbox/attachmentApproval.test.tsx
@@ -292,6 +294,7 @@ packages/inbox/htmlPageClear.test.tsx
 packages/inbox/imageSwipe.test.tsx
 packages/inbox/sharedPictureChoice.test.tsx
 packages/inbox/unsavedComments.test.tsx
+packages/inbox/tabKept.test.ts
 packages/inbox/acceptStepsAside.test.tsx
 packages/inbox/reaskPictureChoice.test.tsx
 packages/inbox/sameLabelChoices.test.tsx
@@ -307,7 +310,6 @@ packages/ui/components/shell/sidebarReopen.test.tsx
 packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/ui/components/space/space.dom.test.tsx
 packages/ui/components/space/space.people.dom.test.tsx
-packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/focusLanding.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -325,6 +327,10 @@ packages/inbox/phoneComposer.test.tsx
 packages/inbox/thread/replyAddAgent.test.tsx
 packages/inbox/thread/handOffPick.test.tsx
 packages/inbox/thread/messageMarks.test.tsx
+packages/inbox/thread/drawNear.test.tsx
+packages/inbox/thread/putAway.test.tsx
+packages/inbox/thread/putAwayBrowsers.test.tsx
+packages/inbox/thread/putAwayPane.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx
@@ -657,6 +663,7 @@ packages/ui/components/CodeFilePopout.highlightCopy.test.tsx
 packages/ui/components/plan-diff/PlanCleanDiffView.highlightCopy.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.highlightCopy.test.tsx
 packages/review-editor/components/ToolbarHost.highlightCopy.test.tsx
+packages/review-editor/components/ToolbarHost.hostAsk.test.tsx
 packages/review-editor/components/ToolbarHost.suggestRemoval.test.tsx
 packages/review-editor/components/AllFilesCodeView.markdownPreview.test.tsx
 packages/inbox/rowLongPress.test.tsx
@@ -1027,7 +1034,6 @@ packages/inbox/pulls/openStays.test.tsx
 packages/inbox/app/reviewViewKept.test.tsx
 packages/inbox/app/heldTip.test.tsx
 packages/inbox/pulls/pullReviewCommentsToggle.test.tsx
-packages/review-editor/components/SelectionChooser.test.tsx
 packages/inbox/lazyChunkFailure.test.tsx
 packages/inbox/lazyParts.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.globalCommentDraft.test.tsx
@@ -1365,3 +1371,6 @@ packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/compose/laterPage.test.tsx
 packages/inbox/priorityView/priorityOrder.test.tsx
 packages/inbox/listBareRow.test.tsx
+packages/ui/components/media-viewer/filmPart.test.tsx
+packages/inbox/agents/agentTip.test.tsx
+packages/ui/components/ResizeHandle.dom.test.tsx

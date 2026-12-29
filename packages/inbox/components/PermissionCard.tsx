@@ -334,7 +334,7 @@ function Reason({ who, busy, onDeny, onCancel }: { who: string; busy: boolean; o
 /** The asking agent's icon. A prompt is signed with an id of its own (`inboxPermissionSession`): where the agent runs is found by the session in it. */
 function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
   const session = author.kind === 'agent' ? author.session : null;
-  return <AuthorMark author={author} noStatus place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
+  return <AuthorMark author={author} place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
 }
 
 function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal, openFailed }: { openFailed: boolean; message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {

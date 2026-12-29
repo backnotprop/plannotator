@@ -43,6 +43,22 @@ describe("SingleFlight", () => {
     expect(await Promise.all([newWork, joinedNewWork])).toEqual(["new result", "new result"]);
   });
 
+  test("runAfterNow never joins work that started before the call, and its callers share one run", async () => {
+    const singleFlight = new SingleFlight<string>();
+    let finishEarly: ((value: string) => void) | undefined;
+    const early = singleFlight.run("snapshot", () => new Promise((done) => {
+      finishEarly = done;
+    }));
+    let calls = 0;
+    const operation = async () => `later ${++calls}`;
+    const waiting = [singleFlight.runAfterNow("snapshot", operation), singleFlight.runAfterNow("snapshot", operation)];
+    expect(calls).toBe(0);
+    finishEarly?.("early");
+    expect(await early).toBe("early");
+    expect(await Promise.all(waiting)).toEqual(["later 1", "later 1"]);
+    expect(await singleFlight.runAfterNow("snapshot", operation)).toBe("later 2");
+  });
+
   test("retries after rejection or explicit clearing", async () => {
     const singleFlight = new SingleFlight<string>();
     await expect(singleFlight.run("snapshot", async () => {

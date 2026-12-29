@@ -279,7 +279,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
         )}
       </div>
       {trying && createPortal(
-        <DecisionPrototype proto={trying} held={held} answers={answerOf(message.questions?.find((x) => x.key === trying.key) ?? q)} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
+        <DecisionPrototype proto={trying} held={held} answers={data.answers.get(trying.key) ?? null} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
     </div>
@@ -297,6 +297,7 @@ function PlanItem({ message, thread, onOpen, onSent }: { message: InboxMessageWi
         questions: [],
         plan: { outcome, message_id: message.id, ...(decisions && decisions.length > 0 ? { decisions } : {}) },
         with_thread: true,
+        from_card: true,
       });
       onSent(result.thread_read ?? null);
     };

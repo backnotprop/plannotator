@@ -1,11 +1,13 @@
 /**
  * A sent reply's row in the list keeps its own title and height, every frame from Send until the list has read it again:
  * never "Saved for Claude Code…" for the moment between the live draft event and that read. In a thread of this computer
- * and of a linked one, wide and on a phone. The list's reads are held 700 ms after Send, so that moment is always there.
+ * and of a linked one, wide and on a phone. The list's reads are held 700 ms after Send, so that moment is always there;
+ * and once more in this computer's as it is without that, where the event stream brings the list and none is read.
  */
 import { expect, test, type Page } from './inbox-test';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { join } from 'node:path';
+import { listByReads } from './list-by-reads';
 import { binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
 
 const HOLD_MS = 700;
@@ -50,14 +52,15 @@ const watchRow = (page: Page, id: string) =>
   }, id);
 
 for (const [size, viewport] of [['wide', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]] as const) {
-  for (const where of ['this computer', 'a linked computer'] as const) {
+  for (const where of ['this computer', 'this computer, the list read', 'a linked computer'] as const) {
     test(`${size}, a thread of ${where}: the row keeps its title and height through Send`, async ({ browser }) => {
       test.setTimeout(90_000);
-      const subject = `Move ${size === 'phone' ? 'P' : 'W'}${where === 'this computer' ? '1' : '2'}`;
-      const id = await asked(where === 'this computer' ? studio : laptop, subject);
+      const subject = `Move ${size === 'phone' ? 'P' : 'W'}${where === 'this computer' ? '1' : where === 'a linked computer' ? '2' : '3'}`;
+      const id = await asked(where === 'a linked computer' ? laptop : studio, subject);
       const context = await browser.newContext({ viewport, ...(size === 'phone' ? { isMobile: true, hasTouch: true } : {}) });
       try {
         const page = await context.newPage();
+        if (where === 'this computer, the list read') await listByReads(page);
         await page.goto(studio.url);
         const row = page.locator(`.ib-lbody [data-thread-id="${id}"]`);
         await row.click();
@@ -76,9 +79,13 @@ for (const [size, viewport] of [['wide', { width: 1440, height: 900 }], ['phone'
         await watchRow(page, id);
         await pane.locator('[data-reply-send]').click();
         if (size === 'phone') await pane.getByRole('button', { name: 'Back to Inbox' }).tap();
-        await expect.poll(() => answered, { timeout: 15_000 }).toBeGreaterThan(0);
+        if (where === 'this computer') {
+          await expect.poll(async () => JSON.stringify(await read(studio, `/api/inbox/threads/${id}`)).includes('Thursday suits me.'), { timeout: 15_000 }).toBe(true);
+        } else {
+          await expect.poll(() => answered, { timeout: 15_000 }).toBeGreaterThan(0);
+        }
         await page.waitForTimeout(HOLD_MS + 500);
-        expect(heldReads).toBeGreaterThan(0);
+        if (where !== 'this computer') expect(heldReads).toBeGreaterThan(0);
         const seen = await page.evaluate(() => (window as unknown as { __row: { title: string; height: number }[] }).__row);
         expect(seen.length).toBeGreaterThan(20);
         expect([...new Set(seen.map((one) => one.title))]).toEqual([subject]);

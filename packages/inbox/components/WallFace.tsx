@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useShownMedia } from '../data/machineBack';
 import { getFiletypeFromFileName } from '@pierre/diffs';
 import { ensureHighlight, highlightToHtml } from '@plannotator/ui/utils/codeHighlight';
 import { useFenceTheme } from '@plannotator/ui/hooks/useFenceTheme';
@@ -188,7 +189,7 @@ export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: 
   const kind = attachment ? readInboxAttachmentKind(attachment.kind) : null;
   const wantsText = kind === 'markdown' || kind === 'text' || kind === 'code' || kind === 'html' || kind === 'mermaid' || kind === 'graphviz';
   const preview = useText(attachment, wantsText);
-  const [failed, setFailed] = useState(false);
+  const media = useShownMedia(attachment?.id, attachment?.id);
   if (row.html && !attachment) {
     // An html block (not a file): a quiet HTML card, as an attached page's before its preview; its page never runs here.
     return (
@@ -208,13 +209,13 @@ export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: 
     );
   }
   const version = readableVersion(attachment);
-  if ((kind === 'image' || kind === 'video') && !failed) {
+  if ((kind === 'image' || kind === 'video') && !media.failed) {
     return (
       <span className="ib-wf-fit" data-face={kind}>
         {kind === 'image' ? (
-          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
+          <img key={media.key} src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={media.onError} />
         ) : (
-          <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
+          <ArtifactVideo key={media.key} src={source.videoUrl(attachment, version)} onError={media.onError} />
         )}
         {kind === 'video' && (
           <span className="ib-wf-play" aria-hidden="true">

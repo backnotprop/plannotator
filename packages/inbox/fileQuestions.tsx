@@ -31,7 +31,7 @@ export interface FileQuestions {
   locked: boolean;
   /** A pick on a card, by record key (the thread's own pick). */
   onPick: (key: string, answer: QuestionAnswer | null) => void;
-  /** The card's footer status ("Picked 8:48 AM · in your draft"), by record key. */
+  /** The card's footer status ("Picked 8:48 AM"), by record key. */
   footerFor: (key: string) => string | null;
   /** A card to bring into view (the open questions list, a reply's answer row): its record key; `seq` changes per ask. */
   focus?: { key: string; seq: number } | null;

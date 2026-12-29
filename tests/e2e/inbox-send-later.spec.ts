@@ -192,6 +192,8 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   const draft = (await on.read(`/api/inbox/threads/${thread}/draft`)).draft as { body: string; files?: { upload_id: string }[] };
   expect(draft.body).toContain('Ship the retry worker');
   expect(draft.files?.length).toBe(1);
+  await expect(page.locator('.ib-rbox textarea')).toHaveValue(/Ship the retry worker/);
+  await expect(page.locator('.ib-rbox [data-reply-files]')).toContainText('retry-plan.md');
   await page.reload();
   await page.locator(`[data-thread-id="${thread}"]`).first().click();
   await expect(page.locator('.ib-rbox textarea')).toHaveValue(/Ship the retry worker/, { timeout: 15_000 });

@@ -3,6 +3,8 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObje
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
 import { openingId, openTyped } from "../../utils/typedOpening";
+import { joinCommentBoxDraft, returningMark, type DraftMark } from "../../utils/commentDraftStore";
+import { htmlCommentDraftKey } from "./htmlCommentDraft";
 import { getIdentity } from "../../utils/identity";
 import type {
   ToolbarState,
@@ -75,6 +77,7 @@ export function formatBridgeProtocolWarning(
 let htmlAnnSeq = 0;
 // Ids for a host's reopenComment requests (restore-draft), unique per page.
 let htmlReopenSeq = 0;
+let htmlOpenSeq = 0;
 function nextHtmlAnnId(): string {
   return `html-ann-${Date.now().toString(36)}-${(htmlAnnSeq++).toString(36)}`;
 }
@@ -85,14 +88,6 @@ function nextHtmlAnnId(): string {
 // remounted viewer restores from the host's list and never reports an id it
 // was not asked for), and a module-wide set leaked every id ever minted into
 // unrelated later instances of a long-lived host page.
-
-function htmlCommentDraftKey(
-  text: string,
-  anchor?: HtmlElementAnchor | null,
-  targetKey?: string,
-): string {
-  return `html-selection:${targetKey ?? JSON.stringify(anchor ?? null)}:${text}`;
-}
 
 interface BridgeSelectionMessage {
   type: `${typeof PREFIX}selection`;
@@ -336,6 +331,9 @@ export interface UseHtmlAnnotationOptions {
    * (`HtmlViewer` `inline`). Default false: a point, as before.
    */
   anchorSize?: boolean;
+  /** `HtmlViewer` `draftScope`, and without one a name for the page shown (`htmlCommentDraftKey`). */
+  draftScope?: string;
+  draftDocument?: () => string;
 }
 
 /** The page's laid-out width and the frame's own width, in the page's pixels. */
@@ -703,6 +701,8 @@ export function useHtmlAnnotation({
   onMarkerLayout,
   structuralAnchors = false,
   anchorSize = false,
+  draftScope,
+  draftDocument = () => "",
 }: UseHtmlAnnotationOptions): Omit<
   UseAnnotationHighlighterReturn,
   "highlighterRef" | "highlightRange" | "highlightMathElement" | "commentDrafts" | "reopenCommentDraft" | "reopenComment"
@@ -737,6 +737,8 @@ export function useHtmlAnnotation({
   armLinkOffer: (key: string | null) => void;
   clearDisplayedContext: () => void;
 } {
+  const draftKeyRef = useRef((_text: string, _anchor?: HtmlElementAnchor | null): string => "");
+  draftKeyRef.current = (text, anchor) => htmlCommentDraftKey(draftScope, draftDocument, text, anchor);
   const anchorSizeRef = useRef(anchorSize);
   anchorSizeRef.current = anchorSize;
   const structuralAnchorsRef = useRef(structuralAnchors);
@@ -852,7 +854,7 @@ export function useHtmlAnnotation({
   const hostDraftIdRef = useRef<string | null>(null);
   // A host's reopenComment waiting for the bridge's answer to restore-draft:
   // the selection stamped with its id opens the composer holding its words.
-  const reopenRef = useRef<{ id: string; text: string; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
+  const reopenRef = useRef<{ id: string; text: string; images: ImageAttachment[]; mark?: DraftMark; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
   // The effective cap and whether the host set one: only an explicit cap
   // rides on arm-multi-select, so an unconfigured viewer posts today's message.
   const maxTargetsRef = useRef(resolveMaxAdditionalTargets(maxAdditionalTargets));
@@ -1136,14 +1138,16 @@ export function useHtmlAnnotation({
           // Release iframe focus so the popover's textarea autofocus lands in the
           // parent (otherwise the iframe keeps focus and swallows further keys).
           iframeRef.current?.blur();
+          const draftKey = draftKeyRef.current(message.text, message.anchor);
+          // The box opens with what waits under its key: the host's words join it once, here.
+          if (reopen) joinCommentBoxDraft(draftKey, { text: reopen.text, images: reopen.images, mark: reopen.mark });
           setCommentPopover({
             anchorEl: anchor,
             contextText: message.text,
             selectedText: message.text,
-            // A reopened comment holds the host's words, under its own key so
-            // no older draft of the same pin and quote takes their place.
             ...(reopen ? { initialText: reopen.text } : {}),
-            draftKey: htmlCommentDraftKey(message.text, message.anchor, message.targetKey) + (reopen ? `:reopen:${reopen.id}` : ""),
+            draftKey,
+            opening: String(htmlOpenSeq++),
           });
           // Pinpoint drafts arm shift-click multi-select: the clicked element
           // becomes the primary target of the (single) draft comment. The
@@ -1336,7 +1340,7 @@ export function useHtmlAnnotation({
             contextText: text,
             selectedText: text,
             initialText: key,
-            draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
+            draftKey: draftKeyRef.current(text, pendingAnchorRef.current),
           });
         }, { inFrame: true });
         if (typedRef.current) typedRef.current.at = Date.now();
@@ -1470,7 +1474,7 @@ export function useHtmlAnnotation({
         contextText: text,
         selectedText: text,
         initialText: initialChar,
-        draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
+        draftKey: draftKeyRef.current(text, pendingAnchorRef.current),
       });
     },
     [getOrCreateAnchor],
@@ -1649,6 +1653,8 @@ export function useHtmlAnnotation({
     reopenRef.current = {
       id,
       text: annotation.text ?? "",
+      images: annotation.images ?? [],
+      mark: returningMark(annotation),
       displayedContext: parseHtmlDisplayedContext(annotation.displayedContext),
       onMissing,
     };

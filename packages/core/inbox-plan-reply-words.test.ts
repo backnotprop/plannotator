@@ -78,6 +78,13 @@ test("the person's own bubble draws what they did in place of the agent's lead l
   expect(inboxPlanShownBody(plain)).toBe("Go ahead.");
 });
 
+test("a plan reply whose body does not open with the agent's lead keeps all of the person's words", () => {
+  const typed = "Go ahead, but count the cellar first.\n\nThen the attic.";
+  expect(inboxPlanShownBody({ ...reply("start", 0), body: typed })).toBe(`Started the plan\n\n${typed}`);
+  const older = `The person started your plan (message ${PLAN_ID}, version 1): go ahead.\n\nThen the attic.`;
+  expect(inboxPlanShownBody({ ...reply("start", 0), body: older })).toBe("Started the plan\n\nThen the attic.");
+});
+
 test("a one-step plan started by a picked session: the checklist sentence is singular", () => {
   const lead = inboxPlanReplyLead({ outcome: "start", message_id: PLAN_ID, version: 2, comments: 0, steps: 1, checklist: true, picked: true });
   expect(lead).toBe(`The person approved the plan in message ${PLAN_ID} (version 2) and picked you to carry it out: start now. Its step is now this thread's checklist: update it as you work.`);

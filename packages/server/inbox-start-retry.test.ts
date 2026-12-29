@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStartRetries, START_RETRY_FIRST_MS, START_RETRY_MAX_MS } from "./inbox-start-retry";
@@ -14,7 +14,7 @@ function world() {
   ends.push(() => rmSync(root, { recursive: true, force: true }));
   const clock = { at: 1_000_000 };
   const launchDir = (id: string) => (mkdirSync(join(root, id), { recursive: true }), join(root, id));
-  return { clock, inbox: () => createStartRetries({ launchDir, now: () => clock.at, random: () => 1 }) };
+  return { clock, launchDir, inbox: () => createStartRetries({ launchDir, now: () => clock.at, random: () => 1 }) };
 }
 
 test("the pauses double to an hour and go on at that for days", () => {
@@ -66,18 +66,42 @@ test("a failure no pause mends is never due, also after a restart, until its acc
   expect([retries.due("a"), retries.due("b")]).toEqual([true, false]);
 });
 
-test("a conversation not found is believed at the second try in a row, also over a restart; another failure between them starts it over", () => {
+test("a conversation not found is remembered over a restart until another failure, or until it was there", () => {
+  const { inbox } = world();
+  const first = inbox();
+  first.begins("a", "msg_1");
+  first.failed("a", "none", "lost");
+  first.begins("a", "msg_1");
+  expect(inbox().of("a")!.lost).toBeNumber();
+  first.found("a");
+  expect(inbox().of("a")!.lost).toBeUndefined();
+  first.failed("a", "none", "lost");
+  first.failed("a", "late", "passes");
+  expect(inbox().of("a")!.lost).toBeUndefined();
+});
+
+test("a conversation not found twice within two minutes is not believed lost: the first time counts, over a restart too", () => {
   const { clock, inbox } = world();
-  let retries = inbox();
-  const tries = (...hows: ("lost" | "passes")[]) =>
-    hows.map((how) => {
-      retries.begins("a", "msg_1");
-      retries.failed("a", how, how);
-      retries = inbox();
-      clock.at += 2 * START_RETRY_MAX_MS;
-      return retries.due("a");
-    });
-  expect(tries("lost", "passes", "lost", "lost")).toEqual([true, true, true, false]);
+  const retries = inbox();
+  const none = () => (retries.begins("a", "msg_1"), retries.failed("a", "none", "lost"));
+  none();
+  clock.at += 30_000;
+  expect(retries.lostLong("a")).toBe(false);
+  none();
+  clock.at += 60_000;
+  expect(retries.lostLong("a")).toBe(false);
+  expect(retries.due("a")).toBe(false);
+  clock.at += 30_000;
+  expect([retries.lostLong("a"), inbox().lostLong("a")]).toEqual([true, true]);
+});
+
+test("a file whose lost is no time (the build before it was one) starts counting now", () => {
+  const { clock, launchDir, inbox } = world();
+  writeFileSync(join(launchDir("a"), "start-retry.json"), JSON.stringify({ for: "msg_1", tries: 1, at: clock.at, text: "none", lost: true }));
+  const retries = inbox();
+  retries.failed("a", "none", "lost");
+  expect(retries.lostLong("a")).toBe(false);
+  expect(retries.of("a")!.lost).toBe(clock.at);
 });
 
 test("a clock set back never makes a pause longer than an hour", () => {

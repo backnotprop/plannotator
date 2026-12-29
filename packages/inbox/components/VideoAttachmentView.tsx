@@ -1,3 +1,5 @@
+import { useMachineBacks, useOnMachineBack } from '../data/machineBack';
+import { machineOf } from '../inboxUrl';
 import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
 import { formatInboxVideoStretch, formatInboxVideoTime, inboxVideoMarkOf, inboxVideoMeta, inboxVideoWhen, readInboxAttachmentKind, readInboxVideoEnd, readInboxVideoTime, type InboxAttachmentState, type InboxVideoMark } from '@plannotator/core/inbox-types';
 import { paintVideoMark, VideoMarkLayer, type MarkedMoment } from '@plannotator/ui/components/video-marks';
@@ -5,8 +7,7 @@ import { filmTime, playStretch, seekFilm, VideoPlayer, type FilmComment } from '
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { getIdentity } from '@plannotator/ui/utils/identity';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { InboxApiError } from '../api';
-import { useInboxFileSource, type FileSuggestion } from '../fileSource';
+import { frameNotKept, useInboxFileSource, type FileSuggestion } from '../fileSource';
 import { compareVideoTimes, shownSha as bytesShown, videoCommentAnnotation, videoFrameName, videoTimeOf } from '../attachments';
 import { formatBytes } from '../format';
 import { Icon } from '../icons';
@@ -22,7 +23,7 @@ import { useCommentFiles } from '../commentFiles';
 import { fileDraftKey, keepRowWords, readRowWords, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { FilmCards } from './FilmCards';
 import { captureVideoFrame, frameAt, frameOf, type Frame, useStuckFilm } from './filmFrame';
 import { RecordingStage } from './RecordingStage';
@@ -202,10 +203,19 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const [again, setAgain] = useState(0);
   const played = useRef(false);
   const backTo = useRef<number | null>(null);
+  /** The film's last moment before an error, or the one asked for: after an error it may stand at 0 (WebKit). */
+  const heardAt = useRef(0);
+  const hear = (media: HTMLMediaElement) => {
+    if (!media.error && media.readyState > 0) heardAt.current = filmTime(media);
+    follow(media.currentTime);
+  };
   const address = source.videoUrl(attachment, version);
   const mediaUrl = again === 0 ? address : `${address}${address.includes('?') ? '&' : '?'}again=${again}`;
+  const back = useMachineBacks(machineOf(attachment.id));
+  const loadedAt = useRef(back);
   const loadAgain = () => {
-    backTo.current ??= videoRef.current ? filmTime(videoRef.current) : current;
+    loadedAt.current = back;
+    backTo.current ??= videoRef.current && !videoRef.current.error ? filmTime(videoRef.current) : heardAt.current || current;
     played.current = false;
     setAgain((count) => count + 1);
   };
@@ -221,6 +231,12 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // Only as the file itself changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sha]);
+
+  useOnMachineBack(machineOf(attachment.id), () => {
+    if (!failed) return;
+    setFailed(null);
+    loadAgain();
+  });
 
   // A frame's local URL is let go once it is replaced or the view goes.
   const frameRef = useRef<Frame | null>(null);
@@ -260,6 +276,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (!video) return;
     video.pause();
     seekFilm(video, time);
+    heardAt.current = time;
     setCurrent(time);
   }, []);
   const lastSelected = useRef<string | null>(null);
@@ -476,7 +493,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       if (last) endImage = { path: (await source.keepMarkup(last, attachment)).path, name: videoFrameName(attachment.name, end!) };
     } catch (cause) {
       // The comment still goes; only the frame is missing.
-      onError(cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
+      onError(frameNotKept(cause));
     }
     const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, end, text: text.trim(), frame: image, endFrame: endImage, mark });
     const added = files.images();
@@ -640,7 +657,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   ) : (
     !readOnly &&
     (!phone || composing) && (
-      <div ref={markImageComposer} className="ib-imgcompose ib-vidcompose" data-video-composer="" data-image-composer="">
+      <div ref={toastFloor} className="ib-imgcompose ib-vidcompose" data-video-composer="" data-image-composer="">
         {commentCard}
       </div>
     )
@@ -666,7 +683,11 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const d = event.currentTarget.duration;
       if (Number.isFinite(d) && d > 0) setDuration(d);
     },
-    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => follow(event.currentTarget.currentTime),
+    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    // WebKit can go a second without a `timeupdate` while a film plays as it arrives.
+    onProgress: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    onWaiting: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    onSeeking: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
     onPlay: () => setPlaying(true),
     onPause: () => {
       setPlaying(false);
@@ -685,7 +706,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     },
     onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => {
       const media = event.currentTarget;
-      follow(media.currentTime);
+      hear(media);
       if (backTo.current === null || Math.abs(media.currentTime - Math.min(backTo.current, media.duration)) > 0.5) return;
       backTo.current = null;
       played.current = true;
@@ -694,7 +715,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const code = event.currentTarget.error?.code;
       // Aborted by the person (code 1) is not a format problem.
       if (code === 1) return;
-      if (played.current) loadAgain();
+      if (played.current || loadedAt.current !== back) loadAgain();
       else setFailed(textNow.current.trim() !== '' || files.ready > 0 || files.uploading || mark ? 'row' : 'plain');
     },
   };
@@ -703,6 +724,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   /** A press or a drag on the recording's bar: the moment moves there, and it plays on if it was playing. */
   const scrubTo = (time: number) => {
     if (videoRef.current) seekFilm(videoRef.current, time);
+    heardAt.current = time;
     setCurrent(time);
   };
   const film: FilmComment[] = sorted.map((annotation) => ({

@@ -187,7 +187,7 @@ async function frames(ms = 60) {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
-/** Long enough for a link's landing scroll to count as over (the view still LANDED_QUIET_MS; twice that before it moves). */
+/** Long enough for a link's landing scroll to count as over: the view still LANDED_QUIET_MS. */
 const landed = () => frames(LANDED_QUIET_MS * 2 + 80);
 
 type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
@@ -261,6 +261,102 @@ test.skipIf(!hasDom)('Back waits for the link\'s own landing scroll: none while 
     await frames(LANDED_QUIET_MS / 2);
     expect(pillSays()).toBeNull();
   }
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
+test.skipIf(!hasDom)('Back shows after a landing the page was too busy to draw: a wait with no frame in it is not a view that is still', async () => {
+  const t = thread();
+  await render(t);
+  const land = HTMLElement.prototype.scrollIntoView;
+  // The smooth scroll's first step, then no frame for longer than the quiet time, then the rest of it.
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => scrollTo(10) });
+  await rerender(t, linkTo('msg_A4'));
+  await frames();
+  const waiting: FrameRequestCallback[] = [];
+  const real = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (run) => waiting.push(run);
+  await frames(LANDED_QUIET_MS * 3);
+  // Then slow frames, the first few with no scroll yet: a smooth scroll starts from the frame after its own.
+  for (let i = 0; i < 4; i += 1) await act(async () => waiting.splice(0).forEach((run) => run(performance.now())));
+  scrollTo(2000);
+  globalThis.requestAnimationFrame = real;
+  await act(async () => waiting.splice(0).forEach((run) => run(performance.now())));
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
+for (const [what, press] of [
+  ['the wheel', () => new WheelEvent('wheel', { bubbles: true, deltaY: -100 })],
+  ['a key', () => new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })],
+  ['the scrollbar', () => new PointerEvent('pointerdown', { bubbles: true })],
+] as const) {
+  test.skipIf(!hasDom)(`a link that did not move the thread leaves no Back once the person scrolls away with ${what}`, async () => {
+    const t = thread();
+    await render(t);
+    scrollTo(2000);
+    await rerender(t, linkTo('msg_A4'));
+    await landed();
+    act(() => void bodyOf().dispatchEvent(press()));
+    scrollTo(1000);
+    await landed();
+    expect(pillSays()).toBeNull();
+  });
+}
+
+/** The person's wheel as Chromium tells it: the view has scrolled already, and its scroll event comes after. */
+function wheelTo(top: number) {
+  scrollTops.set(bodyOf(), top);
+  act(() => void bodyOf().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 })));
+  scrollTo(top);
+}
+
+test.skipIf(!hasDom)('a link that did not move the thread, then the wheel: the next link has a Back of its own, to where it was pressed', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(scrolled()).toBe(0);
+  wheelTo(2000);
+  await landed();
+  expect(pillSays()).toBeNull();
+  await rerender(t);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(scrolled()).toBe(0);
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(2000);
+});
+
+test.skipIf(!hasDom)('the wheel right after a second link keeps the first place: the view had left it before', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A4'));
+  await landed();
+  const land = HTMLElement.prototype.scrollIntoView;
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  await rerender(t, linkTo('msg_A2'));
+  await frames();
+  wheelTo(1400);
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
+test.skipIf(!hasDom)('a wheel made before the link and told after it does not take Back from it', async () => {
+  const t = thread();
+  await render(t);
+  const before = new WheelEvent('wheel', { bubbles: true, deltaY: 100 });
+  await frames(5);
+  const land = HTMLElement.prototype.scrollIntoView;
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  await rerender(t, linkTo('msg_A4'));
+  act(() => void bodyOf().dispatchEvent(before));
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await frames();
+  scrollTo(2000);
   await landed();
   expect(pillSays()).toBe('up:Back');
 });

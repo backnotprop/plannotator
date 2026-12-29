@@ -297,7 +297,7 @@ describe.if(posix)("Antigravity review agent", () => {
     useFake({
       reply: replyFor(nonce),
       stopsAtRefusal: true,
-      askTools: [{ kind: "execute", title: "ls -la", rawInput: { CommandLine: "ls -la", WaitMsBeforeAsync: 5000, toolSummary: "List files" } }],
+      askTools: [{ kind: "execute", title: "tree -a", rawInput: { CommandLine: "tree -a", WaitMsBeforeAsync: 5000, toolSummary: "List files" } }],
     });
     const results = new Map<string, MarkerReviewOutput | null>();
     const h = handler(nonce, results);
@@ -305,7 +305,7 @@ describe.if(posix)("Antigravity review agent", () => {
     expect((await terminal(h, job.id)).status).toBe("done");
     expect(results.get(job.id)?.findings.length).toBe(2);
     expect(fake.promptTexts().length).toBe(2);
-    expect(fake.promptTexts()[1]).toContain("ls -la");
+    expect(fake.promptTexts()[1]).toContain("tree -a");
   });
 
   const RAN_UNASKED = "[session] Antigravity ran a command without asking; its own settings allowed it.";
@@ -598,6 +598,16 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(lines).toEqual([]);
     // Daemon processes are never allowed in a review.
     expect(await ask("execute", { CommandLine: "git status", IsDaemon: true, toolSummary: "Daemon" })).toBe(false);
+  });
+
+  test("ls lists only the folder: no way out through `..`, home, another path, a link or an option, and nothing beside it", async () => {
+    for (const command of ["ls", "ls -la src", "ls src/ledger.ts", `ls ${join(dir, "src")}`, `ls -1R ${dir}`]) expect([command, await ask("execute", { command })]).toEqual([command, true]);
+    expect(await ask("execute", { command: "ls ledger.ts", cwd: "src" })).toBe(true);
+    for (const command of [
+      "ls ..", "ls src/..", "ls src/out-link/..", "ls ~", "ls ~/src", `ls ${root}`, "ls /etc", "ls src/out-link", "ls src/file-link", "ls missing",
+      "ls -L src", "ls -lH src", "ls --color src", "ls -- src", "ls =ls", "ls; touch x", "ls src | sh", "ls src > x", "ls $HOME", "ls `id`", "ls *", 'ls "src"', "ls\ttouch", "ls src\ntouch x", "lsof", "find .", "tree",
+    ]) expect([command, await ask("execute", { command })]).toEqual([command, false]);
+    expect(await ask("execute", { command: "ls", cwd: root })).toBe(false);
   });
 
   test("wc counts only files inside the folder, symlinks resolved", async () => {

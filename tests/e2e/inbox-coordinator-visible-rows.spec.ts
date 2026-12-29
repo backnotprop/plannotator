@@ -9,7 +9,8 @@
  *  - Tab or Shift+Tab stops, skips a row or loses its place, also after the focused row was scrolled far away;
  *  - an open drop-down closes or reads its steps again when it is scrolled away and back;
  *  - the coordinator points at a thread far down and its row is not brought into view;
- *  - a thread leaving the list above the view moves what the person is reading (Chrome, and Safari's engine).
+ *  - a thread leaving the list above the view moves what the person is reading, in the list or just past its end
+ *    (Chrome, and Safari's engine).
  *
  * Chrome's engine runs the first five tests, Safari's (the `webkit` project, playwright.config.ts) the last.
  *
@@ -204,15 +205,35 @@ const topRow = (page: Page) => page.evaluate((sel) => {
 async function keepsReadingPlace(page: Page): Promise<void> {
   const { group, count } = await longest(page);
   await toMiddleOf(page, group);
+  await page.waitForTimeout(400);
   const was = await topRow(page);
   const gone = (await page.locator(`[data-co-group-of="${group}"] [data-co-row]`).first().getAttribute('data-co-row'))!;
   expect(gone).not.toBe(was.id);
   await coordinatorSays({ verb: 'done', thread: gone });
   await expect(page.locator(`[data-co-group-of="${group}"] .ib-co-gh .ib-co-n`)).toHaveText(String(count - 1), { timeout: 30_000 });
-  await frames(page);
+  await page.waitForTimeout(700);
   const y = await page.evaluate(([sel, id]) => document.querySelector(`[data-co-row="${id}"]`)!.getBoundingClientRect().top - document.querySelector(sel!)!.getBoundingClientRect().top, [SCROLLER, was.id]);
   expect(Math.abs(y - was.y)).toBeLessThanOrEqual(2);
   expect(await look(page)).toMatchObject({ blanks: 0, skips: 0 });
+}
+
+/** Read just past a long list's end, its next heading at the view's top: a row leaving that list moves nothing. */
+async function keepsPlacePastTheList(page: Page): Promise<void> {
+  const group = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-co-group-of]')].find((g) => g.dataset.coGroupOf !== 'needs_you' && g.querySelector('li[aria-posinset]') && g.nextElementSibling?.querySelector('li[aria-posinset]'))!.dataset.coGroupOf!);
+  await page.evaluate(([sel, g]) => {
+    const scroller = document.querySelector(sel!)!;
+    scroller.scrollTop += document.querySelector(`[data-co-group-of="${g}"] ul`)!.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + 6;
+  }, [SCROLLER, group]);
+  await page.waitForTimeout(300);
+  const was = await topRow(page);
+  const count = page.locator(`[data-co-group-of="${group}"] .ib-co-gh .ib-co-n`);
+  const before = Number(await count.textContent());
+  const gone = (await page.locator(`[data-co-group-of="${group}"] [data-co-row]`).first().getAttribute('data-co-row'))!;
+  await coordinatorSays({ verb: 'done', thread: gone });
+  await expect(count).toHaveText(String(before - 1), { timeout: 30_000 });
+  await frames(page);
+  const y = await page.evaluate(([sel, id]) => document.querySelector(`[data-co-row="${id}"]`)!.getBoundingClientRect().top - document.querySelector(sel!)!.getBoundingClientRect().top, [SCROLLER, was.id]);
+  expect(Math.abs(y - was.y), 'just past the list').toBeLessThanOrEqual(2);
 }
 
 const focusAt = (page: Page) => page.evaluate((sel) => {
@@ -378,6 +399,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await countsFollow(page);
       await pointsFarDown(page);
       await keepsReadingPlace(page);
+      await keepsPlacePastTheList(page);
       await page.screenshot({ path: join(shots, `after-${where.toLowerCase()}-middle.png`) });
       expect(errors).toEqual([]);
     } finally {
@@ -403,6 +425,21 @@ test('a phone: scroll, the drop-down, a step count and a point', async ({ browse
   }
 });
 
+test('one jump far down a list just opened, past every drawn row: the reading place holds', async ({ browser, browserName }) => {
+  test.skip(before || browserName !== 'chromium', 'the chromium project only');
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await openPanel(context, laptop);
+    await scrollTo(page, 0);
+    await page.waitForTimeout(300);
+    await keepsReadingPlace(page);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Safari's engine: scroll, a point and the reading place", async ({ browser, browserName }) => {
   test.skip(before || browserName !== 'webkit', 'the webkit project only');
   test.setTimeout(240_000);
@@ -413,6 +450,7 @@ test("Safari's engine: scroll, a point and the reading place", async ({ browser,
     await scrollsWhole(page);
     await pointsFarDown(page);
     await keepsReadingPlace(page);
+    await keepsPlacePastTheList(page);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

@@ -86,7 +86,7 @@ function CheckoutFace() {
           Pay $86.40
         </span>
       </div>
-      <div className="flex flex-col gap-2 self-start rounded-lg bg-[color-mix(in_oklch,var(--foreground)_5%,transparent)] p-3 text-[11px] text-[var(--frame-ink-2)]">
+      <div className="flex flex-col gap-2 self-start rounded-lg bg-[color-mix(in_oklab,var(--foreground)_5%,transparent)] p-3 text-[11px] text-[var(--frame-ink-2)]">
         <b className="text-foreground">Order summary</b>
         <span className="flex justify-between">
           Linen shirt <em className="font-mono not-italic text-foreground">$58.00</em>
@@ -128,7 +128,7 @@ function BatchesFace() {
         20,000 rows each
       </text>
       {bars.map((height, index) => (
-        <rect key={index} x={44 + index * 26} y={140 - height} width="20" height={height} fill="color-mix(in oklch, var(--foreground) 16%, transparent)" />
+        <rect key={index} x={44 + index * 26} y={140 - height} width="20" height={height} fill="color-mix(in oklab, var(--foreground) 16%, transparent)" />
       ))}
       <line x1="40" y1="186" x2="280" y2="186" stroke="var(--frame-ink-3)" />
       {["00:00", "02:00", "04:00", "06:00"].map((tick, index) => (
@@ -151,8 +151,8 @@ function CsvFace() {
     ["2026-11-06", "64.00", "Travel", "ORD-95"],
     ["2026-11-06", "310.00", "Training", "INV-314"],
   ];
-  const muted = "bg-[color-mix(in_oklch,var(--foreground)_4%,transparent)] text-center font-normal text-[var(--frame-ink-2)]";
-  const cell = "px-2 py-1.5 text-left whitespace-nowrap shadow-[inset_-1px_-1px_0_color-mix(in_oklch,var(--foreground)_9%,transparent)]";
+  const muted = "bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)] text-center font-normal text-[var(--frame-ink-2)]";
+  const cell = "px-2 py-1.5 text-left whitespace-nowrap shadow-[inset_-1px_-1px_0_color-mix(in_oklab,var(--foreground)_9%,transparent)]";
   return (
     <table className="w-full border-collapse font-mono text-[12px] leading-4 text-foreground">
       <thead>

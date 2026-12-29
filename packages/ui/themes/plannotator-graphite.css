@@ -33,6 +33,9 @@
 
   --code-bg: oklch(0.355 0.006 286);
   --focus-highlight: oklch(0.745 0.116 200);
+
+  --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-plannotator-graphite.light {
