@@ -2639,7 +2639,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
 .ib-live-line[data-wait] { opacity: 0.45; }
 .ib-att-t, .ib-att-t .ib-fi { position: relative; }
-.ib-card-dots { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
 .ib-art-tile > .ib-art-cap { position: relative; }
 .ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
