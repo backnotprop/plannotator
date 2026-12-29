@@ -1,7 +1,7 @@
 /**
  * New message to agents the Inbox started that are not connected: two real Inboxes linked on loopback, the fake
  * `agy` and `claude` (tests/helpers), Swarm on. What regresses if this fails: an Antigravity the person started is
- * missing from To or has no name there, a message to it is refused, never goes in, goes in twice or lands in its old
+ * missing from To or has no name there, not woken by Add an agent or Make this a swarm, a message to it is refused, never goes in, goes in twice or lands in its old
  * thread, a swarm's member gets no join line, or a deleted agent is offered.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -171,6 +171,37 @@ test("several with Swarm on: each is woken once in the one thread with the join 
   const { swarm } = await getJson(b, `/api/inbox/threads/${thread_id}/swarm`);
   expect((swarm.members as Json[]).map((m) => [m.session, m.joined]).sort()).toEqual([lead, near, far].map((agent) => [agent.session, true]).sort());
 }, 300_000);
+
+test("Add an agent and Make this a swarm wake the ones the Inbox started, stopped or on a linked computer too, each once", async () => {
+  const asked = (agent: Agent, id: string) => turnsOf(agent, swarmJoinLine(id)).length;
+  const send = async (body: Json) => {
+    const res = await post(b, "/api/inbox/messages", body);
+    expect([res.status, res.status === 200 ? null : await res.text()]).toEqual([200, null]);
+    return ((await res.json()) as Json).thread_id as string;
+  };
+  const [lead, near, far] = [await started(b, "Team lead"), await started(b, "Team near"), await started(a, "Team far")];
+  expect((await post(b, `/api/inbox/launch/${near.launch}/stop`, {})).status).toBe(200);
+  const team = await send({ to: { host: lead.host, session: lead.session }, body: `Sound the channel.\n\n${SWARM_BLOCK}`, idempotency_key: "team" });
+  // Pressed in the other computer's window, then in this one's.
+  for (const [server, at, item] of [[a, `/api/inbox/m/${B}`, { session: near.session }], [b, "/api/inbox", { session: far.session, machine: A }]] as const) {
+    const added = await post(server, `${at}/threads/${team}/swarm/add`, { ...item, host: "antigravity", idempotency_key: `add-${item.session}` });
+    expect([added.status, added.status === 200 ? null : await added.text()]).toEqual([200, null]);
+  }
+  for (const agent of [lead, near, far]) await waitFor(`${agent.name}: asked to join`, () => asked(agent, team) > 0, 90_000);
+
+  const [one, two] = [await started(b, "Pair one"), await started(b, "Pair two")];
+  const pair = await send({ to: { host: one.host, session: one.session }, tags: [{ host: two.host, session: two.session }], body: "Mark the shoals.", idempotency_key: "pair" });
+  for (const agent of [one, two]) {
+    await waitFor(`${agent.name}: its turn`, () => turnsOf(agent, "Mark the shoals.").length > 0, 90_000);
+    await say(b, { project_path: join(root, "harbor"), reply_to: pair, body: "Marked.", agent_session: agent.session, agent_host: agent.host });
+  }
+  expect((await post(b, `/api/inbox/launch/${two.launch}/stop`, {})).status).toBe(200);
+  const made = await post(b, `/api/inbox/threads/${pair}/swarm/start`, { idempotency_key: "made" });
+  expect([made.status, made.status === 200 ? null : await made.text()]).toEqual([200, null]);
+  for (const agent of [one, two]) await waitFor(`${agent.name}: asked to join`, () => asked(agent, pair) > 0, 90_000);
+  await Bun.sleep(1_500);
+  expect([...[lead, near, far].map((agent) => asked(agent, team)), ...[one, two].map((agent) => asked(agent, pair))]).toEqual([1, 1, 1, 1, 1]);
+}, 400_000);
 
 test("a Claude Code the Inbox started that stopped polling is offered and started again by the message; the @ list stays as it was; a deleted one is neither", async () => {
   const agent = await started(b, "Resting Claude", "claude-code");

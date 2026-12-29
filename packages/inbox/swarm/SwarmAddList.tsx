@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { INBOX_CONDUCTOR_HOST } from '@plannotator/core/inbox-types';
 import { HostMark } from '../icons';
 import type { TaggableModel } from '../api';
 import { whenTime } from '../format';
@@ -13,10 +14,10 @@ const addListRoom = (menu: HTMLElement) => {
   return body ? overlapBox(skillListRoom(menu), visibleBox(body, null)) : skillListRoom(menu);
 };
 
-/** A swarm does not wake an agent that only its Inbox's start makes wakeable: one here reads the Inbox, one on a linked computer is left out. */
+/** An agent in Conductor's cloud can't join a swarm: one here is not woken, one on a linked computer is left out. */
 export const swarmModel = (model: TaggableModel): TaggableModel => ({
   ...model,
-  sessions: model.sessions.flatMap((s) => (!s.started ? [s] : 'machine' in s ? [] : [{ ...s, kind: 'mcp' as const }])),
+  sessions: model.sessions.flatMap((s) => (s.host !== INBOX_CONDUCTOR_HOST ? [s] : 'machine' in s ? [] : [{ ...s, kind: 'mcp' as const }])),
 });
 
 /**
