@@ -358,7 +358,7 @@ test("Remove on a new swarm agent that has not started yet calls its start off: 
     const { thread_id: id } = (await sent.json()) as Json;
     const own = (await startedIn(b, id))[0]!;
     const placeholder = `launch:${own.launch!.id}`;
-    const remove = () => post(server, `${at}/threads/${id}/remove-agent`, { session: placeholder });
+    const remove = () => post(server, `${at}/threads/${id}/remove-agent`, { session: placeholder, idempotency_key: crypto.randomUUID() });
     const removed = await remove();
     expect([place, removed.status, await removed.json()]).toMatchObject([place, 200, { called_off: true }]);
     expect((await remove()).status).toBe(200);
