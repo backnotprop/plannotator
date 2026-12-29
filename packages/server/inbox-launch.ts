@@ -4366,7 +4366,8 @@ ${result.text}`);
 
     /**
      * The agents a reply started, as it is taken back: all are called off in this step (none gets a message from then
-     * on) and ended, one still starting once it has, or it throws and each has its line again, an ended one with Try again. Answers how to undo it, for a take-back refused after all.
+     * on) and ended, one still starting once it has, or it throws and each has its line again, an ended one with Try again.
+     * Answers how to undo it, for a take-back refused after all.
      */
     async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
@@ -4388,6 +4389,7 @@ ${result.text}`);
         starts.map(async ({ root: { id }, host, mustEnd }) => {
           while (starting.has(store.message(id)!.launch!.id) && !clones.has(store.message(id)!.launch!.id) && !closed) await new Promise((r) => setTimeout(r, 20));
           const root = store.message(id)!;
+          if (starting.has(root.launch!.id) && !clones.has(root.launch!.id)) throw new Error("the Inbox closed while it was starting");
           // Conductor's cloud is given the words with the start.
           if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
