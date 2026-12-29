@@ -228,6 +228,28 @@ describe.skipIf(!hasDom)('The Changes tree on Pierre trees', () => {
     expect(names).toEqual(['a.ts', 'c.ts']);
   });
 
+  test('a folder closed by hand, open subfolder inside, stays closed when a file is marked viewed (#5836)', async () => {
+    const files = [file('README.md'), file('src/api/client.ts'), file('src/api/models/user.ts'), file('src/api/routes/users.ts')];
+    const props = { files, activeFileIndex: 0, groupBy: 'none' as const };
+    const el = await mount(<Tree {...props} />);
+    const all = rows(el);
+    await act(async () => row(el, 'src∕api/models/').click());
+    await act(async () => row(el, 'src∕api/').click());
+    await settle();
+    const closed = ['src∕api/', 'README.md'];
+    expect(rows(el)).toEqual(closed);
+
+    await rerender(<Tree {...props} viewedFiles={new Set(['README.md'])} />);
+    expect(rows(el)).toEqual(closed);
+    await rerender(<Tree {...props} viewedFiles={new Set(['README.md', 'src/api/client.ts'])} hideViewedFiles />);
+    expect(rows(el)).toEqual(closed);
+
+    // Opened again, its subfolders are as they were left: routes open, models closed.
+    await act(async () => row(el, 'src∕api/').click());
+    await settle();
+    expect(rows(el)).toEqual(all.filter((path) => path !== 'src∕api/models/user.ts' && path !== 'src∕api/client.ts'));
+  });
+
   test('double-click keeps a file open; right-click offers the copy items', async () => {
     const onDoubleClickFile = mock((_index: number) => {});
     const el = await mount(<Tree files={[file('src/a.ts'), file('src/b.ts')]} activeFileIndex={0} onDoubleClickFile={onDoubleClickFile} repoRoot="/repo" />);
