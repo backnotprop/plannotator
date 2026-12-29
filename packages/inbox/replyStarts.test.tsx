@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { standingReplyDraftTags } from '@plannotator/core/inbox-reply-draft';
-import { LIMIT, busy, hasDom, inbox, leave, mount, pressSend, replyPosts, settle, startInbox, state, stopInbox, stored, until } from './sendAlwaysEnds.fixtures';
+import { setWriteIdleForTests } from './apiWrite';
+import { LIMIT, THREAD, ThreadPane, busy, hasDom, inbox, leave, mount, pressSend, replyPosts, settle, startInbox, state, stopInbox, stored, threadNow, until } from './sendAlwaysEnds.fixtures';
 
 const realInterval = globalThis.setInterval;
 let agents: { agent: string; name: string }[];
@@ -18,6 +19,8 @@ beforeEach(() => {
   startInbox();
   if (!hasDom) return;
   inbox.draftNow = null;
+  // A held Send outlasts the fixture's short limit.
+  setWriteIdleForTests(null);
   agents = [{ agent: 'codex', name: 'Codex' }];
   sent = [];
   hold = null;
@@ -32,6 +35,7 @@ beforeEach(() => {
       sent.push(JSON.parse(String(init!.body)));
       if (hold) await hold;
     }
+    if (path.endsWith('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_a' }, sessions: [{ session: 'ses_a', host: 'claude-code', kind: 'live', name: null, project: { id: 'prj_1', name: 'harbor', root: '/work/harbor' }, started_at: null, last_at: '2026-11-27T10:02:00.000Z', busy: false, idle_since: null, taggable: true, owner: true, wrote_thread: true }] });
     if (path.endsWith('/draft') && post) tags = JSON.parse(String(init!.body)).tags ?? tags;
     const answer = await inner(input, init);
     if (path.endsWith('/draft')) {
@@ -77,6 +81,12 @@ async function openBox() {
   }
   return el;
 }
+/** Reply pressed while a Send is out: the box shows again, empty. */
+async function replyAgain(el: HTMLElement) {
+  await settle(2);
+  act(() => [...el.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!.click());
+  await settle(2);
+}
 const labels = (at: number) => sent[at]?.starts?.map((s) => s.label) ?? null;
 
 test.skipIf(!hasDom)('written while another reply is sending, it starts its agent, also when the list lost it meanwhile', async () => {
@@ -85,8 +95,7 @@ test.skipIf(!hasDom)('written while another reply is sending, it starts its agen
   let release = () => {};
   hold = new Promise((done) => (release = done));
   await pressSend(el);
-  await settle(2);
-  await until(() => !!field(el) && field(el).value === '', 2000);
+  await replyAgain(el);
   await pick(el, 'Then');
   agents = [];
   await settle(6, 40);
@@ -103,7 +112,7 @@ test.skipIf(!hasDom)('one written while another was sending, and sent after that
   let release = () => {};
   hold = new Promise((done) => (release = done));
   await pressSend(el);
-  await until(() => !!field(el) && field(el).value === '', 2000);
+  await replyAgain(el);
   await pick(el, 'Then');
   hold = null;
   release();
@@ -138,3 +147,52 @@ for (const reopened of [false, true])
     expect([labels(0), sent[1]?.words, labels(1)]).toEqual([['New Codex'], 'Please @New Codex write the notes.', ['New Codex']]);
     expect(replyPosts.length).toBe(2);
   });
+
+test.skipIf(!hasDom)('a refused Send whose box was opened for the next words meanwhile keeps its start', async () => {
+  const el = await openBox();
+  await pick(el, 'Please');
+  let release = () => {};
+  hold = new Promise((done) => (release = done));
+  inbox.replyMode = 'refuse-4xx';
+  await pressSend(el);
+  await replyAgain(el);
+  expect(field(el).value).toBe('');
+  hold = null;
+  release();
+  await until(() => state(el).sendable && state(el).words === 'Please @New Codex write the notes.', LIMIT * 8);
+  await settle(4);
+  inbox.replyMode = 'ok';
+  await pressSend(el);
+  await until(() => sent.length === 2, LIMIT * 8);
+  expect([sent[1]?.words, labels(1)]).toEqual(['Please @New Codex write the notes.', ['New Codex']]);
+});
+
+test.skipIf(!hasDom)('a reply taken back brings its start back into the box, and the next Send starts it', async () => {
+  const words = 'Please @New Codex write the notes.';
+  stored.set('k1', { id: 'msg_01M7SA0000000000000000011', key: 'k1', words });
+  const now = threadNow(false, 1);
+  const reply = now.messages.at(-1)!;
+  const child = { ...reply, id: 'msg_01M7SA0000000000000000012', idempotency_key: 'k1:start:1', started_with: { reply: reply.id, label: 'New Codex', id: 'new:codex:1' }, to: { host: 'codex', session: 'launch:l1' } };
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/take-back')) return inner(input, init);
+    inbox.draftNow = words;
+    tags = [{ session: 'new:codex:1', label: 'New Codex' }];
+    return Response.json({ message: reply, compose: null, draft: { v: 1, thread_id: THREAD, body: words, created_at: '2026-11-27T10:05:00.000Z', updated_at: '2026-11-27T10:05:00.000Z', tags } });
+  }) as typeof fetch;
+  const pane = (messages: typeof now.messages) => (
+    <div className="pn-inbox">
+      <ThreadPane thread={{ ...now, messages }} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
+    </div>
+  );
+  const el = await mount();
+  act(() => inbox.root!.render(pane([...now.messages, child])));
+  await settle(4);
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-take-back]')!.click());
+  act(() => inbox.root!.render(pane(now.messages.slice(0, -1))));
+  await until(() => state(el).words === words && state(el).sendable, 3000);
+  await settle(6, 40);
+  await pressSend(el);
+  await until(() => sent.length === 1, LIMIT * 8);
+  expect([sent[0]?.words, labels(0)]).toEqual([words, ['New Codex']]);
+});

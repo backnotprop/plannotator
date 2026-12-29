@@ -73,6 +73,7 @@ export interface UseMentionAutocompleteResult {
  */
 const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_PEOPLE: readonly MentionPerson[] = Object.freeze([]);
+const ONE_TEXT = {};
 
 export function useMentionAutocomplete(options: {
   text: string;
@@ -87,14 +88,26 @@ export function useMentionAutocomplete(options: {
   quietOnDelete?: boolean;
   /** The words are out of the field while they are sent, and may come back: the tags wait with them, unreported. */
   wordsAway?: boolean;
+  /**
+   * Which text the field shows, for one that swaps between two (the reply on its way and the next one): each has its
+   * own tags again when it is back, and words moved from one to the other keep theirs.
+   */
+  textKey?: object;
   /** Once a letter is typed the first row is active (opt-in; a box whose Enter sends), so Enter tags it. A bare `@` has none. */
   firstActive?: boolean;
 }): UseMentionAutocompleteResult {
-  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, firstActive = false } = options;
+  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, textKey = ONE_TEXT, firstActive = false } = options;
   const enabled = !!source;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [tagged, setTagged] = useState<readonly MentionPerson[]>(NO_PEOPLE);
+  const kept = useRef(new WeakMap<object, readonly MentionPerson[]>());
+  const [shownKey, setShownKey] = useState(textKey);
+  if (shownKey !== textKey) {
+    setShownKey(textKey);
+    const back = [...(kept.current.get(textKey) ?? []), ...(kept.current.get(shownKey) ?? [])];
+    setTagged(back.filter((person, at) => back.findIndex((p) => p.id === person.id) === at));
+  }
   const [anchor, setAnchor] = useState<MentionAnchor | null>(null);
   // Escape dismisses the menu for the trigger it was open on; the same trigger
   // does not reopen until the caret leaves it.
@@ -129,7 +142,9 @@ export function useMentionAutocomplete(options: {
   const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
     if (survivors.length !== tagged.length) setTagged(survivors);
-  }, [survivors, tagged]);
+    // An emptied text may be one just moved or taken by a Send: what it held is kept for the swap.
+    if (text && !wordsAway) kept.current.set(textKey, survivors);
+  }, [survivors, tagged, text, textKey, wordsAway]);
 
   const taggedIds = useMemo(() => new Set(survivors.map((p) => p.id)), [survivors]);
   const mentionIds = useMemo(
