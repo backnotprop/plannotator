@@ -17,7 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import { whenTime } from './format';
-import { INBOX_OFF_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
+import { INBOX_OFF_REPLY_TEXT, INBOX_SCRIPT_SAVED_TEXT } from '@plannotator/core/inbox-delivery-line';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -1437,7 +1437,7 @@ test.skipIf(!hasDom)('a thread only a script wrote in: the reply is the script\'
   act(() => root?.unmount());
   host?.remove();
   const after = await render(threadOf(only, personReply({ body: WORDS })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
-  expect(after.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
+  expect(after.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe(INBOX_SCRIPT_SAVED_TEXT);
 });
 
 test.skipIf(!hasDom)('the script\'s own question answered after the session that wrote ended: the sent line is the script\'s, never "That session has ended"', async () => {
@@ -1445,5 +1445,5 @@ test.skipIf(!hasDom)('the script\'s own question answered after the session that
   liveness = { ses_asker: false };
   const answered = scripted({ body: BODY, questions: questions(false, SCRIPT_ID).map((q) => ({ ...q, state: 'sent' as const, revision: 1, sent_revision: 1 })) });
   const el = await render(threadOf(asking(), answered, personReply({ reply_to: SCRIPT_ID })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
-  expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
+  expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe(INBOX_SCRIPT_SAVED_TEXT);
 });

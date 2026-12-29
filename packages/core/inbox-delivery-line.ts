@@ -15,6 +15,7 @@
 
 import {
   INBOX_ANTIGRAVITY_LINK_COMMAND,
+  INBOX_SCRIPT_AUTHOR_NAME,
   inboxAutoSendInMinutes,
   inboxDeliveryState,
   inboxNotTakenYet,
@@ -415,6 +416,14 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
   };
 }
 
+/** What a script's thread says after the person writes in it: no session is behind it to read the words. */
+export const INBOX_SCRIPT_SAVED_TEXT = 'Saved, but no agent gets this: a script sent the message. To reach an agent, tag it with @.';
+
+/** Saved for an agent no connection wakes; a script reads nothing, so its line says how to reach an agent instead. */
+export function savedText(name: string): string {
+  return name === INBOX_SCRIPT_AUTHOR_NAME ? INBOX_SCRIPT_SAVED_TEXT : `Saved for ${name}. It sees it when it next reads this thread.`;
+}
+
 /** The words for each case of the rule: the thread's line, and the list row's tooltip. */
 export function deliveryText(
   reason: InboxDeliveryReason,
@@ -456,7 +465,7 @@ export function deliveryText(
     case 'ended':
       return `Saved for ${words.endedName}. That session has ended; it gets this only if it's resumed.`;
     case 'reads':
-      return `Saved for ${name}. It sees it when it next reads this thread.`;
+      return savedText(name);
     case 'sending_now':
       if (words.wait && inboxNotTakenYet(words.wait, words.now ?? Date.now())) return notTakenText(words.wait, name, words.now ?? Date.now());
       return `Sending to ${name} now…`;
@@ -487,7 +496,7 @@ export function deliveryText(
 
 /** The Sent row's line in the list, which knows no connection: queued for a waking agent, saved otherwise. */
 export function sentRowLine(name: string, wakes: boolean | undefined): string {
-  return wakes === true ? `Queued for ${name}; it gets this as its next turn.` : `Saved for ${name}. It sees it when it next reads this thread.`;
+  return wakes === true ? `Queued for ${name}; it gets this as its next turn.` : savedText(name);
 }
 
 /**
@@ -496,6 +505,7 @@ export function sentRowLine(name: string, wakes: boolean | undefined): string {
  */
 export function reaskRowLine(name: string, checkedAt: string | null, wakes: boolean | undefined): string {
   if (checkedAt) return `Asked ${name} to re-ask; waiting for its message.`;
+  if (name === INBOX_SCRIPT_AUTHOR_NAME) return INBOX_SCRIPT_SAVED_TEXT;
   return wakes === true ? `Re-ask queued for ${name}; it gets this as its next turn.` : `Re-ask saved for ${name}. It sees it when it next reads this thread.`;
 }
 
