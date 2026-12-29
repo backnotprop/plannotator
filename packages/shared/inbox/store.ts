@@ -12659,15 +12659,15 @@ export class InboxStore {
     return tag ? { by: "handed", session: tag.session, host: tag.host } : null;
   }
 
-  /** `its`: only the agent the message is for counts, for Remove on one still starting. A coordinator's words always ask that. */
-  heldBy(message: InboxMessage, its = !!message.coordinator_note): InboxHolder | null {
+  /** `its`: only the agent the message is for counts, not one it tags, for Remove on one still starting. */
+  heldBy(message: InboxMessage, its = false): InboxHolder | null {
     if (message.delivery) return { by: "delivered", session: message.delivery.session, host: message.delivery.host };
-    // For one session: neither another agent's read nor the thread's mark, which that or a later message moves, says
+    // For one session (a coordinator's words too): neither another agent's read nor the thread's mark, which that or a later message moves, says
     // that this one has them (`settledByMark`).
-    const own = its && message.to ? message.to : null;
+    const own = (its || message.coordinator_note) && message.to ? message.to : null;
     const read = message.read_by_agent;
     if (read && (!own || !read.session || read.session === own.session)) return { by: "read", session: read.session, host: null };
-    const tag = message.tags?.find((t) => t.delivery || t.read_at);
+    const tag = message.tags?.find((t) => (t.delivery || t.read_at) && (!its || t.session === own?.session));
     if (tag) return { by: tag.delivery ? "delivered" : "read", session: tag.session, host: tag.host };
     if (own) return this.unsure(message.id, own.session) ? { by: "handed", session: own.session, host: own.host } : null;
     const root = this.messages.get(message.thread_id);

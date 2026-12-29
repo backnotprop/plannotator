@@ -13090,8 +13090,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } catch (cause) {
             if (!(cause instanceof InboxError && cause.code === "agent_has_it")) throw cause;
           }
-          // Shown as starting when it was pressed (its start's own id). By its session's name it is a running agent's Remove.
-          if (session.startsWith("launch:") && !starts.launch.error) throw new InboxError("agent_has_it", "The agent already has this message.");
+          // By its session's name, one that got or read the words is a running agent's Remove. Any other runs on: never "Removed".
+          const now = store.message(starts.id)!;
+          const held = store.heldBy(now, true);
+          const has = !session.startsWith("launch:") && !!held && held.by !== "handed" && held.session === now.to?.session;
+          if (!has && !starts.launch.error) throw new InboxError("agent_has_it", "The agent already has this message.");
         }
         if (removeAgentMatch[2]) return json({ thread_id: threadId, removed: store.undoRemoveFromThread(threadId, session).removed ?? [] });
         // An agent's command (its `by`) is kept on the removal, so the thread says who removed it.

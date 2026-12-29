@@ -40,7 +40,7 @@ beforeAll(async () => {
   mkdirSync(join(root, "harbor"));
   const start = async (name: string) => {
     const dataDir = join(root, name);
-    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { swarm: true } }));
     const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, launchHosts: () => [fake.host] });
     servers.push(server);
     return server;
@@ -129,5 +129,85 @@ test("another agent that read the thread since is not the new one: Remove on the
     b.store.markAgentChecked(thread);
     expect(await remove()).toMatchObject({ status: 200, called_off: true });
     expect((await message()).launch!.deleted_at).toBeTruthy();
+  }
+}, 60_000);
+
+/** A new thread whose first agent is new, beside a running one in To that has taken the message already. */
+async function besideOneThatHasIt(place: Place) {
+  const key = `beside-${++n}`;
+  const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+  const { server, at } = from(place);
+  const one = { launch: { agent: FAKE, project_id: project.id } };
+  const sent = await post(server, `${at}/messages`, { to: one, starts: [{ label: "New Fake Agent 2", ...one }], body: `Survey the harbor, ${key}.`, idempotency_key: key });
+  expect([place, sent.status, sent.error]).toEqual([place, 200, undefined]);
+  const id = sent.thread_id as string;
+  const tag = `ses-tag-${key}`;
+  const store = b.store as unknown as { appendMessage(message: object, at: string): void };
+  store.appendMessage({ ...b.store.message(id)!, tags: [{ host: "claude-code", session: tag, wakes: true }] }, new Date().toISOString());
+  b.store.recordDelivery(id, { host: "claude-code", session: tag });
+  return { id, launch: () => b.store.message(id)!.launch!, press: (session: string) => post(server, `${at}/threads/${id}/remove-agent`, { session, idempotency_key: crypto.randomUUID() }) };
+}
+
+test("the running agent beside it has the message, the new first agent has not: Remove stops the new one, started or still starting", async () => {
+  for (const place of PLACES) {
+    const started = await besideOneThatHasIt(place);
+    await waitFor(`${place}: started`, async () => !!started.launch().session_ref, 30_000);
+    const ref = started.launch().session_ref;
+    expect(await started.press(b.store.message(started.id)!.to!.session)).toMatchObject({ status: 200, called_off: true });
+    expect(fake.calls).toContain(`stop ${ref}`);
+
+    let go = () => {};
+    fake.faults.startGate = new Promise((resolve) => (go = resolve));
+    const starting = await besideOneThatHasIt(place);
+    const pressed = starting.press(`launch:${starting.launch().id}`);
+    try {
+      await waitFor(`${place}: being stopped`, async () => !!starting.launch().ending_at || !!starting.launch().deleted_at, 30_000);
+    } finally {
+      go();
+      fake.faults.startGate = null;
+    }
+    expect(await pressed).toMatchObject({ status: 200, called_off: true });
+    expect(starting.launch().deleted_at).toBeTruthy();
+  }
+}, 60_000);
+
+test("one its words are on the way to is not stopped, so Remove never says it is gone", async () => {
+  for (const place of PLACES) {
+    const { message, remove, removed } = await starting(place);
+    await waitFor(`${place}: started`, async () => !!(await message()).launch?.session_ref, 30_000);
+    const { id } = await message();
+    const holder = b.store.handover.holder;
+    b.store.handover.holder = ((m) => (m.id === id ? { by: "handing", session: m.to!.session, host: m.to!.host } : holder.call(b.store.handover, m))) as typeof holder;
+    try {
+      expect(await remove()).toMatchObject({ status: 409, code: "agent_has_it" });
+    } finally {
+      b.store.handover.holder = holder;
+    }
+    expect([place, removed()]).toEqual([place, []]);
+  }
+}, 60_000);
+
+test("the Inbox stops between a new thread and its other new agents: the same Send again starts them, each once", async () => {
+  for (const place of PLACES) {
+    const key = `cut-${place}`;
+    const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+    const { server, at } = from(place);
+    const one = { launch: { agent: FAKE, project_id: project.id } };
+    const send = () => post(server, `${at}/messages`, { to: one, starts: [1, 2].map((i) => ({ label: `New Fake Agent ${i + 1}`, ...one })), body: `Sound the bay, ${key}.`, idempotency_key: key });
+    const { sendReply } = b.store;
+    b.store.sendReply = () => {
+      throw new Error("the Inbox stopped");
+    };
+    try {
+      expect((await send()).status).not.toBe(200);
+    } finally {
+      b.store.sendReply = sendReply;
+    }
+    const id = b.store.personThreadByKey(key)!.thread_id;
+    const others = () => b.store.threadMessageIds(id).flatMap((m) => b.store.message(m) ?? []).filter((m) => m.started_with);
+    expect(others()).toEqual([]);
+    for (let press = 0; press < 2; press++) expect(await send()).toMatchObject({ status: 200, thread_id: id });
+    await waitFor(`${place}: both started`, async () => others().filter((m) => m.launch?.session_ref).length === 2, 30_000);
+    expect(others().map((m) => m.started_with!.label)).toEqual(["New Fake Agent 2", "New Fake Agent 3"]);
   }
 }, 60_000);

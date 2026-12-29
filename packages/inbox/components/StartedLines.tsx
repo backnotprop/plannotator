@@ -5,7 +5,7 @@ import { whenTime } from '../format';
 import type { TagMode } from '../api';
 import type { TagOption } from '../tags';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
-import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddReaches, type SwarmAddLink } from '../swarm/MakeSwarm';
+import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddOffer, type SwarmAddLink } from '../swarm/MakeSwarm';
 import { RunLine } from './RunLine';
 import { TagModeNote } from './TagPicker';
 
@@ -29,7 +29,7 @@ function StartNote({ tagged, swarm }: { tagged: readonly TagOption[]; swarm?: Sw
   const starts = tagged.filter(isNewAgent);
   if (starts.length === 0) return null;
   // With only new agents named, their line offers what the add line does (swarm/MakeSwarm.tsx).
-  const offer = swarm?.starts && tagged.length === starts.length && swarmAddReaches(swarm.agents, starts.map((s) => s.id)) ? swarm : null;
+  const offer = tagged.length === starts.length ? swarmAddOffer(swarm, tagged, 'ask') : null;
   const folders = new Map<string, NewAgent[]>();
   for (const one of starts) folders.set(one.start.folder.name, [...(folders.get(one.start.folder.name) ?? []), one]);
   const parts = [...folders].map(([folder, list]) => {
