@@ -21,7 +21,7 @@ const HIDE_DELAY_MS = 150;
 const DESKTOP_LG_QUERY = "(min-width: 1024px)";
 
 /** The window strip lies over the panel's top row: the pointer on it is still on the panel. */
-const keepsPeek = (target: EventTarget | null) => target instanceof Element && target.closest("[data-peek-stays]") !== null;
+const onWindowStrip = (target: EventTarget | null) => target instanceof Element && target.closest("[data-window-strip]") !== null;
 
 function useIsDesktopLg(): boolean {
 	return useSyncExternalStore(subscribe, snapshot);
@@ -105,7 +105,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 		const away = (event: PointerEvent) => {
 			if (event.pointerType !== "mouse" || hideTimeout.current) return;
 			// React's root listener runs before this one on `document`, so the panel has marked its own moves.
-			if (event === moveInPanel.current || stripRef.current?.contains(event.target as Node) || keepsPeek(event.target)) return;
+			if (event === moveInPanel.current || stripRef.current?.contains(event.target as Node) || onWindowStrip(event.target)) return;
 			hide();
 		};
 		document.addEventListener("pointermove", away);
@@ -144,7 +144,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 				className="ib-peek"
 				onPointerMove={(event) => { moveInPanel.current = event.nativeEvent; }}
 				onMouseEnter={keepOpen}
-				onMouseLeave={(event) => { if (!keepsPeek(event.relatedTarget)) hide(); }}
+				onMouseLeave={(event) => { if (!onWindowStrip(event.relatedTarget)) hide(); }}
 			>
 				<div className="ib-peek-in">{children}</div>
 			</div>

@@ -41,6 +41,10 @@ export interface OutsideStepsDeps {
   belongs(session: string, thread: string, turnItem: string | undefined): boolean;
   /** The session works in other open threads too (inbox-shared-session.ts): its steps are no one thread's. */
   quiet(session: string, thread: string): boolean;
+  /** The threads a file some window shows came in: their agents' edits show in it, however many threads they work in. */
+  fileThreads?(): Iterable<string>;
+  /** Everything a session sends, for the files on screen: apart from whose turn it is. */
+  onEvents?(session: string, events: readonly unknown[], feed: OutsideFeed): void;
   now(): number;
   /** The windows show other threads (a follower of a session's own record looks again: inbox-codex-rollout.ts). */
   onWatch?(): void;
@@ -81,7 +85,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
 
   const threadsOf = (session: string): string[] => [...deps.watched()].filter((thread) => deps.agentOf(thread) === session);
   /** A thread shown that shows its steps: only then is the session asked for them. */
-  const wanted = (session: string): boolean => threadsOf(session).some((thread) => !deps.quiet(session, thread));
+  const wanted = (session: string): boolean => threadsOf(session).some((thread) => !deps.quiet(session, thread)) || [...(deps.fileThreads?.() ?? [])].some((thread) => deps.agentOf(thread) === session);
 
   const drop = (thread: string, track: Track): void => {
     // Ended before it goes: a window that shows it hears that.
@@ -153,7 +157,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     watchChanged(): void {
       deps.onWatch?.();
       this.sync();
-      const sessions = new Set([...deps.watched()].map((thread) => deps.agentOf(thread)));
+      const sessions = new Set([...deps.watched(), ...(deps.fileThreads?.() ?? [])].map((thread) => deps.agentOf(thread)));
       for (const session of sessions) if (session && !told.has(session) && wanted(session)) for (const listener of listeners) listener(session);
     },
     /** Every session some shown thread wants steps from now (an Antigravity conversation is told by a file: inbox-antigravity-steps.ts). */
@@ -162,6 +166,10 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       for (const thread of deps.watched()) {
         const session = deps.agentOf(thread);
         if (session && !deps.quiet(session, thread)) sessions.add(session);
+      }
+      for (const thread of deps.fileThreads?.() ?? []) {
+        const session = deps.agentOf(thread);
+        if (session) sessions.add(session);
       }
       return sessions;
     },
@@ -188,6 +196,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     /** The session's steps, as its connection sends a launched one's, in its host's own words (`feed`). */
     take(session: string, events: unknown, feed: OutsideFeed = "claude"): void {
       const list = Array.isArray(events) ? events : [];
+      deps.onEvents?.(session, list, feed);
       for (const thread of threadsOf(session)) if (!tracks.has(thread)) settle(thread);
       for (const [thread, known] of [...tracks]) {
         if (known.session !== session) continue;

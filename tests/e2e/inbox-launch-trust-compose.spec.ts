@@ -105,7 +105,7 @@ async function shot(page: Page, name: string, scale?: string): Promise<void> {
 }
 
 /** New thread to a new Claude Code session in `name`, the words written. */
-async function compose(page: Page, name: string, words: string, threadName: string, open = '[data-window-strip] [data-open-compose]'): Promise<void> {
+async function compose(page: Page, name: string, words: string, threadName: string, open = '.ib-side [data-open-compose]'): Promise<void> {
   await page.goto(world.url);
   await page.locator(open).click();
   const d = dialog(page);

@@ -15,7 +15,7 @@ import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
 import { openOrder, useOpenAll } from '../thread/openAll';
-import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeHeld, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -48,6 +48,7 @@ import { fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
+import { useNewestFiles } from '../thread/useNewestFiles';
 import { AttachmentTiles, changedCount } from './AttachmentTiles';
 import { InlineDiagrams } from './InlineDiagrams';
 import type { AttachmentPaneHandle } from './AttachmentPane';
@@ -63,7 +64,7 @@ import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
 import { pressedPages, pressedQuestion, prototypeNames, type PrototypePress, type PrototypeQuestion } from '../prototypes';
 import type { MediaHost } from '../mediaLightbox';
-import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
+import { artifactKey, artifactOfFile, latestDiagramFor, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
 import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
@@ -1700,8 +1701,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const returnFocus = useRef<{ el: HTMLElement; selector: string | null } | null>(null);
   /**
    * `saved`: the place to put back. `placedTop`: the scrollTop it was put back at; a scroll elsewhere (the person,
-   * `n`, a jump to a card) means the place on screen is the one to read next time, else `saved` is kept as it was (beside
-   * a file, or while a closed one's place is still held, the width is not the thread's own: reading there loses the place).
+   * `n`, a jump to a card) means the place on screen is the one to read next time, else `saved` is kept as it
+   * was (beside a file the thread is narrower and taller, and reading it there would lose what a clamp cost).
    */
   const place = useRef<{ committed: string; read: string | null; saved: ThreadPlace | null; placedTop: number | null }>({ committed: placeKey, read: null, saved: null, placedTop: null });
   // Read in render, not in an effect: by the time any effect runs React has committed the new layout (the
@@ -1714,8 +1715,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // The opener counts only when it opens the file that is opening now (not a button pressed a moment ago).
     const recent = lastOpener.current && performance.now() - lastOpener.current.at < 2000 ? lastOpener.current : null;
     const opener = sameThread && was.file === 'none' && file && recent && opensFile(recent.el, file.id) ? recent : null;
-    const untouched = (was.file !== 'none' || (!opener && body !== null && placeHeld(body))) && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
     stopHold();
+    const untouched = was.file !== 'none' && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
     if (!sameThread) place.current.saved = null;
     else if (placeShown(was) && body && !untouched) {
       place.current.saved = capturePlace(body, opener?.el ?? null);
@@ -2031,10 +2032,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     else openBox();
   };
   /** The file O opens: its tile shows the O keycap. */
-  const newestFileId = useMemo(() => newestViewableFile(artifactList)?.attachment.id ?? null, [artifactList]);
+  const { newestFile, newestFileId, followed } = useNewestFiles(attachments, artifactList);
   const openNewestByKey = (view: FileView | null = null) => {
-    const newest = newestViewableFile(artifactList);
-    if (!newest) {
+    if (!newestFile) {
       announce('No files in this thread.');
       return;
     }
@@ -2043,7 +2043,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       !file && active instanceof HTMLElement && bodyRef.current?.contains(active)
         ? { el: active, message: active.matches('[data-fold-head]') ? (active.closest('[data-message-article]')?.getAttribute('data-message-article') ?? null) : null }
         : null;
-    openFromMessage(newest.attachment, view);
+    openFromMessage(newestFile.attachment, view);
   };
   /**
    * F (approval "inbox-keyboard-shortcuts", temporary: never saved as the view files open in). No file open: the
@@ -4981,7 +4981,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     {filesOpen && (
                       <>
                         <AttachmentTiles
-                          attachments={messageFiles}
+                          attachments={messageFiles} followed={followed}
                           annotationCounts={countsByPath}
                           onOpen={openFromMessage}
                           onOpenAs={phone || fileStacked ? undefined : openFromMessage}
@@ -5021,7 +5021,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles placement={coordinatorChat ? 'coordinator' : 'foot'}
-                    attachments={messageFiles}
+                    attachments={messageFiles} followed={followed}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}

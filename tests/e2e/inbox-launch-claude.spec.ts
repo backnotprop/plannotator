@@ -148,7 +148,7 @@ const pane = (page: Page) => page.locator('section.ib-pane');
 const card = (page: Page) => pane(page).locator('section.pc-card[data-permission]').last();
 
 async function openCompose(page: Page): Promise<void> {
-  await page.locator('[data-window-strip] [data-open-compose]').click();
+  await page.locator('.ib-side [data-open-compose]').click();
   await expect(dialog(page)).toBeVisible();
 }
 

@@ -185,8 +185,7 @@ const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const badge = () => funnel().querySelector('[data-list-filter-count]')?.textContent ?? null;
 const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
 /** The header's words: its title, and the funnel's count when it has one. A token, chip or line would add words. */
-/** The header's words but its views'. */
-const headerWords = (el: HTMLElement) => [...el.querySelector('.ib-lhead')!.children].filter((part) => !part.matches('[data-view-bar]')).map((part) => part.textContent).join('');
+const headerWords = (el: HTMLElement) => el.querySelector('.ib-lhead')!.textContent;
 /** A new page: unmount, forget what this page read, draw again from the cookie. */
 function rerender(scoped = false): HTMLElement {
   act(() => root?.unmount());

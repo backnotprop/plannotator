@@ -235,7 +235,7 @@ async function wait(ms: number) {
   });
 }
 
-async function renderApp(hash = '', ready = '[data-window-strip] [data-open-compose]') {
+async function renderApp(hash = '', ready = '.ib-side [data-open-compose]') {
   window.location.hash = hash;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -482,7 +482,7 @@ test.skipIf(!hasDom)('New message: a tile alone is sent; Put back works there; 3
   const projects = JSON.parse((await loopback('/api/inbox/projects')).text) as { projects: { id: string; root: string }[] };
   await poll('ses-paste-text', 'pi', projects.projects.find((p) => p.id === world.project)!.root);
   const el = await renderApp();
-  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
   await until(() => !!dialog()?.querySelector('button[data-compose-to="choose"]:not([data-loading])'), 'To loaded');
   act(() => (dialog().querySelector('button[data-compose-to]') as HTMLButtonElement).click());
@@ -538,7 +538,7 @@ test.skipIf(!hasDom)('a reply too long for a draft says so above the box and is 
 test.skipIf(!hasDom)("New message: a draft too long to keep says so plainly, never the Inbox's field words", async () => {
   // No agent is live in this world's project, so the dialog offers Save draft.
   const el = await renderApp();
-  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
   await until(() => !!dialog()?.querySelector('[data-compose-to]:not([data-loading])'), 'the sessions read');
   const text = dialog().querySelector('textarea') as HTMLTextAreaElement;

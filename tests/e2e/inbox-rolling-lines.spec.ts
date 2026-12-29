@@ -128,7 +128,7 @@ test.afterAll(async () => {
 
 async function startPi(desk: Page, prompt: string) {
   await desk.goto(url);
-  await desk.locator('[data-window-strip] [data-open-compose]').click();
+  await desk.locator('.ib-side [data-open-compose]').click();
   const d = desk.locator('dialog[data-compose]');
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="pi"]').click();

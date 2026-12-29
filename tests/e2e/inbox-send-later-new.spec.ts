@@ -132,7 +132,7 @@ async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = f
   const harbor = (await on.list()).projects.find((p) => p.name === 'harbor')!;
   const calm = () => (pace ? page.waitForTimeout(pace) : Promise.resolve());
   // The list's own New thread (the closed sidebar's button can still be sliding out).
-  await page.locator('[data-window-strip], .ib-lhead').getByRole('button', { name: 'New thread', exact: true }).first().click();
+  await page.locator('main').getByRole('button', { name: 'New thread', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
   await calm();
   await dialog(page).locator('[data-compose-to]').click();

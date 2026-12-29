@@ -100,7 +100,7 @@ test('pair a routine, send a test, write to it from New message: the thread says
   await expect(section.locator('[data-cloud-agent]')).toContainText('Nightly fixer');
 
   await page.goto(url);
-  await page.locator('[data-window-strip] [data-open-compose]').first().click();
+  await page.locator('.ib-side [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn');
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
