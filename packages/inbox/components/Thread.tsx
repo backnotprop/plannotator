@@ -48,6 +48,7 @@ import { fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
+import { newestCards } from '../fileLive/fileCard';
 import { AttachmentTiles, changedCount } from './AttachmentTiles';
 import { InlineDiagrams } from './InlineDiagrams';
 import type { AttachmentPaneHandle } from './AttachmentPane';
@@ -2034,6 +2035,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     else openBox();
   };
   /** The file O opens: its tile shows the O keycap. */
+  const followed = useMemo(() => newestCards(attachments), [attachments]);
   const newestFileId = useMemo(() => newestViewableFile(artifactList)?.attachment.id ?? null, [artifactList]);
   const openNewestByKey = (view: FileView | null = null) => {
     const newest = newestViewableFile(artifactList);
@@ -4982,7 +4984,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     {filesOpen && (
                       <>
                         <AttachmentTiles
-                          attachments={messageFiles}
+                          attachments={messageFiles} followed={followed}
                           annotationCounts={countsByPath}
                           onOpen={openFromMessage}
                           onOpenAs={phone || fileStacked ? undefined : openFromMessage}
@@ -5022,7 +5024,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles placement={coordinatorChat ? 'coordinator' : 'foot'}
-                    attachments={messageFiles}
+                    attachments={messageFiles} followed={followed}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}
