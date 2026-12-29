@@ -283,7 +283,7 @@ test("a new thread that starts several agents as a swarm starts each once with i
   for (const place of PLACES) {
     const { server, at } = from({ server: b } as Agent, place);
     const project = harborOf(b);
-    const upload = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
+    const { upload } = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
     const words = `Survey the harbor, ${place}.`;
     const send = (key: string, starts: Json[]) =>
       post(server, `${at}/messages`, { to: { launch: { agent: "antigravity", project_id: project } }, starts, uploads: [upload.upload_id], body: `${words}\n\n${SWARM_BLOCK}`, idempotency_key: key });

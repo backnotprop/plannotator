@@ -46,7 +46,7 @@ export function useSwarmAddLink(
   participants: readonly { session: string }[],
   changed: () => unknown,
   failed: (message: string) => void,
-): { link: SwarmAddLink | undefined; sent: (mode: TagMode) => Promise<void> } {
+): { link: SwarmAddLink | undefined; sent: (mode: TagMode, started?: boolean) => Promise<void> } {
   const on = useSwarmSwitch();
   const [armed, setArmed] = useState(false);
   const threadId = thread.thread_id;
@@ -59,10 +59,11 @@ export function useSwarmAddLink(
   const agentsKey = participants.map((p) => p.session).join('\n');
   // Kept while nothing it says changes: Thread's composer memo lists it.
   const link = useMemo<SwarmAddLink | undefined>(() => (shown ? { armed, toggle: () => setArmed((was) => !was), agents: agentsKey ? agentsKey.split('\n') : [], starts } : undefined), [shown, armed, agentsKey, starts]);
-  const sent = async (mode: TagMode) => {
-    if (!armedRef.current) return;
+  /** `started`: the reply started new agents, so it asked for the swarm itself. */
+  const sent = async (mode: TagMode, started = false) => {
+    if (!armedRef.current || (mode !== 'add' && !started)) return;
     setArmed(false);
-    if (mode !== 'add') return; // only new agents: the Send itself made it one
+    if (started) return;
     try {
       await swarmApi.start(threadId).catch((cause: unknown) => {
         // Held for a linked computer that is away: on its way, not failed (as Swarm's Remove); it applies when that one is back.

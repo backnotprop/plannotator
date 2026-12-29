@@ -3294,7 +3294,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (machine) sendEnds.written();
       await (machine && writtenId && onSentThere ? onSentThere(writtenId) : sentRead && onSentRead && (await onSentRead(sentRead)) ? null : onChanged());
       if (handedReply && phone) requestAnimationFrame(() => here() && revealMoveLine(bodyRef.current));
-      await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
+      await swarmAdd.sent(sendMode, starts.length > 0); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadSentFiles();
       focusSentReply(focusSent, () => (here() ? [bodyRef.current, sectionRef.current] : null), byChord);
     } catch (cause) {
