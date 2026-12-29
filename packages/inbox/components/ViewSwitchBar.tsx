@@ -8,7 +8,7 @@
  * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
  * refresh (the title's `onRefresh`), its turn the title's.
  */
-import { useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Tip } from './Tip';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
@@ -24,6 +24,8 @@ const Name = ({ text }: { text: string }) => (
 );
 
 const ALL_LABEL = 'All';
+/** The set's own room at each end, where the fade is. */
+const EDGE = 16;
 /** The tooltip sits in the room between the row and the first thread's words, never over them. */
 const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
@@ -76,6 +78,17 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
     ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[3]!.label, count: null }] : []),
   ];
   const plain = !anyViewOn(on);
+  // Short of room (large text) the row scrolls: the name that is on is never under its fade.
+  const row = useRef<HTMLDivElement>(null);
+  const lit = plain ? 'all' : views.find((v) => on[v.key])?.key;
+  useLayoutEffect(() => {
+    const set = row.current;
+    const name = set?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!set || !name) return;
+    const [box, at] = [set.getBoundingClientRect(), name.getBoundingClientRect()];
+    if (at.right > box.right - EDGE) set.scrollLeft += at.right - box.right + EDGE;
+    else if (at.left < box.left + EDGE) set.scrollLeft -= box.left + EDGE - at.left;
+  }, [lit]);
   const pick = (key: ListViewKey | null) => {
     // The view already on refreshes and stays (the owner, 2026-12-28).
     if (key === null ? plain : on[key]) return onRefresh?.();
@@ -83,7 +96,7 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
   };
   return (
     <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
-      <div className="ib-vsw-set" onPointerDown={holdThroughPress}>
+      <div ref={row} className="ib-vsw-set" onPointerDown={holdThroughPress}>
         {views.map((v) => (
           <span key={v.key} className="ib-vsw-i">
             <Tip content={viewTip(v.key, v.count)} side="bottom" align="start" sideOffset={TIP_GAP}>
