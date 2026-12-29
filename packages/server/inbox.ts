@@ -432,6 +432,8 @@ import { createInboxSubagents } from "./inbox-subagents";
 import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
+import { createFileLive } from "./inbox-file-live";
+import { createFileEdits, outsideEdits } from "./inbox-file-edits";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { codexCallFacts, createCodexContextReader, createHostFacts, type HostFactsSaid } from "./inbox-host-facts";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
@@ -1865,7 +1867,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
   const antigravityAgents = new Set<string>();
-  const outsideWatched = () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_")));
+  const watchedIds = (): string[] => [...(machines?.ownStepsShown() ?? []), ...stepWatches.all()];
+  const outsideWatched = () => new Set(watchedIds().filter((id) => id.startsWith("msg_")));
+  const fileThreads = () => new Set(watchedIds().flatMap((id) => (id.startsWith("att_") ? (store.attachment(id)?.message.thread_id ?? []) : [])));
   /** A thread's agent now that this Inbox did not start, that lives here and whose steps reach it, and its host's feed. */
   const outsideAgentOf = (thread: string): { feed: OutsideFeed; session: string } | null => {
     const agent = threadAgents.now(thread);
@@ -1886,6 +1890,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const outsideSteps: OutsideSteps = createOutsideSteps({
     steps: runSteps,
     feeds: createRunStepFeeds(runSteps),
+    fileThreads,
+    onEvents: outsideEdits((session, said) =>
+      fileEdits.take(session, () => {
+        const host = live.hostOf(session);
+        return host ? { host, name: live.labelOf(session) ?? inboxHostName(host), cwd: live.workFolderOf(session) ?? undefined } : null;
+      }, said),
+    ),
     watched: outsideWatched,
     agentOf: (thread) => outsideAgentOf(thread)?.session ?? null,
     state: (session) => {
@@ -1915,7 +1926,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const wanted = outsideSteps.wantedSessions();
       if (wanted.size === 0) return wanted;
       const sessions = new Set<string>();
-      for (const thread of outsideWatched()) {
+      for (const thread of [...outsideWatched(), ...fileThreads()]) {
         const agent = outsideAgentOf(thread);
         if (agent?.feed === "codex" && wanted.has(agent.session)) sessions.add(agent.session);
       }
@@ -1950,7 +1961,27 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Before the outside lines look again: the Antigravity conversations whose hooks are wanted now, by a window or by a held alert. */
   const wantAntigravitySteps = (): void =>
     antigravitySteps.want([...[...outsideSteps.wantedSessions()].filter(isAntigravityAgent), ...alertHold.waitingOn(INBOX_ANTIGRAVITY_HOST).filter(isAntigravityConversationId)]);
+  /** The files a window, here or on a linked machine, shows now (inbox-file-live.ts). */
+  const fileLive = createFileLive({
+    dir: store.dir,
+    attachment: (id) => {
+      const hit = store.attachment(id);
+      return hit && !artifactMarkBook.removedFile(hit.message.thread_id, id) ? hit.attachment : null;
+    },
+    resting: (id) => {
+      const thread = store.attachment(id)?.message.thread_id;
+      const launched = thread ? store.message(thread)?.launch : null;
+      const turn = launched ? runSteps.read(launched.id) : null;
+      if (turn) return turn.ended_at !== undefined;
+      const agent = thread ? threadAgents.now(thread) : null;
+      return !!agent && live.runStateOf(live.continuedBy(agent.session) ?? agent.session)?.busy === false;
+    },
+  });
+  const fileEdits = createFileEdits(fileLive);
+  // A launched agent's turn ended, or it was stopped, whichever way its host says so.
+  runSteps.subscribe((steps) => void (steps.ended_at !== undefined && fileEdits.over(steps.launch_id)));
   const outsideWatchChanged = (): void => {
+    fileLive.want([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("att_")));
     wantAntigravitySteps();
     outsideSteps.watchChanged();
   };
@@ -6116,6 +6147,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const stopStepSets = stepsDevice
           ? stepWatches.onSet(stepsDevice, (launches) => {
               for (const launch of launches) {
+                fileLive.again(launch);
                 const steps = runSteps.read(launch);
                 if (steps) sendSteps({ ...steps, whole: true });
               }
@@ -6126,6 +6158,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             ? runSteps.subscribe(sendSteps)
             : stepsDevice
               ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
+              : () => {};
+        const stopFileLive =
+          windowId && !fromDeviceDoor.has(req)
+            ? fileLive.subscribe(sendSteps)
+            : stepsDevice
+              ? fileLive.subscribe(sendSteps, (id) => stepWatches.wants(stepsDevice, id))
               : () => {};
         // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
         // them again. This computer's windows, and a linked machine that asks (`subagents=1`, mark `subagents`); never a phone.
@@ -6262,6 +6300,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopSuperCounts();
           runStateListeners.delete(onRunState);
           stopRunSteps();
+          stopFileLive();
           stopSubagents();
           stopStepSets();
           stopCanvas?.();
@@ -6799,6 +6838,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
+      if (body.busy === false) fileEdits.over(session);
       if (stepsFeedOf(host)) outsideSteps.sync();
       if (body.busy === false) alertHold.turnEnded(session);
       return json({ ok: true });
@@ -7855,6 +7895,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
   const subagents = createInboxSubagents({
+    fileEdits,
     on: subagentsOn,
     threadOf: (session) => store.lastThreadOf(session),
     // Which thread each is on, by evidence (inbox-subagent-place.ts): the session's turn and the message that began it, its open threads.
@@ -8068,6 +8109,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
     codexLimits: (params) => planLimits.put("codex", null, codexPlanWindows(params)),
     hostFacts: noteCodexFacts,
+    fileEdits,
     far: { waiting: farHosts.waiting, item: (id) => farHosts.store.message(id) },
     conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), linkedFiles, ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
@@ -14109,6 +14151,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return !!wake && !!store.pendingRepliesFor(new Set([wake.session]), { tags: true }).get(wake.session)?.some((item) => item.id === wake.reply);
       },
       ownStepsWatched: () => outsideWatchChanged(),
+      ownFilesShown: (ids) => ids.forEach((id) => fileLive.again(id)),
       dataDir,
       serverSession,
       follows,
@@ -14320,6 +14363,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     later.stop();
     superThreads?.stop();
     launch.stop();
+    fileLive.stop();
     unsubscribeSubagents();
     subagents.close();
     launchBoat.close();

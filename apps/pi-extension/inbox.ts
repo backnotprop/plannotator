@@ -41,7 +41,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { inboxReminderRulesFor, loadConfig, resolveInboxReminder, resolveInboxReminderText, resolvePiInboxTool, type PlannotatorConfig } from "./generated/config.ts";
 import { getPlannotatorDataDir } from "./generated/data-dir.ts";
 import {
@@ -53,6 +53,7 @@ import {
 	InboxWake,
 	type InboxWakeTarget,
 } from "./generated/inbox/agent-link.ts";
+import { InboxEditReader, readPiEdit } from "./generated/inbox/edit-reader.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
 import { getAssistantMessageText } from "./assistant-message.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, INBOX_WAKE_CLOSING_LINE, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
@@ -948,8 +949,12 @@ export function registerPiInbox(
 		const diff = event?.result?.details?.diff;
 		if (wake?.wantsSteps) wake.step({ type: "tool_execution_end", toolCallId: event?.toolCallId, isError: event?.isError === true, ...(typeof diff === "string" ? { result: { details: { diff } } } : {}) });
 	});
-	pi.on("message_update", (event) => {
+	const edits = new InboxEditReader();
+	pi.on("message_start", () => edits.clear());
+	pi.on("message_update", (event, ctx) => {
 		const part = event?.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
+		const edit = wake?.wantsSteps ? readPiEdit(edits, part) : null;
+		if (edit) wake?.step({ ...edit, path: resolve(ctx?.cwd ?? process.cwd(), edit.path) });
 		if ((part?.type === "thinking_delta" || part?.type === "text_delta") && typeof part.delta === "string") {
 			const type = part.type;
 			wake?.words(type, part.delta, (delta) => ({ type: "message_update", assistantMessageEvent: { type, delta } }));

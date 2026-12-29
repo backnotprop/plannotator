@@ -2630,6 +2630,42 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    the whole layer above the chrome while it is open, so it still covers the
    toolstrip and the bar like a dialog should. */
 .ib-docscroll, .ib-codeview { isolation: isolate; }
+/* An agent's edits in an open document (fileLive/): over the text, never in its layout. */
+::highlight(ib-live-hidden) { color: transparent; -webkit-text-fill-color: transparent; text-decoration-color: transparent; text-shadow: none; }
+::highlight(ib-live-old) { color: color-mix(in oklab, var(--foreground) 48%, transparent); -webkit-text-fill-color: color-mix(in oklab, var(--foreground) 48%, transparent); }
+.ib-live-layer { position: absolute; top: 0; left: 0; width: 100%; height: 0; z-index: 51; pointer-events: none; }
+.ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
+.ib-live-line[data-wait] { opacity: 0.45; }
+.ib-att-t, .ib-att-t .ib-fi { position: relative; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
+.ib-art-tile > .ib-art-cap { position: relative; }
+.ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
+.ib-att-text:has(.ib-card-words) { flex: 1 1 auto; }
+:is(.ib-kd, .ib-ch, .ib-art-kd):has(> .ib-card-words) { position: relative; color: transparent; }
+.ib-card-words { position: absolute; inset: 0; overflow: hidden; color: var(--primary); }
+.ib-card-words > span, .ib-card-words > span > span { display: block; height: 100%; overflow: hidden; }
+.ib-card-words > span > span { text-overflow: ellipsis; white-space: pre; }
+.ib-card-words > canvas { position: absolute; top: 0; left: 0; }
+.ib-card-build { position: absolute; inset: 0; opacity: 0; color: var(--primary); pointer-events: none; }
+.ib-card-build canvas { display: block; }
+.ib-live-presence { position: absolute; top: 0; left: 0; width: 8px; opacity: 0; transition: opacity 150ms ease-out; }
+.ib-live-presence[data-on] { opacity: 1; }
+.ib-live-dots { display: block; overflow: hidden; }
+.ib-live-dots > canvas { display: block; }
+.ib-live-agent { position: absolute; top: 1px; left: -20px; display: grid; place-items: center; width: 14px; height: 14px; }
+.ib-live-agent svg, .ib-live-agent img { width: 14px; height: 14px; }
+.pn-contents-rail .pn-contents-rail-marker[data-live] .pn-contents-rail-line,
+.ib-live-edge { height: 6px; background: radial-gradient(circle, var(--primary) 0.8px, transparent 1.15px) right 0 top 0 / 3px 3px; opacity: 1; }
+.ib-live-edge { position: absolute; right: 12px; width: 9px; z-index: 5; pointer-events: none; }
+.ib-live-edge[data-side="top"] { top: 12px; }
+.ib-live-edge[data-side="bottom"] { bottom: 12px; }
+@keyframes ib-live-tick { 50% { opacity: 0.35; } }
+.pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line,
+.ib-live-edge[data-live="editing"] { animation: ib-live-tick 560ms steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line, .ib-live-edge[data-live="editing"] { animation: none; }
+}
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a

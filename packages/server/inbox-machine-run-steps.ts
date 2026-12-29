@@ -13,10 +13,10 @@
  * `createMachineRunSteps` this Inbox's (which launches its windows want, per machine).
  */
 
-/** The most launches one linked machine (or one window) watches at once: a window shows one or two threads. */
-export const STEP_WATCH_MAX = 32;
-/** A launch, or the thread of an agent the Inbox did not start (inbox-outside-steps.ts); an older machine skips the latter. */
-const LAUNCH_ID = /^(?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** The most launches and files one linked machine (or one window) watches at once: every file card on screen is one, and all go in one GET's query. */
+export const STEP_WATCH_MAX = 200;
+/** A launch, the thread of an agent the Inbox did not start (inbox-outside-steps.ts), or an open file (inbox-file-live.ts); an older machine skips the last two. */
+const LAUNCH_ID = /^(?:lch|msg|att)_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** The launch ids in a list (a query's comma list or a body's array): valid ones only, each once, at most the cap. */
 export function stepWatchLaunches(value: unknown): string[] {
@@ -80,6 +80,8 @@ export interface MachineRunStepsContext {
   self?: string;
   /** What the windows show of this Inbox's own threads may have changed. */
   ownChanged?(): void;
+  /** Files of this Inbox's own that a window shows from now. */
+  ownFiles?(ids: readonly string[]): void;
   /** Whether that window is open (inbox-windows.ts): only then does what it shows count. */
   open(windowId: string): boolean;
   now?: () => number;
@@ -125,8 +127,13 @@ export function createMachineRunSteps(context: MachineRunStepsContext) {
     /** A window's whole set, replacing its last (empty: it shows none), unless one it said later is here already. */
     window(windowId: string, watch: readonly { machine: string; launch_id: string }[], at: number): void {
       if (at <= (byWindow.get(windowId)?.at ?? 0)) return;
+      const had = new Set(byWindow.get(windowId)?.watch.map((w) => `${w.machine}/${w.launch_id}`));
       byWindow.set(windowId, { at, heard: now(), watch });
+      // Another window may show a file already: where it stands is said again for this one.
+      const files = watch.filter((w) => w.launch_id.startsWith("att_") && !had.has(`${w.machine}/${w.launch_id}`));
+      for (const { machine } of files) if (machine !== context.self) told.set(machine, null);
       sync();
+      context.ownFiles?.(files.flatMap((w) => (w.machine === context.self ? [w.launch_id] : [])));
     },
     /** A window opened or closed (its `gone`, or its stream lost): what it shows counts from now, or no longer. */
     windowsChanged(): void {
