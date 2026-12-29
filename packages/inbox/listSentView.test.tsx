@@ -214,11 +214,11 @@ async function turnOn() {
 }
 
 describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibling', () => {
-  test('its menu row sits right under Recent activity with no count, unticked while off; a pick closes the menu and shows the bar; ticked while on', async () => {
+  test('its menu row sits under Recent activity and Done with no count, unticked while off; a pick closes the menu and shows the bar; ticked while on', async () => {
     draw();
     await press(funnel());
     const words = menuWords();
-    expect(words.indexOf('Last sent')).toBe(words.indexOf('Recent activity') + 1);
+    expect(words.slice(words.indexOf('Recent activity'), words.indexOf('Last sent') + 1)).toEqual(['Recent activity', 'Done', 'Last sent']);
     const sentRow = $('[data-list-filter-menu] [data-list-filter-sent]')!;
     expect(sentRow.querySelector('.ib-pmi-n')).toBeNull();
     expect(sentRow.querySelector('.ib-pc-tick svg')).toBeNull();
