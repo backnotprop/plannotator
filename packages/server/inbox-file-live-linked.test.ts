@@ -142,6 +142,8 @@ test("a window here and one on the linked computer hear each save once it is who
     expect(window.saves()[0]!.left).toBeUndefined();
     expect(window.files.map((f) => f.state)).toEqual(["still", "saved"]);
 
+    // A save this close to the last turn's end counts as that turn's.
+    await Bun.sleep(200);
     await steps(there, { kind: "tool", id: "toolu_2", name: "Read", input: { file_path: there.file } });
     await waitFor("a read counts", async () => window.files.some((f) => f.state === "working" && f.reads === true));
     // It only read the file: a save in the same turn may be the person's own, and names nobody.
