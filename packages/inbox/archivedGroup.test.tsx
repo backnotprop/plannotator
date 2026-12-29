@@ -530,7 +530,9 @@ test.skipIf(!hasDom)('picking: an archived row is picked with a live one, Combin
   const combine = document.querySelector<HTMLElement>('[data-pick-bar] [data-pick-combine]')!;
   expect(combine.getAttribute('aria-disabled')).toBeNull();
 
-  click(document.querySelector('[data-pick-bar] [data-bulk-action="archive"]')!);
+  click(document.querySelector('[data-pick-bar] [data-pick-menu="more"]')!);
+  await settle();
+  click(document.querySelector('[data-pick-popup="more"] [data-bulk-action="archive"]')!);
   expect(archivedBy).toEqual([['live_1']]);
 });
 

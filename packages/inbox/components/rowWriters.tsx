@@ -1,42 +1,37 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { readOwedInboxAgents } from '../agentsList';
 import { scheduledOf, superOf } from '../scheduled/rowLook';
 import { labelOf, titledOnly, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { reads } from '../thread/speaker';
-import { rowAgentsOf } from './LeadLine';
+import { rowAgentsOf, writersOf } from './LeadLine';
 import { RowWhoTip } from './RowAgents';
-import { rowAgent, titleOf } from './rowParts';
+import { titleOf } from './rowParts';
 import { useListSessionLabels } from './RowSlot';
 import { RowTip } from './RowTip';
 
 /**
- * Who writes in a row's thread, for after its project's name: the last to write first, "+N" past three. Null when it
- * says nothing: one agent (or several of one kind) with no name but its tool, its thread's or its project's, or a title its
- * host made up.
+ * The names of a row's agents, for after its project's name, "+N" past three; null when none has a name of its own: one
+ * that is not its tool's (its logo says that, rowLogos.tsx), its thread's, its project's or a title its host made up.
  */
 export function rowWriters(row: InboxListRow, project: string, labels: SessionLabels): string | null {
-  const one = rowAgent(row);
-  const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name }] : [];
-  const last = row.last_agent;
-  // An older Inbox says only the host: then the one agent of it, else the order they joined in.
-  const wrote = last?.session ? agents.find((a) => a.session === last.session) : agents.filter((a) => a.host === last?.host).length === 1 ? agents.find((a) => a.host === last?.host) : undefined;
-  const names = (wrote ? [wrote, ...agents.filter((a) => a !== wrote)] : agents).map(({ host, session, name }) => {
-    const tool = host ? agentName(host, name) : (name ?? 'Script');
+  const names = writersOf(row).flatMap(({ host, session, name }) => {
     const own = titledOnly(session) ? null : labelOf(labels, session);
-    return own && ![tool, titleOf(row), row.subject, project].some((said) => reads(own, said)) ? { text: own, own: true } : { text: tool, own: false };
+    const known = [host ? agentName(host) : null, host || name ? agentName(host, name) : null, titleOf(row), row.subject, project];
+    return own && !known.some((said) => reads(own, said)) ? [own] : [];
   });
-  const texts = [...new Set(names.map((n) => n.text))];
-  if (texts.length < 2 && !names.some((n) => n.own)) return null;
+  const texts = [...new Set(names)];
+  if (texts.length === 0) return null;
   return texts.length > 3 ? `${texts.slice(0, 2).join(', ')} +${texts.length - 2}` : texts.join(', ');
 }
 
-/** After a row's project: the computer its thread is on, then, on a row that leads with its project's picture, who writes in it. */
-export function RowPlace({ row, project, place, pictured, tip }: { row: InboxListRow; project: string; place?: string; pictured: boolean; tip: boolean }) {
+/** After a row's project: the computer its thread is on, then, on a row that leads with its project's picture, who writes in it: on a wide row their tools' logos, then their names. */
+export function RowPlace({ row, project, place, pictured, logos, tip }: { row: InboxListRow; project: string; place?: string; pictured: boolean; logos?: ReactNode; tip: boolean }) {
   return (
     <>
       {place && <span className="ib-place-name" dir="auto">{place}</span>}
+      {logos}
       {pictured && !scheduledOf(row) && !superOf(row) && <RowWriters row={row} project={project} tip={tip} />}
     </>
   );

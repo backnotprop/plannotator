@@ -286,10 +286,10 @@ export const ImageLightbox: React.FC<{
   const live: LightboxImage = found >= 0 ? list![found]! : gone ? seen.current!.image : list ? list[0]! : { src, alt, section: null };
   // A comment being written stays on the version it was started on.
   const onStage = useRef(live);
-  /** One was saved on a version that is no longer the newest: it stays, with its comment, until a step. */
-  const [stays, setStays] = useState(false);
+  /** The ones saved here: while one is left its version stays until a step, also when the newer one is heard of only after the save. */
+  const [stays, setStays] = useState<readonly string[]>([]);
   const newer = !sameMedia(live, onStage.current);
-  const current = (hasPending || stays) && newer ? onStage.current : live;
+  const current = (hasPending || stays.length > 0) && newer ? onStage.current : live;
   onStage.current = current;
   if (found >= 0) seen.current = { image: current, before: keys.slice(0, found) };
   const away = !!isAway?.(current);
@@ -531,15 +531,16 @@ export const ImageLightbox: React.FC<{
       imageRegion: region,
     };
     regions.onAdd(annotation);
-    setStays(newer);
+    setStays([...stays, annotation.id]);
     setPending(null);
     setAnnounced(`Comment ${n} saved.`);
   };
 
   const saveMoment = (text: string, attachments?: ImageAttachment[], mentions?: readonly string[], quick = false) => {
     if (!moment || !current.writtenSrc) return;
-    regions?.onAddMoment?.({ ...moment, src: current.writtenSrc, id: newRegionAnnotationId(), text, ...(attachments?.length ? { attachments } : {}), ...(mentions?.length ? { mentions } : {}), ...(quick ? { quick } : {}) });
-    setStays(newer);
+    const id = newRegionAnnotationId();
+    regions?.onAddMoment?.({ ...moment, src: current.writtenSrc, id, text, ...(attachments?.length ? { attachments } : {}), ...(mentions?.length ? { mentions } : {}), ...(quick ? { quick } : {}) });
+    setStays([...stays, id]);
     setMoment(null);
     setAnnounced(`Comment ${wholeHere.length + 1} saved.`);
   };
@@ -631,7 +632,7 @@ export const ImageLightbox: React.FC<{
     // when it had focus (its scroll keys, and Tab staying inside the dialog).
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
     setOpenKey(keys[next]!);
-    setStays(false);
+    setStays([]);
     setWhole(false);
     setZoomMode('fit');
     setScale(null);
@@ -670,7 +671,7 @@ export const ImageLightbox: React.FC<{
   const zoomModeRef = useRef(zoomMode);
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
-    enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
+    enabled: !!swipe && !(canDraw && (commenting || hasPending)) && !peekOpen && !drawerOpen,
     // The viewer's film has no controls of its own under the finger; its bar has.
     frees: '[data-film-stage] video',
     owners: '[data-film-bar]',
@@ -978,6 +979,7 @@ export const ImageLightbox: React.FC<{
           onSelect={pickComment}
           onDelete={(id) => {
             regions!.onDelete?.(id);
+            setStays((left) => left.filter((one) => one !== id));
             if (id === selectedId) setSelectedId(null);
           }}
           onEdit={regions!.onEdit}
@@ -1084,6 +1086,10 @@ export const ImageLightbox: React.FC<{
                 docked={docked}
                 actions={current.actions ?? NO_ACTIONS}
                 onMark={(mark) => placeMoment({ mark })}
+                onHold={canDraw ? (time, mark) => {
+                  filmRef.current?.goTo(time);
+                  placeMoment({ time, mark });
+                } : undefined}
                 onComment={(id) => {
                   setDrawerOpen(true);
                   pickComment(id);

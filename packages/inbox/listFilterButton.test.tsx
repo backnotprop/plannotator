@@ -316,7 +316,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('2');
   });
 
-  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel accent with no count (the bar shows it); picked again, every row', async () => {
+  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel quiet (the bar shows it); picked again, every row', async () => {
     list = sections({
       waiting: [row('w-billing', 'billing', 1, 'claude-code', 'waiting'), { ...row('w-web', 'web', 2, 'codex', 'waiting'), unread: false }],
       new: [row('n-web', 'web', 3, 'codex', 'new')],
@@ -329,7 +329,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(rowIds(el)).toEqual(['w-billing', 'n-web']);
     expect($('[data-list-filter-menu]')).toBeNull();
     expect(badge()).toBeNull();
-    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect(funnel().hasAttribute('data-set')).toBe(false);
     expect($('[data-view-switch-to="notSeen"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
     // With a real pick beside it, the badge counts that pick alone.

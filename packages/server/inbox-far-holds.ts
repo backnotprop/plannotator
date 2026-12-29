@@ -10,12 +10,12 @@ import { existsSync } from "node:fs";
 import { farWakeItem } from "./inbox-far-host-wakes";
 import type { FarWake } from "./inbox-far-wakes";
 
-export function createInboxFarHolds(options: { dir: string; find: (id: string) => FarWake[]; abandoned: (session: string, id: string) => boolean; now?: () => number }) {
+export function createInboxFarHolds(options: { dir: string; find: (id: string) => FarWake[]; abandoned: (session: string, id: string) => boolean; beingStopped?: (session: string) => boolean; now?: () => number }) {
   const message = (id: string): InboxMessage | null => {
     const items = options.find(id).map(farWakeItem);
     return items[0] ? { ...items[0], taken_back_at: items.every((item) => item.taken_back_at) ? items[0].taken_back_at : undefined, tags: items.flatMap((item) => item.tags ?? []) } : null;
   };
-  const handover = createInboxHandover({ dir: options.dir, message, messageHeld: () => {}, recipientOf: () => null, abandoned: (id, session) => options.abandoned(session, id) }, options.now ?? Date.now);
+  const handover = createInboxHandover({ dir: options.dir, message, messageHeld: () => {}, recipientOf: () => null, abandoned: (id, session) => options.abandoned(session, id), beingStopped: options.beingStopped }, options.now ?? Date.now);
   return {
     hand: handover.hand,
     giveBack: handover.giveBack,

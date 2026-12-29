@@ -103,6 +103,8 @@ export function FilterGlyph({ size }: { size: number }) {
 export interface ListFilterSource {
   /** The rows the list holds before the filter (its project, machine and away cuts applied): the menu's counts. */
   rows: readonly InboxListRow[];
+  /** In the Done list, the rows outside it: what Not seen counts there. */
+  elsewhere?: readonly InboxListRow[];
   /** A project's page (the sidebar's project): no Project group, and its picks step aside. */
   scoped: boolean;
   /** The window's project names by id. */
@@ -116,7 +118,7 @@ export interface ListFilterSource {
 }
 
 /** The same source, field by field: App hands a new object on every draw of the window. */
-const sameSource = (a: ListFilterSource, b: ListFilterSource) => a.rows === b.rows && a.scoped === b.scoped && a.names === b.names && a.filter === b.filter && a.onChange === b.onChange && a.inPriority === b.inPriority && a.place === b.place;
+const sameSource = (a: ListFilterSource, b: ListFilterSource) => a.rows === b.rows && a.elsewhere === b.elsewhere && a.scoped === b.scoped && a.names === b.names && a.filter === b.filter && a.onChange === b.onChange && a.inPriority === b.inPriority && a.place === b.place;
 
 function usePortal(anchor: RefObject<HTMLElement | null>) {
   const [portal, setPortal] = useState<HTMLElement | null>(null);
@@ -276,6 +278,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       rows: [
         { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        { key: 'done', label: 'Done', on: views.done, count: null, closes: true, onToggle: switchTo('done'), mark: <Icon name="checkCircle" />, data: { 'data-list-filter-done': '' } },
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
         ...(priorityRow.current.offered
           ? [{ key: 'priority', label: PRIORITY_LABEL, on: views.priority, count: null, closes: true, onToggle: switchTo('priority'), mark: <Icon name="toTop" />, data: { 'data-list-filter-priority': '' } }]
@@ -420,7 +423,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       {/* On a desktop a resting mouse opens the hover list, which names what a click opens ("More filters…"), so the
           tooltip is the keyboard's only: the two never show together. */}
       <Tip content={['Filter', ...said].join(' · ')} when={phone ? undefined : focusVisible}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="" {...peek.funnel}>
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || views.sent || (!chipsShown && anyViewOn(views)) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}
@@ -510,7 +513,7 @@ function FilterMenu({
  * list all but the Tag picks: they stepped aside there and come back on Inbox.
  */
 export function clearedFrom(filter: ListFilter, scoped: boolean, tagScoped = false): ListFilter {
-  const kept = filter.priority ? { ...NO_LIST_FILTER, priority: true, viewIn: filter.viewIn } : NO_LIST_FILTER;
+  const kept = filter.priority || filter.done ? { ...NO_LIST_FILTER, ...(filter.done ? { done: true } : { priority: true }), viewIn: filter.viewIn } : NO_LIST_FILTER;
   if (!scoped && !tagScoped) return kept;
   return { ...kept, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
 }
@@ -623,6 +626,14 @@ export function PriorityViewEmpty() {
   return (
     <div className="ib-empty-list" data-priority-view-empty="">
       Nothing in Priority. Add a thread from its menu.
+    </div>
+  );
+}
+
+export function DoneViewEmpty() {
+  return (
+    <div className="ib-empty-list" data-done-view-empty="">
+      Nothing in Done. Threads come here when you move them, or once their pull requests are merged or closed.
     </div>
   );
 }

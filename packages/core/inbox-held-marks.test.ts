@@ -4,7 +4,7 @@
  * hidden with the thread.
  */
 import { expect, test } from "bun:test";
-import type { InboxListRow } from "./inbox-types";
+import { inboxRowInDone, type InboxListRow } from "./inbox-types";
 import { markSeenAt, newestAtOf, withHeldMarks, type HeldMarkWrite } from "./inbox-held-marks";
 
 type FarRow = InboxListRow & { machine: string };
@@ -88,4 +88,15 @@ test("the time sent is each thread's own, and a message a window may already sho
   expect(newestAtOf({ route: "projects/prj_a/resolve", row_at: at })).toEqual({ newest_at: { a: T0, b: T2 } });
   const one = markSeenAt("messages/a/resolve", rows, new Map([["a", T1]]))!;
   expect(newestAtOf({ route: "messages/a/resolve", row_at: one })).toEqual({ newest_at: T1 });
+});
+
+test("a Done held for that computer: in Done with its question set aside, given back by its own Undo only, and not over a newer agent message", () => {
+  const done = (id: string, press = "press-1", row_at?: Record<string, string>) => write(`threads/${id}/done`, { done: true, press }, T1, row_at);
+  const [a, b] = withHeldMarks(list([row("a"), row("b")]), [done("a")]).rows;
+  expect([a!, b!].map(inboxRowInDone)).toEqual([true, false]);
+  expect(a!.questions.open).toBe(0);
+  const said = list([row("a")]);
+  expect(withHeldMarks(said, [done("a"), write("threads/a/done", { undo: "press-1" })])).toBe(said);
+  expect(inboxRowInDone(withHeldMarks(said, [done("a"), write("threads/a/done", { undo: "press-0" })]).rows[0]!)).toBe(true);
+  expect(inboxRowInDone(withHeldMarks(list([row("a", { last_at: T2 })]), [done("a")]).rows[0]!)).toBe(false);
 });

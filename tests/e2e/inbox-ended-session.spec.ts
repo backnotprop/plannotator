@@ -231,15 +231,15 @@ test('the asking session stopped and another is live: the thread says so, Send a
   // Ended means 60 s with no poll (the grace), read on the window's 10 s refresh.
   const note = pane.locator('[data-asker-ended="live"]');
   await expect(note).toBeVisible({ timeout: 100_000 });
-  await expect(note).toHaveText("This Pi session has ended. Send your reply to another session, or archive it if it's done.");
+  await expect(note).toHaveText("This Pi session has ended. Send your reply to another session, or move it to Done.");
   const foot = pane.locator('[data-foot-buttons]');
   await expect(foot.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
   await expect(foot.getByRole('button', { name: 'Send to another session' })).toBeVisible();
-  await expect(foot.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await expect(foot.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
   // The list says so too, without being told again: the row reads the same session's state.
   await expect(page.locator(`[data-row-ended]`).first()).toHaveText('Session ended');
   // A phone keeps one row of buttons (thread/phoneFootFit.ts): Send to another session sits beside Reply, and the
-  // row gives way (the open questions' words, Archive to the ⋯ sheet, "Send to…") instead of a second row.
+  // row gives way (the open questions' words, Done to the ⋯ sheet, "Send to…") instead of a second row.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(foot.getByRole('button', { name: 'Send to another session' })).toBeVisible();
   await expect

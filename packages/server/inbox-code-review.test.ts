@@ -24,7 +24,7 @@ import type { SkillCatalogEntry } from "@plannotator/ui/utils/skillReferences";
 import { routeSendAnnotations } from "../inbox/sendTargets";
 import { inboxSkillFilter } from "../inbox/skills";
 import { attachmentFeedback } from "../inbox/attachments";
-import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
+import { GUIDE_BRIEF_EXAMPLE, GUIDE_BRIEF_EXAMPLE_WITH_NOTE } from "./inbox-guides";
 import { inboxSkillCatalog } from "./inbox-skills";
 import { startInboxServer, type InboxServer } from "./inbox";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -220,6 +220,20 @@ describe("submit_guide's review field", () => {
     // Without the field, on: today's guided review.
     const plain = await w.sendGuide({ idempotency_key: "plain" });
     expect(w.server.store.message(plain.structuredContent.message_id)!.guide!.review).toBeUndefined();
+  });
+
+  test("a guide whose notes are left out says so to the agent, also on a retry; one that keeps them says nothing", async () => {
+    const w = await world();
+    const { guide, patch } = GUIDE_BRIEF_EXAMPLE_WITH_NOTE;
+    const said = async (args: Record<string, unknown>) => (await w.sendGuide({ guide, patch, ...args })).content[0]!.text;
+    expect(await said({ idempotency_key: "off" })).toContain("The person does not see your `notes` on the lines: they show only while Code review is on");
+    await w.setCodeReview(true);
+    const left = "The person does not see your `notes` on the lines: they show only on a guide sent with `review: true`.";
+    expect(await said({ idempotency_key: "plain" })).toContain(left);
+    expect(await said({ idempotency_key: "plain" })).toContain(left);
+    expect(await said({ idempotency_key: "text", guide: JSON.stringify(guide) })).toContain(left);
+    expect(await said({ idempotency_key: "review", review: true })).not.toContain("does not see your `notes`");
+    expect(await said({ idempotency_key: "no-notes", ...GUIDE_BRIEF_EXAMPLE })).not.toContain("does not see your `notes`");
   });
 });
 

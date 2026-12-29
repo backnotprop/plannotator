@@ -3,7 +3,8 @@
  * linked to it. What regresses: a comment lost, or told to the agent at another moment or spot than the one pressed;
  * words lost by closing the viewer, by a reload, or by files that come and go in the list it was opened from; a comment
  * on a file that was sent again under it landing on the new one; the frame missing from the reply; a sent comment without its place, or standing on
- * a newer version of the film; the film's box growing in the text as it loads, under a press on "Open".
+ * a newer version of the film; the film's box growing in the text as it loads, under a press on "Open"; on a phone, a
+ * held finger that comments elsewhere than it rests, or a tap that no longer plays.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs';
@@ -276,6 +277,55 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     const { attachment_verdict } = (await went).postDataJSON() as { attachment_verdict: { attachment_id: string; sha256: string } };
     expect(before).toContain(attachment_verdict.sha256);
     expect(errors).toEqual([]);
+    await context.close();
+  });
+}
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: on a phone, a finger held on a playing film comments on that spot, and a tap still plays`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: `held, ${where}`, body: 'Look at this.\n\n![Clip](clip.webm)' })) as { thread_id: string };
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}`);
+    await page.locator('[data-ib-media-open] button').first().tap({ timeout: 30_000 });
+    const film = viewer(page).locator('video');
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    const facts = () => film.evaluate((v: HTMLVideoElement) => ({ paused: v.paused, at: v.currentTime }));
+    const spot = async () => {
+      const box = (await viewer(page).locator('[data-video-film]').boundingBox())!;
+      return { x: box.x + box.width * 0.25, y: box.y + box.height * 0.4 };
+    };
+    await viewer(page).locator('[data-film-play]').tap();
+    await expect.poll(async () => (await facts()).at).toBeGreaterThan(1);
+    const cdp = await context.newCDPSession(page);
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const at = await spot();
+    const before = (await facts()).at;
+    await touch('touchStart', at);
+    await expect(words(page)).toBeVisible();
+    // The same finger slipping down afterwards closes nothing.
+    for (let i = 1; i <= 10; i++) await touch('touchMove', { x: at.x, y: at.y + 16 * i });
+    await touch('touchEnd');
+    await expect(words(page)).toBeVisible();
+    expect((await facts()).paused).toBe(true);
+    await words(page).fill('Too dark here.');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(words(page)).toHaveCount(0);
+    type Kept = { annotations?: { annotation: { text?: string; inboxVideo?: { time: number; mark?: { shape: string; x: number; y: number } } } }[] };
+    const kept = async () => (await read<Kept>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`)).annotations?.[0]?.annotation;
+    await expect.poll(async () => (await kept())?.text, { timeout: 30_000 }).toBe('Too dark here.');
+    const { time, mark } = (await kept())!.inboxVideo!;
+    // The moment the finger came down, not the one the hold ended at.
+    expect(time - before).toBeLessThan(0.4);
+    expect(mark!.shape).toBe('pin');
+    expect(mark!.x).toBeCloseTo(0.25, 1);
+    expect(mark!.y).toBeCloseTo(0.4, 1);
+
+    const again = await spot();
+    await page.touchscreen.tap(again.x, again.y + 60);
+    await expect.poll(async () => (await facts()).paused).toBe(false);
+    await expect(words(page)).toHaveCount(0);
     await context.close();
   });
 }

@@ -7,11 +7,13 @@ import { createContext, useContext, useId, useState, type MouseEvent as ReactMou
 import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
+import { useRowLogos } from '../components/rowLogos';
 import { PickBox, PickMark } from '../components/PickBar';
 import { rowHasBadge } from '../components/RowBadge';
 import { useRowDragA11y } from '../components/RowMenu';
 import { BadgeWords, cardOf, OpenCounts, rowHasCard, RowTime, RowTitle, RowWithAction, titleOf } from '../components/rowParts';
 import { RowTip } from '../components/RowTip';
+import { RowPlace } from '../components/rowWriters';
 import { useKeyboardFocus } from '../components/useKeyboardFocus';
 import { HostMark } from '../icons';
 import { tintProps } from '../parts/RowTint';
@@ -28,6 +30,7 @@ export interface PriorityRowProps {
   away: boolean;
   drawn: InboxListGroupId;
   phone: boolean;
+  wide?: boolean;
   filtered: boolean;
   selected: boolean;
   lit: boolean;
@@ -170,6 +173,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
   );
   // One open thing: the words at the end say it, and its mark beside them would say it twice.
   const told = end && row.questions.open < 2;
+  const logos = useRowLogos({ row, project: props.project, on: !props.filtered, tip: phone ? undefined : props.wide ? 'start' : 'end' });
   const button = (
     <button
       type="button"
@@ -207,16 +211,13 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
       )}
       <div className="ib-l2 ib-l2-lead">
         <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} picture />
-        {props.place && !props.filtered && (
-          <span className="ib-place-name" dir="auto">
-            {props.place}
-          </span>
-        )}
+        {!props.filtered && <RowPlace row={row} project={props.project} place={props.place} pictured={!!props.wide} logos={props.wide && logos} tip={!phone} />}
         <span className="ib-l2-gap" />
         {end && (card && told ? <RowTip content={card} open={kbd}>{end}</RowTip> : end)}
-        {!told && (
+        {(!told || (logos && !props.wide)) && (
           <span className="ib-marks">
-            <OpenCounts row={row} tip={!phone} card={card} open={kbd} />
+            {!told && <OpenCounts row={row} tip={!phone} card={card} open={kbd} />}
+            {!props.wide && logos}
           </span>
         )}
       </div>

@@ -110,15 +110,17 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
   });
 
-  test('nothing ranked: the threads that wait stay out and the view says so, filtered too', () => {
-    const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } })], []);
+  test('nothing ranked: what waits is there, unnumbered; with nothing that waits either, the view says so', () => {
+    const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } }), row('news', 7, 'quiet')], []);
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['wait', 'holds']);
+    expect(host!.querySelector('[data-priority-place]')).toBeNull();
+    const quiet = model([row('news', 7, 'quiet')], []);
+    draw({ latest: quiet, shown: quiet, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
     expect(host!.textContent).toContain('Nothing in Priority.');
-    act(() => writeListFilter({ ...PRIORITY, projects: ['prj_other'] }));
-    expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter(NO_LIST_FILTER));
-    expect(rowIds()).toEqual(['wait', 'holds']);
+    expect(rowIds()).toEqual(['news']);
   });
 
   test('a ranked thread that is shipping keeps its place among the ranked', () => {
@@ -140,7 +142,7 @@ describe.skipIf(!hasDom)('the Priority view', () => {
 
   test('a thread the person added in another window takes its place at once; one an agent ranked meanwhile waits', () => {
     const own: InboxRankedThread = { ...ranked('own'), why: null, urgency: null, added: T(0) };
-    const rows = [row('a', 9), row('b', 8), row('own', 7), row('agents', 6)];
+    const rows = [row('a', 9), row('b', 8), row('own', 7), row('agents', 6, 'quiet')];
     const shown = model(rows, [ranked('a'), ranked('b')]);
     draw({ latest: shown, shown, sort: { epoch: 1, keep: null } });
     draw({ latest: model(rows, [ranked('a'), own, ranked('b')]), shown, sort: { epoch: 1, keep: null } });

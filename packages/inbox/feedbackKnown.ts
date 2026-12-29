@@ -103,13 +103,13 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'done',
-    answer: 'Archive a thread from its ⋯ menu',
+    answer: 'Point at a thread and press Done',
     link: { label: 'Inbox docs', href: `${DOCS}#what-you-see` },
     faq: {
       question: 'How do I mark a thread done?',
-      answer: 'Archive it from the thread’s ⋯ menu. It comes back by itself if the agent writes again, and Unarchive reopens it.',
+      answer: 'Point at it in the list and press the check mark, or choose Done in its ⋯ menu. It moves to Done and comes back with the next message there, the agent’s or yours. Not done brings it back now.',
     },
-    feature: 'Archive',
+    feature: 'Done',
     match: {
       phrases: ['mark done', 'mark as done', 'mark it done', 'done button', 'archive'],
       near: [

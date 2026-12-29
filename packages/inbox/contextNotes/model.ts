@@ -30,6 +30,12 @@ import { agentName, clockTime, monthDay } from '../format';
 
 export type ContextNoteWriter = 'guide' | 'risk' | 'thread';
 
+/** The agent whose icon a note shows (icons.tsx `HostMark`). */
+export interface NoteFace {
+  host: string | null;
+  session: string | null;
+}
+
 export interface ContextNote {
   id: string;
   writer: ContextNoteWriter;
@@ -37,10 +43,11 @@ export interface ContextNote {
   side: InboxNoteSide;
   lineStart: number;
   lineEnd: number;
-  /** The agent's words: plain text, never markup. */
+  /** The agent's words, inline Markdown. */
   text: string;
-  /** guide, thread: the agent's name. */
+  /** guide, thread: the agent's name, and whose icon starts the note. */
   agent?: string;
+  face?: NoteFace;
   /** risk: the level (always high) and the person's own rule the lines touch, when the agent named one. */
   level?: 'high';
   rule?: string;
@@ -65,8 +72,7 @@ export interface NoteFile {
  * owner, q-38221c8b), and the thread's own fallback when none is known.
  */
 export function writerWord(note: Pick<ContextNote, 'writer' | 'agent'>): string {
-  if (note.writer === 'thread') return note.agent || agentName(null);
-  return note.writer === 'guide' ? 'Review note' : 'Risk';
+  return note.writer === 'risk' ? 'Risk' : note.agent || agentName(null);
 }
 
 /** "16–18", or "5". */
@@ -103,14 +109,14 @@ export function noteHolds(note: Pick<ContextNote, 'file' | 'side' | 'lineStart' 
 }
 
 /** The guided review's author's notes, from its snapshot (version 4). A note outside the diff is left out. */
-export function guideNotes(snapshot: Pick<GuideSnapshot, 'guide'>, files: readonly NoteFile[], agent: string): ContextNote[] {
+export function guideNotes(snapshot: Pick<GuideSnapshot, 'guide'>, files: readonly NoteFile[], agent: string, face?: NoteFace): ContextNote[] {
   const out: ContextNote[] = [];
   snapshot.guide.sections.forEach((section, i) =>
     section.diffs.forEach((ref, j) =>
       (ref.notes ?? []).forEach((note, k) => {
         const side = note.side ?? 'new';
         if (!inDiff(files, ref.file, side, note.lineStart, note.lineEnd)) return;
-        out.push({ id: `g-${i}-${j}-${k}`, writer: 'guide', file: ref.file, side, lineStart: note.lineStart, lineEnd: note.lineEnd, text: note.text, agent });
+        out.push({ id: `g-${i}-${j}-${k}`, writer: 'guide', file: ref.file, side, lineStart: note.lineStart, lineEnd: note.lineEnd, text: note.text, agent, ...(face ? { face } : {}) });
       }),
     ),
   );
@@ -183,6 +189,7 @@ export function threadNotes(input: {
   reviewId: string;
   files: readonly NoteFile[];
   agent: (message: NoteMessage) => string;
+  face?: (message: NoteMessage) => NoteFace;
   round: (reviewId: string) => number;
   earlier: (reviewId: string) => readonly NoteFile[] | undefined;
 }): ContextNote[] {
@@ -209,6 +216,7 @@ export function threadNotes(input: {
         lineEnd: block.lineEnd,
         text: block.text,
         agent: input.agent(message),
+        ...(input.face ? { face: input.face(message) } : {}),
         message: message.id,
         ...(message.created_at ? { at: message.created_at } : {}),
         // The person's words only: never a sentence the Inbox wrote for the agent. A plan's Start or Send back asked nothing.

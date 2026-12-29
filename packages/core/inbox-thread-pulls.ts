@@ -57,6 +57,8 @@ export interface InboxThreadPull {
   head: string | null;
   /** When the reader last wrote a state; null until then. */
   read_at: string | null;
+  /** Merged or closed: when, as the forge says. Null when it says no time; absent before it was asked (0.29.60 and older). */
+  ended_at?: string | null;
 }
 
 /** A PR as the window and the tools show it: the record plus its parts and what the reader knows now. */

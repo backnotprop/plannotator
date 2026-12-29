@@ -43,13 +43,17 @@
  * | ----------------------- | -------------: | -----------------: | -------------------: | ------: |
  * | widest inline px        |          2,880 |              1,600 |                1,600 |   1,600 |
  * | decoded pictures        |       830.6 MB |           192.5 MB |             192.5 MB |  240 MB |
- * | JS heap, open           |        60.6 MB |            62.4 MB |      29.4 to 31.3 MB |   45 MB |
+ * | JS heap, open           |        60.6 MB |            62.4 MB |      29.4 to 31.3 MB |   47 MB |
  * | event listeners         |          6,738 |              6,738 |                4,907 |   5,900 |
  * | DOM nodes               |          6,260 |              6,260 |                6,260 |   8,000 |
  * | message records alive   |          3,168 |              3,162 |                  163 |     300 |
  * | time labels alive       |          1,646 |              1,646 |                  373 |     750 |
  * | heap, 30 arrivals       |       +13.7 MB |           +12.0 MB |      +1.7 to +5.5 MB |   10 MB |
  * | closed 3rd − 1st        |         0.1 MB |             0.1 MB |               0.1 MB |    3 MB |
+ *
+ * Measured again on 2026-12-29 (GitHub's Linux machines, 0.29.61): the heap went from 44.8 to 45.2 MB in an evening
+ * of merges, and with the thread closed again from 27.0 to 27.3 MB, so most of it is the app's own code. The message
+ * records alive did not move (156). The heap's budget went from 45 to 47 MB for that.
  *
  * A change that makes the window legitimately hold more: measure again
  * (`measureHeavyThread` on the new binary) and update the table and the
@@ -80,7 +84,7 @@ const MESSAGE_IMAGE_WIDTH = 1600;
 const GALLERY_IMAGE_WIDTH = 800;
 const TILE_IMAGE_WIDTH = 128;
 const DECODED_BUDGET_MB = 240;
-const HEAP_BUDGET_MB = 45;
+const HEAP_BUDGET_MB = 47;
 const LISTENER_BUDGET = 5_900;
 const NODE_BUDGET = 8_000;
 const MESSAGE_COPIES_PER_MESSAGE = 2;

@@ -167,7 +167,7 @@ test("read_thread's list is one short row per thread, with the caller's unread",
   expect(after.find((r) => r.thread_id === seeded.threadId)!.unread).toBe(false);
 
   // A resolved thread, listed with include_resolved, carries resolved_at.
-  await call(client, "resolve_message", { message_id: seeded.threadId });
+  server.store.resolveThread(seeded.threadId, true);
   const all = (await call(client, "read_thread", { project_path: project, agent_session: "ses_long", include_resolved: true })).structuredContent.threads as Record<string, any>[];
   expect(all.find((r) => r.thread_id === seeded.threadId)!.resolved_at).toEqual(expect.any(String));
   expect(server.store.message(seeded.threadId)!.resolved_at).not.toBeNull();

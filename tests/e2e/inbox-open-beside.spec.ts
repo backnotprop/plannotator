@@ -246,6 +246,11 @@ test('a row dragged onto a pane opens there; a pane dragged by its header moves;
   await expect.poll(async () => (await pane(page, b).boundingBox())!.y).toBeGreaterThan(aNow.y + 100);
   // The pane's ⋯ menu: Move pane up puts it back over A; the layout comes back after a reload; Close pane closes it.
   await pane(page, b).locator('[data-thread-more]').click();
+  // The lower pane has less room above it than the menu is tall: every item can still be reached.
+  const menu = page.locator('[data-thread-menu]');
+  expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await menu.locator('[role="menuitem"]').last().scrollIntoViewIfNeeded();
+  await expect(menu.locator('[role="menuitem"]').last()).toBeInViewport({ ratio: 1 });
   await page.locator('[data-pane-move="top"]').click();
   // Both read on every try: A's place read once, before the move lands, is the top B moves to.
   await expect.poll(async () => (await pane(page, b).boundingBox())!.y < (await pane(page, a).boundingBox())!.y).toBe(true);

@@ -30,7 +30,7 @@ import { createInboxFarSessions } from "./inbox-far-sessions";
 import { OUTBOX_KEEP_NOTICE_MS } from "./inbox-outbox";
 
 const COORDINATOR_KINDS = ["start", "send", "tell", "watch", "assistant", "switch", "answer", "plan", "made"] as const;
-const SHIP_KINDS = ["watch", "stop", "remind"] as const;
+const SHIP_KINDS = ["watch", "stop", "remind", "done"] as const;
 /**
  * Whose words a notice carries, as the thread's computer says beside the command (inbox-far-tags.ts `whoseNoteOf`): what
  * reaches and starts an agent there does so here too. A swarm member's say none, and stay out (inbox-far-host-wakes.ts).
@@ -45,7 +45,7 @@ const farWhose = (raw: unknown): FarWhose | null => {
   return by === "ship" ? ((known) => (known ? { by, kind: known } : null))(oneOf(SHIP_KINDS, kind)) : null;
 };
 /** A note that goes on to the session in place of a lost one, as on the thread's computer (store `moveFromLost`). */
-const goesOnFromLost = (whose: FarWhose | undefined): boolean => (whose?.by === "coordinator" && whose.kind !== "switch") || (whose?.by === "ship" && whose.kind !== "stop");
+const goesOnFromLost = (whose: FarWhose | undefined): boolean => (whose?.by === "coordinator" && whose.kind !== "switch") || (whose?.by === "ship" && whose.kind !== "stop" && whose.kind !== "done");
 
 /** One wake a linked machine handed this Inbox for one of its sessions. */
 export interface FarWake {
@@ -136,6 +136,7 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (named(c.redirected_from)) out.redirected_from = named(c.redirected_from)!;
   if (flag(c.continues_thread)) out.continues_thread = true;
   if (flag(c.new_thread)) out.new_thread = true;
+  if (flag(c.done_known)) out.done_known = true;
   // Send now on the thread's computer: this Inbox hands it into the running turn, as its own Send now.
   if (flag(c.now)) out.now = true;
   // Which of its words are the person's own, as the thread's computer told it: a reply that carries none goes in whole.
@@ -193,6 +194,8 @@ export function createInboxFarWakes(options: {
   mayHaveGone?: (id: string, session: string) => "on_its_way" | "unsure" | null;
   /** Whether `session`'s connection claimed the item `id` and will never deliver it. */
   abandoned?: (session: string, id: string) => boolean;
+  /** Take back is ending `session`'s agent: nothing waits for it meanwhile. */
+  beingStopped?: (session: string) => boolean;
   /** A wake settled here by itself: its taker had the reply already, asked of it under another id. */
   onTaken?: (wake: FarWake) => void;
 }) {
@@ -334,6 +337,7 @@ export function createInboxFarWakes(options: {
   const wakesOf = (session: string): FarWake[] => all().filter((w) => w.session === session && !w.withdrawn);
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] => {
+    if (options.beingStopped?.(session)) return [];
     for (const wake of [...wakes.values()]) if (!wake.delivered_at && takerOf(wake) === session) tookAlready(wake);
     const waits = all().filter((w) => !w.delivered_at && (!w.taken_back || onItsWay(w))).sort((a, b) => a.received_at.localeCompare(b.received_at));
     const own = waits.filter((w) => w.session === session);
@@ -371,7 +375,7 @@ export function createInboxFarWakes(options: {
     return all().filter((w) => w.reply_id === reply);
   };
 
-  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, now: () => now().getTime() });
+  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, beingStopped: options.beingStopped, now: () => now().getTime() });
 
   /** A cloud agent's wake of `id` for `session` changed (inbox-cloud-wake.ts): kept on its far wake. */
   const recordCloudWake = (session: string, id: string, cloud: InboxCloudWake): FarWake | null => {

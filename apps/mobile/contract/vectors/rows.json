@@ -164,11 +164,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -198,11 +199,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -232,11 +234,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -266,11 +269,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -300,11 +304,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -333,11 +338,12 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": null,
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -367,11 +373,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -465,11 +472,12 @@
         "snooze",
         "unsnooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -498,11 +506,12 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": null,
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -532,11 +541,12 @@
         "snooze",
         "unsnooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -597,11 +607,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -632,11 +643,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -666,11 +678,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -701,11 +714,12 @@
         "snooze",
         "mark-unread",
         "hide-pulls",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -767,11 +781,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 2,
@@ -801,11 +816,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -835,11 +851,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -873,11 +890,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       }
     },
     {

@@ -98,6 +98,7 @@ import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
 
 import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+import { agentDone, agentNotDone } from "./inbox-agent-done";
 export { INBOX_MCP_TOOLS };
 
 /**
@@ -240,7 +241,11 @@ export const SEND_BODY_DESCRIPTION = INBOX_BODY_GUIDE;
 
 const AGENT_SESSION_DESCRIPTION =
   "Your session id. The `plannotator inbox mcp` shim fills it. read_thread's asked_by \"me\" matches on it.";
-/** resolve_message's `agent_session`: it is there for `moved_to` only (the thread it names must hold a question your session asked). */
+/** The words tested on agents (2026-12-28): their work over, never what the person has read, which no agent knows. The plugins know an Inbox that has Done by them (connection.ts `agentLeadOf`). */
+export const RESOLVE_MESSAGE_DESCRIPTION =
+  "Put the thread a message belongs to in the person's Done list: its work is over, with or without a pull request, and nothing in it is left to do, to wait for or to ask. Do it right after your last message there. What they have not read yet stays new for them. A question you ask there later brings it back; resolved: false does too. Also when you moved its questions to another thread (moved_to).";
+
+/** resolve_message's `agent_session`: whose Done it is, and for `moved_to` (the thread it names must hold a question your session asked). */
 const RESOLVE_AGENT_SESSION_DESCRIPTION =
   "Your session id. The `plannotator inbox mcp` shim fills it. moved_to needs it: the thread it names must hold a question your session asked.";
 
@@ -1535,7 +1540,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             .array(z.string())
             .optional()
             .describe(
-              `Files to show the person beside your message, e.g. ["docs/plan.md", "proto/admin.html", "src/retry.mjs"]: absolute (anywhere you can read) or relative to project_path. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML (its frames load from its folder; its images from anywhere on this computer, or the web) open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time and the paused frame's path); source code, scripts and other text open as code with line comments; PDFs and anything else are offered as a download. Folders and .env files are refused. The Inbox keeps the version you sent and shows the file as it is now, saying when it changed. The person's annotations, including comments on images and code lines, come back in their reply. Each attachment's kind in the result is markdown, text, html, mermaid, graphviz, code, image, video, pdf or file; treat any other as file. A markdown link to an attached file in the body, e.g. [the mock](proto/admin.html), opens it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE}`,
+              `Files to show the person beside your message, e.g. ["docs/plan.md", "proto/admin.html", "src/retry.mjs"]: absolute (anywhere you can read) or relative to project_path. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML (its frames load from its folder; its images from anywhere on this computer, or the web) open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time and the paused frame's path); source code, scripts and other text open as code with line comments; PDFs and anything else are offered as a download. Folders and .env files are refused. The Inbox keeps the version you sent and shows the file as it is now, saying when it changed. When the person may have a file open, change it in small edits, one part at a time, instead of writing the whole file again. They see each change land where it is. The person's annotations, including comments on images and code lines, come back in their reply. Each attachment's kind in the result is markdown, text, html, mermaid, graphviz, code, image, video, pdf or file; treat any other as file. A markdown link to an attached file in the body, e.g. [the mock](proto/admin.html), opens it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE}`,
             ),
           // One file the person approves (inbox-attachment-approval.ts): added to attachments when missing.
           approval: z.string().optional().describe(INBOX_APPROVAL_FIELD_DESCRIPTION),
@@ -1942,9 +1947,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   server.registerTool(
     "resolve_message",
     {
-      title: "Resolve a thread",
+      title: "Move a thread to Done",
       description:
-        "Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (moved_to). resolved: false reopens it. Its questions read as closed; the person sees the thread as Archived.",
+        RESOLVE_MESSAGE_DESCRIPTION,
       inputSchema: z
         .object({
           message_id: z.string().describe("Any message id in the thread, or the thread id."),
@@ -1957,13 +1962,20 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input) =>
       guarded(async () => {
-        // A thread only a linked machine holds: archived there, as this agent's archive (`rename_thread` goes the same way).
+        // A thread only a linked machine holds: Done there, as this agent's (`rename_thread` goes the same way).
         if (!store.message(ownMessageId(store, input.message_id)) && input.moved_to === undefined && context.resolveOnMachine) {
           const resolved = input.resolved ?? true;
           const far = await context.resolveOnMachine(input.message_id, resolved, { session: input.agent_session ?? null, host: null });
           if (!far) throw new InboxError("message_not_found", `No message ${input.message_id}.`);
           if (far.held) return ok(far.held, { thread_id: input.message_id, machine: far.machine, held: far.held });
+          if (far.done) return ok(far.done.text, { thread_id: input.message_id, machine: far.machine, done: far.done.moved });
           return ok(`Thread ${input.message_id} on ${far.name} is ${far.resolved_at ? "resolved" : "open"}.`, { thread_id: input.message_id, machine: far.machine, resolved_at: far.resolved_at });
+        }
+        const threadId = input.moved_to === undefined ? store.message(ownMessageId(store, input.message_id))?.thread_id : undefined;
+        if (threadId) {
+          const session = input.agent_session ?? null;
+          const done = input.resolved === false ? agentNotDone(store, threadId) : agentDone(store, threadId, { session, host: null }, context.agentLive ?? (() => false));
+          return ok(done.text, { thread: store.threadSummary(threadId), done: done.moved });
         }
         const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.

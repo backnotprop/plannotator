@@ -664,10 +664,7 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     );
     expect(others.threads).toHaveLength(0);
 
-    const resolved = structured<{ thread: { resolved_at: string | null } }>(
-      await client.callTool({ name: "resolve_message", arguments: { message_id: sendJson.reply.id } }),
-    );
-    expect(resolved.thread.resolved_at).not.toBeNull();
+    expect((await post(server, `/api/inbox/messages/${sent.message_id}/resolve`, { resolved: true })).status).toBe(200);
     const closed = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.thread_id}`)).json();
     expect(closed.thread.messages[0].questions.map((q: InboxQuestion) => q.state)).toEqual(["closed", "closed"]);
     const late = await post(server, `/api/inbox/messages/${sent.message_id}/reply`, { idempotency_key: "late", words: "one more" });

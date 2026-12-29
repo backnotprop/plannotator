@@ -410,7 +410,8 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     else body?.scrollTo({ top: 0 });
   };
 
-  const author = useThreadAuthorName(thread.thread_id)(message) ?? agentName(message.author); // as the thread names it
+  const nameOf = useThreadAuthorName(thread.thread_id);
+  const author = nameOf(message) ?? agentName(message.author); // as the thread names it
   // Whether the thread's owner can take a question now: the review's Ask on selected lines shows only then.
   const canAsk = useCanAsk(thread.thread_id, !readOnly && isReview);
   // Context notes (approval "inbox-context-notes"): the guide's and the thread agent's `:::note` blocks, each a row
@@ -421,6 +422,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     message,
     snapshot,
     files,
+    nameOf,
   });
   const noteRows = useContextNotes(contextNotes, {
     ...(onAsk && !readOnly ? { onAskAgain: (note) => onAsk(askAgainWords(note)) } : {}),
