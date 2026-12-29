@@ -15,7 +15,7 @@ import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
 import { openOrder, useOpenAll } from '../thread/openAll';
-import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeHeld, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -1703,8 +1703,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const returnFocus = useRef<{ el: HTMLElement; selector: string | null } | null>(null);
   /**
    * `saved`: the place to put back. `placedTop`: the scrollTop it was put back at; a scroll elsewhere (the person,
-   * `n`, a jump to a card) means the place on screen is the one to read next time, else `saved` is kept as it
-   * was (beside a file the thread is narrower and taller, and reading it there would lose what a clamp cost).
+   * `n`, a jump to a card) means the place on screen is the one to read next time, else `saved` is kept as it was (beside
+   * a file, or while a closed one's place is still held, the width is not the thread's own: reading there loses the place).
    */
   const place = useRef<{ committed: string; read: string | null; saved: ThreadPlace | null; placedTop: number | null }>({ committed: placeKey, read: null, saved: null, placedTop: null });
   // Read in render, not in an effect: by the time any effect runs React has committed the new layout (the
@@ -1717,8 +1717,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // The opener counts only when it opens the file that is opening now (not a button pressed a moment ago).
     const recent = lastOpener.current && performance.now() - lastOpener.current.at < 2000 ? lastOpener.current : null;
     const opener = sameThread && was.file === 'none' && file && recent && opensFile(recent.el, file.id) ? recent : null;
+    const untouched = (was.file !== 'none' || (!opener && body !== null && placeHeld(body))) && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
     stopHold();
-    const untouched = was.file !== 'none' && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
     if (!sameThread) place.current.saved = null;
     else if (placeShown(was) && body && !untouched) {
       place.current.saved = capturePlace(body, opener?.el ?? null);

@@ -102,8 +102,8 @@
   html:root .pn-inbox .ib-sb[data-state="expanded"] ~ .ib-main { margin-left: 0; }
   /* As tall as the line of its buttons, so a reply on its way and the same one sent take the same room. */
   html:root .pn-inbox [data-co-chat] .ib-co-sent { min-height: 44px; }
-  /* The panel is 52px shorter than the window, so the sections' column is too: it must not move at the page's end. */
-  html:root .pn-inbox .ib-sside { max-height: calc(100dvh - 134px); }
+  /* The panel is shorter than the window, so the sections' column is too: it must not move at the page's end. */
+  html:root .pn-inbox .ib-sside { max-height: calc(100dvh - 90px - var(--ib-bar-h)); }
   html:root .pn-inbox .ib-main > :is(.ib-listcol, .ib-pane, .ib-view:not(.ib-full), .ib-prreview, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-co-side),
   html:root .pn-inbox .ib-main > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { border-radius: 0; background: transparent; box-shadow: none; border-color: transparent; }
   /* A face's parts take a layer when they move, not at rest: hundreds of them slow every scroll in the window. */

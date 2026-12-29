@@ -3292,7 +3292,7 @@ pre code.pn-code {
   .ib-peek, .ib-peek[data-visible] { transition: none; }
 }
 /* The edge: click to collapse, drag to resize, a separator for the keyboard. */
-.ib-shell > .ib-edge-pos { position: fixed; top: 0; bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
+.ib-shell > .ib-edge-pos { position: fixed; top: calc(var(--ib-tour-bar-h, 0px) + var(--ib-bar-h, 0px)); bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
 .ib-edge { position: relative; display: flex; width: 0; flex-shrink: 0; outline: none; }
 .ib-handle { position: relative; z-index: 10; width: 0; flex-shrink: 0; cursor: col-resize; }
 .ib-handle-track { position: absolute; top: 0; bottom: 0; left: -2px; right: -2px; transition: background-color 150ms; }

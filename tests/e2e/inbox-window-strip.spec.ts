@@ -188,9 +188,16 @@ test('peeking moves nothing, and the strip stays clear of the panel\'s heading',
   await page.waitForTimeout(400);
   await expect(page.locator('.ib-peek[data-visible]')).toHaveCount(1);
   expect(await toggleTakesPress(page)).toBe(true);
-  await page.mouse.down();
-  await page.mouse.up();
+  // Past the three buttons but over the panel, it stays; on the rest of the bar it goes, and Search takes the press.
+  await page.mouse.move(180, box.y + box.height / 2, { steps: 4 });
+  await page.waitForTimeout(400);
+  await expect(page.locator('.ib-peek[data-visible]')).toHaveCount(1);
+  await page.mouse.move(900, box.y + box.height / 2, { steps: 4 });
+  await expect(page.locator('.ib-peek[data-visible]')).toHaveCount(0);
+  await page.locator('[data-window-strip] .ib-sb-trigger').click();
   await expect.poll(() => state(page)).toBe('expanded');
+  // The sidebar's edge starts under the bar, so a press on the bar never lands on it.
+  expect(await page.locator('.ib-edge-pos').evaluate((el) => el.getBoundingClientRect().top)).toBe(strip);
   await page.close();
 });
 

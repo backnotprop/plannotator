@@ -53,7 +53,7 @@ export function WindowStrip({ desktop = false }: { desktop?: boolean }) {
   );
   return (
     <div className="ib-drail" data-window-strip="" data-desktop-rail={desktop ? '' : undefined}>
-      <span className="ib-drail-nav">
+      <span className="ib-drail-nav" data-peek-stays="">
         <SidebarTrigger />
         {desktop ? back : <Tip content="Back">{back}</Tip>}
         {desktop ? forward : <Tip content="Forward">{forward}</Tip>}

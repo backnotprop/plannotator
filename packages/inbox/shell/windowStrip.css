@@ -41,7 +41,8 @@
   /* The tour's own bar is above it, and holds a host's window buttons. */
   html:root .pn-inbox[data-tour] .ib-drail { top: var(--ib-tour-bar-h); }
   html:root .pn-inbox[data-tour] .ib-drail-nav { padding-left: 0; }
-  html:root .pn-inbox .ib-main { --ib-controls-left: 0px; }
+  /* `--ib-bar-took`: what the bar takes of the panel's height, for what is sized from the window's. */
+  html:root .pn-inbox .ib-main { --ib-controls-left: 0px; --ib-bar-took: calc(var(--ib-bar-h) - 8px); }
   /* The heading is on the line of the panel's heads. */
   html:root .pn-inbox .ib-side { padding-top: calc(var(--ib-bar-h) + 8px); }
   html:not([data-desktop]) .ib-brand { min-height: 30px; padding-bottom: 8px; gap: 8px; }
@@ -79,5 +80,6 @@ html[data-desktop] .ib-brand .ib-brand-desk {
      | the peek (50) | the strip while peeking (51, `data-sidebar-peeking`): over the panel's empty top row
      | sheets, menus and tooltips (60 and up) and dialogs (the top layer).
    Last in the file: these win over the rules above that place the strip. */
-html[data-sidebar-peeking] .ib-drail { z-index: 51; }
+html[data-sidebar-peeking] .ib-drail { z-index: 51; pointer-events: none; }
+html[data-sidebar-peeking] .ib-drail > * { pointer-events: auto; }
 html[data-ib-strip-covered] .ib-drail { visibility: hidden; }
