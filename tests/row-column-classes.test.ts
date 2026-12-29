@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const repo = join(import.meta.dir, '..');
-const ROW_COLUMNS = ['ib-w-proj', 'ib-w-head', 'ib-lend', 'ib-marks', 'ib-place-name', 'ib-steps-n'];
+const ROW_COLUMNS = ['ib-w-proj', 'ib-w-head', 'ib-lend', 'ib-marks', 'ib-place-name', 'ib-row-steps'];
 const ROW_SHEETS = ['inbox.css', 'look.css', 'rowTwoLines.css'].map((name) => `packages/inbox/${name}`);
 const ROW_SCOPE = /\.ib-(row|nrow|lrow|listcol|lbody)(?![-\w])/;
 

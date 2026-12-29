@@ -123,7 +123,7 @@ import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { askerMarks, OwnerLine, ReplyDelivery } from '../parts/ReplyDelivery';
-import { LostReply, useLostReplies } from '../parts/LostReply';
+import { LostReplies, useLostReplies } from '../parts/LostReply';
 import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
@@ -5089,7 +5089,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
-                {message !== last && message.no_turn?.map((session) => { const tag = message.tags?.find((t) => t.session === session); return <LostReply key={session} id={message.id} session={tag ? session : null} name={tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} />; })}
+                {message !== last && <LostReplies message={message} thread={thread} asked={askedBy(message)} nameOf={(tag) => tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} parked={parked} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>

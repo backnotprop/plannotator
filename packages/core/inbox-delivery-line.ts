@@ -59,6 +59,8 @@ export interface RecipientConnection {
   uncertain?: string[];
   /** Items Claude Code took for this session and never ran: not delivered, with Try again. Absent: none. */
   no_turn?: string[];
+  /** Items its connection took for a session a reply tags, and will never deliver: not delivered. Absent: none. */
+  stuck?: string[];
   handed?: string[];
   polls?: boolean;
   /** An agy CLI conversation not handed over yet: the command its agent runs once. The line says so, with Copy. Absent: none. */

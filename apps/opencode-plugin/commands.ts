@@ -132,7 +132,7 @@ export async function handleReviewCommand(
   let rawPatch: string;
   let gitRef: string;
   let diffError: string | undefined;
-  let initialFingerprint: string | undefined;
+  let initialFingerprint: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["fingerprint"];
   let initialFileIdentities: Record<string, string> | undefined;
   let userDiffType: DiffType | WorkspaceDiffType | undefined;
   let gitContext: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["gitContext"] | undefined;

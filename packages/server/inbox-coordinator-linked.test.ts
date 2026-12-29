@@ -10,7 +10,7 @@ import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-cla
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { createInboxWorld, destroyInboxWorld, personSends, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, thread as readThread, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
-import { COORDINATOR_LINKED_WAIT_MS, createLinkedCoordinatorDoor, createLinkedReadings, LINKED_LOOK_MS, type LinkedDoorDeps, type LinkedReadingsDeps } from "./inbox-coordinator-linked";
+import { COORDINATOR_LINKED_WAIT_MS, createLinkedCoordinatorDoor, createLinkedReadings, LINKED_LOOK_MS, LINKED_REREAD_MS, type LinkedDoorDeps, type LinkedReadingsDeps } from "./inbox-coordinator-linked";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { COORDINATOR_FILES_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
 realProcessTimeout();
@@ -1572,7 +1572,8 @@ describe("a coordinator's agents on a linked computer", () => {
 
       const settled = async (want: string[]) => {
         await linked();
-        await waitFor(`named: ${want.join(", ")}`, async () => (await named()).join() === want.join(), 20_000);
+        // The jump drops the link; a read of that computer that fails then comes again only after LINKED_REREAD_MS.
+        await waitFor(`named: ${want.join(", ")}`, async () => (await named()).join() === want.join(), LINKED_REREAD_MS + 15_000);
         // A read on its way to the other computer lands meanwhile.
         await Bun.sleep(1_500);
         expect(await named()).toEqual(want);

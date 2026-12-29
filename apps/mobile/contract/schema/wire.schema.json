@@ -4013,6 +4013,9 @@
         "start_place": {
           "$ref": "#/$defs/InboxDraftStartPlace"
         },
+        "send": {
+          "$ref": "#/$defs/InboxDraftSend"
+        },
         "v": {
           "type": "number",
           "const": 1
@@ -4113,6 +4116,23 @@
       "required": [
         "at",
         "preview"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxDraftSend": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "to"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -6275,6 +6295,12 @@
           "const": true
         },
         "no_turn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stuck": {
           "type": "array",
           "items": {
             "type": "string"
