@@ -154,7 +154,7 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread, place:
 }
 
 /** Every row's info, by thread, numbered in the order the list draws them. */
-export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, entryOf: (threadId: string) => InboxRankedThread, titleOf: (row: InboxListRow) => string, names: PriorityNames = () => true): Map<string, PriorityInfo> {
+export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, entryOf: (threadId: string) => InboxRankedThread, titleOf: (row: InboxListRow) => string, names: PriorityNames): Map<string, PriorityInfo> {
   const rows = sections.flatMap((section) => section.threads.map((row) => ({ row, key: key(row) })));
   rows.sort((a, b) => b.key.localeCompare(a.key) || a.row.thread_id.localeCompare(b.row.thread_id));
   const out = new Map<string, PriorityInfo>();
