@@ -13,7 +13,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { INBOX_STILL_OPEN_LINE } from '../../../../packages/core/inbox-questions'
-import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_INSTRUCTION, INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_TOOL_ACTIONS, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, INBOX_TAGGED_INSTRUCTION, inboxAlsoTaggedLine, inboxRedirectedLine, inboxTaggedLine, inboxWakeText, mcpAnswerOf } from './inbox-contract'
+import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_DONE_WAKE_LINE, INBOX_MESSAGE_INSTRUCTION, INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_TOOL_ACTIONS, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, INBOX_TAGGED_INSTRUCTION, inboxAlsoTaggedLine, inboxRedirectedLine, inboxTaggedLine, inboxWakeText, mcpAnswerOf } from './inbox-contract'
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
@@ -325,12 +325,12 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(lines[0]).toBe(`Plannotator Inbox: a reply (${replyId})`)
     expect(lines[1]).toBe(INBOX_WAKE_INSTRUCTION)
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
-    expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
+    expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body), done_known: true }))
     // The details line names the thread; the closing line ends the wake.
     expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled it, or it no longer matters, take it back: put its id in supersedes on your next message here. Your last message was just now]`)
     expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE)
     // The body sits whole above the closing line, after the first lines.
-    expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${lines.at(-1)}`)).toBe(true)
+    expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${INBOX_DONE_WAKE_LINE}\n\n${lines.at(-1)}`)).toBe(true)
     expect(text).toContain(words)
     w.proof(`turn.start ${turn.id}:\n${turn.text}\n`)
 
@@ -685,11 +685,11 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
 
     const turn = await waitFor('the New message turn', () => other.turns.find((t) => t.text.includes(message.id)))
     await Bun.sleep(3_000)
-    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: words })])
+    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: words, done_known: true })])
     const lines = other.host.submits[0]!.split('\n')
     expect(lines[0]).toBe(`Plannotator Inbox: Run finished. The export now streams rows to the file. (${message.id})`)
     expect(lines[1]).toBe(INBOX_MESSAGE_INSTRUCTION)
-    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
+    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
     expect(writer.host.submits).toEqual([])
     w.proof(`turn.start ${turn.id} in session-other:\n${turn.text}\n\nsession-writer submits: ${writer.host.submits.length}`)
 
@@ -744,7 +744,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const turn = await waitFor('the redirected reply turn', () => taker.turns.find((t) => t.text.includes(reply.id)))
     await Bun.sleep(3_000)
     expect(taker.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: bodyInWake(reply.body), redirected_from: 'Claude Code' }),
+      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: bodyInWake(reply.body), redirected_from: 'Claude Code', done_known: true }),
     ])
     const lines = taker.host.submits[0]!.split('\n')
     expect(lines[1]).toBe(INBOX_WAKE_INSTRUCTION)
@@ -803,7 +803,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const ownerTurn = await waitFor('the owner turn', () => owner.turns.find((t) => t.text.includes(reply.id)))
     await Bun.sleep(3_000)
     expect(owner.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: bodyInWake(reply.body), also_tagged: ['Claude Code'] }),
+      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: bodyInWake(reply.body), also_tagged: ['Claude Code'], done_known: true }),
     ])
     expect(owner.host.submits[0]!.split('\n')[2]).toBe(inboxAlsoTaggedLine(['Claude Code']))
     // Each woken once, no more.
@@ -850,7 +850,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const turn = await waitFor('the new-thread turn', () => session.turns.find((t) => t.text.includes(message.id)))
     await Bun.sleep(3_000)
     // The thread's subject is its short name; the wake asks the session to name the thread (its chip).
-    expect(session.host.submits).toEqual([inboxWakeText({ type: 'message', new_thread: true, name_thread: true, id: message.id, subject: 'Idea: show which session wrote each thread', thread_id: message.thread_id, body: words })])
+    expect(session.host.submits).toEqual([inboxWakeText({ type: 'message', new_thread: true, name_thread: true, id: message.id, subject: 'Idea: show which session wrote each thread', thread_id: message.thread_id, body: words, done_known: true })])
     expect(session.host.submits[0]!.split('\n').slice(1, 3)).toEqual([INBOX_NEW_THREAD_INSTRUCTION, INBOX_NAME_THREAD_LINE])
     w.proof(`turn.start ${turn.id} in session-compose:\n${turn.text}\n`)
     const delivered = await waitFor('the delivery record', async () => (await thread(w, message.thread_id)).messages[0]?.delivery)
@@ -905,7 +905,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     w.proof(`> the person presses Send now on ${replyId}`)
     const row = await waitFor('the row in the running turn', () => session.host.appended[0])
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
-    expect(withoutContext(row)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
+    expect(withoutContext(row)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body), done_known: true }))
     expect(session.host.notices).toHaveLength(1)
     expect(session.host.submits).toEqual([])
     w.proof(`$.session.append (user row, into the running turn):\n${row}\n`)
