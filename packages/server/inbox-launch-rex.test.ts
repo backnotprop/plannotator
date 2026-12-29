@@ -233,6 +233,20 @@ describe("Start in Rex", () => {
     expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "failed", cause: INBOX_RUN_REX_NOT_CONNECTED });
   });
 
+  test("Remove on one that never connected closes its tab, and keeps it listed when Rex would not", async () => {
+    const { clock, send, launch, panes, store } = setup();
+    const { root } = await send();
+    clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+    expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "failed" });
+    panes.closes = "refused";
+    expect(await launch.removeStart(root.id).then(() => "removed", (e) => e.code)).toBe("close_failed");
+    expect(store.message(root.id)!.launch!.deleted_at ?? null).toBeNull();
+    panes.closes = "closed";
+    await launch.removeStart(root.id);
+    expect(panes.closed.length).toBe(2);
+    expect(store.message(root.id)!.launch!.deleted_at).toBeTruthy();
+  });
+
   test("connected: working as the session polls; its Rex pane blocked on a prompt says so on the line, with the kind", async () => {
     const { clock, fake, store, statuses, send, launch } = setup();
     const { root } = await send();
