@@ -195,21 +195,25 @@ function shapesInView(): Promise<{ wide: number; narrow: number }> {
 }
 
 /**
- * Scroll the list so the row at `place` is in the middle of it: near its share of the list first, which draws it, then
- * by where it is, a frame apart, until it holds still.
+ * Scroll the list so the row at `place` is in the middle of it: near its share of the list first, then by the rows
+ * drawn there (the height of rows never drawn is a guess, so the share can land some rows short), then by where it is,
+ * a frame apart, until it holds still.
  */
 async function middle(place: number, on = page): Promise<void> {
-  await on.locator('.ib-listcol .ib-lbody').evaluate(async (el, { id, share }) => {
+  await on.locator('.ib-listcol .ib-lbody').evaluate(async (el, { id, share, order }) => {
     if (!el.querySelector(`[data-thread-id="${id}"]`)) el.scrollTop = share * el.scrollHeight - el.clientHeight / 2;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     for (let tries = 0; tries < 20; tries++) {
-      const target = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
-      const off = target.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 2;
-      if (Math.abs(off) < 2 && tries > 0) return;
+      const target = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`);
+      const near = target ?? [...el.querySelectorAll<HTMLElement>('[data-thread-id]')].at(-1)!;
+      const rect = near.getBoundingClientRect();
+      const rowsAway = order.indexOf(id) - order.indexOf(near.dataset.threadId!);
+      const off = rect.top + rowsAway * rect.height - el.getBoundingClientRect().top - el.clientHeight / 2;
+      if (target && Math.abs(off) < 2 && tries > 0) return;
       el.scrollTop += off;
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     }
-  }, { id: world.order[place]!, share: place / ROWS });
+  }, { id: world.order[place]!, share: place / ROWS, order: world.order });
   await expect(on.locator(`.ib-lbody [data-thread-id="${world.order[place]}"]`)).toBeInViewport();
 }
 
