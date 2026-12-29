@@ -15,6 +15,8 @@ import { LOGIN_ENV_FALLBACKS } from "./inbox-launch-env";
 import { createInboxRuns } from "./inbox-run";
 import { fileRunJournal } from "./inbox-run-journal";
 import { createInboxRunRoutes, openRunTerminal } from "./inbox-run-routes";
+import type { InboxSessionPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxHerdr } from "./inbox-herdr";
 import { runShellFor, systemClipboard } from "./inbox-run-shell";
 import { createInboxSecrets } from "./inbox-secrets";
 import { fileVault, spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
@@ -189,6 +191,9 @@ export function createInboxRunSetup(options: {
   computer: (viaDoor: boolean) => string;
   displayFolder: (path: string) => string;
   openInLauncher: InboxOpenInLauncher;
+  herdr: InboxHerdr;
+  /** Where a live session said it runs (inbox-sessions.ts `saidPlaceOf`), when that is a terminal on this computer. */
+  placeOf: (session: string) => InboxSessionPlace | null;
   /** A message's run state changed (null: every message, a secret saved or removed): windows read those cards again. */
   changed: (messageIds: readonly string[] | null) => void;
 }) {
@@ -198,6 +203,8 @@ export function createInboxRunSetup(options: {
     ? fileVault(join(dataDir, "inbox", "secrets"))
     : systemSecretVault({ platform: process.platform, dir: join(dataDir, "inbox", "secrets"), run: spawnVaultRun, env: process.env, which });
   const pwsh = process.platform === "win32" && !sandbox ? which("pwsh") : null;
+  const ownTerminal = () => options.openInLauncher.platform !== "linux" || options.openInLauncher.apps().some((app) => app.kind === "terminal");
+  const placeOf = (session: string | null) => (session ? options.placeOf(session) : null);
   return createInboxRunRoutes({
     store,
     serverSession: options.serverSession,
@@ -212,8 +219,12 @@ export function createInboxRunSetup(options: {
     door: options.door,
     computer: options.computer,
     displayFolder: (path) => options.displayFolder(macTmp(path)),
-    hasTerminal: () => options.openInLauncher.platform !== "linux" || options.openInLauncher.apps().some((app) => app.kind === "terminal"),
-    openTerminal: (folder) => openRunTerminal(options.openInLauncher, folder),
+    hasTerminal: async (session) => ownTerminal() || (await options.herdr.opensTab(placeOf(session))),
+    openTerminal: async (folder, session) => {
+      const tab = await options.herdr.openTab(placeOf(session), folder);
+      if (tab === "none") return openRunTerminal(options.openInLauncher, folder);
+      return tab === "opened" ? { ok: true, app: "Herdr" } : { ok: false, error: "Herdr did not open a tab." };
+    },
     changed: options.changed,
   });
 }
