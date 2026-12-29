@@ -37,7 +37,7 @@ export interface ContextNote {
   side: InboxNoteSide;
   lineStart: number;
   lineEnd: number;
-  /** The agent's words: plain text, never markup. */
+  /** The agent's words, inline Markdown. */
   text: string;
   /** guide, thread: the agent's name. */
   agent?: string;

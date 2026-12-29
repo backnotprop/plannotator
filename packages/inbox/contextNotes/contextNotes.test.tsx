@@ -44,14 +44,11 @@ function mount(notes: ContextNote[], actions: Parameters<typeof useContextNotes>
 
 const answer: ContextNote = { id: 't1', writer: 'thread', file: 'src/a.ts', side: 'new', lineStart: 4, lineEnd: 6, text: 'The retry lives here.', agent: 'Claude Code', asked: 'Why retry?' };
 
-test.skipIf(!hasDom)('a row is a button that opens its note in place, and nothing to reply, edit or post', () => {
+test.skipIf(!hasDom)('a note starts open, its button folds and opens it, and nothing to reply, edit or post', () => {
   const el = mount([answer], {});
   const button = el.querySelector<HTMLButtonElement>('[data-context-note-row="t1"] button.ib-ctxn-row')!;
-  expect(button.getAttribute('aria-expanded')).toBe('false');
   const body = el.querySelector(`#${CSS.escape(button.getAttribute('aria-controls')!)}`) as HTMLElement;
-  expect(body.hidden).toBe(true);
   expect(button.querySelector('.ib-ctxn-risk-mark')).toBeNull();
-  act(() => button.click());
   expect(button.getAttribute('aria-expanded')).toBe('true');
   expect(body.hidden).toBe(false);
   expect(body.textContent).toContain('you asked “Why retry?”');
@@ -60,6 +57,7 @@ test.skipIf(!hasDom)('a row is a button that opens its note in place, and nothin
   expect(words.some((w) => /reply|edit|post|delete/i.test(w))).toBe(false);
   act(() => button.click());
   expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(body.hidden).toBe(true);
 });
 
 test.skipIf(!hasDom)('the thread agent’s note is labelled with its name, as the thread names it (the owner, q-38221c8b)', () => {
@@ -74,21 +72,23 @@ test.skipIf(!hasDom)('the thread agent’s note is labelled with its name, as th
     return { label, name };
   };
   const named = head(answer);
-  expect(named.label).toBe('Claude Code');
+  expect(named.label).toStartWith('Claude Code');
   // The button's accessible name (its text) starts with the agent, never "Answer".
   expect(named.name.startsWith('Claude Code')).toBe(true);
   expect(named.name).not.toContain('Answer');
-  expect(head({ ...answer, agent: 'Codex' }).label).toBe('Codex');
+  expect(head({ ...answer, agent: 'Codex' }).label).toStartWith('Codex');
   // No name known: the thread's own word for an agent (format's agentName).
-  expect(head({ ...answer, agent: undefined }).label).toBe('An agent');
+  expect(head({ ...answer, agent: undefined }).label).toStartWith('An agent');
   // The other writers keep their words.
   expect(head({ ...answer, writer: 'guide' }).label).toBe('Review note');
 });
 
-test.skipIf(!hasDom)('a stale answer says the code changed, on which round, and asks again with its lines', () => {
+test.skipIf(!hasDom)('a stale answer starts folded, says the code changed, on which round, and asks again with its lines', () => {
   const asked: ContextNote[] = [];
   const el = mount([{ ...answer, stale: { round: 2, lines: [3, 5] } }], { onAskAgain: (note) => asked.push(note) });
-  act(() => el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!.click());
+  const button = el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!;
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  act(() => button.click());
   expect(el.querySelector('[data-context-note-row="t1"]')!.hasAttribute('data-stale')).toBe(true);
   expect(el.querySelector('[data-context-note-stale]')!.textContent).toContain('The code here changed after this answer (written on round 2, lines 3–5).');
   act(() => el.querySelector<HTMLButtonElement>('[data-context-note-ask-again]')!.click());
@@ -109,7 +109,6 @@ test.skipIf(!hasDom)('a risk shows High and the person’s rule', () => {
   expect(riskRow!.textContent).toContain('High');
   // Risk has its own gauge (q-9ad31b4e and the owner's pick).
   expect(riskRow!.querySelector('.ib-ctxn-risk-mark')).not.toBeNull();
-  act(() => riskRow!.click());
   expect(el.querySelector('[data-context-note-row="r-0"]')!.textContent).toContain('your rule “Anything in billing.”');
 });
 
@@ -118,7 +117,6 @@ test.skipIf(!hasDom)('a risk place with no rule of the person’s, and an answer
   const unasked: ContextNote = { ...answer, id: 't2', asked: undefined };
   const timed: ContextNote = { ...answer, id: 't3', asked: undefined, at: new Date().toISOString() };
   const el = mount([risk, unasked, timed], {});
-  for (const row of el.querySelectorAll<HTMLButtonElement>('button.ib-ctxn-row')) act(() => row.click());
   // No line saying who wrote it or why: the writer's word and the note's own words only.
   expect(el.querySelector('[data-context-note-row="r-0"] .ib-ctxn-by')).toBeNull();
   expect(el.querySelector('[data-context-note-row="t2"] .ib-ctxn-by')).toBeNull();
@@ -134,7 +132,6 @@ test.skipIf(!hasDom)('an open note says who and when on the writer’s line, and
   const timed: ContextNote = { ...answer, at: new Date().toISOString() };
   const el = mount([timed], {});
   const button = el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!;
-  act(() => button.click());
   const head = button.querySelector('.ib-ctxn-h')!;
   // On the name's line, in the row: "Claude Code · you asked “Why retry?” · <time>".
   const by = head.querySelector('.ib-ctxn-by')!;
@@ -148,22 +145,22 @@ test.skipIf(!hasDom)('an open note says who and when on the writer’s line, and
   const body = el.querySelector(`#${CSS.escape(button.getAttribute('aria-controls')!)}`)!;
   expect(body.querySelector('.sr-only')!.textContent).toContain('you asked “Why retry?”');
   expect(body.querySelector('.ib-ctxn-by')).toBeNull();
-  // Closed again: the first words, and no who-and-when on the line.
+  // Folded: the first words, and no who-and-when on the line.
   act(() => button.click());
   expect(button.querySelector('.ib-ctxn-by')).toBeNull();
   expect(button.querySelector('.ib-ctxn-first')!.textContent).toBe('The retry lives here.');
 });
 
-test.skipIf(!hasDom)('a note’s Markdown is drawn: words only on the closed row, formatted when open', () => {
+test.skipIf(!hasDom)('a note’s Markdown is drawn: formatted when open, words only when folded', () => {
   const el = mount([{ ...answer, text: 'Runs **twice** in `retry()`, see [the log](https://example.com/log).' }], {});
   const button = el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!;
-  expect(button.querySelector('.ib-ctxn-first')!.textContent).toBe('Runs twice in retry(), see the log.');
-  act(() => button.click());
   const words = el.querySelector('.ib-ctxn-t')!;
   expect(words.querySelector('strong')?.textContent).toBe('twice');
   expect(words.querySelector('code')?.textContent).toBe('retry()');
   expect(words.querySelector('a')?.getAttribute('href')).toBe('https://example.com/log');
   expect(words.textContent).not.toMatch(/\*\*|`/);
+  act(() => button.click());
+  expect(button.querySelector('.ib-ctxn-first')!.textContent).toBe('Runs twice in retry(), see the log.');
 });
 
 async function renderMessage(body: string, contextNotes?: { onOpen?: (note: InboxNoteBlock) => void }) {
