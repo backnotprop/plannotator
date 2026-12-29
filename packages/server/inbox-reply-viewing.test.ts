@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_DONE_WAKE_LINE, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { inboxViewingLine } from "@plannotator/shared/inbox/uploads";
 import { inboxWakeText as modWakeText } from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexQueueMessage } from "./inbox-codex-wake";
@@ -90,6 +90,8 @@ test("the viewing line in the wake: after the words, under the details line, bef
     WORDS,
     "",
     line,
+    "",
+    INBOX_DONE_WAKE_LINE,
     "",
     "[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]",
   ];

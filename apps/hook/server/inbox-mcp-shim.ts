@@ -106,8 +106,8 @@ import { isAbsolute } from "node:path";
 const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "card", "steps", "thread_pulls", "routine", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 /**
  * The filled tools that take no project: thread steps name their thread, resolve_message its message, and
- * rename_thread its thread (their schemas are strict, so no `project_path`). resolve_message takes the session only
- * with `moved_to` (a plain archive is sent untouched, as an older Inbox's strict schema takes it), never an author;
+ * rename_thread its thread (their schemas are strict, so no `project_path`). resolve_message takes the session (whose
+ * Done it is, and `moved_to`'s check) and no author;
  * rename_thread takes the session (a new name routes for that session) and no author (its schema has no `agent_name`).
  */
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
@@ -591,8 +591,6 @@ export function fillInboxToolArguments(
     return { ...message, params: { ...message.params, arguments: args } };
   }
   if (!FILLED_TOOLS.has(name)) return message;
-  // A plain archive goes as before: an older Inbox's strict resolve_message schema has no agent_session.
-  if (name === "resolve_message" && (message.params.arguments as Record<string, unknown> | undefined)?.moved_to === undefined) return message;
   const args = { ...((message.params.arguments as Record<string, unknown> | undefined) ?? {}) };
   if (!NO_PROJECT_TOOLS.has(name) && args.project_path === undefined && args.reply_to === undefined) {
     // The session the call is filed as: the agent's own, else the host session it adopts below.

@@ -460,7 +460,7 @@ done`;
     }
     if (PROJECT_ONLY_TOOLS.has(name)) {
       args.project_path ??= folder;
-    } else if (FILLED_TOOLS.has(name) && !(name === "resolve_message" && args.moved_to === undefined)) {
+    } else if (FILLED_TOOLS.has(name)) {
       if (!NO_PROJECT_TOOLS.has(name) && args.project_path === undefined && args.reply_to === undefined) args.project_path = folder;
       args.agent_session = who.session;
       if (AUTHOR_TOOLS.has(name)) {

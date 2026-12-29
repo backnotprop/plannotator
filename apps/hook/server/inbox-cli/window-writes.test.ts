@@ -109,6 +109,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST far-delivered": "n/a",
   "POST agent-close": "n/a",
   "POST coordinator-linked": "n/a",
+  // A linked machine's agent's resolve_message, sent by that machine.
+  "POST threads/:id/agent-done": "n/a",
   "POST swarm": "not yet",
   "POST threads/:id/swarm": "not yet",
   "POST threads/:id/swarm/add": "not yet",

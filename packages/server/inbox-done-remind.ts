@@ -5,7 +5,7 @@
  *
  * Only for work that ended after this Inbox first ran with the reminder, plus `SETTLE_MS`: what a first start reads
  * about pull requests merged long ago never tells anyone. Never a thread the person moved to
- * Done themselves. Only while the agent is connected: the note never starts one
+ * Done themselves, or an agent did. Only while the agent is connected: the note never starts one
  * that stopped (`ship_note` `done`, inbox-launch.ts and inbox-cloud-wake.ts). The note in the thread, which no window
  * draws (core `isInboxUndrawnNote`), is the record that it was told, so a restart tells nobody twice; the log names it.
  */
@@ -25,7 +25,7 @@ export const DONE_REMIND_QUIET_MS = 10 * 60_000;
 /** An agent that was away this long after the end is not told any more. */
 export const DONE_REMIND_FOR_MS = 24 * 60 * 60_000;
 
-type Store = Pick<InboxStore, "allThreadPulls" | "doneMark" | "threadSteps" | "threadMessageIds" | "message" | "questionsOf" | "threadOwner" | "tellShip">;
+type Store = Pick<InboxStore, "allThreadPulls" | "agentDone" | "doneMark" | "threadSteps" | "threadMessageIds" | "message" | "questionsOf" | "threadOwner" | "tellShip">;
 
 export interface InboxDoneRemindDeps {
   store: Store;
@@ -79,7 +79,7 @@ export function createInboxDoneRemind(deps: InboxDoneRemindDeps) {
 
   const remind = (threadId: string, ended: number, at: number): void => {
     const root = store.message(threadId);
-    if (!root || root.resolved_at !== null || shipItOn(root.ship_it) || store.doneMark(threadId)?.done) return;
+    if (!root || root.resolved_at !== null || shipItOn(root.ship_it) || store.doneMark(threadId)?.done || store.agentDone(threadId)) return;
     const list = store.threadSteps(threadId).filter((one) => one.steps.length > 0).sort(inboxStepsNewestFirst)[0];
     if (!list?.steps.some((step) => step.status === "todo" || step.status === "doing")) return;
     // A step that waits on the person holds the thread, not the agent.

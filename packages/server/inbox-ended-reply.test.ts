@@ -18,6 +18,7 @@ import {
   INBOX_REDIRECTED_NAME_MAX,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_INSTRUCTION,
   INBOX_WAKES_META_KEY,
   inboxRedirectedLine,
@@ -275,7 +276,7 @@ describe("the Pi and OpenCode wake (agent-link) for a redirected reply", () => {
       expect(lines[2]).toBe(inboxRedirectedLine("Claude Code", sent.id));
       // The details line says what stays open, so the stored body's own sentence stays out of the wake.
       expect(sent.body).toContain("still open");
-      expect(delivered[0]!.text.endsWith(`\n\nGo with backoff.\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+      expect(delivered[0]!.text.endsWith(`\n\nGo with backoff.\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
       let delivery: unknown = null;
       for (let i = 0; i < 100 && !delivery; i++) {
         delivery = (await thread(server, asked.thread_id)).messages.find((m) => m.id === sent.id)?.delivery ?? null;

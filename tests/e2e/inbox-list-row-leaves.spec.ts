@@ -190,7 +190,7 @@ const ways: Way[] = [
 ];
 ways.push(
   { at: 'archived in another window', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
-  { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived by an agent\'s command', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true, by: { host: 't3-code' } }) },
   ...[false, true].map((edge): Way => ({ at: `picked from far above the view to its first row${edge ? ', on its edge' : ''}`, places: [0], picking: true, from: async () => {
     await plain();
     await pick([(await seen())[0]!.id]);
@@ -205,7 +205,7 @@ ways.push(
     await archivePicked();
     await expect.poll(() => page.evaluate(async () => (await (await fetch('/api/inbox/threads/archived?limit=100')).json()).threads.length), { timeout: 15_000 }).toBeGreaterThan(50);
   } })),
-  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
 );
 for (const { at, places, act, picking, from = plain } of ways)
   test(`${at}: the rows above stay and the next one comes up`, async () => {

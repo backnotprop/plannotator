@@ -580,6 +580,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
+import { AGENT_DONE_MARK, agentDone, agentNotDone } from "./inbox-agent-done";
 import { createInboxDoneRemind } from "./inbox-done-remind";
 import { createInboxPullEnds } from "./inbox-pull-ends";
 import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
@@ -2855,6 +2856,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A message id there is its thread's, found as send_message finds it (inbox-mcp-far-reply.ts `placeOf`).
     snoozeOnMachine: async (id, until) => (machines ? machines.snoozeThread(await farThreadIdOf(id), until) : null),
     renameOnMachine: async (id, input) => (machines ? machines.renameThread(await farThreadIdOf(id), input) : null),
+    agentLive: (session) => agentLive(session),
     resolveOnMachine: async (id, resolved, agent) => (machines ? machines.resolveThread(await farThreadIdOf(id), resolved, agent) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
@@ -3191,7 +3193,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     const withTags = (row: InboxListRow, tags: string[] | undefined): InboxListRow => (tags ? { ...row, tags } : row);
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
-    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id), (id) => store.doneMark(id), (id) => store.waitingPlanAt(id));
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadDoneLog(id), (id) => store.doneMark(id), (id) => store.waitingPlanAt(id), (id) => store.agentDone(id));
     const stepsOf = new Map<string, InboxSteps[]>();
     for (const list of checklists ?? []) {
       const lists = stepsOf.get(list.thread_id);
@@ -3225,6 +3227,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         snooze && inboxSnoozeRunning(snooze.until, now),
         rankedIds.has(id),
         store.doneMark(id),
+        store.agentDoneMark(id),
         store.snoozeBacks().get(id),
         tags?.join(),
         acted.at(id),
@@ -6515,17 +6518,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (one) return { ...command, ...context, subagent: one };
     // No list of the session's there yet: a reply that answers its questions carries the line that says when to start
     // one (`steps_start`), never a plain reply or a 👍, and never once the session has kept a list there.
-    if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls };
+    const doneKnown = receiver && !command.reask && !command.tagged ? { done_known: true as const } : {};
+    if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls, ...doneKnown };
     const list = store.stepsOf(reply.thread_id, receiver);
-    if (!list) return { ...command, ...context, ...withPulls, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
+    if (!list) return { ...command, ...context, ...withPulls, ...doneKnown, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
     const steps = inboxStepsWakeOf(list, Date.now());
-    return { ...command, ...context, ...withPulls, ...(steps ? { steps } : {}) };
+    return { ...command, ...context, ...withPulls, ...doneKnown, ...(steps ? { steps } : {}) };
   };
   /** The command for a session on a linked computer. One known to be too old for `fetch_file` gets the paths, as before. */
   const farCommandOf = (reply: InboxMessage, session: string, now: boolean): InboxReplyCommand => {
-    const command = replyCommandWorded(reply, now, session);
+    const worded = replyCommandWorded(reply, now, session);
     const machine = store.farSessions(reply.thread_id).get(session)?.machine ?? store.sessionMachine(session);
     const marks = machines?.peerLinks().find((peer) => peer.id === machine)?.list?.marks;
+    // An older computer's resolve_message there archives: its agent is not told of Done.
+    const { done_known: _done, ...plain } = worded;
+    const command = marks?.includes(AGENT_DONE_MARK) ? worded : plain;
     if (command.handed_away || (marks && !marks.includes(AGENT_READ_MARK))) return command;
     return { ...command, body: farWakeBody(store.dir, reply, command.body, phones?.machineDoor.computerName() ?? thisComputerName()) };
   };
@@ -8512,7 +8519,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
   shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
   shipIt.resume();
-  const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: (session) => live.isSessionLive(session) || farTags.lists(session), stepsOn: agentStepsOn });
+  const agentLive = (session: string) => live.isSessionLive(session) || farTags.lists(session);
+  const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: agentLive, stepsOn: agentStepsOn });
   doneRemind.start();
   const pullEnds = createInboxPullEnds({ store, states: threadPullStates });
   /** A coordinator's held threads that are stuck now, each with why (set below, once its threads can be read). `list`: one read to share. */
@@ -12983,6 +12991,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // (store.renameThread). The same guards as every window write. A linked machine's window and a phone send it
       // through the door (`threads/:id/name`, mark `thread-name`). An agent's `rename_thread` on a linked machine comes
       // the same way with `agent` (mark `agent-rename`, inbox-machines.ts renameThread): that agent's rename.
+      // An agent's `resolve_message` from a linked computer (inbox-machines.ts resolveThread; mark `agent-done`), never on
+      // the archive's route: held for a computer that is away, that one is drawn archived, unread or not.
+      const agentDoneMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/agent-done$/.exec(path);
+      if (agentDoneMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const threadId = agentDoneMatch[1]!;
+        if (store.message(threadId)?.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+        const { session, host } = (body.agent ?? {}) as { session?: unknown; host?: unknown };
+        const agent = { session: typeof session === "string" ? session : null, host: typeof host === "string" ? host : null };
+        const done = body.done === false ? agentNotDone(store, threadId) : agentDone(store, threadId, agent, agentLive, typeof body.newest_at === "string" ? body.newest_at : undefined);
+        return json({ done });
+      }
+
       const threadNameMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (threadNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);

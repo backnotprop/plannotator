@@ -1,12 +1,12 @@
 /**
  * The row's `done` (core inbox-done.ts, the Done list): how and when the thread's work ended, from its PRs' stored
  * states and its newest checklist (only while the Checklist switch is on: `lists` null otherwise), or the person's Done
- * (`markOf`). One pass over the stored PRs and lists per list read; this Inbox's own rows only (a linked machine's rows
+ * (`markOf`), or an agent's (`agentOf`, one that still stands). One pass over the stored PRs and lists per list read; this Inbox's own rows only (a linked machine's rows
  * carry their own, from there). A marked one, and an unread one, read their messages' log (`logOf`, core
  * `inboxDoneLogOf`). A plan older than the person's Done waits no more (`planAt`: the waiting plan's time).
  */
 import { inboxSectionOf } from "@plannotator/core/inbox-list";
-import { inboxDoneAnswerUnread, inboxDoneOf, type InboxDoneLogEntry, type InboxDoneMark } from "@plannotator/core/inbox-types";
+import { inboxDoneAnswerUnread, inboxDoneOf, type InboxAgentDone, type InboxDoneLogEntry, type InboxDoneMark } from "@plannotator/core/inbox-types";
 import type { InboxListRow, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
 
 export function doneRowDecorator(
@@ -15,6 +15,7 @@ export function doneRowDecorator(
   logOf: (threadId: string) => readonly InboxDoneLogEntry[] = () => [],
   markOf: (threadId: string) => InboxDoneMark | null = () => null,
   planAt: (threadId: string) => string | null = () => null,
+  agentOf: (threadId: string) => InboxAgentDone | null = () => null,
 ): (row: InboxListRow) => InboxListRow {
   const pullsOf = new Map<string, InboxThreadPull[]>();
   for (const pull of pulls) {
@@ -33,8 +34,9 @@ export function doneRowDecorator(
     const threadPulls = pullsOf.get(row.thread_id) ?? [];
     const steps = latest.get(row.thread_id)?.steps ?? null;
     const mark = markOf(row.thread_id);
-    if (threadPulls.length === 0 && !steps && !mark) return row;
-    const done = inboxDoneOf(threadPulls, steps, mark, mark ? logOf(row.thread_id) : []);
+    const agent = agentOf(row.thread_id);
+    if (threadPulls.length === 0 && !steps && !mark && !agent) return row;
+    const done = inboxDoneOf(threadPulls, steps, mark, mark ? logOf(row.thread_id) : [], agent);
     if (!done) return row;
     if (done.marked_at !== undefined) return { ...(row.plan_waiting && (planAt(row.thread_id) ?? "") <= done.marked_at ? withoutPlan(row) : row), done };
     return { ...row, done: row.unseen > 0 && inboxDoneAnswerUnread(logOf(row.thread_id), row.unseen) ? { ...done, answer_unread: true } : done };

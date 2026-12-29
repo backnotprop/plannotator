@@ -109,7 +109,7 @@ export class SimAgent {
     return this.call('add_rule', { rule, reply_to: replyTo });
   }
 
-  /** resolve_message: the agent archives the thread; `movedTo`, the thread its questions were asked again in. */
+  /** resolve_message: the agent moves the thread to Done; with `movedTo`, the thread its questions were asked again in, it archives it. */
   resolve(messageId: string, movedTo?: string): Promise<Structured> {
     return this.call('resolve_message', { message_id: messageId, ...(movedTo ? { moved_to: movedTo } : {}) });
   }
