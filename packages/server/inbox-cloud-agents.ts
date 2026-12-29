@@ -33,7 +33,7 @@ import { linkThroughText } from "@plannotator/core/inbox-link-through";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { encodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
-import type { InboxAgentCloudSession, InboxProject } from "@plannotator/core/inbox-types";
+import type { InboxAgentCloudSession, InboxMessage, InboxProject } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import { postCloudWebhook } from "./inbox-cloud-post";

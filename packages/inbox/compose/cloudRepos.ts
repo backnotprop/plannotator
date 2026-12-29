@@ -52,7 +52,7 @@ export function cloudBranches(repo: InboxCloudRepo, picked?: InboxCloudRepoCheck
 
 /** What Claude would start without, or take from the computer, said before Send. */
 export function cloudNote(at: CloudAt, unpushed: number | null, place: string): string | null {
-  if (at.repo.uploads) return `${at.repo.github ? 'Claude had no access to it on GitHub last time, so it' : 'Not on GitHub: Claude'} gets a copy from ${place}, uncommitted changes to tracked files too. It must be under 100 MB.`;
+  if (at.repo.uploads) return `${at.repo.github ? 'No access on GitHub last time' : 'Not on GitHub'}: Claude copies it from ${place}, uncommitted tracked changes too (under 100 MB).`;
   if (!unpushed) return null;
   return unpushed === 1 ? `1 commit on ${place} isn’t on GitHub yet, so Claude starts without it.` : `${unpushed} commits on ${place} aren’t on GitHub yet, so Claude starts without them.`;
 }

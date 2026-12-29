@@ -31,5 +31,5 @@
 .ib-cp-cloudat > .ib-cp-cloudon { flex: 0 2 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-startline > .ib-cp-cloudat { flex: 0 1 auto; align-items: center; }
 .ib-cp-picker.ib-cp-rvpulls.ib-cp-cloudmenu:not([data-phone]) { top: 46px; left: auto; right: 14px; width: min(440px, calc(100% - 28px)); }
-.ib-cp-cloudnote { flex: none; padding: 0 16px 8px 72px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
+.ib-cp-cloudnote { flex: none; padding: 0 16px 8px 81px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
 .ib-cp[data-phone] .ib-cp-cloudnote { padding: 2px 18px 6px; }
