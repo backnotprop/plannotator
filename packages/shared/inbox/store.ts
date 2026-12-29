@@ -134,6 +134,9 @@ import {
   inboxPersonAnsweredSince,
   inboxPersonAnsweredAt,
   inboxDoneLogOf,
+  inboxAgentDoneStands,
+  type InboxAgentDone,
+  type InboxAgentDoneEntry,
   type InboxDoneLogEntry,
   isInboxActionReport,
   isInboxRunDivider,
@@ -241,6 +244,7 @@ import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef }
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes, type InboxSnoozeBacks } from "./snoozes";
 import { compareRanked } from "@plannotator/core/inbox-priority";
+import { readInboxAgentDone, writeInboxAgentDone } from "./agent-done";
 import { readInboxDoneMarks, writeInboxDoneMarks, type InboxDoneRecord } from "./done-marks";
 import { checkInboxPriorityRestore, INBOX_PRIORITY_NOT_YOURS, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
@@ -1857,6 +1861,7 @@ export class InboxStore {
   private priorityState: InboxPriorityState = { threads: [], off: [], items: [], added: [] };
   /** The person's Done and Not done (done-marks.ts), by thread: a file outside the event log. */
   private doneMarks: ReadonlyMap<string, InboxDoneRecord> = new Map();
+  private agentDoneMarks: ReadonlyMap<string, InboxAgentDone> = new Map();
   private doneMarksWritten = -Infinity;
   private doneMarksTimer: ReturnType<typeof setTimeout> | null = null;
   /** The last `priorityRanking()`: every list read asks for it, and only a store line, the Priority file or a snooze moves it. */
@@ -3806,11 +3811,48 @@ export class InboxStore {
 
   private loadDoneMarks(): void {
     this.doneMarks = new Map([...readInboxDoneMarks(this.dir)].filter(([id]) => this.isThreadRoot(id)));
+    this.agentDoneMarks = new Map([...readInboxAgentDone(this.dir)].filter(([id]) => this.isThreadRoot(id)));
   }
 
   /** The person's Done or Not done on the thread (done-marks.ts writes both), or null. */
   doneMark(threadId: string): InboxDoneRecord | null {
     return this.doneMarks.get(threadId) ?? null;
+  }
+
+  /** The last Done an agent gave the thread, whether or not it still counts. */
+  agentDoneMark(threadId: string): InboxAgentDone | null {
+    return this.agentDoneMarks.get(threadId) ?? null;
+  }
+
+  /** The agent's Done that still counts (core `inboxAgentDoneStands`), or null. */
+  agentDone(threadId: string): InboxAgentDone | null {
+    const mark = this.agentDoneMarks.get(threadId);
+    if (!mark) return null;
+    const person = this.doneMark(threadId);
+    const from = person && !person.done && person.at < mark.at ? person.at : mark.at;
+    const log = this.threadMessages(threadId).flatMap((m): InboxAgentDoneEntry[] => {
+      if (m.created_at <= from || m.taken_back_at) return [];
+      if (m.author.kind === "agent") return [{ by: "agent", session: m.author.session, at: m.created_at, asks: this.questionRecords(m.id).length > 0 }];
+      return isInboxPersonSend(m) ? [{ by: "person", session: null, at: m.created_at, asks: false }] : [];
+    });
+    const lists = this.threadSteps(threadId).map((list) => ({ session: list.agent.session, at: list.updated_at, left: list.steps.some((step) => step.status !== "done" && step.status !== "dropped") }));
+    return inboxAgentDoneStands(mark, person, log, lists) ? mark : null;
+  }
+
+  setAgentDone(threadId: string, mark: InboxAgentDone | null): void {
+    if (!mark && !this.agentDoneMarks.has(threadId)) return;
+    const marks = new Map(this.agentDoneMarks);
+    if (mark) marks.set(threadId, mark);
+    else marks.delete(threadId);
+    writeInboxAgentDone(this.dir, marks);
+    this.agentDoneMarks = marks;
+    this.pinsChanged();
+  }
+
+  /** No message came since the person moved the thread to Done. */
+  personDoneStands(threadId: string): boolean {
+    const mark = this.doneMark(threadId);
+    return mark?.done === true && !this.threadDoneLog(threadId).some((entry) => entry.at > mark.at);
   }
 
   /** `at`: an earlier mark's own time (Undo). Writes no store line; the windows and linked machines read the list again, as for a pin. */
@@ -11900,7 +11942,7 @@ export class InboxStore {
     if (held(this.snoozeList) || [...gone].some((id) => this.snoozeBackAt.has(id))) this.loadSnoozes();
     if (held(this.priorityState.threads) || held(this.priorityState.off) || held(this.priorityState.items) || held(this.priorityState.added)) this.loadPriority();
     this.flushDoneMarks();
-    if ([...gone].some((id) => this.doneMarks.has(id))) this.loadDoneMarks();
+    if ([...gone].some((id) => this.doneMarks.has(id) || this.agentDoneMarks.has(id))) this.loadDoneMarks();
     if ([...gone].some((id) => this.threadTagMarks.has(id))) this.loadThreadTags();
   }
 

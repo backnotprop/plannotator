@@ -6516,6 +6516,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "done",
                 "remind",
                 "stop",
                 "watch"
@@ -9364,12 +9365,19 @@
             }
           ]
         },
-        "back": {
+        "marked_at": {
+          "type": "string"
+        },
+        "agent_at": {
+          "type": "string"
+        },
+        "answer_unread": {
           "type": "boolean",
           "const": true
         },
-        "back_at": {
-          "type": "string"
+        "end_known": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

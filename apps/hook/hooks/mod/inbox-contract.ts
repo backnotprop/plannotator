@@ -630,6 +630,9 @@ export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with sev
 export const INBOX_ANSWERS_WAKE_LINE =
   'An answer that asks something back or thinks out loud is not a pick: read it back and wait for a yes. A yes covers that question only.'
 
+/** Where the agent reads the person's words: the one place it moved finished work to Done (10 of 10 runs, 0 of 10 from the tool's text alone). */
+export const INBOX_DONE_WAKE_LINE = 'When the work here is over, move the thread to Done with resolve_message.'
+
 /** A command's `steps` as the wake may print it, or null (absent, or not the Inbox's shape). */
 function wakeSteps(value: unknown): InboxStepsWake | null {
   if (!value || typeof value !== 'object') return null
@@ -670,6 +673,7 @@ export const INBOX_SEARCH_FIRST_RULE = 'Search before you say something was neve
 export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   send_message: "Message the person (markdown); with no reply_to or thread, it starts a new thread.",
   resolve_message: "Archive a thread once nothing in it is left to read or answer, or its questions moved (moved_to).",
+  // An Inbox through 0.29.61 archives on it: INBOX_DONE_LEAD is for one whose own words say Done.
   // What a read shows lives on `thread_id` (a field description does not count toward the 2,048).
   read_thread: 'Read a thread (thread_id); with no id, list your threads (asked_by "anyone": all).',
   search: 'Find messages by words, older ones too (read-only).',
@@ -677,6 +681,15 @@ export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   card: "A Board card for work that outlasts this reply: create it, then move it and say where it is as the work moves.",
   steps: INBOX_STEPS_ACTION_LINE,
 }
+
+/** resolve_message in the plugins' bundled list, used until an Inbox has run here: true of one that archives and of one that has Done. */
+export const INBOX_ARCHIVE_TOOL_DESCRIPTION =
+  'Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (moved_to). resolved: false reopens it.'
+
+/** resolve_message on an Inbox that moves the thread to Done. A plugin can be newer than its Inbox, so the Inbox's own words decide. */
+const INBOX_DONE_LEAD = 'Move a thread to Done: nothing left to do, wait for or ask; or its questions moved (moved_to).'
+const agentLeadOf = (tool: InboxToolInfo): string =>
+  tool.name === 'resolve_message' && tool.description.includes("the person's Done list") ? INBOX_DONE_LEAD : (INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description))
 
 /** A prototype is tried before it is sent (the owner approved these words 2026-11-15): after the option lines' `Prototype:`, and in --help's. */
 export const INBOX_PROTOTYPE_TRY_RULE = 'Open it and click through its main flow yourself before you send it.'
@@ -1289,7 +1302,7 @@ export function inboxAgentTool(
   const description = [
     words.lead,
     '',
-    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description)}`),
+    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${agentLeadOf(tool)}`),
     ...(options.wakes === false ? [] : ['', INBOX_TOOL_WAKE_NOTE]),
     '',
     // The Board off: no card action, one line that it exists (nothing changes while it is on).
@@ -2021,6 +2034,8 @@ export interface InboxReplyCommand {
    * an older connection ignores it.
    */
   steps_start?: true
+  /** This Inbox moves a thread to Done on resolve_message (one before it archives): the wake adds INBOX_DONE_WAKE_LINE. */
+  done_known?: true
   /**
    * The person's rules changed since the receiving session last heard them
    * (server inbox-rules-told.ts): the wake adds this paragraph after the
@@ -2688,7 +2703,7 @@ export function inboxSubagentByPersonText(one: { id: string; name: string }, did
 
 /** The wake of a reply that goes straight to the subagent it is for: the session's own lines (its steps, its PRs) left out. */
 export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = Date.now()): string {
-  const { subagent: _subagent, steps: _steps, steps_start: _start, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
+  const { subagent: _subagent, steps: _steps, steps_start: _start, done_known: _done, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
   // When the session last wrote says nothing to its subagent.
   const { replying_to, last_agent_at: _last, ...details } = context ?? { messages: 0, open_questions: 0, open_actions: 0 }
   const target = replying_to ? (({ subagent: _by, ...own }) => own)(replying_to) : null
@@ -3171,6 +3186,7 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    done_known?: unknown
     rules_changed?: unknown
     late?: unknown
     context?: unknown
@@ -3207,7 +3223,7 @@ export function inboxWakeText(
   const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
   const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${command.done_known === true ? `\n\n${INBOX_DONE_WAKE_LINE}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   // Written to one subagent, and not handed to it: this session passes it on.
   const { id: forId, name: forName } = (command.subagent && typeof command.subagent === 'object' ? command.subagent : {}) as Record<string, unknown>
