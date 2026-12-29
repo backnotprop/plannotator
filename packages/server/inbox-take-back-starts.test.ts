@@ -5,7 +5,7 @@
  */
 import "../../tests/setup/sandbox-data-dir";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessageWire, InboxReplyDraft } from "@plannotator/core/inbox-types";
@@ -173,7 +173,8 @@ for (const place of PLACES)
       const sent = await post(tagger, `/api/inbox/messages/${asked.id}/reply`, { words: "@Fake Agent checks it.", idempotency_key: `${other}-reply`, tags: [{ session, host: FAKE, label: "Fake Agent" }], seen_through_seq: Number.MAX_SAFE_INTEGER });
       expect([sent.status, sent.error]).toEqual([200, undefined]);
       const tagged = sent.reply.id as string;
-      if (place === "linked") await waitFor("its computer has the tag", () => readFileSync(join(root, "b", "inbox", "far-wakes.jsonl"), "utf8").includes(tagged), 20_000);
+      const farWakes = join(root, "b", "inbox", "far-wakes.jsonl");
+      if (place === "linked") await waitFor("its computer has the tag", () => existsSync(farWakes) && readFileSync(farWakes, "utf8").includes(tagged), 20_000);
       expect(await handed()).toEqual([]);
 
       release();
