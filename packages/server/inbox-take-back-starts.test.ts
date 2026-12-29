@@ -63,8 +63,8 @@ afterAll(async () => {
 });
 
 let n = 0;
-/** A reply to an agent that is busy, which starts `count` agents; all have started and none has the words. */
-async function replied(place: Place, count: number) {
+/** A reply to an agent that is busy, which starts `count` agents; all have started (but for `wait` false) and none has the words. */
+async function replied(place: Place, count: number, wait = true) {
   const key = `take-${++n}`;
   const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
   const asked = b.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-${key}`, name: "Claude Code" }, body: "Ship it?", wakes: true, idempotency_key: key }).message;
@@ -75,9 +75,9 @@ async function replied(place: Place, count: number) {
   expect([place, sent.status, sent.error]).toEqual([place, 200, undefined]);
   const reply = sent.reply.id as string;
   const started = async () => (await messages(asked.thread_id)).filter((m) => m.started_with?.reply === reply);
-  await waitFor(`${place}: started`, async () => (await started()).filter((m) => m.launch?.session_ref).length === count, 30_000);
+  if (wait) await waitFor(`${place}: started`, async () => (await started()).filter((m) => m.launch?.session_ref).length === count, 30_000);
   const takeBack = (window = true) => post(server, `${at}/messages/${reply}/take-back`, { idempotency_key: crypto.randomUUID() }, window);
-  return { thread: asked.thread_id, reply, words, started, takeBack, refs: (await started()).map((m) => m.launch!.session_ref!) };
+  return { thread: asked.thread_id, reply, words, started, takeBack, refs: (await started()).map((m) => m.launch?.session_ref ?? "") };
 }
 const ended = (ref: string) => fake.calls.filter((call) => call === `stop ${ref}` || call === `remove ${ref}`);
 
@@ -119,5 +119,32 @@ test("one of two won't stop: the reply and both lines stay, the one ended says s
     stopFails = null;
     expect((await takeBack()).status).toBe(200);
     expect((await messages(thread)).length).toBe(1);
+  }
+}, 60_000);
+
+test("pressed while an agent is still starting: it is ended once it started, and one that won't stop then keeps the reply and its line", async () => {
+  for (const place of PLACES) for (const fails of [true, false]) {
+    let release = () => {};
+    fake.faults.startGate = new Promise((done) => (release = done));
+    const { thread, reply, started, takeBack } = await replied(place, 1, false);
+    const pressed = takeBack();
+    await waitFor(`${place}: called off`, async () => !!(await started())[0]?.launch?.deleted_at, 5_000);
+    if (fails) stopFails = () => true;
+    release();
+    fake.faults.startGate = null;
+    const answer = await pressed;
+    stopFails = null;
+    if (!fails) {
+      expect([place, answer.status, (await messages(thread)).length]).toEqual([place, 200, 1]);
+      const ref = fake.calls.findLast((call) => call.startsWith("stop "))!.split(" ")[1]!;
+      expect(ended(ref)).toEqual([`stop ${ref}`, `remove ${ref}`]);
+      continue;
+    }
+    expect([place, answer.status, answer.code]).toEqual([place, 422, "cannot_take_back"]);
+    expect((await messages(thread)).map((m) => m.id)).toContain(reply);
+    const line = (await started())[0]!;
+    expect([line.launch!.deleted_at ?? null, !!line.launch!.session_ref, line.launch!.error ?? null, !!line.start_run]).toEqual([null, true, null, true]);
+    expect((await post(b, `/api/inbox/launch/${line.launch!.id}/stop`, {})).status).toBe(200);
+    expect((await takeBack()).status).toBe(200);
   }
 }, 60_000);
