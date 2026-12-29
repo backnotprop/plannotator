@@ -383,7 +383,7 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
+      {!filtered && <RowPlace row={row} project={project} place={place} tip={!phone} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
       {marks}
@@ -1041,7 +1041,7 @@ export function InboxList(props: InboxListProps) {
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
+                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id === 'waits' ? row.section : section.id))}
               </div>
             );
           })}

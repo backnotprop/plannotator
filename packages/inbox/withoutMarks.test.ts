@@ -72,11 +72,13 @@ test('an older linked computer’s mark that an event’s frame carries draws no
   }
 });
 
-test('what only waits on the person is not in Priority: a question, a checklist step, an answer picked and not sent', () => {
+test('what only waits on the person is in the folded band under Priority, never among the ranked: a question, a checklist step, an answer picked and not sent', () => {
   const rows = [row('asks', 9), row('step', 4, 'quiet', { steps_waiting: true }), row('picked', 3, 'waiting', { answered_not_sent: true })];
-  const drawn = (now: ReturnType<typeof entriesOf>) => prioritySections(model(rows).sections, now, now).flatMap((s) => s.threads).map((r) => r.thread_id);
-  expect(drawn(new Map())).toEqual([]);
-  expect(drawn(entriesOf([item('step', 'high')]))).toEqual(['step']);
+  const drawn = (now: ReturnType<typeof entriesOf>, band: boolean) => prioritySections(model(rows).sections, now, now).filter((s) => (s.id === 'waits') === band).flatMap((s) => s.threads).map((r) => r.thread_id);
+  expect(drawn(new Map(), false)).toEqual([]);
+  expect(drawn(new Map(), true)).toEqual(['asks', 'step', 'picked']);
+  expect(drawn(entriesOf([item('step', 'high')]), false)).toEqual(['step']);
+  expect(drawn(entriesOf([item('step', 'high')]), true)).toEqual(['asks', 'picked']);
 });
 
 test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {

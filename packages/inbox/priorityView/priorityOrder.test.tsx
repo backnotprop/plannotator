@@ -110,11 +110,17 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
   });
 
-  test('nothing ranked: the threads that wait stay out and the view says so, filtered too', () => {
+  test('nothing ranked: the view says so, and the threads that wait are behind one closed line, which opens', () => {
     const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } })], []);
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
     expect(host!.textContent).toContain('Nothing in Priority.');
+    const band = host!.querySelector<HTMLButtonElement>('[data-section-id="waits"] button.ib-band')!;
+    expect([band.textContent, band.getAttribute('aria-expanded')]).toEqual(['Waiting on you 2', 'false']);
+    act(() => band.click());
+    expect(rowIds()).toEqual(['wait', 'holds']);
+    expect(host!.querySelector('[data-priority-list], [data-priority-place]')).toBeNull();
+    act(() => band.click());
     act(() => writeListFilter({ ...PRIORITY, projects: ['prj_other'] }));
     expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter(NO_LIST_FILTER));
