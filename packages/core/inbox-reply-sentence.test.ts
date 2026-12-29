@@ -90,6 +90,7 @@ describe('a reply that answers nothing (approval inbox-words-only-reply)', () =>
       "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.",
       "No new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox.",
       "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+      "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
     ]) {
       expect(INBOX_STILL_OPEN_LINE.test(old)).toBe(true);
       // The person's own words after it are not the store's.

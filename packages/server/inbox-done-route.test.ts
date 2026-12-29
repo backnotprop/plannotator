@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { INBOX_SET_ASIDE_HEADING } from "@plannotator/core/inbox-questions";
 import { inboxRowInDone, type InboxListRow, type InboxListSection } from "@plannotator/core/inbox-types";
 import { startInboxServer, type InboxServer } from "./inbox";
 
@@ -120,4 +121,24 @@ test("the same question again after the person closed it: the agent hears no ans
     expect([session, onPurpose.isError ?? false, onPurpose.content[0]!.text]).toEqual([session, false, expect.any(String)]);
     expect((await rowOf(server, onPurpose.structuredContent.thread_id)).questions.open).toBe(1);
   }
+});
+
+test("the agent hears once, after the Undo time, that Done set its question aside; an Undo in time, or no question open, sends nothing", async () => {
+  const { server, send } = await setup({ setAsideDelayMs: 1000 });
+  const asked = (await send(ASK, "ses_a")).thread_id;
+  const undone = (await send(ASK, "ses_b")).thread_id;
+  const plain = (await send("The index is built.", "ses_c")).thread_id;
+  const notes = async (id: string) =>
+    ((await (await fetch(url(server, `/api/inbox/threads/${id}`))).json()) as { thread: { messages: { body: string; author: { kind: string } }[] } }).thread.messages.filter((m) => m.author.kind === "person").map((m) => m.body.split("\n")[0]);
+  await press(server, asked, { done: true, press: "press-0007" });
+  await press(server, asked, { done: true, press: "press-0007" });
+  await press(server, undone, { done: true, press: "press-0008" });
+  await press(server, undone, { undo: "press-0008" });
+  await press(server, plain, { done: true, press: "press-0009" });
+  expect(await notes(asked)).toEqual([]);
+  await Bun.sleep(2000);
+  expect(await notes(asked)).toEqual([INBOX_SET_ASIDE_HEADING]);
+  expect(await notes(undone)).toEqual([]);
+  expect(await notes(plain)).toEqual([]);
+  expect(inboxRowInDone(await rowOf(server, asked))).toBe(true);
 });

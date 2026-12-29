@@ -1064,7 +1064,7 @@ describe("the device door, in process", () => {
         expect(states(t.first)).toEqual(["open", "open"]);
         // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
         expect(people(t.first).map((m) => [m.reply_to, m.body])).toEqual([
-          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
+          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled one, or it no longer matters, take it back: put its id in supersedes on your next message here.`],
         ]);
       }
 
