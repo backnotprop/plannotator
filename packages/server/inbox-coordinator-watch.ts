@@ -51,7 +51,7 @@ import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type 
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
-import { coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
+import { coordinatorHandedItem, coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
@@ -413,7 +413,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const here = toldHere.get(c.id)?.get(t.entry.thread_id);
     if (here && here.at >= Date.parse(t.entry.added_at) && (!was || here.at >= Date.parse(was.at))) return here.told;
     // A thread it started or sent, never looked at: what went wrong there since is news (an adopted one is read silently).
-    return was ?? (t.entry.how === "adopted" ? null : COORDINATOR_TOLD_NEW);
+    return was ?? (t.entry.how === "adopted" && !t.entry.handed_at ? null : COORDINATOR_TOLD_NEW);
   };
   const setTold = (c: InboxCoordinator, told: readonly CoordinatorTold[], at: number) => {
     if (told.length === 0) return;
@@ -784,6 +784,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const from = follows.get(id);
       if (from === undefined && deps.takenOver(id)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
+      if (t.entry.handed_at && from === undefined && !items.has(c.id, id, "handed", t.entry.handed_at)) found.push(coordinatorHandedItem(t));
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
     }
     // Done, its agent still running: only whether that agent sits idle is news now.

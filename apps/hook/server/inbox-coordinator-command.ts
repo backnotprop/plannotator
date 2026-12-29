@@ -5,6 +5,8 @@
  * `inbox swarm` is over its route. Who is calling is what `inbox call` takes it to be (`inboxCallerOf`): no token.
  * `plannotator inbox coordinators [<name>]` is the same client's `coordinators`, for anyone: it and a reading command with
  * `--of <name>` need no agent session, so a plain shell or a script can run them.
+ * `plannotator inbox coordinators join "<name>" ("<line>" | --thread <id>)`: the agent's own thread goes under that one; with
+ * a line, its thread is opened by its own `inbox call send_message`, once the coordinator has said it can join.
  * `plannotator inbox machines [show "<computer>"]` is it too: each computer, how busy it is and who works on it.
  * This computer's agents only: a paired cloud agent is refused here, and the agent door does not carry the route.
  *
@@ -15,6 +17,7 @@
  */
 
 import { INBOX_STEP_STATUSES } from "@plannotator/core/inbox-types";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { getConfigPath, loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_REVIEW_OPS } from "@plannotator/shared/inbox/coordinator-review";
@@ -25,7 +28,8 @@ import { coordinatorDuration } from "@plannotator/shared/inbox/coordinator-watch
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxEnsureFailedWords, inboxStatus, InboxUnreachableError, inboxUnreachable, readBlocked, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { hasHelpFlag } from "./cli";
-import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
+import { inboxCallerOf, inboxShellAgentOf, runInboxCallCommand, type InboxCaller } from "./inbox-call-command";
+import { inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 import { INBOX_COORDINATORS_HELP, INBOX_MACHINES_HELP } from "./inbox-coordinators-help";
 import { readTextFile } from "./text-file";
@@ -40,7 +44,7 @@ type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
 export interface CoordinatorCall {
-  verb: Verb;
+  verb: Verb | "join";
   /** The coordinator to read, by name or id; absent: the caller's own. */
   of?: string;
   thread?: string;
@@ -131,6 +135,7 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
+const JOIN_USAGE = 'inbox coordinators join takes a coordinator\'s name, in quotes, then one line on what you are working on, or --thread <id> for a thread you already have.';
 const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everything). review add <id>... --why "<one line>" puts things on it (--hold: not merged until the person says so), review skip <id>... --why "<one line>" skips them, review remove <id>... takes the choice back.';
 
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
@@ -144,7 +149,7 @@ type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
 const isCoordinatorInboxOp = (value: unknown): value is CoordinatorInboxOp => (INBOX_OPS as readonly unknown[]).includes(value);
 /** Which flags each verb takes (besides --json, --session and --of). */
 export const TAKES: Record<Verb, string[]> = {
-  coordinators: ["--state", "--all"],
+  coordinators: ["--state", "--all", "--thread"],
   machines: [],
   list: ["--state", "--project", "--text", "--after"],
   show: ["--any"],
@@ -279,6 +284,13 @@ function parseWords(argv: readonly string[], cwd: string): ParsedCoordinatorComm
   switch (verb) {
     case "coordinators": {
       const state = value("--state");
+      if (rest[0] === "join") {
+        const [, who, line] = rest;
+        const thread = value("--thread");
+        if (!who?.trim() || rest.length > 3 || (thread === undefined) === !line?.trim() || threads.length > 1 || named !== undefined || flags.has("--state") || flags.has("--all")) return { ok: false, error: JOIN_USAGE };
+        return { ok: true, call: { verb: "join", of: who.trim(), ...(thread !== undefined ? { thread } : { line: line!.trim() }) }, session, json: flags.has("--json"), stdin: false };
+      }
+      if (flags.has("--thread")) return { ok: false, error: JOIN_USAGE };
       if (rest.length > 1 || (rest.length && named !== undefined)) return { ok: false, error: 'inbox coordinators takes at most one coordinator\'s name, in quotes.' };
       if (state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_LIST_STATES.join(", ")}.` };
       if (rest.length && flags.has("--all")) return { ok: false, error: "inbox coordinators takes a name, or --all." };
@@ -568,6 +580,8 @@ export interface CoordinatorCommandDeps {
   err?: (text: string) => void;
   readStdin?: () => Promise<string>;
   timeoutMs?: number;
+  /** The folder the agent works in. Default: this process's. */
+  cwd?: string;
   /** Tests: the way to the Inbox's routes, in place of this computer's listener. */
   fetchRoute?: InboxRouteFetch;
   /** The switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
@@ -651,6 +665,53 @@ async function runEach(calls: CoordinatorCall[], by: unknown, route: InboxRouteF
   return done === calls.length ? 0 : 1;
 }
 
+/** `coordinators join`: with a line, asks first, opens the agent's thread as its own send does, then puts it under the coordinator. */
+async function runJoin(
+  call: CoordinatorCall,
+  who: { by: unknown; from: InboxCaller | null; session: string | null; json: boolean },
+  route: InboxRouteFetch,
+  deps: CoordinatorCommandDeps & { out: (text: string) => void | Promise<void>; err: (text: string) => void },
+  refused: (code: string, message: string) => number,
+): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const send = async (body: Record<string, unknown>): Promise<{ text: string; json: Record<string, unknown> } | { code: string; message: string }> => {
+    try {
+      const response = await route(ROUTE, { method: "POST", body: JSON.stringify({ verb: "join", by: who.by, ...body }) });
+      const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (isOffAnswer(response.status, answer?.code)) return { code: "coordinator_off", message: COORDINATOR_OFF_WORDS };
+      if (response.status !== 200 || typeof answer?.text !== "string") return { code: typeof answer?.code === "string" ? answer.code : "inbox_error", message: typeof answer?.error === "string" ? answer.error : `The Inbox answered ${response.status}.` };
+      return { text: answer.text, json: answer.json as Record<string, unknown> };
+    } catch (error) {
+      return { code: "inbox_no_answer", message: `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  };
+  let of = call.of!;
+  let thread = call.thread;
+  if (thread === undefined) {
+    const folder = inboxProjectFolderFor(inboxSessionProjectFromEnv(deps.env), who.from, cwd);
+    const asked = await send({ of, folder });
+    if ("code" in asked) return refused(asked.code, asked.message);
+    of = String(asked.json.coordinator);
+    // The same line again is the same thread, so a run that was cut off is finished by running it again.
+    const key = `coordinator-join-${createHash("sha256").update(JSON.stringify([of, who.from?.session, call.line])).digest("hex").slice(0, 32)}`;
+    let sent = "";
+    const exit = await runInboxCallCommand(["send_message", JSON.stringify({ body: call.line, project_path: folder, idempotency_key: key }), ...(who.session !== null ? ["--session", who.session] : [])], {
+      cwd,
+      env: deps.env,
+      ensureRunning: deps.ensureRunning,
+      dataDir: getPlannotatorDataDir(),
+      out: (text) => void (sent += text),
+      err: deps.err,
+    });
+    if (exit !== 0) return exit;
+    thread = (JSON.parse(sent) as { thread_id: string }).thread_id;
+  }
+  const joined = await send({ of, thread });
+  if ("code" in joined) return refused(joined.code, `${joined.message}${call.thread === undefined ? ` Your thread ${thread} is open in the Inbox, but not under that coordinator. To try again: plannotator inbox coordinators join ${of} --thread ${thread}` : ""}`);
+  await deps.out(who.json ? `${JSON.stringify(joined.json)}\n` : `${joined.text}\n`);
+  return 0;
+}
+
 /** Run `plannotator inbox coordinator …`; resolves to the exit code. */
 export async function runInboxCoordinatorCommand(argv: readonly string[], deps: CoordinatorCommandDeps): Promise<number> {
   const out = deps.out ?? writeWholeToStdout;
@@ -707,7 +768,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (deps.env.PLANNOTATOR_PAIRING) return refused("not_on_this_computer", "The coordinator's commands work only for an agent on the person's own computer, not through a pairing.");
   const caller = inboxCallerOf(parsed.session, deps.env);
   // Reading a coordinator by name needs no session; one the shell names twice over, or not at all, is left out.
-  const open = outside || parsed.call.of !== undefined || parsed.call.verb === "create";
+  const open = parsed.call.verb !== "join" && (outside || parsed.call.of !== undefined || parsed.call.verb === "create");
   if (!caller.ok && !open) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   const from = caller.ok ? caller.caller : null;
   if (!from && !open) {
@@ -746,6 +807,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     }
     route = localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   }
+  if (parsed.call.verb === "join") return runJoin(parsed.call, { by: body.by, from, session: parsed.session, json: parsed.json }, route, { ...deps, out, err }, refused);
   if (parsed.each) return runEach(parsed.each, body.by, route, { json: parsed.json, out, refused });
   let answer: { status: number; json: Record<string, unknown> | null };
   try {

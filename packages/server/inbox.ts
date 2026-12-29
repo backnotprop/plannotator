@@ -602,6 +602,7 @@ import { inboxHostName } from "@plannotator/core/inbox-types";
 import { createCoordinatorUnread } from "./inbox-coordinator-unread";
 import { inboxLateLine } from "@plannotator/shared/inbox/late-words";
 import { createLinkedAnswers, createLinkedComputers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
+import { createCoordinatorHanded } from "./inbox-coordinator-handed";
 import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
@@ -2200,6 +2201,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
+  // This computer's threads that joined a coordinator on a linked computer (inbox-coordinator-handed.ts).
+  const coordinatorHanded = createCoordinatorHanded(inboxDir(dataDir));
+  const heldByLinked = (threadId: string, machine: string, coordinator: string) => startedByLinked(store.message(threadId), machine, coordinator) || coordinatorHanded.has(threadId, machine, coordinator);
   const coordinatorItems = createCoordinatorItems(dataDir, (line) => process.stderr.write(`${line}\n`));
   const describeHeld = (threadId: string) => {
     const thread = store.windowThread(threadId) ?? linkedThreads.get(threadId)?.thread;
@@ -8614,7 +8618,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     far: () => machines.farCoordinators.read(),
     farAskDetails: (id, keys) => machines.farCoordinators.askDetails(id, keys),
     holds: (threadId) => !!store.thread(threadId),
-    startedHere: (threadId, machine, coordinator) => startedByLinked(store.message(threadId), machine, coordinator),
+    startedHere: heldByLinked,
     readBody: (req) => readBody(req),
     json,
     serverSession,
@@ -9160,6 +9164,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (to?.host) store.tellAsCoordinator(c.thread_id, { body, to: { host: to.host, session: to.session }, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } });
     },
   });
+  /** The coordinator on a linked computer that holds this thread of ours now, as that computer says; null: none, or only `but`. */
+  const linkedHolder = async (root: InboxMessage, but?: { machine: string; coordinator: string }) => {
+    const handed = coordinatorHanded.of(root.id);
+    const [machine, id] = handed ? [handed.machine, handed.coordinator] : [root.launch?.from?.machine, root.coordinator_note?.coordinator];
+    if (!machine || !id || !heldByLinked(root.id, machine, id) || (but?.machine === machine && but.coordinator === id)) return null;
+    const computer = machines.nameOf(machine);
+    if (!computer) return null;
+    const holder = await machines.farCoordinators.holding(machine, id, root.id);
+    return holder === null ? null : { name: holder?.name ?? null, computer, away: holder === undefined };
+  };
   coordinatorDoor = createLinkedCoordinatorDoor({
     unread: coordinatorUnread,
     cloudLook,
@@ -9175,6 +9189,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const holder = coordinatorHolding(coordinators.list(), threadId);
       return holder && `The coordinator "${holder.name ?? store.message(holder.thread_id)?.thread_name ?? "Coordinator"}"`;
     },
+    handed: coordinatorHanded,
+    holderThere: async (root, machine, coordinator) => {
+      const holder = await linkedHolder(root, { machine, coordinator });
+      return holder && `${holder.name ? `The coordinator "${holder.name}"` : "A coordinator"} on ${holder.computer}`;
+    },
+    isChat: (threadId) => coordinators.list().some((c) => !c.ended_at && c.thread_id === threadId),
     launchOn: () => launch.enabled(),
     startedBy: (machine, coordinator) => {
       const held = coordinators.list();
@@ -9292,6 +9312,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
     selfId: () => machines.selfId,
+    projectAt: async (folder) => (await findProjects(folder)).projects[0]?.id ?? null,
     goalFacts,
     goalQuestion,
     readGoalQuestion,
@@ -9394,14 +9415,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...coordinatorRunDeps,
       unread: coordinatorUnread,
       coordinators,
-      linkedHolder: async (root) => {
-        const [machine, id] = [root.launch?.from?.machine, root.coordinator_note?.coordinator];
-        if (!machine || !id || !startedByLinked(root, machine, id)) return null;
-        const computer = machines.nameOf(machine);
-        if (!computer) return null;
-        const holder = await machines.farCoordinators.holding(machine, id, root.id);
-        return holder === null ? null : { name: holder?.name ?? null, computer, away: holder === undefined };
-      },
+      linkedHolder,
       start: (body, note) => compose.startForCoordinator(body, note),
       linked: {
         machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
@@ -10919,7 +10933,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.
         for (const id of snoozedWorkers) counts?.delete(id);
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
-          (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
+          heldByLinked)) : merged;
         return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(far.behind ? { behind: true } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
           bare ? cards.map(decisionQueueItem) : cards });
 
