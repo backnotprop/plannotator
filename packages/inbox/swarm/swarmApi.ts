@@ -2,6 +2,7 @@ import type { InboxMessage } from '@plannotator/core/inbox-types';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { get, post } from '../api';
 import { inboxUrl, machineOf } from '../inboxUrl';
+import type { StartToSend } from '../thread/newAgents';
 import { newUuid } from '../uuid';
 
 /** `GET|POST /api/inbox/threads/:id/swarm` (packages/server/inbox-swarm-route.ts): the swarm and its ghost thread's words, oldest first. */
@@ -24,6 +25,8 @@ export const swarmApi = {
   /** Add an agent (here or on a linked computer, `machine`): it is handed the thread with the `/swarm` skill, and is a member that has not joined. */
   add: (threadId: string, agent: { session: string; host: string | null; machine?: string; label?: string }) =>
     post<SwarmRead>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/swarm/add`, undefined, machineOf(threadId)), { ...agent, idempotency_key: newUuid() }),
+  /** Add an agent's "New Codex": started in the thread, a member once it joins. */
+  addNew: (threadId: string, start: StartToSend) => post<SwarmRead>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/swarm/add`, undefined, machineOf(threadId)), { ...start, idempotency_key: newUuid() }),
   /** Make this a swarm: the thread under way becomes a swarm, its agents handed the swarm's text with no plan step. */
   start: (threadId: string) => post<SwarmRead>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/swarm/start`, undefined, machineOf(threadId)), { idempotency_key: newUuid() }),
 };

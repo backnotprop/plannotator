@@ -58,6 +58,7 @@ export function convertedSwarmWaiting(store: InboxStore, threadId: string): Swar
       const machine = message.to ? message.to.machine : root?.author.kind === "agent" ? root.author.machine : null;
       if (owner) add(owner.session, owner.host, null, machine);
     }
+    if (message.started_with && message.to) add(message.to.session, message.to.host, null, null);
     for (const tag of message.tags ?? []) add(tag.session, tag.host, tag.label ?? tag.name, tag.machine);
   }
   return [...out.values()];

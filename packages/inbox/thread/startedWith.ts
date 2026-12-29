@@ -20,13 +20,17 @@ export function threadWithStarts(thread: InboxThread): ThreadWithStarts {
   const replyOf = new Map<string, string>();
   for (const message of thread.messages) {
     if (!message.started_with) continue;
+    if (message.started_with.own) {
+      starts.set(message.id, [message]);
+      continue;
+    }
     replyOf.set(message.id, message.started_with.reply);
     starts.set(message.started_with.reply, [...(starts.get(message.started_with.reply) ?? []), message]);
   }
   const messages = thread.messages
-    .filter((m) => !m.started_with)
+    .filter((m) => !m.started_with || m.started_with.own)
     .map((m) => (m.reply_to && replyOf.has(m.reply_to) ? { ...m, reply_to: replyOf.get(m.reply_to)! } : m))
-    .map((m) => (starts.has(m.id) ? { ...m, started: starts.get(m.id)!.map((s) => ({ label: s.started_with!.label, host: s.to?.host ?? null, session: s.to?.session ?? '' })) } : m));
+    .map((m) => (starts.has(m.id) && !m.started_with ? { ...m, started: starts.get(m.id)!.map((s) => ({ label: s.started_with!.label, host: s.to?.host ?? null, session: s.to?.session ?? '' })) } : m));
   const next = { thread: { ...thread, messages }, starts };
   split.set(thread, next);
   return next;

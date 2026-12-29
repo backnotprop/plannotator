@@ -51,6 +51,12 @@ const TAGGABLE = {
   ],
 };
 
+/** What this computer starts (`GET /api/inbox/sessions`'s `launch`). */
+const LAUNCH = {
+  agents: [{ agent: 'codex', name: 'Codex' }, { agent: 'claude-code', name: 'Claude Code' }],
+  projects: [{ id: PROJECT.id, name: 'ledger', root: PROJECT.root, exists: true }],
+};
+
 function swarmThread(swarm: InboxThreadSwarm): InboxThread {
   const root: InboxMessageWire = {
     id: ROOT_ID,
@@ -99,7 +105,7 @@ beforeEach(() => {
     if (path.includes(`/threads/${ROOT_ID}/swarm`)) return Response.json({ swarm: served, ghost: [] });
     if (path.includes(`/threads/${ROOT_ID}/taggable`)) return Response.json(TAGGABLE);
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
-    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/charlie', project: PROJECT, sessions: [] });
+    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/charlie', project: PROJECT, sessions: [], projects: [], launch: LAUNCH });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -163,6 +169,14 @@ const press = async (el: Element | null) => {
   act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
   await settle();
 };
+/** The list picks on the press, before its field loses focus; `times` presses reach it before it is drawn again. */
+const pick = async (el: Element | null, times = 1) => {
+  if (!el) throw new Error('nothing to pick');
+  act(() => {
+    for (let i = 0; i < times; i++) el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  });
+  await settle();
+};
 const members = () => [...document.querySelectorAll<HTMLElement>('[data-swarm-status] [data-swarm-member]')].map((r) => [r.dataset.swarmMember, r.querySelector('[data-swarm-state]')?.textContent ?? null]);
 
 test.skipIf(!hasDom)('Add an agent lists the agents the thread reaches less the members, and a pick adds it to the swarm, shown as not joined yet', async () => {
@@ -170,24 +184,63 @@ test.skipIf(!hasDom)('Add an agent lists the agents the thread reaches less the 
   await render(SWARM);
   await press(q('[data-swarm-toggle]'));
   await press(q('[data-swarm-add]'));
-  const list = q('[data-swarm-add-list]');
+  const list = q('.ib-swarm-addlist');
   expect(list).not.toBeNull();
   // The reply's words are left alone: no `@` typed anywhere.
   expect(document.querySelector('textarea')?.value ?? '').not.toContain('@');
-  const offered = [...list!.querySelectorAll<HTMLElement>('[data-swarm-add-row]')].map((r) => r.dataset.swarmAddRow);
-  expect(offered).toEqual(['ses_pi', 'ses_qwen']);
-  expect(list!.querySelector('[data-swarm-add-row="ses_qwen"]')?.textContent).toContain('Mac mini');
+  const offered = [...list!.querySelectorAll<HTMLElement>('[data-tag-option]:not([data-tag-start])')].map((r) => r.dataset.tagOption);
+  expect(offered.sort()).toEqual(['ses_pi', 'ses_qwen']);
+  expect(list!.querySelector('[data-tag-option="ses_qwen"]')?.textContent).toContain('Mac mini');
 
-  await press(list!.querySelector('[data-swarm-add-row="ses_qwen"] button'));
+  await pick(list!.querySelector('[data-tag-option="ses_qwen"]'));
   const added = posts.find((p) => p.path.includes('/swarm/add'));
   expect(added?.body).toMatchObject({ session: 'ses_qwen', host: 'qwen', machine: MACMINI });
   expect(typeof added?.body.idempotency_key).toBe('string');
-  expect(q('[data-swarm-add-list]')).toBeNull();
+  expect(q('.ib-swarm-addlist')).toBeNull();
   expect(members()).toEqual([
     ['ses_claude', 'working'],
     ['ses_codex', 'idle'],
     ['ses_qwen', 'not joined yet'],
   ]);
+});
+
+test.skipIf(!hasDom)('Add an agent offers a new one of each kind the computer starts; pressed twice quickly, one is asked for', async () => {
+  adoptSwarmOn(true);
+  await render(SWARM);
+  await press(q('[data-swarm-toggle]'));
+  await press(q('[data-swarm-add]'));
+  const kinds = [...document.querySelectorAll<HTMLElement>('.ib-swarm-addlist [data-tag-start]')];
+  expect(kinds.map((k) => k.textContent)).toEqual(['Codex', 'Claude Code']);
+  await pick(kinds[0]!, 2);
+  const asked = posts.filter((p) => p.path.includes('/swarm/add'));
+  expect(asked.map((p) => p.body)).toMatchObject([{ launch: { agent: 'codex', project_id: PROJECT.id } }]);
+});
+
+test.skipIf(!hasDom)('a reply whose swarm was refused says so under it, after later messages too', async () => {
+  adoptSwarmOn(true);
+  const at = (n: number) => `2026-11-24T15:1${n}:00.000Z`;
+  const own = (id: string, n: number, over: Partial<InboxMessageWire>): InboxMessageWire => ({ id, project_id: PROJECT.id, thread_id: ROOT_ID, reply_to: ROOT_ID, author: { kind: 'person' }, subject: null, subject_question: null, body: 'Light the lamps.', created_at: at(n), resolved_at: null, idempotency_key: id, ...over });
+  const first = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMD';
+  thread = swarmThread(SWARM);
+  thread = {
+    ...thread,
+    swarm: undefined,
+    messages: [
+      ...thread.messages,
+      own(first, 0, {}),
+      own('msg_01M4XXVG0ZCPSD10B1KPG7DPME', 1, { to: { host: 'codex', session: 'ses_new' }, started_with: { reply: first, label: 'New Codex', no_swarm: 'too_few_agents' }, delivery: { at: at(1), session: 'ses_new' } } as Partial<InboxMessageWire>),
+      own('msg_01M4XXVG0ZCPSD10B1KPG7DPMF', 2, { body: 'And the bell.' }),
+    ],
+  } as InboxThread;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+  });
+  draw();
+  await settle();
+  expect([...document.querySelectorAll('[data-no-swarm]')].map((e) => e.textContent)).toEqual(['Not made a swarm: no other agent here is running']);
+  expect(document.querySelectorAll('[data-started-line]').length).toBe(0);
 });
 
 test.skipIf(!hasDom)("Add an agent's message reads as going to the agent added alone: its head says \"to Pi\", and only Pi's line is drawn", async () => {

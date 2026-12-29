@@ -70,7 +70,7 @@ export function useTagConnections(threadId: string, sessions: readonly string[],
   }, [ask, load, threadId, enabled, key, parked]);
   return { connections, load };
 }
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { whenTime } from '../format';
 import { foundByThread, shownName } from '../atList';
 import { isNewAgent, newAgent, type NewAgent } from '../thread/newAgents';
@@ -159,15 +159,22 @@ export function TagPicker({
   onSelect,
   field = null,
   boundary,
+  head,
+  label = 'Tag an agent',
+  className = '',
 }: {
   id: string;
-  menu: MentionMenuState;
+  /** Drawn over the rows and always in sight (Swarm's Add an agent: its search field). */
+  head?: ReactNode;
+  label?: string;
+  className?: string;
+  menu: Partial<Omit<MentionMenuState, 'items'>> & Pick<MentionMenuState, 'activeIndex' | 'query' | 'emptyNotice'> & { items: readonly { id: string; label: string; inline?: boolean }[] };
   options: readonly TagOption[];
   onSelect: (index: number) => void;
   /** The field the menu belongs to (the keyboard-up placement reads its foot). */
   field?: HTMLTextAreaElement | null;
   /** The room the menu stays inside, in viewport coordinates (FloatingSkillMenu's). */
-  boundary?: () => VerticalBox | null;
+  boundary?: (menu: HTMLElement) => VerticalBox | null;
 }) {
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
   const severalProjects = useMemo(() => new Set(options.filter((o) => o.wakes && !isNewAgent(o)).map((o) => o.project)).size > 1, [options]);
@@ -222,31 +229,38 @@ export function TagPicker({
       </div>
     );
   };
+  const list = { id, role: 'listbox', 'aria-label': label };
+  const body = items.length === 0 ? (
+    <p className="ib-tg-empty">{menu.emptyNotice ?? 'No agent matches.'}</p>
+  ) : (
+    <>
+      <div className="ib-at-rows">{rows.slice(0, Math.min(foot, most)).map(draw)}</div>
+      {foot < rows.length && (
+        <div className="ib-at-foot">
+          <StartKinds starts={rows.slice(foot).filter((row): row is NewAgent => !!row && isNewAgent(row))} first={foot} listId={id} activeIndex={activeIndex} onPick={onSelect} />
+        </div>
+      )}
+    </>
+  );
   return (
     <div
       ref={spot.ref}
-      className="ib-tg-menu ib-at"
+      className={`ib-tg-menu ib-at ${className}`.trimEnd()}
       data-tag-picker=""
-      id={id}
-      role="listbox"
-      aria-label="Tag an agent"
+      {...(head ? {} : list)}
       style={{ ...spot.style, ...(held ? { '--ib-tg-held': `${held}px` } : {}) } as CSSProperties}
       onScroll={(event) => {
         const box = event.currentTarget;
         if (drawn < foot && box.scrollTop + box.clientHeight * 2 > box.scrollHeight) setDrawn(drawn + ROWS_DRAWN);
       }}
     >
-      {items.length === 0 ? (
-        <p className="ib-tg-empty">{menu.emptyNotice ?? 'No agent matches.'}</p>
-      ) : (
+      {head ? (
         <>
-          <div className="ib-at-rows">{rows.slice(0, Math.min(foot, most)).map(draw)}</div>
-          {foot < rows.length && (
-            <div className="ib-at-foot">
-              <StartKinds starts={rows.slice(foot).filter((row): row is NewAgent => !!row && isNewAgent(row))} first={foot} listId={id} activeIndex={activeIndex} onPick={onSelect} />
-            </div>
-          )}
+          <div className="ib-at-head">{head}</div>
+          <div className="ib-at-list" {...list}>{body}</div>
         </>
+      ) : (
+        body
       )}
     </div>
   );

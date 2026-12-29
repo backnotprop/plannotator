@@ -70,6 +70,7 @@ import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
 import { perfPhase, syncSection } from "./inbox-perf";
 import type { createInboxTagsRoute } from "./inbox-tags";
+import type { createInboxReplyStarts } from "./inbox-reply-starts";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -111,6 +112,8 @@ export function createInboxCompose(options: {
    * resolved as a reply's tags are (this computer's and a linked one's). Absent, or answering null: `tags` is refused.
    */
   severalAgents?: () => ((value: unknown) => Promise<InboxTag[]>) | null;
+  /** Swarm: the new agents New thread starts beside its first (`starts`, inbox-reply-starts.ts); null while it is off. */
+  newAgents?: () => ReturnType<typeof createInboxReplyStarts> | null;
   /** A folder to its project (realpath, git toplevel), created on first use: send_message's resolver. */
   resolveProject: (path: string) => Promise<InboxProject>;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -351,11 +354,15 @@ export function createInboxCompose(options: {
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
+    const newAgents = options.newAgents?.() ?? null;
+    let starting: Awaited<ReturnType<NonNullable<typeof newAgents>["prepare"]>> = null;
     // Every check passed: the pairing is made now, and the catch below removes it if the thread is not written.
     const projects = [project.id];
     const ownPaired = own ? await options.ownStarts!.prepare(own) : null;
     const to = { host: target.host, session: ownPaired?.agent.session ?? target.session };
     try {
+      if ((body.starts ?? null) !== null && !newAgents) throw new InboxError("validation_error", "starts: not taken in a New thread.", { field: "starts" });
+      starting = (await newAgents?.prepare("", { starts: body.starts, words: body.body }, from ? { from, window: true } : null)) ?? null;
       if (setup?.looks_after) {
         for (const folder of prepared?.launch.also_folders ?? []) {
           projects.push((store.projectByRoot(folder) ?? await options.resolveProject(folder)).id);
@@ -410,6 +417,7 @@ export function createInboxCompose(options: {
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
+      newAgents?.abandon(starting);
       if (ownPaired) options.ownStarts!.abandon(ownPaired.agent.session);
       throw error;
     }
@@ -421,6 +429,8 @@ export function createInboxCompose(options: {
       made = coordinator?.byChat(result.message.thread_id);
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
+      // Each start is written once under its key: this writes only what the first Send could not.
+      newAgents?.begin(starting, result.message.id, result.message, { words: body.body, idempotency_key: key, sent_from: sentFrom });
       if (ownPaired) options.ownStarts!.abandon(ownPaired.agent.session);
     }
     // The thread is written: only now does the agent start (in the background; the answer comes at once).
@@ -439,6 +449,7 @@ export function createInboxCompose(options: {
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
+      newAgents?.begin(starting, result.message.id, result.message, { words: body.body, idempotency_key: key, sent_from: sentFrom });
       if (own && ownPaired) {
         options.ownStarts!.begin({
           thread_id: result.message.thread_id,

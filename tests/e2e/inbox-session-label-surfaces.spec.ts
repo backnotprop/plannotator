@@ -306,7 +306,7 @@ test('a thread row: its agent marks are named by every session label', async ({ 
   await clean(page, errors);
 });
 
-test('the @ picker offers named sessions by name, the long one cut; the unnamed one by its first thread; nothing past 390 px', async ({ browser }) => {
+test('the @ picker offers named sessions by name, the long one cut; the unnamed one as before; nothing past 390 px', async ({ browser }) => {
   for (const scheme of ['light', 'dark'] as const) {
     const { page, errors } = await newPage(browser, { colorScheme: scheme });
     const box = await openReply(page, world.ids.t1);
@@ -321,8 +321,8 @@ test('the @ picker offers named sessions by name, the long one cut; the unnamed 
       expect(auth).toContain('…');
       expect(auth.startsWith('Migrate auth')).toBe(true);
       expect(auth.endsWith('to JWTs')).toBe(true);
-      // An unnamed session goes by the name of its first thread.
-      await expect(page.locator(`[data-tag-option="${S.plain}"] .ib-tg-on`)).toHaveText('Lint config cleanup');
+      // An unnamed session keeps the words an unnamed session has.
+      await expect(page.locator(`[data-tag-option="${S.plain}"] .ib-tg-on`)).toHaveText(/^Claude Code \(another session( \d+)?\)$/);
     }
     await shot(page, `01-at-picker-${scheme}`);
     await page.keyboard.press('Escape');
