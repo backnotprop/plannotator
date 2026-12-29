@@ -60,15 +60,15 @@ export function StartedLines({ of, starts: all, last, machine, machineName, onCh
     <ul className="ib-tg-dl" data-started-lines="">
       {starts.map((message) => {
         const run = message.start_run;
+        const name = message.started_with!.label.replace(/^New /, '');
         const ending = !message.delivery && !!message.launch?.ending_at;
         if (run && !ending && !message.delivery && (run.state !== 'working' || message.launch?.stop_failed)) {
           return (
             <li key={message.id} className="ib-tg-started" data-started-line={run.state}>
-              <RunLine run={run} canOpen={false} stoppable={message.launch?.stop_failed} machine={machine} machineName={machineName} onChanged={onChanged} />
+              <RunLine run={run} agentName={name} canOpen={false} stoppable={message.launch?.stop_failed} machine={machine} machineName={machineName} onChanged={onChanged} />
             </li>
           );
         }
-        const name = message.started_with!.label.replace(/^New /, '');
         const off = !message.delivery && !!message.launch?.deleted_at;
         return (
           <li key={message.id} data-started-line={message.delivery ? 'delivered' : 'started'} data-delivery={message.delivery ? 'delivered' : 'queued'}>
