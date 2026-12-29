@@ -74,7 +74,7 @@ async function seed(folder: string, session: string): Promise<void> {
 /** New message → To → "Claude Code in shop" → words → Send; the thread opened. */
 async function launch(page: Page, words: string): Promise<{ threadId: string; launchId: string }> {
   await page.goto(world.url);
-  await page.locator('[data-window-strip] [data-open-compose]').click();
+  await page.locator('.ib-side [data-open-compose]').click();
   const d = dialog(page);
   await expect(d).toBeVisible();
   await d.locator('[data-compose-to]').click();

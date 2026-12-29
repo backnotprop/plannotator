@@ -3227,16 +3227,6 @@ test("Whole file chosen in code review draws whole files on the PR page too; the
     await expect(popup).toHaveCount(0);
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(parityDir, 'b0-02-diffs-light.png') });
-    // The page starts under the window's bar, wide and narrow.
-    const size = page.viewportSize()!;
-    for (const width of [1024, 1900]) {
-      await page.setViewportSize({ width, height: 1000 });
-      await page.waitForTimeout(400);
-      expect(await review.locator('.ib-vhead').first().evaluate((el) => el.getBoundingClientRect().top), `at ${width}`).toBe(44);
-      await expect(page.locator('[data-window-strip] [data-open-search]')).toBeVisible();
-      await page.screenshot({ path: join(parityDir, `pull-request-light-${width}.png`) });
-    }
-    await page.setViewportSize(size);
     // Kept where code review reads it: its cookie at once, config.json a moment later.
     expect((await context.cookies(world.url)).find((cookie) => cookie.name === 'plannotator-diff-expand-unchanged')?.value).toBe('false');
     await expect

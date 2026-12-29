@@ -213,7 +213,7 @@ test('⌘B and Ctrl+B toggle it, and the choice survives a reload', async () => 
   expect(closing.at(-1)?.[1]).toBe(0);
   await expect(side(page)).toBeHidden();
   await page.reload();
-  await expect(page.locator('.ib-lhead [data-tidy-menu]')).toBeVisible();
+  await expect(page.locator('.ib-lhead h1')).toBeVisible();
   // Closed from the first frame: a reload restores, it does not animate.
   expect(await page.locator('.ib-sb-gap').evaluate((el) => getComputedStyle(el).width)).toBe('0px');
   await expect(side(page)).toBeHidden();

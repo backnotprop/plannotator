@@ -129,21 +129,6 @@ async function readAndLeave(sidebar = true) {
 }
 
 describe.skipIf(!hasDom)('the Refresh tip', () => {
-  test('with the sidebar closed and the title for screen readers only, it points at the view that is on, by its name', async () => {
-    const views = document.createElement('div');
-    views.dataset.viewBar = '';
-    views.innerHTML = '<button aria-pressed="false">Recent</button><button aria-pressed="true">All</button>';
-    document.body.appendChild(views);
-    try {
-      await readAndLeave(false);
-      await until(() => card() !== null);
-      expect(card()?.getAttribute('data-side')).toBe('below');
-      expect(card()?.textContent).toContain('Click All to refresh the list.');
-    } finally {
-      views.remove();
-    }
-  });
-
   test('shows once at the sidebar Inbox row; Got it says seen; never drawn again on the load', async () => {
     await readAndLeave();
     await until(() => card() !== null);

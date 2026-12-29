@@ -352,9 +352,8 @@ test('an Archive takes the row away at once; after the list settles too, its Und
   await expect(wrap).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Archived');
-  // Refresh tidies the list: the row stays out.
-  await page.locator('.ib-listcol .ib-lhead').hover();
-  await page.locator('[data-view-refresh]').click();
+  // The list's title tidies it: the row stays out.
+  await page.locator('[data-list-refresh]').click();
   await expect(wrap).toHaveCount(0);
   await toast.getByRole('button', { name: /Undo/ }).click({ timeout: 5_000 });
   await expect(wrap).toBeVisible();

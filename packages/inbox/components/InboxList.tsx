@@ -33,6 +33,7 @@ import { useRowLogos } from './rowLogos';
 import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
+import { useDesktopHeadFold } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { machineTakes, takesPriority, type MachinesModel } from '../machines';
@@ -705,9 +706,11 @@ export function InboxList(props: InboxListProps) {
   const fullList = !props.narrow && !shortWords;
   const twoLine = (narrowList && (props.narrow || !noProject)) || (thinList && (props.narrow || !besideThread));
   // The column beside a pane gets the sidebar's resize edge, except on a phone.
-  const { isMobile } = useSidebar();
-  // The Inbox itself on a computer: its views take the title's place on the head's line.
-  const homeLine = !isMobile && !!props.listFilter && !props.path && props.title === 'Inbox';
+  const { isMobile, open: sidebarDocked } = useSidebar();
+  // New message in the header: a phone always has it (its CSS draws it); a wider window only while the
+  // main sidebar, which holds its own New message, is closed (the peek does not count as open).
+  const headerCompose = isMobile || !sidebarDocked;
+  const [headEl, folded] = useDesktopHeadFold(headerCompose && !isMobile);
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
@@ -864,7 +867,6 @@ export function InboxList(props: InboxListProps) {
       onPick={pick.onRowBox}
     />
   );
-  const viewBar = props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />;
   return (
     <section
       ref={listEl}
@@ -876,7 +878,7 @@ export function InboxList(props: InboxListProps) {
       onClickCapture={pick.onClickCapture}
     >
       {pick.bar}
-      <div className="ib-lhead" data-home={homeLine ? '' : undefined} hidden={pick.on}>
+      <div ref={headEl} className="ib-lhead" hidden={pick.on}>
         <PhoneSidebarTrigger />
         {props.onRefresh ? (
           <h1 dir="auto" className="ib-lhead-h">
@@ -926,10 +928,9 @@ export function InboxList(props: InboxListProps) {
         )}
         {/* The button's description, outside the h1 so the heading reads only the name. */}
         {props.onRefresh && <span id={refreshHintId} hidden>Refresh the list</span>}
-        {homeLine && viewBar}
         {/* The filter: the funnel alone, at every width (listFilter.ts). */}
         {props.listFilter && <ListFilterButton source={props.listFilter} phone={isMobile} />}
-        {isMobile && <ListHeadSearchCompose phone onSearch={props.onSearch} onCompose={props.onCompose} />}
+        {headerCompose && !folded && <ListHeadSearchCompose phone={isMobile} onSearch={props.onSearch} onCompose={props.onCompose} />}
         {/* Tidy's ⋮: the header's far right, after Search and New message (the approved frames). */}
         {props.tidy && (
           <TidyMenu
@@ -948,10 +949,11 @@ export function InboxList(props: InboxListProps) {
             markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
+            folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
           />
         )}
       </div>
-      {queueBar && <QueueStart {...queueBar} />}{!homeLine && viewBar}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
+      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}

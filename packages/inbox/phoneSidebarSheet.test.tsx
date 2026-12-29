@@ -248,8 +248,9 @@ test.skipIf(!hasDom)('off a phone the sidebar is as it was: the places above the
   const scroll = one('.ib-sidescroll')!;
   expect(scroll.contains(one('[data-inbox-nav]'))).toBe(false);
   expect(scroll.contains(one('[data-drafts-nav]'))).toBe(false);
-  // Search and New thread are in the window's bar.
-  expect(one('.ib-side :is([data-open-search], [data-open-compose])')).toBeNull();
+  // Search and New message lead the sidebar, as before.
+  expect(one('[data-open-search]')).not.toBeNull();
+  expect(one('[data-open-compose]')).not.toBeNull();
   // No counts beside the headings, no "Showing only", no close button, no words under a starred row. (Each section is a
   // block with its heading in a row of its own at both widths, so the headings stick: sidebarStickyHeadings.test.tsx.)
   expect(scroll.contains(header('pinned'))).toBe(true);
