@@ -93,7 +93,7 @@ async function open(browser: Browser, { width = 1900, height = 1000, scheme = 'd
 }
 /** Every page load opens on New: Priority is picked. */
 const toPriority = (page: Page) => page.locator('[data-view-switch-to="priority"]').click();
-const drawn = (page: Page) => page.locator('[data-priority-list] [data-thread-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')!));
+const drawn = (page: Page) => page.locator('[data-priority-list] [data-thread-id]:has([data-priority-place])').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')!));
 const listRow = (page: Page, id: string) => page.locator(`[data-priority-list] .ib-rw[data-row="${id}"]`);
 const ask = (q: string, wait = '') => ['Details are in the thread.', '', ':::question', q, ...(wait ? [wait] : []), '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
 

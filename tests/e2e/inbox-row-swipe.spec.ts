@@ -203,30 +203,30 @@ for (const phone of [
       await expect(layer(page)).not.toHaveAttribute('data-side', /./);
       expect(await offset(page, plain[12]!)).toBe('');
 
-      // A short slow swipe left rests open on Archive; its tap archives the row, and Undo puts it back.
+      // A short slow swipe left rests open on Done; its tap moves the thread there, the row staying in All, and Undo takes it back.
       await swipe(plain[12]!, -100);
       await expect(layer(page)).toHaveAttribute('data-side', 'trail');
       await expect.poll(() => offset(page, plain[12]!)).toMatch(/^translate3d\(-96(\.\d+)?px/);
-      const archive = page.getByRole('button', { name: `Archive: Docs pass 13 (${tag}): links checked`, exact: true });
-      await expect(archive).toBeVisible();
+      const done = page.getByRole('button', { name: `Done: Docs pass 13 (${tag}): links checked`, exact: true });
+      await expect(done).toBeVisible();
       // The button spans the row; only its right end (SWIPE_ROW_REVEAL_PX) shows past the moved row, where a finger taps it.
-      const shown = (await archive.boundingBox())!;
-      await archive.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
-      await expect(toast(page)).toContainText('Archived');
-      // The row leaves the list at once (the owner, 2026-11-29); Undo brings it back, at rest.
-      await expect(row(page, plain[12]!)).toHaveCount(0);
+      const shown = (await done.boundingBox())!;
+      await done.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
+      await expect(toast(page)).toContainText('Done');
+      await expect(row(page, plain[12]!)).toBeVisible();
+      await expect.poll(() => offset(page, plain[12]!)).toBe('');
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
-      await expect(live(page)).toHaveText('Unarchived.');
+      await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);
       await expect(row(page, plain[12]!)).toBeVisible();
       await expect.poll(() => offset(page, plain[12]!)).toBe('');
 
-      // A long swipe left archives at once.
+      // A long swipe left is Done at once.
       await swipe(plain[11]!, -(width * 0.7));
-      await expect(toast(page)).toContainText('Archived');
-      await expect(row(page, plain[11]!)).toHaveCount(0);
+      await expect(toast(page)).toContainText('Done');
+      await expect(row(page, plain[11]!)).toBeVisible();
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
-      await expect(live(page)).toHaveText('Unarchived.');
+      await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);
       await expect(row(page, plain[11]!)).toBeVisible();
 

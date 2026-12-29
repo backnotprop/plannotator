@@ -76,7 +76,7 @@ test.afterAll(async () => {
 
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
-const place = (page: Page, name: 'archive' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
+const place = (page: Page, name: 'done' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
 /** A box once it stops moving (rows slide into place after a list read): two reads a frame apart agree. */
@@ -108,6 +108,10 @@ async function carryTo(page: Page, to: { x: number; y: number }): Promise<void> 
   await page.mouse.move(to.x, to.y, { steps: 12 });
 }
 
+const markedDone = async (page: Page, inbox: Inbox, id: string): Promise<boolean> => {
+  const model = (await (await page.request.get(`${inbox.url}/api/inbox/threads?archived=exclude`)).json()) as { sections: { threads: { thread_id: string; done?: { marked_at?: string } }[] }[] };
+  return model.sections.some((s) => s.threads.some((r) => r.thread_id === id && r.done?.marked_at !== undefined));
+};
 async function onServer(page: Page, inbox: Inbox, id: string) {
   const model = (await (await page.request.get(`${inbox.url}/api/inbox/threads?archived=exclude&snoozed=exclude`)).json()) as { sections: { id: string; threads: { thread_id: string; priority?: { at: string } | null; read_at?: string | null }[] }[] };
   for (const section of model.sections) {
@@ -132,22 +136,22 @@ test('the list edges: shown only while a row is carried; Archive and Mark read e
 
   await pickUp(page, first);
   // Each place that takes the row is its name alone, no description line.
-  await expect(place(page, 'archive')).toHaveText('Archive');
+  await expect(place(page, 'done')).toHaveText('Done');
   await expect(place(page, 'quiet')).toHaveText('Mark read');
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
 
-  // Archive: red only under the pointer; the row leaves the list, and Undo brings it back.
+  // Done lights only under the pointer; the row stays in All, and Undo takes it out of Done.
   await pickUp(page, third);
-  await carryTo(page, centre(await settledBox(place(page, 'archive'))));
-  await expect(place(page, 'archive')).toHaveAttribute('data-hot', '');
+  await carryTo(page, centre(await settledBox(place(page, 'done'))));
+  await expect(place(page, 'done')).toHaveAttribute('data-hot', '');
   await expect(place(page, 'quiet')).not.toHaveAttribute('data-hot', '');
   await page.mouse.up();
-  await expect(toast(page)).toContainText('Archived');
-  await expect.poll(async () => await onServer(page, off, third)).toBeNull();
+  await expect(toast(page)).toContainText('Moved to Done');
+  await expect.poll(() => markedDone(page, off, third)).toBe(true);
   await toast(page).locator('[data-toast-undo]').click();
-  await expect.poll(async () => (await onServer(page, off, third))?.section ?? null).not.toBeNull();
+  await expect.poll(() => markedDone(page, off, third)).toBe(false);
   await expect(row(page, third)).toBeVisible();
 
   // Mark read on a row with an open question takes it, its name alone (its own warning names what it sets aside;
@@ -172,7 +176,7 @@ test('the list edges: shown only while a row is carried; Archive and Mark read e
   await context.close();
 });
 
-test('two ⌘-picked rows dropped on Archive go together, one toast; a row held on another opens the Combine dialog', async ({ browser }) => {
+test('two ⌘-picked rows dropped on Done go together, one toast; a row held on another opens the Combine dialog', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const a = await off.send('Webhook signatures checked for recurring and one-time payments before rolling out the new billing worker');
@@ -200,18 +204,18 @@ test('two ⌘-picked rows dropped on Archive go together, one toast; a row held 
   expect(await onServer(page, off, a)).not.toBeNull();
   expect(await onServer(page, off, c)).not.toBeNull();
 
-  // Two picked rows carried together onto Archive: one toast for both.
+  // Two picked rows carried together onto Done: one toast for both.
   await row(page, a).click({ modifiers: ['ControlOrMeta'] });
   await row(page, b).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.locator('[data-pick-bar]')).toBeVisible();
   await pickUp(page, b);
   await expect(page.locator('[data-thread-ghost]').last()).toHaveClass(/ib-tdrag-stack/);
-  await carryTo(page, centre(await settledBox(place(page, 'archive'))));
+  await carryTo(page, centre(await settledBox(place(page, 'done'))));
   await page.mouse.up();
-  await expect(toast(page)).toContainText('Archived 2 threads');
-  await expect.poll(async () => [await onServer(page, off, a), await onServer(page, off, b)]).toEqual([null, null]);
+  await expect(toast(page)).toContainText('Moved 2 threads to Done');
+  await expect.poll(async () => [await markedDone(page, off, a), await markedDone(page, off, b)]).toEqual([true, true]);
   await toast(page).locator('[data-toast-undo]').click();
-  await expect.poll(async () => (await onServer(page, off, a)) !== null && (await onServer(page, off, b)) !== null).toBe(true);
+  await expect.poll(async () => [await markedDone(page, off, a), await markedDone(page, off, b)]).toEqual([false, false]);
   await context.close();
 });
 

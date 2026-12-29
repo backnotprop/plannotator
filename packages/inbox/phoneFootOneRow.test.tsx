@@ -1,8 +1,8 @@
 /**
  * A phone's thread foot is one row of buttons when the session that asked has ended (thread/phoneFootFit.ts): Reply,
- * Send to another session and Archive, and the open questions share the line at 390 and 320 px, giving way (the
- * open questions' words, then Archive, which the ⋯ sheet holds, then spacing, then Send's words) until they fit.
- * The failure this catches: Archive (and Send to another session) on a second row under Reply, stacked buttons.
+ * Send to another session and Done, and the open questions share the line at 390 and 320 px, giving way (the
+ * open questions' words, then Done, which the ⋯ sheet holds, then spacing, then Send's words) until they fit.
+ * The failure this catches: Done (and Send to another session) on a second row under Reply, stacked buttons.
  *
  * happy-dom computes no layout, so the row is laid out here as a wrapping flex row from each button's visible words,
  * reading the same `data-fit` tokens the stylesheet reads (inbox.css), and a test of the stylesheet checks those rules.
@@ -84,7 +84,7 @@ const gap = (el: Element) => (tight(el) ? 6 : 8);
 /** A button's width as the stylesheet draws it: hidden by a token, its icon, its visible words, its side padding. */
 function buttonWidth(el: HTMLElement): number {
   const fit = tokens(el);
-  if (el.hasAttribute('data-ended-archive') && (fit.includes('archive') || fit.includes('nosend'))) return 0;
+  if (el.hasAttribute('data-ended-done') && (fit.includes('done') || fit.includes('nosend'))) return 0;
   if (el.hasAttribute('data-ended-send') && fit.includes('nosend')) return 0;
   let words = el.textContent ?? '';
   if (el.hasAttribute('data-ended-send') && fit.includes('send')) words = 'Send to…';
@@ -174,17 +174,17 @@ const shown = (el: HTMLElement, sel: string) => {
 
 // The phone's foot: the window less its side padding.
 for (const [width, rowWidth] of [[390, 358], [320, 288]] as const) {
-  test.skipIf(!hasDom)(`${width} px, ended: Reply, Archive and the open questions on one row`, async () => {
+  test.skipIf(!hasDom)(`${width} px, ended: Reply, Done and the open questions on one row`, async () => {
     const el = await render(ASKED, rowWidth);
     expect(el.querySelector('[data-foot-ended]')).not.toBeNull();
     expect(new Set(shownTops(el)).size).toBe(1);
     expect(shown(el, '[data-reply-button]')).toBe(true);
     expect(shown(el, '[data-open-questions]')).toBe(true);
-    // There is room for Archive: the open questions' words give way first.
-    expect(shown(el, '[data-ended-archive]')).toBe(true);
+    // There is room for Done: the open questions' words give way first.
+    expect(shown(el, '[data-ended-done]')).toBe(true);
   });
 
-  test.skipIf(!hasDom)(`${width} px, ended, another session live: Send to another session joins the row, Archive gives way to the ⋯ sheet`, async () => {
+  test.skipIf(!hasDom)(`${width} px, ended, another session live: Send to another session joins the row, Done gives way to the ⋯ sheet`, async () => {
     others = [live('ses_other')];
     const el = await render(ASKED, rowWidth);
     expect(el.querySelector('[data-ended-send]')).not.toBeNull();
@@ -192,7 +192,7 @@ for (const [width, rowWidth] of [[390, 358], [320, 288]] as const) {
     expect(shown(el, '[data-reply-button]')).toBe(true);
     expect(shown(el, '[data-open-questions]')).toBe(true);
     expect(shown(el, '[data-ended-send]')).toBe(true);
-    expect(shown(el, '[data-ended-archive]')).toBe(false);
+    expect(shown(el, '[data-ended-done]')).toBe(false);
     // Its name stays whole whatever it shows.
     expect(el.querySelector('[data-ended-send]')!.textContent).toBe('Send to another session');
   });
@@ -234,21 +234,21 @@ test.skipIf(!hasDom)('a new font (or text size) fits the row again, at the same 
   expect(new Set(shownTops(el)).size).toBe(1);
 });
 
-test.skipIf(!hasDom)('a step name too long for the line ends in "…" rather than cost the row Archive and Send: the first way whose buttons fit is kept', async () => {
+test.skipIf(!hasDom)('a step name too long for the line ends in "…" rather than cost the row Done and Send: the first way whose buttons fit is kept', async () => {
   const { fitPhoneFootRow } = await import('./thread/phoneFootFit');
   const row = document.createElement('div');
-  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><button data-ended-archive="">Archive</button><span class="ib-st-edge"><span class="ib-st-words"></span></span></div>';
+  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><button data-ended-done="">Done</button><span class="ib-st-edge"><span class="ib-st-words"></span></span></div>';
   document.body.appendChild(row);
   restore.push(() => row.remove());
   const rect = (left: number, width: number) => () => box(left, 0, width);
   row.querySelector<HTMLElement>('[data-foot-buttons]')!.getBoundingClientRect = rect(0, 300);
   row.querySelector<HTMLElement>('[data-reply-button]')!.getBoundingClientRect = rect(0, 100);
-  // Archive overflows the row until the `archive` step hands it to the ⋯ sheet.
-  row.querySelector<HTMLElement>('[data-ended-archive]')!.getBoundingClientRect = () => box(110, 0, (row.getAttribute('data-fit') ?? '').includes('archive') ? 0 : 250);
+  // Done overflows the row until the `done` step hands it to the ⋯ sheet.
+  row.querySelector<HTMLElement>('[data-ended-done]')!.getBoundingClientRect = () => box(110, 0, (row.getAttribute('data-fit') ?? '').includes('done') ? 0 : 250);
   // The step's words never fit whole, at any step.
   Object.defineProperties(row.querySelector('.ib-st-words')!, { scrollWidth: { value: 400 }, clientWidth: { value: 100 } });
-  expect(fitPhoneFootRow(row)?.tokens).toBe('archive');
-  expect(row.getAttribute('data-fit')).toBe('archive');
+  expect(fitPhoneFootRow(row)?.tokens).toBe('done');
+  expect(row.getAttribute('data-fit')).toBe('done');
 });
 
 test.skipIf(!hasDom)('a group the row wrapped onto its own line is marked (there it starts at the start of the line, without the space a group takes); one beside the buttons is not', async () => {
@@ -283,24 +283,24 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
   const wrap = document.createElement('div');
   wrap.className = 'pn-inbox';
   const row = (fit: string) =>
-    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span><span class="ib-ended-dots" aria-hidden="true"></span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
-  // Archive alone in the pair (no other session live): the pair carries `data-archive-only`.
-  const solo = (fit: string) => `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended="" data-archive-only=""><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
+    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span><span class="ib-ended-dots" aria-hidden="true"></span></span></button><button class="ib-btn" data-ended-done="">Done</button></div></div></div>`;
+  // Done alone in the pair (no other session live): the pair carries `data-done-only`.
+  const solo = (fit: string) => `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended="" data-done-only=""><button class="ib-btn" data-ended-done="">Done</button></div></div></div>`;
   wrap.innerHTML = [
-    ...['', 'archive', 'archive tight', 'archive tight send', 'archive tight send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`),
-    ...['', 'archive'].map((fit) => `<div class="ib-pfoot" data-k="solo ${fit}">${solo(fit)}</div>`),
+    ...['', 'done', 'done tight', 'done tight send', 'done tight send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`),
+    ...['', 'done'].map((fit) => `<div class="ib-pfoot" data-k="solo ${fit}">${solo(fit)}</div>`),
   ].join('');
   document.body.appendChild(wrap);
   try {
     const at = (fit: string, sel: string) => getComputedStyle(wrap.querySelector(`[data-k="${fit}"] ${sel}`)!);
-    expect(at('', '[data-ended-archive]').display).not.toBe('none');
+    expect(at('', '[data-ended-done]').display).not.toBe('none');
     expect(at('', '.ib-ended-more').position).not.toBe('absolute');
     expect(at('', '.ib-ended-dots').display).toBe('none');
-    expect(at('archive', '[data-ended-archive]').display).toBe('none');
+    expect(at('archive', '[data-ended-done]').display).toBe('none');
     expect(at('archive', '[data-ended-send]').display).not.toBe('none');
     expect(at('archive', '[data-foot-ended]').display).not.toBe('none');
     // At rest the foot's controls are words: no fill and no edge ("Uniform A").
-    for (const sel of ['[data-ended-send]', '[data-ended-archive]']) {
+    for (const sel of ['[data-ended-send]', '[data-ended-done]']) {
       expect([at('', sel).backgroundColor, at('', sel).borderTopColor], sel).toEqual(['transparent', 'transparent']);
     }
     expect(at('archive tight', '.ib-ended-more').position).not.toBe('absolute');
@@ -308,7 +308,7 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
     // "Send to…": the "…" is a box of its own (not `content: "…" / ""`, which Safari before 17.4 drops).
     expect(at('archive tight send', '.ib-ended-dots').display).not.toBe('none');
     expect(at('archive tight send nosend', '[data-foot-ended]').display).toBe('none');
-    // Archive was all the pair held: with Archive in the ⋯ sheet the pair leaves too, so no gap is drawn twice.
+    // Done was all the pair held: with Done in the ⋯ sheet the pair leaves too, so no gap is drawn twice.
     expect(at('solo ', '[data-foot-ended]').display).not.toBe('none');
     expect(at('solo archive', '[data-foot-ended]').display).toBe('none');
     // No phone rule gives the pair a row of its own (`flex: 1 0 100%`, the rule this replaced). The phone rules are

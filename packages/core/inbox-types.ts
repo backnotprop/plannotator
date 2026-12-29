@@ -3099,7 +3099,7 @@ export interface InboxListRow extends InboxThreadSummary {
   hide_pulls?: string[];
   /**
    * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done;
-   * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
+   * how and when, or when the person moved it to Done. The window draws it in the Done list (`inboxRowInDone`). Only on
    * the list model the window and the phone read; absent otherwise, and from an older Inbox.
    */
   done?: InboxRowDone;
@@ -3304,7 +3304,7 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
 
 /**
  * A group the list draws: a section, or the Snoozed band
- * under Quiet (`INBOX_SNOOZED_BAND`), or the Done band under it (`INBOX_DONE_BAND`). The server places no row in any of
+ * under Quiet (`INBOX_SNOOZED_BAND`), or the Done list (`INBOX_DONE_BAND`). The server places no row in any of
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
  */

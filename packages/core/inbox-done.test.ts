@@ -4,7 +4,7 @@
  * the person (a question, a step, their words unanswered or the answer unread), its agent runs, or it is put away.
  */
 import { describe, expect, test } from "bun:test";
-import { inboxDoneAnswerUnread, inboxDoneLogOf, inboxDoneOf, inboxDoneOrder, inboxRowInDone, type InboxDonePull, type InboxRowDone } from "./inbox-done";
+import { inboxDoneAnswerUnread, inboxDoneLogOf, inboxDoneOf, inboxDoneOrder, inboxRowInDone, inboxRowMovedToDone, inboxRowOutOfDone, type InboxDonePull, type InboxRowDone } from "./inbox-done";
 import type { InboxListRow, InboxMessage } from "./inbox-types";
 
 const T = "2026-12-09T10:00:00.000Z";
@@ -130,6 +130,41 @@ describe("inboxRowInDone", () => {
     // A 👍 still on its way asks nothing.
     const ack = { kind: "ack", state: "queued", reason: "away", send_now: false, message_id: "msg_9", at: null, host: "claude-code", name: null } as InboxListRow["delivery"];
     expect(inboxRowInDone(row({ delivery: ack }))).toBe(true);
+  });
+});
+
+describe("the person's own Done", () => {
+  const mark = { done: true, at: T };
+  const none = { kind: "pulls" as const, merged: [], closed: [] };
+  const marked = { done: { at: T, how: none, marked_at: T } };
+
+  test("ends a thread with no work ended, whatever an agent writes after; the person writing after it does not", () => {
+    expect(inboxDoneOf([], null, mark)).toEqual({ at: T, how: none, marked_at: T });
+    expect(inboxDoneOf([pull(1, "open")], null, mark, [{ by: "person", at: at(-1) }, { by: "agent", at: at(5) }])?.marked_at).toBe(T);
+    expect(inboxDoneOf([], null, mark, [{ by: "person", at: at(5) }])).toBeNull();
+    expect(inboxDoneOf([pull(1, "merged")], null, mark, [{ by: "person", at: at(5) }])).toEqual({ at: T, how: { kind: "pulls", merged: ["github.com/acme/harbor#1"], closed: [] } });
+  });
+
+  test("Not done sets aside the end it saw; work that ends later counts again", () => {
+    const not = { done: false, at: T };
+    expect(inboxDoneOf([pull(1, "merged", at(-5))], null, not)).toBeNull();
+    expect(inboxDoneOf([pull(1, "merged", at(5))], null, not)?.at).toBe(at(5));
+  });
+
+  test("holds while the agent runs, over an unanswered last word and words not sent before it; a question, an action item, a plan or a step brings it out", () => {
+    expect(inboxRowInDone(row({ ...marked, run: "working", answered_not_sent: true, sent: { at: at(-60), checked_at: null }, section: "sent", unread: true }))).toBe(true);
+    expect(inboxRowInDone(row({ ...marked, unsent: { reply_at: at(-1) } as unknown as InboxListRow["unsent"] }))).toBe(true);
+    expect(inboxRowInDone(row({ ...marked, unsent: { reply_at: at(1) } as unknown as InboxListRow["unsent"] }))).toBe(false);
+    expect(inboxRowInDone(row({ ...marked, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Which?" } }))).toBe(false);
+    expect(inboxRowInDone(row({ ...marked, plan_waiting: true }))).toBe(false);
+    expect(inboxRowInDone(row({ ...marked, steps_waiting: true }))).toBe(false);
+  });
+
+  test("the row drawn at the press is in Done, off Priority, with nothing open", () => {
+    const moved = inboxRowMovedToDone(row({ done: undefined, section: "waiting", unread: true, ranked: true as unknown as InboxListRow["ranked"], snoozed: { until: at(60), at: T }, questions: { open: 2, picked: 0, stopped: true, holds_up: ["the release"], prompt: "Which?" } }), T);
+    expect(inboxRowInDone(moved)).toBe(true);
+    expect(moved.ranked).toBeUndefined();
+    expect(inboxRowInDone(inboxRowOutOfDone(moved))).toBe(false);
   });
 });
 

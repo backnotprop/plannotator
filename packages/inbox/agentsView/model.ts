@@ -260,7 +260,7 @@ export function agentsLayout(inputs: AgentsInputs, places: AgentPlaces | null, s
   for (const section of inputs.sections) {
     if (section.id === INBOX_SNOOZED_BAND.id) continue;
     for (const row of section.threads) {
-      // A Done row stays under its agent as it was before the Done pile: drawn in its own section (Quiet or Sent).
+      // A Done row stays under its agent as it was before the Done list: drawn in its own section (Quiet or Sent).
       const group: InboxListGroupId = section.id === INBOX_DONE_BAND.id ? row.section : section.id;
       const old = places?.rows.get(row.thread_id);
       const holds = old !== undefined && old.group === group && (!sorted || row.thread_id === sort.keep);
