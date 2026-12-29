@@ -60,6 +60,8 @@ for (const picture of [true, false]) test.skipIf(!hasDom)(`${picture ? 'beside i
   };
   set(one);
   expect(await draw(one.session)).toEqual(['acme/api']);
+  // Its picture is the repository's, as its name is: every repository of one environment would look the same.
+  if (picture) expect(host!.querySelector('.ib-rwho text')!.textContent).toBe('AI');
   await act(async () => set(one, two));
   expect(await draw(two.session)).toEqual(['Rate limits', 'acme/api']);
   await act(async () => setAgentNames(new Map([[one.id, 'Speedy']])));

@@ -45,7 +45,7 @@ export function RowSlotNames({ children }: { children: ReactNode }) {
   );
 }
 
-type RowSlotProps = { row: InboxListRow; session: string | null; project: string; tip?: boolean; /** Beside the project's picture: a cloud session's name as anywhere, any other row the project alone. */ pictured?: boolean };
+type RowSlotProps = { row: InboxListRow; session: string | null; project: string; tip?: boolean; /** Draws the picture before the name, for the repository of a cloud session or the row's project (null); then any other row's name is its project alone. */ picture?: (repo: string | null) => ReactNode };
 
 export function RowSlot(props: RowSlotProps) {
   const sources = useContext(RowSlotSources);
@@ -60,7 +60,7 @@ function OwnRowSlot(props: RowSlotProps) {
   return drawRowSlot(props, { labels, titles, sessions });
 }
 
-function drawRowSlot({ row, session, project, tip = true, pictured = false }: RowSlotProps, { labels, titles, sessions }: SlotSources) {
+function drawRowSlot({ row, session, project, tip = true, picture }: RowSlotProps, { labels, titles, sessions }: SlotSources) {
   const key = projectKey(row.machine, row.project.id);
   const agents = sessions.agents.get(key) ?? [];
   // A conversation that went on under a new id: its rows are named as it is now.
@@ -95,15 +95,13 @@ function drawRowSlot({ row, session, project, tip = true, pictured = false }: Ro
     const drawn = (
       <span className="ib-p ib-cloudslot" dir="auto" data-session-slot="" data-cloud-slot="">
         {cloud.name && <span className="ib-cloudslot-n">{cloud.name}</span>}
-        {cloud.repo && <span className="ib-cloudslot-r">{cloud.repo}</span>}
+        {cloud.repo && <span className="ib-cloudslot-r"><ProjectName name={cloud.repo} /></span>}
       </span>
     );
+    if (picture) return <>{picture(cloud.repo)}{drawn}</>;
     return tip ? <RowTip content={[cloud.name, cloud.repo, agent!.cloud_session!.branch].filter(Boolean).join(' · ')}>{drawn}</RowTip> : drawn;
   }
-  if (pictured) {
-    const name = <span className="ib-p" dir="auto"><ProjectName name={project} /></span>;
-    return tip ? <RowTip content={project} cut>{name}</RowTip> : name;
-  }
+  if (picture) return <>{picture(null)}<span className="ib-p" dir="auto"><ProjectName name={project} /></span></>;
   const text = (
     <span className="ib-p" dir="auto" {...(slot.kind === 'name' ? { 'data-session-slot': '' } : {})}>
       {slot.kind === 'name' && !slot.path ? slot.text : <ProjectName name={slot.text} />}

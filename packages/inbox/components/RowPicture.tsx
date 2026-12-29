@@ -37,23 +37,26 @@ function OwnPicture({ url, name }: { url: string; name: string }) {
   );
 }
 
+type PictureProps = { row: InboxListRow; /** What the row says in place of its project: a cloud session's repository. */ name?: string | null };
+
 /** A list hears the projects for all its rows; a picture drawn alone hears them itself. */
-export function RowPicture(props: { row: InboxListRow }) {
+export function RowPicture(props: PictureProps) {
   return useContext(KnownProjectsRead) === null ? <LonePicture {...props} /> : <Picture {...props} />;
 }
-function LonePicture(props: { row: InboxListRow }) {
+function LonePicture(props: PictureProps) {
   useKnownProjects();
   return <Picture {...props} />;
 }
 
-function Picture({ row }: { row: InboxListRow }) {
+function Picture({ row, name: said }: PictureProps) {
+  const name = said ?? row.project.name;
   const github = !!useGivenRowMarks()?.marks.github;
-  if (projectIconOf(row.project_id)) return <ProjectMark projectId={row.project_id} name={row.project.name} size={16} className="ib-rpic-set" />;
+  if (projectIconOf(row.project_id)) return <ProjectMark projectId={row.project_id} name={name} size={16} className="ib-rpic-set" />;
   const url = projectPictureUrl(row.project_id, { ...LOGO, github });
-  if (!url || row.project_id === TOUR_PROJECT_ID || hasNone(url)) return <ProjectInitials name={row.project.name} />;
+  if (!url || row.project_id === TOUR_PROJECT_ID || hasNone(url)) return <ProjectInitials name={name} />;
   return (
     <span className="ib-rpic" aria-hidden="true">
-      <OwnPicture key={url} url={url} name={row.project.name} />
+      <OwnPicture key={url} url={url} name={name} />
     </span>
   );
 }

@@ -54,11 +54,12 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
   const agent = rowAgent(row);
   const cloud = agent.kind === 'agent' && agent.host === CLOUD_SESSION_HOST;
   const name = <span className="ib-p" dir="auto"><ProjectName name={project} /></span>;
+  const pictureOf = (repo: string | null) => <span className="ib-rwho"><RowPicture row={row} name={repo} /></span>;
   const agents = rowAgentsOf(row, project);
   const lead = (
     <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} style={pictured ? ({ '--name': project.length } as CSSProperties) : undefined} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
-      {pictured ? <span className="ib-rwho"><RowPicture row={row} /></span> : withProject && <RowProjectMark row={row} />}
-      {pictured && !cloud ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip && !pictured} pictured={pictured} />}
+      {pictured ? !cloud && pictureOf(null) : withProject && <RowProjectMark row={row} />}
+      {pictured && !cloud ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} picture={pictured ? pictureOf : undefined} />}
       {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} {...(pictured && { said: true, participants: row.participants && writersOf(row) })} />}
     </span>
   );
