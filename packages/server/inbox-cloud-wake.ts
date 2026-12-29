@@ -15,6 +15,7 @@ import { agentCommandNotice, assistantRelayBody, assistantRelayNotice, coordinat
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
+import { doneNoticeOf } from "./inbox-done-route";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
 
 const RETRY_FIRST_MS = 30_000;
@@ -135,10 +136,10 @@ export function createInboxCloudWake(options: {
   };
 
   // Where the person wrote it, when away from this computer (inbox-sent-from.ts): the one line under their words.
-  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them.
+  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them. Done's note too.
   const wakeItem = (item: InboxMessage, session: string): InboxCloudWakeItem => {
     const from = inboxSentFromLine(item);
-    const notice = swarmNoticeOf(store, item);
+    const notice = swarmNoticeOf(store, item) ?? doneNoticeOf(store, item);
     const relayed = item.coordinator_note?.kind === "assistant";
     // The assistant's words between their fence lines (coordinator-words.ts), as every connection hands them.
     const words = relayed ? assistantRelayBody(item.body, item.id) : item.body;

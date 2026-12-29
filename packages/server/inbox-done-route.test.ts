@@ -1,6 +1,6 @@
 /**
- * Done and Not done through a running Inbox (temp data dir, loopback): the row the list then draws, a question asked
- * after what the window drew refusing the press, and what brings the thread back.
+ * Done and Not done through a running Inbox (temp data dir, loopback): the row the list then draws, an agent's
+ * message after what the window drew refusing the press, and what brings the thread back.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_SET_ASIDE_HEADING } from "@plannotator/core/inbox-questions";
 import { inboxRowInDone, type InboxListRow, type InboxListSection } from "@plannotator/core/inbox-types";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_MOVED_WAKE_INSTRUCTION, INBOX_WAKE_INSTRUCTION, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -67,18 +68,21 @@ test("Done sets the question aside; an agent's next message brings the thread ba
   expect(inboxRowInDone(await rowOf(server, id))).toBe(false);
 });
 
-test("a question asked after what the window drew: nothing is done, the row shows it, and the next press works", async () => {
+test("an agent's message after what the window drew, a question or plain words, pressed here or held on a linked computer: nothing is done, it stays unread, the next press works", async () => {
   const { server, send } = await setup();
-  const { thread_id: id } = await send("Building the index.", "ses_a");
-  const seen = (await rowOf(server, id)).last_at;
-  await Bun.sleep(5);
-  await send(ASK, "ses_a", id);
-  const refused = (await (await press(server, id, { done: true, press: "press-0003", seen_at: seen })).json()) as { skipped?: string; thread: InboxListRow };
-  expect(refused.skipped).toBe("thread_moved_on");
-  expect(refused.thread.questions.open).toBe(1);
-  expect(inboxRowInDone(await rowOf(server, id))).toBe(false);
-  await press(server, id, { done: true, press: "press-0004", seen_at: refused.thread.last_at });
-  expect(inboxRowInDone(await rowOf(server, id))).toBe(true);
+  let n = 10;
+  for (const at of ["seen_at", "newest_at"])
+    for (const [body, open] of [[ASK, 1], ["The index is built.", 0]] as const) {
+      const { thread_id: id } = await send("Building the index.", `ses_${n}`);
+      const seen = (await rowOf(server, id)).last_at;
+      await Bun.sleep(5);
+      await send(body, `ses_${n}`, id);
+      const refused = (await (await press(server, id, { done: true, press: `press-00${n++}`, [at]: seen })).json()) as { skipped?: string; thread: InboxListRow };
+      expect([at, refused.skipped, refused.thread.unread, refused.thread.questions.open]).toEqual([at, "thread_moved_on", true, open]);
+      expect(inboxRowInDone(await rowOf(server, id))).toBe(false);
+      await press(server, id, { done: true, press: `press-00${n++}`, [at]: refused.thread.last_at });
+      expect(inboxRowInDone(await rowOf(server, id))).toBe(true);
+    }
 });
 
 test("Undo by its press gives the question back; a page of another Inbox run, and a press with no id, change nothing", async () => {
@@ -141,4 +145,22 @@ test("the agent hears once, after the Undo time, that Done set its question asid
   expect(await notes(undone)).toEqual([]);
   expect(await notes(plain)).toEqual([]);
   expect(inboxRowInDone(await rowOf(server, asked))).toBe(true);
+});
+
+test("the note Done sends is a notice that needs no answer; Mark read's stays the person's reply", async () => {
+  const { server, send } = await setup({ setAsideDelayMs: 300 });
+  const done = (await send(ASK, "ses_a")).thread_id;
+  const read = (await send(ASK, "ses_b")).thread_id;
+  await press(server, done, { done: true, press: "press-0040" });
+  await post(server, `/api/inbox/threads/${read}/read`, {});
+  await Bun.sleep(900);
+  const wake = async (session: string) => {
+    const answer = await fetch(url(server, INBOX_BRIDGE_POLL_PATH), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session, waitMs: 0 }) });
+    return inboxWakeText(parseInboxBridgeCommands(await answer.text())[0]!);
+  };
+  const told = await wake("ses_a");
+  expect(told).toContain(INBOX_SET_ASIDE_HEADING);
+  expect(told.split("\n")[1]).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
+  expect(told).not.toContain(INBOX_WAKE_INSTRUCTION);
+  expect((await wake("ses_b")).split("\n")[1]).toBe(INBOX_WAKE_INSTRUCTION);
 });

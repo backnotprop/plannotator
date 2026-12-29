@@ -230,24 +230,24 @@ test("2. From Laptop on Studio's thread", async () => {
   expect(errors).toEqual([]);
 });
 
-for (const far of [false, true])
-  test(`3. A question asked just before the press, ${far ? 'on the linked computer' : 'here'}: refused, shown, then the next press works`, async () => {
+for (const [far, question] of [[false, true], [true, true], [false, false], [true, false]] as const)
+  test(`3. ${question ? 'A question' : 'A plain message'} just before the press, ${far ? 'on the linked computer' : 'here'}: refused, shown, then the next press works`, async () => {
     const home = far ? laptop : studio;
     const agent = await agentOn(home);
     const project_path = scratchProject(join(home.root, 'code'), 'harbor');
-    const id = (await agent.send({ project_path, subject: `Index rebuild ${far ? 'there' : 'here'}`, body: 'Building.' })).thread_id as string;
+    const id = (await agent.send({ project_path, subject: `Index ${question ? 'rebuild' : 'check'} ${far ? 'there' : 'here'}`, body: 'Building.' })).thread_id as string;
     await onScreen(onStudio, studio, id);
     await expect(row(onStudio, id).first()).not.toContainText('Asked:');
     // The question lands as the press leaves: the window has not drawn it.
     await onStudio.route('**/threads/*/done', async (route) => {
-      await agent.send({ project_path, reply_to: id, body: asks('Swap the index now?') });
+      await agent.send({ project_path, reply_to: id, body: question ? asks('Swap the index now?') : 'The index is rebuilt.' });
       await route.continue();
     }, { times: 1 });
     await hoverAct(onStudio, id, 'done');
-    await expect(toast(onStudio)).toContainText('A question just came in, so the thread stays.');
+    await expect(toast(onStudio)).toContainText('A message just came in, so the thread stays.');
     expect(doneOn(home)).not.toContain(id);
-    expect(await openQuestions(home, id)).toBe(1);
-    await expect(row(onStudio, id).first()).toContainText('Asked: Swap the index now?', { timeout: 5_000 });
+    expect(await openQuestions(home, id)).toBe(question ? 1 : 0);
+    await expect(row(onStudio, id).first()).toContainText(question ? 'Asked: Swap the index now?' : 'The index is rebuilt.', { timeout: 5_000 });
     await onStudio.mouse.move(700, 5);
     await hoverAct(onStudio, id, 'done');
     await expect.poll(() => doneOn(home).includes(id)).toBe(true);

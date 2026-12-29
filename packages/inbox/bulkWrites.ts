@@ -17,7 +17,7 @@ import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './row
 import type { ArchiveLeave } from './archiveLeave';
 import { setAsideCount, type SetAsideCount } from './markRead';
 import { postDone, undoDone } from './data/doneApi';
-import { ASKED_SINCE, askedSince, donePatch, doneRefusal, doneRows, setAsideWords } from './doneWrites';
+import { WROTE_SINCE, wroteSince, donePatch, doneRefusal, doneRows, setAsideWords } from './doneWrites';
 import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from './markAllRead';
 import { postReaskAll } from './data/actions/reaskAll';
 import { reaskAllQuiet, reaskAllToast, tallyReaskAll } from './reaskAll';
@@ -272,7 +272,7 @@ export function bulkWrites(host: BulkHost) {
       try {
         return await postDone(row.thread_id, { done, press: presses.get(row.thread_id)!, ...(done ? { seen_at: seenAt.get(row.thread_id)! } : {}) });
       } catch (cause) {
-        throw askedSince(cause) ? new Error(ASKED_SINCE) : cause;
+        throw wroteSince(cause) ? new Error(WROTE_SINCE) : cause;
       }
     });
     const refused = outcomes.filter((o) => !o.ok && drawings.has(o.row.thread_id)).map((o) => o.row.thread_id);

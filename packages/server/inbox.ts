@@ -564,7 +564,7 @@ import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator, stepsSettledByDone } from "./inbox-done-row";
-import { createInboxDone } from "./inbox-done-route";
+import { createInboxDone, doneNoticeOf } from "./inbox-done-route";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createFarQuestions, createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
@@ -6558,6 +6558,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const launchedWake = inboxLaunchedWakeOf(reply) ?? (startedOver ? inboxLaunchedWakeOf(startedOver) : null);
     const forAgent = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
+    const doneNotice = doneNoticeOf(store, reply);
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
     // Only for the chat's agent: not for another agent's message answered there, nor for one of its subagents.
@@ -6597,8 +6598,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The Inbox's note that this session's questions moved to another thread: the wake is a notice with no reply
       // instruction (INBOX_MOVED_WAKE_INSTRUCTION). An older connection words it as a reply. Ship's note to the shipping
       // agent is the same kind of notice with its own first line (`notice`, SHIP_NOTE_WAKE_INSTRUCTION): it is about the
-      // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`).
-      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice, ...(fromCoordinator.lead ? { lead: fromCoordinator.lead } : {}) } : inboxNoticeOf(reply)),
+      // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`). Done's set-aside note is one
+      // too (`doneNoticeOf`).
+      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice, ...(fromCoordinator.lead ? { lead: fromCoordinator.lead } : {}) } : doneNotice ? { moved: true as const, notice: doneNotice } : inboxNoticeOf(reply)),
       // The Inbox's own note (Mark read's set-aside note, a late Undo's): it goes in alone, never counted as the person's words.
       ...(isInboxNote(reply) ? { note: true } : {}),
       // The person's Re-ask (approval "inbox-reask"): the wake takes INBOX_REASK_INSTRUCTION.

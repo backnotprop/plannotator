@@ -45,8 +45,8 @@ export function doneRefusal(threadId: string): string | null {
   return facts?.listed && !hasMachineMark(machine, 'done-marks') ? `Update Plannotator on ${facts.name} to move its threads to Done.` : null;
 }
 
-export const ASKED_SINCE = 'A question just came in, so the thread stays.';
-export const askedSince = (cause: unknown): boolean => cause instanceof InboxApiError && cause.code === 'thread_moved_on';
+export const WROTE_SINCE = 'A message just came in, so the thread stays.';
+export const wroteSince = (cause: unknown): boolean => cause instanceof InboxApiError && cause.code === 'thread_moved_on';
 
 /** "2 questions set aside": what Done closed unanswered. Null for nothing. */
 export function setAsideWords(rows: readonly InboxListRow[]): string | null {
@@ -109,10 +109,10 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
     } catch (cause) {
       drawing?.failed();
       rows.back(before, [threadId]);
-      if (!askedSince(cause)) return host.showError(cause) ?? false;
+      if (!wroteSince(cause)) return host.showError(cause) ?? false;
       await afterWrite([threadId]);
       rows.settle([threadId]);
-      return showToast({ icon: 'warn', lead: ASKED_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
+      return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
     }
     if (done) row ? rows.close([row], at) : leave.closeOpen([threadId]);
     void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
