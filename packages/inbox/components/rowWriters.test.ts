@@ -47,6 +47,8 @@ test('each kind of agent has one logo, the last to write first, three at most', 
   expect(hosts({ participants: swarm, last_agent: { host: 'codex', session: 'new' } })).toEqual(['codex', 'claude-code', 'antigravity']);
   expect(hosts({ participants: [swarm[5]!] }, new Set(['f']))).toEqual(['oh-my-pi']);
   expect(hosts({ author: { kind: 'agent', host: 'pi', session: 'f', name: 'Oh My Pi' } })).toEqual(['oh-my-pi']);
+  // A thread the person started: the agent's name comes with its last message alone.
+  expect(hosts({ author: { kind: 'agent', host: 'pi', session: 'f', name: null }, last_agent: { host: 'pi', name: 'Oh My Pi', session: 'f' } })).toEqual(['oh-my-pi']);
 });
 
 test('a script or a tool with no logo draws none; a face the person gave an agent stands for it', () => {

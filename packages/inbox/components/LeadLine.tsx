@@ -18,7 +18,7 @@ export const kindOf = (host: string) => host.replace(/^cloud-(?=(claude|hermes|o
 /** A row's agents: the last to write first, then in the order they joined. With only the last writer's host (an older Inbox), or a session not among them, every agent of that kind first. */
 export function writersOf(row: InboxListRow) {
   const one = rowAgent(row);
-  const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name }] : [];
+  const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name ?? row.last_agent?.name }] : [];
   const last = row.last_agent;
   if (!last || agents.length < 2) return agents;
   const kind = (agent: { host: string | null; name?: string | null }) => kindOf(inboxMarkHost(agent.host, undefined, agent.name) ?? '');
