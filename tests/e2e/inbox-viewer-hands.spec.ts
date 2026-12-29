@@ -263,3 +263,42 @@ for (const where of ['its own computer', 'a linked computer'] as const)
     await expect(pane.locator('.annotation-highlight')).toHaveCount(1);
     await context.close();
   });
+
+test('an open code or data file takes newer text from disk where it stands, and waits for a comment being written', async ({ browser }) => {
+  const folder = scratchProject(join(laptop.root, 'code', 'code-live'), 'harbor');
+  const source = (word: string, above = '') => `${above}${Array.from({ length: 300 }, (_, i) => `export const berth${i} = ${i === 200 ? `'${word}'` : i};`).join('\n')}\n`;
+  const [code, data] = [join(folder, 'berths.ts'), join(folder, 'berths.csv')];
+  writeFileSync(code, source('first'));
+  writeFileSync(data, 'berth,ship\n1,Alba\n');
+  const sent = (await claude.send({ project_path: folder, subject: 'The berths', thread: 'code live', body: 'The code.', attachments: ['berths.ts', 'berths.csv'] })) as { thread_id: string };
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  await page.goto(`${base(laptop)}/#thread=${sent.thread_id}`);
+  const pane = page.locator('[data-attachment-pane]');
+  const line = (n: number) => pane.locator(`[data-line="${n}"]`).first();
+  await page.locator('.ib-att-t[data-attachment-name="berths.ts"]').first().click();
+  await expect(line(201)).toContainText('first');
+  await line(201).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  const top = (await line(201).boundingBox())!.y;
+
+  writeFileSync(code, source('second', '// One\n// Two\n// Three\n'));
+  await expect(line(204)).toContainText('second', { timeout: 10_000 });
+  expect(Math.abs((await line(204).boundingBox())!.y - top)).toBeLessThan(2);
+
+  await pane.locator('[data-column-number="204"]').first().click();
+  await words(page).fill('Why this word?');
+  writeFileSync(code, source('third', '// One\n// Two\n// Three\n'));
+  await page.waitForTimeout(3000);
+  await expect(line(204)).toContainText('second');
+  await expect(words(page)).toHaveValue('Why this word?');
+  await words(page).press('ControlOrMeta+Enter');
+  await expect(line(204)).toContainText('third', { timeout: 10_000 });
+  await expect(page.getByText('Why this word?').first()).toBeAttached();
+
+  await page.locator('.ib-att-t[data-attachment-name="berths.csv"]').first().click();
+  await expect(line(2)).toContainText('Alba');
+  writeFileSync(data, 'berth,ship\n1,Brio\n');
+  await expect(line(2)).toContainText('Brio', { timeout: 10_000 });
+  await context.close();
+});
