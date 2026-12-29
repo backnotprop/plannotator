@@ -306,7 +306,7 @@ test('c. linked Inboxes, one on v0.29.60: a thread on either reads one name per 
   }
   const started = (await namesOf(now, thread)).slice(-2);
   expect(started.map((n) => n.name)).toEqual(['Claude Code 3', 'Claude Code 4']);
-  for (const { session } of started) live(now, session);
+  // Each polls by itself (the fake agent's own connection): a second one here would say it rests while it works.
   for (const { session, name } of [...started].reverse()) await say(now, session, `Written by ${name}.`, { reply_to: thread });
   for (const viewer of [now, older]) {
     const { page, box, pane } = await open(browser, viewer, thread);
