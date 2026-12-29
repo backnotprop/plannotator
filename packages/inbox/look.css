@@ -452,6 +452,8 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* Short of room the tag and the project give way together, the words last, and the project keeps some letters. */
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-marks > .ib-rtag { display: grid; grid-template-columns: minmax(2em, max-content) auto; }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-c { flex: 0 1 auto; min-width: 2em; overflow: hidden; }
+.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-rended { display: block; flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-rended::before { display: inline-block; box-sizing: border-box; margin-inline-end: 5px; vertical-align: .12em; }
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead)[data-room] > .ib-from { min-width: calc(22px + min(4em, var(--name, 9) * .5em)); }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   html:root .pn-inbox .ib-listcol .ib-nrow { gap: 3px; }
