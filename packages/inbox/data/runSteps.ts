@@ -4,6 +4,7 @@ import { INBOX_RUN_STEPS_MARK } from '@plannotator/core/inbox-types';
 import { apiGet } from '../api';
 import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines, selfMachineId } from '../inboxUrl';
 import { thisWindowId, windowStamp } from '../thisWindow';
+import { filesShown, takeFileNews, type FileNews } from './fileNews';
 
 /**
  * A launched agent's steps (docs/agent-guides/inbox-launch.md, "The rolling lines"), this Inbox's and a linked
@@ -39,14 +40,14 @@ const tell = () => {
 };
 
 /** A launch's key: its id alone for this Inbox's own, `<machine>/<id>` for a linked machine's. */
-const keyOf = (launchId: string, machine: string | null): string => (machine ? `${machine}/${launchId}` : launchId);
+export const keyOf = (launchId: string, machine: string | null): string => (machine ? `${machine}/${launchId}` : launchId);
 /**
  * Steps kept under a thread's id are of an agent the Inbox did not start (server inbox-outside-steps.ts): this Inbox's
  * own come, as a linked machine's do, only while a window says it shows that thread.
  */
 const asked = (launchId: string, machine: string | null): boolean => machine !== null || launchId.startsWith('msg_');
 /** The machine a line names, or null when it is this Inbox (no machine, or this Inbox's own id). */
-const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
+export const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
 
 /** A step held here, and when its Inbox had heard what is held of it (`heard_at` of the answer or frame that said it). */
 type HeldStep = InboxRunStep & { heard?: number };
@@ -112,51 +113,10 @@ const ahead = new Map<string, number>();
 /** Now on the clock of the Inbox that keeps these steps (`machine`: a linked machine's; none: this Inbox's). */
 export const inboxNow = (machine: string | null = null): number => Date.now() - (ahead.get(farMachine(machine) ?? '') ?? 0);
 
-/** A shown file's news (server inbox-file-live.ts): newer text on disk, and whether it is being worked on, for `left` ms yet. */
-export type FileNews =
-  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; left?: number; first?: true }
-  | { state: 'working'; agent?: { host: string; name: string }; left: number; old?: string }
-  | { state: 'still' };
-/** The files on screen, by their machine and attachment id: named to the Inbox with the steps, heard on the same event. */
-interface WatchedFile {
-  machine: string | null;
-  id: string;
-  listeners: Set<(news: FileNews) => void>;
-  saved?: Extract<FileNews, { state: 'saved' }>;
-  working?: { news: Extract<FileNews, { state: 'working' }>; until: number };
-}
-const files = new Map<string, WatchedFile>();
-
-export function watchFile(id: string, machine: string | null, listener: (news: FileNews) => void): () => void {
-  const far = farMachine(machine);
-  const key = keyOf(id, far);
-  const held: WatchedFile = files.get(key) ?? { machine: far, id, listeners: new Set() };
-  files.set(key, held);
-  held.listeners.add(listener);
-  // A second place that shows the file hears where it stands: the Inbox says that once.
-  if (held.saved) listener({ ...held.saved, left: undefined, first: true });
-  const left = (held.working?.until ?? 0) - Date.now();
-  if (held.working && left > 0) listener({ ...held.working.news, left });
-  watchSoon();
-  return () => {
-    held.listeners.delete(listener);
-    if (held.listeners.size === 0) watchSoon();
-  };
-}
-
 export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   try {
     const parsed = JSON.parse(data) as { machine?: unknown; whole?: unknown; launch_id?: unknown; file?: FileNews };
-    if (parsed.file && typeof parsed.launch_id === 'string') {
-      const file = files.get(keyOf(parsed.launch_id, farMachine(typeof parsed.machine === 'string' ? parsed.machine : null)));
-      if (!file) return;
-      const news = parsed.file;
-      if (news.state === 'saved') file.saved = news;
-      if (news.state !== 'saved' || !news.first)
-        file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
-      for (const listener of [...file.listeners]) listener(news);
-      return;
-    }
+    if (takeFileNews(parsed)) return;
     const steps = readInboxRunSteps(parsed);
     if (!steps) return;
     // A linked machine's frame says so (`machine`, added by this Inbox as it passes it on).
@@ -201,11 +161,7 @@ let told: string | null = '';
 
 function watchNow(force = false): void {
   // This Inbox's own launches come anyway; a thread of its own whose agent it did not start is named with no machine.
-  const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []));
-  for (const [key, { machine, id, listeners }] of files) {
-    if (listeners.size > 0) watch.push({ machine, launch_id: id });
-    else files.delete(key);
-  }
+  const watch = [...filesShown(), ...[...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []))];
   const key = watch.map((w) => `${w.machine ?? ''}/${w.launch_id}`).sort().join(',');
   if (!force && key === told) return;
   told = key;
@@ -227,7 +183,7 @@ function watchNow(force = false): void {
 }
 
 /** Lines come and go together as a thread opens: one report after them, never one per line. */
-function watchSoon(): void {
+export function watchSoon(): void {
   if (watchTimer) return;
   watchTimer = setTimeout(() => {
     watchTimer = null;

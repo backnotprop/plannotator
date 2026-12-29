@@ -5,7 +5,7 @@ import type { Block } from '@plannotator/ui/types';
 import type { AttachmentView } from '../api';
 import { attachmentBlocks } from '../attachments';
 import { attachmentDrawReady } from '../threadDrawReady';
-import { watchFile, type FileNews } from '../data/runSteps';
+import { watchFile, type FileNews } from '../data/fileNews';
 import { useInboxFileSource } from '../fileSource';
 import { HostMark } from '../icons';
 import { machineOf } from '../inboxUrl';

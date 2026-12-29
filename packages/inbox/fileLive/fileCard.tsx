@@ -1,7 +1,7 @@
 /** A file's card while it is being worked on: its icon's box is moving dots, each save decodes the changed line, and at the end the dots build the icon back. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { watchFile } from '../data/runSteps';
+import { watchFile } from '../data/fileNews';
 import { HostMark } from '../icons';
 import { machineOf } from '../inboxUrl';
 import { decode } from './decode';
