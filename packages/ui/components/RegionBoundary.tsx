@@ -56,7 +56,17 @@ export interface RegionBoundaryProps {
   instead?: (failed: { error: unknown; focusWasIn: () => boolean }) => ReactNode;
   /** The close button's words, as the host's own back control says them ("Back to Inbox"). */
   closeLabel?: string;
+  /**
+   * Nodes the region drew were moved by something else (a page translator, an extension): it mounts afresh by itself,
+   * before the notice is painted, at most once in `MENDS_EVERY_MS`.
+   */
+  mendsItself?: boolean;
 }
+
+export const MENDS_EVERY_MS = 10_000;
+
+/** What `insertBefore` and `removeChild` throw when a node is not where React left it. */
+const nodesMoved = (error: unknown): boolean => (error as { name?: unknown } | null)?.name === 'NotFoundError';
 
 let catchInTests = false;
 
@@ -102,6 +112,7 @@ interface BoundaryState {
 
 class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
   state: BoundaryState = { error: null, failed: false, focused: null };
+  private mendedAt = -Infinity;
 
   static getDerivedStateFromError(error: unknown): Partial<BoundaryState> {
     // Before React takes the region's nodes away: what has focus now.
@@ -118,6 +129,9 @@ class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
         // Nothing more to tell.
       }
     }
+    if (!this.props.mendsItself || !nodesMoved(error) || performance.now() - this.mendedAt < MENDS_EVERY_MS) return;
+    this.mendedAt = performance.now();
+    this.tryAgain();
   }
 
   componentDidUpdate(previous: RegionBoundaryProps) {
