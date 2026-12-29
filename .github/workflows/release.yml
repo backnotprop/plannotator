@@ -305,11 +305,10 @@ jobs:
           bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-arm64 --outfile plannotator-paste-win32-arm64.exe
           sha256sum plannotator-paste-win32-arm64.exe > plannotator-paste-win32-arm64.exe.sha256
 
-      # The diagram engine, sem-diff parsers and code-file prerender are stored
-      # zstd-compressed in the binary: this runner's binary must serve them as
-      # built, draw a graph, run a TypeScript and a C# semantic diff and
-      # highlight a code file (scripts/smoke-engine.ts).
-      - name: Gate - embedded diagram engine, semantic diff and code-file prerender work
+      # The diagram engine and sem-diff parsers are stored zstd-compressed in
+      # the binary: this runner's binary must serve them as built, draw a graph
+      # and run a TypeScript and a C# semantic diff (scripts/smoke-engine.ts).
+      - name: Gate - embedded diagram engine and semantic diff work
         shell: bash
         run: |
           set -euo pipefail

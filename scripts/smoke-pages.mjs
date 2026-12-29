@@ -15,6 +15,10 @@
  *    The chunks and stylesheet the page loads up front (packed behind it,
  *    build/pack-app.ts) are served as built, `nosniff`. Review's diagram
  *    engine and sem-diff wasm files (stored compressed) are served as built.
+ *    Annotate sends a code file highlighted: its worker is stored compressed
+ *    too, and when it does not start the page highlights instead, so nothing
+ *    else would show it. The highlighter's grammars are nowhere else in the
+ *    binary: one import of it from the CLI adds about 23 MB.
  * 2. annotate runs from a copy of the binary in an install dir; that copy is
  *    then replaced the way the installer does it on this OS (POSIX: stage
  *    next to it, rename over it; Windows: move the running exe aside to
@@ -195,7 +199,23 @@ function scratchRepo() {
   git("commit", "-q", "-m", "init");
   writeFileSync(join(repo, "file.txt"), "one\ntwo smoke change\n");
   writeFileSync(join(repo, "doc.md"), "# Smoke\n\nA page.\n");
+  writeFileSync(join(repo, "code.ts"), "export const answer = 42;\n");
   return repo;
+}
+
+async function checkCodeFile(label, p, headers, child) {
+  const res = await get(p, "/api/doc?path=code.ts", headers);
+  const body = res.headers["content-encoding"] === "gzip" ? gunzipSync(res.body) : res.body;
+  const html = res.status === 200 ? (JSON.parse(body.toString("utf8")).prerenderedHTML ?? "") : "";
+  const colors = new Set(html.match(/--diffs-token-dark:\s*#\w+/g));
+  if (colors.size > 1) ok(`${label} code.ts: highlighted, ${colors.size} colors`);
+  else fail(`${label} code.ts: not highlighted (status ${res.status})\n${child.log()}`);
+}
+
+function grammarsOnlyCompressed() {
+  const grammar = "source.objc"; // a scope name only Shiki's grammars hold
+  if (readFileSync(binary).includes(grammar)) fail(`the CLI's own bundle holds Shiki's grammars ("${grammar}"): something it imports reaches packages/server/code-highlighter-in-process.ts`);
+  else ok("the code highlighter's grammars are in the binary only compressed");
 }
 
 async function servedPages(repo) {
@@ -245,6 +265,7 @@ async function servedPages(repo) {
       await waitFor(p, "/api/plan", child);
       const page = checkPage(label, await get(p, "/", headers), digests.get("index.html"), encoding);
       await checkPageAssets(label, p, page, headers, encoding);
+      await checkCodeFile(label, p, headers, child);
     } catch (e) {
       fail(`${label}: ${e.message}\n${child.log()}`);
     } finally {
@@ -332,6 +353,7 @@ async function probeFirstReadAfterReplacement() {
 }
 
 const repo = scratchRepo();
+grammarsOnlyCompressed();
 await servedPages(repo);
 await pagesAfterReplacement(repo);
 if (bun) await probeFirstReadAfterReplacement();

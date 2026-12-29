@@ -85,9 +85,9 @@ export async function runEmbeddedPlanReview(
   scheduleOpenCodeDailyPing("plan");
   const { listOpenCodeSession } = await import("./session-registry");
   const { detectProjectName } = await import("@plannotator/server/project");
-  const { prerenderCodeFile } = await import("@plannotator/server/code-file-prerender");
+  const { inProcessHighlighter } = await import("@plannotator/server/code-highlighter-in-process");
   const server = await startPlannotatorServer({
-    prerenderCodeFile,
+    highlighter: inProcessHighlighter,
     plan: input.planContent,
     origin: "opencode",
     sharingEnabled: input.sharingEnabled,

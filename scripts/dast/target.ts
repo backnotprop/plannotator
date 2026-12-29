@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startAnnotateServer } from "../../packages/server/annotate";
+import { inProcessHighlighter } from "../../packages/server/code-highlighter-in-process";
 import { startInboxServer } from "../../packages/server/inbox";
 import { getPlannotatorDataDir } from "../../packages/shared/data-dir";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
@@ -49,6 +50,7 @@ const htmlPath = resolve("apps/hook/dist/index.html");
 const htmlContent = readFileSync(htmlPath, "utf8");
 
 const application = await startAnnotateServer({
+  highlighter: inProcessHighlighter,
   markdown: [
     "# Disposable DAST fixture",
     "",

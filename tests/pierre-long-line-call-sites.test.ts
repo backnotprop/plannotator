@@ -42,7 +42,7 @@ const SITES: { file: string; opener: RegExp; close: RegExp; spread: string }[] =
   { file: "packages/review-editor/components/DiffViewer.tsx", opener: /<FileDiff\b/, close: JSX_CLOSE, spread: SPREAD },
   { file: "packages/review-editor/components/DiffHunkPreview.tsx", opener: /<FileDiff\b/, close: JSX_CLOSE, spread: SPREAD },
   { file: "packages/ui/components/CodeFilePopout.tsx", opener: /<File\b(?!Diff)/, close: JSX_CLOSE, spread: SPREAD },
-  { file: "packages/server/code-file-prerender.ts", opener: PRELOAD, close: CALL_CLOSE, spread: SPREAD },
+  { file: "packages/server/code-highlighter-in-process.ts", opener: PRELOAD, close: CALL_CLOSE, spread: SPREAD },
   { file: "apps/pi-extension/server/reference.ts", opener: PRELOAD, close: CALL_CLOSE, spread: SPREAD },
   { file: "apps/hook/dev-mock-api.ts", opener: PRELOAD, close: CALL_CLOSE, spread: SPREAD },
 ];

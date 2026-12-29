@@ -54,7 +54,7 @@ import {
 	resolveExistingSourceSaveFile,
 } from "@plannotator/shared/source-save-node";
 import type { AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
-import type { CodeFilePrerender } from "./code-file-prerender";
+import type { CodeHighlighter } from "./code-highlighter";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -86,8 +86,8 @@ export interface HandleDocOptions {
 	rootPaths?: string[];
 	/** A reader on this machine (`isThisMachineReader`, this-machine-reader.ts): documents are served from anywhere, code files keep the roots (`isDocServeAllowed`). */
 	anyPath?: boolean;
-	/** Highlights a code file for the popout. Absent, or when it fails, the page highlights the file itself. */
-	prerenderCodeFile?: CodeFilePrerender;
+	/** Highlights a code file for the popout. When it cannot, the page highlights the file itself. */
+	highlighter: CodeHighlighter;
 	/** Plan review: the plan file on disk, whose directory serves the documents the plan links. */
 	planFile?: PlanFile | null;
 	/**
@@ -121,6 +121,8 @@ export interface HandleDocOptions {
 }
 
 interface HandleDocExistsOptions {
+	/** Told when a linked code file exists, so the first one opens without waiting for it to load. */
+	highlighter: CodeHighlighter;
 	rootPath?: string;
 	rootPaths?: string[];
 }
@@ -140,7 +142,7 @@ type DocOptionsResult<T> = T & {
 
 function applyDocOptions<T extends Record<string, unknown>>(
 	data: T,
-	options: HandleDocOptions = {},
+	options: HandleDocOptions,
 	sourceSnapshot?: SourceFileSnapshot,
 ): DocOptionsResult<T> {
 	const next: Record<string, unknown> = { ...data };
@@ -224,8 +226,8 @@ function applyDocOptions<T extends Record<string, unknown>>(
 	} as DocOptionsResult<T>;
 }
 
-function docJson(data: Record<string, unknown>, options?: HandleDocOptions, sourceSnapshot?: SourceFileSnapshot): Response {
-	if (typeof data.filepath === "string") options?.onDocumentServed?.(data.filepath);
+function docJson(data: Record<string, unknown>, options: HandleDocOptions, sourceSnapshot?: SourceFileSnapshot): Response {
+	if (typeof data.filepath === "string") options.onDocumentServed?.(data.filepath);
 	return Response.json(applyDocOptions(data, options, sourceSnapshot));
 }
 
@@ -256,7 +258,7 @@ async function readDocument(path: string, convert: boolean, options: HandleDocOp
 	}
 }
 
-async function readCodeFile(path: string, input: string, parsed: ParsedCodePath, prerender: CodeFilePrerender | undefined): Promise<Response> {
+async function readCodeFile(path: string, input: string, parsed: ParsedCodePath, highlighter: CodeHighlighter): Promise<Response> {
 	try {
 		const file = Bun.file(path);
 		if (file.size > MAX_ANNOTATABLE_FILE_BYTES) {
@@ -264,12 +266,12 @@ async function readCodeFile(path: string, input: string, parsed: ParsedCodePath,
 		}
 		const contents = await file.text();
 		const displayName = path.split("/").pop() || path;
-		let prerenderedHTML: string | undefined;
-		try {
-			prerenderedHTML = await prerender?.({ name: displayName, contents });
-		} catch {
-			// Fall back to client-side rendering
+		const highlighted = await highlighter.highlight({ name: displayName, contents });
+		if (!highlighted.ok) {
+			const { kind, cause } = highlighted.error;
+			console.error(`[plannotator] could not highlight ${path} (${kind}): ${cause}. The page highlights it instead.`);
 		}
+		const prerenderedHTML = highlighted.ok ? highlighted.html : undefined;
 		return Response.json({ codeFile: true, contents, filepath: path, prerenderedHTML, line: parsed.line, lineEnd: parsed.lineEnd });
 	} catch {
 		return Response.json({ error: `File not found: ${input}` }, { status: 404 });
@@ -277,7 +279,7 @@ async function readCodeFile(path: string, input: string, parsed: ParsedCodePath,
 }
 
 /** Serve a linked markdown document. Resolves absolute, relative, or bare filename paths. */
-export async function handleDoc(req: Request, options: HandleDocOptions = {}): Promise<Response> {
+export async function handleDoc(req: Request, options: HandleDocOptions): Promise<Response> {
 	const url = new URL(req.url);
 	const requestedPath = url.searchParams.get("path");
 	if (!requestedPath) {
@@ -329,7 +331,7 @@ export async function handleDoc(req: Request, options: HandleDocOptions = {}): P
 		return errorResponse(docResolutionError(resolution, allowedRoots));
 	}
 	return resolution.render === "code"
-		? readCodeFile(resolution.path, requestedPath, resolution.code, options.prerenderCodeFile)
+		? readCodeFile(resolution.path, requestedPath, resolution.code, options.highlighter)
 		: readDocument(resolution.path, convert, options);
 }
 
@@ -338,7 +340,7 @@ export async function handleDoc(req: Request, options: HandleDocOptions = {}): P
  * POST /api/doc/exists with { paths: string[] } returns { results: { [path]: ValidationEntry } }.
  * Reads from the warm file-list cache populated at plan/annotate load.
  */
-export async function handleDocExists(req: Request, options?: HandleDocExistsOptions): Promise<Response> {
+export async function handleDocExists(req: Request, options: HandleDocExistsOptions): Promise<Response> {
 	let body: unknown;
 	try {
 		body = await req.json();
@@ -385,6 +387,7 @@ export async function handleDocExists(req: Request, options?: HandleDocExistsOpt
 		}),
 	);
 
+	if (Object.values(results).some((r) => r.status === "found")) options.highlighter.prepare();
 	return Response.json({ results });
 }
 

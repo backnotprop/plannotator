@@ -331,8 +331,8 @@ const inboxHtmlContent = embeddedPage(inboxHtmlPath);
 // Code review's diagram engine: embedded too, read on first need.
 import { loadEmbeddedDiagramEngine } from "./diagram-engine";
 import { loadEmbeddedSemDiff } from "./sem-diff";
-// The code-file popout's highlighting: embedded too, loaded with the first code file.
-import { prerenderEmbeddedCodeFile } from "./code-file-prerender";
+// The code-file popout's highlighting: embedded too, a worker started on first need.
+import { embeddedHighlighter } from "./code-highlighter";
 
 // The optional T3 Code hook (`t3-hook` with no arguments) runs on EVERY Bash
 // call of a Claude session that loads it. Only an Agent SDK session can be a
@@ -766,12 +766,12 @@ function exitPortInUse(message: string): never {
   process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
 }
 const startPlannotatorServer = exitOnPortInUse(
-  (options: Parameters<typeof startPlannotatorServerUnguarded>[0]) => startPlannotatorServerUnguarded({ ...options, prerenderCodeFile: prerenderEmbeddedCodeFile }),
+  (options: Omit<Parameters<typeof startPlannotatorServerUnguarded>[0], "highlighter">) => startPlannotatorServerUnguarded({ ...options, highlighter: embeddedHighlighter }),
   exitPortInUse,
 );
 const startReviewServer = exitOnPortInUse(startReviewServerUnguarded, exitPortInUse);
 const startAnnotateServer = exitOnPortInUse(
-  (options: Parameters<typeof startAnnotateServerUnguarded>[0]) => startAnnotateServerUnguarded({ ...options, prerenderCodeFile: prerenderEmbeddedCodeFile }),
+  (options: Omit<Parameters<typeof startAnnotateServerUnguarded>[0], "highlighter">) => startAnnotateServerUnguarded({ ...options, highlighter: embeddedHighlighter }),
   exitPortInUse,
 );
 const startGoalSetupServer = exitOnPortInUse(startGoalSetupServerUnguarded, exitPortInUse);

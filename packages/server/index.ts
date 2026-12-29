@@ -65,7 +65,7 @@ import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
 import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleDraftSave, handleDraftLoad, handleDraftDelete, missingDraftResponse, draftKeyRefused, withDraftKey, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, type OpencodeClient } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { contentHash, deleteDraft, loadDraft } from "./draft";
-import type { CodeFilePrerender } from "./code-file-prerender";
+import type { CodeHighlighter } from "./code-highlighter";
 import { handleDoc, handleDocExists, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, handleFileBrowserFiles } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
 import { warmFileListCache } from "@plannotator/shared/resolve-file";
@@ -116,8 +116,8 @@ export interface ServerOptions {
   opencodeToolCapable?: boolean;
   /** HTML content to serve for the UI */
   htmlContent: string;
-  /** Highlights a code file for `/api/doc` (see code-file-prerender.ts). Absent: the page highlights it itself. */
-  prerenderCodeFile?: CodeFilePrerender;
+  /** Highlights the code files `/api/doc` serves (see code-highlighter.ts) */
+  highlighter: CodeHighlighter;
   /** Current permission mode to preserve (Claude Code only) */
   permissionMode?: string;
   /** Whether URL sharing is enabled (default: true) */
@@ -593,7 +593,7 @@ export async function startPlannotatorServer(
             // A tab on this machine reads any path (#2291), so no other site may.
             if (!isSameOriginRequest(req)) return Response.json(crossOriginRefusalBody(), { status: 403 });
             return handleDoc(req, {
-              prerenderCodeFile: options.prerenderCodeFile,
+              highlighter: options.highlighter,
               planFile,
               onDocumentServed: (path) => servedMediaDocuments.add(path),
               anyPath: isThisMachineRequest(req),
@@ -607,7 +607,7 @@ export async function startPlannotatorServer(
 
           // API: Batch existence check for code-file paths the renderer detected
           if (url.pathname === "/api/doc/exists" && req.method === "POST") {
-            return handleDocExists(req);
+            return handleDocExists(req, { highlighter: options.highlighter });
           }
 
           // API: Hook status for the Settings Hooks tab
