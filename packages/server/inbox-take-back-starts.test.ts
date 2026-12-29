@@ -128,7 +128,8 @@ test("pressed while an agent is still starting: it is ended once it started, and
     fake.faults.startGate = new Promise((done) => (release = done));
     const { thread, reply, started, takeBack } = await replied(place, 1, false);
     const pressed = takeBack();
-    await waitFor(`${place}: called off`, async () => !!(await started())[0]?.launch?.deleted_at, 5_000);
+    await waitFor(`${place}: called off`, async () => !!(await started())[0]?.launch?.ending_at, 5_000);
+    expect((await started())[0]!.launch!.deleted_at ?? null).toBeNull();
     if (fails) stopFails = () => true;
     release();
     fake.faults.startGate = null;
