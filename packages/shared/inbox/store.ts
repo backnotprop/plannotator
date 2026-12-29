@@ -11858,6 +11858,7 @@ export class InboxStore {
    * person replied to you", which is not true.
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
+    if (this.beingStopped(session)) return [];
     const out: { message: InboxMessage; seq: number }[] = [];
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
@@ -11882,7 +11883,7 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string> | "all", options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions !== "all" && sessions.size === 0) return new Map();
-    const asked = (session: string) => sessions === "all" || sessions.has(session);
+    const asked = (session: string) => (sessions === "all" || sessions.has(session)) && !this.beingStopped(session);
     const checkTags = options.tags !== false;
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
@@ -11920,7 +11921,6 @@ export class InboxStore {
 
   /** Whether a person's `message` waits for `session` (the rules of `pendingReplies`). */
   private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean; replaced?: boolean }): boolean {
-    if (this.beingStopped(session)) return false;
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (!isPersonAuthor(message.author)) {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
@@ -12129,7 +12129,7 @@ export class InboxStore {
         this.appendMessage({ ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, read_at: at } : t)) }, at);
         continue;
       }
-      if (!this.pendingFor(message, session, {})) continue;
+      if (this.beingStopped(session) || !this.pendingFor(message, session, {})) continue;
       const host = tag ? tag.host : this.recipientOf(message)?.host;
       const wakes = tag ? true : this.wakesRecipient(message);
       // A plain reply it owns that the read mark could not cover (a reply still owed to another
@@ -12185,6 +12185,7 @@ export class InboxStore {
    * message), wherever their project is.
    */
   addressedThreadsOf(session: string): string[] {
+    if (this.beingStopped(session)) return [];
     const found: string[] = [];
     // Pending for its owner means no delivery yet: a delivery candidate.
     for (const message of this.deliveryCandidates.values()) {
@@ -12826,6 +12827,7 @@ export class InboxStore {
 
   /** Same oldest eligible wake as pendingReplies, without visiting unrelated message history. */
   pendingTidyWake(session: string): InboxMessage | undefined {
+    if (this.beingStopped(session)) return undefined;
     let oldest: InboxMessage | undefined;
     for (const id of this.tidyWakes) {
       const note = this.messages.get(id)!;
@@ -13401,7 +13403,8 @@ export class InboxStore {
     return [...this.launches().roots];
   }
 
-  /** Take back is ending this session's agent (`ending_at`): it gets nothing, from any thread, until the stop ends or fails. */
+  /** Take back is ending this session's agent (`ending_at`): it is handed nothing, from any thread, until the stop
+   * ends or fails. What it is owed (`owedTo`, `hiddenByMark`) stays owed, so a read meanwhile never settles a reply unshown. */
   beingStopped(session: string): boolean {
     return this.launches().stopping.has(session);
   }

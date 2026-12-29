@@ -348,6 +348,29 @@ describe("read_thread reads a window", () => {
     expect(store.pendingReplies("ses_b").filter((m) => toB.slice(0, 5).includes(m.id))).toEqual([]);
   });
 
+  test("a read while Take back is stopping the agent settles no reply it does not show: once the stop fails, the agent is handed it", async () => {
+    const w = await world();
+    const store = w.server.store;
+    const project = store.ensureProject({ name: "api", root: "/work/api" });
+    const session = BIG_THREAD_AGENT.session!;
+    const to = { host: "claude-code", session };
+    const start = store.startPersonThread({ project_id: project.id, body: "New work.", to: { host: "claude-code", session: "launch:lch_stopping" }, idempotency_key: "start", launch: { id: "lch_stopping", agent: "claude-code", session_ref: null, folder: "/work/api", scratch: false, started_at: new Date().toISOString() } }).message;
+    store.settleLaunch(start.id, { to, session_ref: "ref" });
+    const asked = store.sendMessage({ project_id: project.id, author: BIG_THREAD_AGENT, body: "Start.", subject: "Long" }).message.id;
+    const replies = Array.from({ length: 40 }, (_, i) => store.sendReply(asked, { words: `Point ${i}.`, idempotency_key: `point-${i}` }).reply.id);
+    for (let i = 0, last = asked; i < 40; i++) last = store.sendMessage({ project_id: project.id, author: BIG_THREAD_AGENT, body: `Step ${i}.`, reply_to: last }).message.id;
+    const waits = () => store.pendingReplies(session).map((m) => m.id).filter((id) => replies.includes(id));
+    expect(waits()).toEqual(replies);
+
+    store.settleLaunch(start.id, { ending_at: new Date().toISOString() });
+    expect(waits()).toEqual([]);
+    const text = await readAs(w, asked, session, { limit: 3 });
+    store.settleLaunch(start.id, { deleted_at: null, error: null, stop_failed: true });
+    const unshown = replies.filter((id) => !text.includes(id));
+    expect(unshown.length).toBeGreaterThan(0);
+    expect(waits()).toEqual(unshown);
+  });
+
   test("the unread list and the mark follow the wake's routing: a reply to the person's own reply is nobody's, one to their message addressed to a session is that session's", async () => {
     const w = await world();
     const store = w.server.store;
