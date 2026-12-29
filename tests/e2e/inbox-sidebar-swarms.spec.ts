@@ -133,7 +133,7 @@ test("a swarm started on Laptop shows in Studio's sidebar above Agents, and its 
   test.setTimeout(180_000);
   const far = await context.newPage();
   await far.goto(laptop.url);
-  await far.locator('[data-window-strip] [data-open-compose]').first().click();
+  await far.locator('.ib-side [data-open-compose]').first().click();
   const dialog = far.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn').first();
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });

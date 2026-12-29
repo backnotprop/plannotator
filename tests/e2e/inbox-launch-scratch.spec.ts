@@ -113,7 +113,7 @@ async function waitFor<T>(what: string, check: () => T | null | undefined | fals
 /** New message → To → "Claude Code New session" → the folder menu, open. */
 async function openFolderMenu(page: Page, words: string, threadName: string): Promise<void> {
   await page.goto(world.url);
-  await page.locator('[data-window-strip] [data-open-compose]').click();
+  await page.locator('.ib-side [data-open-compose]').click();
   const d = dialog(page);
   await expect(d).toBeVisible();
   await d.getByRole('textbox', { name: 'Message' }).fill(words);

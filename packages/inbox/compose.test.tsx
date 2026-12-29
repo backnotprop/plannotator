@@ -161,7 +161,7 @@ async function renderApp(hash = '') {
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => !!host!.querySelector('[data-window-strip] [data-open-compose]'), 'the window');
+  await until(() => !!host!.querySelector('.ib-side [data-open-compose]'), 'the window');
   return host;
 }
 
@@ -182,7 +182,7 @@ const key = (k: string, extra: KeyboardEventInit = {}) =>
   });
 
 async function openCompose(el: HTMLElement) {
-  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   await until(() => !!dialog()?.querySelector('[data-compose-to]'), 'compose');
 }
 

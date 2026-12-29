@@ -140,7 +140,7 @@ test.afterAll(async () => {
 
 /** Opens New message and puts `session` in To through the picker. */
 async function composeTo(page: Page, phone: boolean, session: string, onPicker?: () => Promise<void>): Promise<Locator> {
-  await page.locator(phone ? '.ib-lhead [data-open-compose]' : '[data-window-strip] [data-open-compose]').first().click();
+  await page.locator(phone ? '.ib-lhead [data-open-compose]' : '.ib-side [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   // A phone's To is the pill in the foot's row; it opens the sheet.
   const to = dialog.locator(phone ? '.ib-cp-foot [data-compose-to]' : '.ib-cp-tobtn');
@@ -385,7 +385,7 @@ test('a desktop window: the To row is one line at 1440 and 810 px, and the whole
     const page = await context.newPage();
     try {
       await page.goto(world.url);
-      await page.locator('[data-window-strip] [data-open-compose]').first().click();
+      await page.locator('.ib-side [data-open-compose]').first().click();
       let dialog = page.locator('dialog[data-compose]');
       await expect(dialog.locator('.ib-cp-tobtn')).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
       await page.keyboard.press('Escape');

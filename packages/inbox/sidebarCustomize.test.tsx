@@ -134,7 +134,7 @@ test.skipIf(!hasDom)('the right-click menu: a checkbox per item that hides and i
   await rightClick(document.querySelector('[data-board-nav]')!);
   expect(menu()).not.toBeNull();
   // No Inbox or Settings (they never hide), no Usage (not drawn here); Reviews, unticked: Code review is off here (sidebarShow.ts).
-  expect(toggles()).toEqual(['logo', 'drafts', 'board', 'reviews', 'starred', 'projects', 'copy-prompt', 'help', 'theme']);
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'drafts', 'board', 'reviews', 'starred', 'projects', 'copy-prompt', 'help', 'theme']);
   const boxes = [...document.querySelectorAll('[data-sidebar-toggle]')];
   expect(boxes.every((box) => box.getAttribute('role') === 'menuitemcheckbox' && box.getAttribute('aria-checked') === String(box.getAttribute('data-sidebar-toggle') !== 'reviews'))).toBe(true);
   expect(menu()!.textContent).toContain('Customize sidebar…');
@@ -228,7 +228,7 @@ test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switc
   await act(async () => openSidebarCustomizer(null));
   const rows = (stack: string) => [...panel()!.querySelectorAll(`[data-sbc-zone="${stack}"] [data-sbc-row]`)].map((el) => el.getAttribute('data-sbc-row'));
   // Reviews is listed with Code review off, its switch off (sidebarShow.ts).
-  expect(rows('top')).toEqual(['inbox', 'drafts', 'board', 'artifacts', 'reviews']);
+  expect(rows('top')).toEqual(['search', 'new-message', 'inbox', 'drafts', 'board', 'artifacts', 'reviews']);
   expect(rows('bottom')).toEqual(['copy-prompt', 'settings']);
   // The logo heads Top; the Settings row's buttons sit under Settings: they hide, they have no grip.
   expect(panel()!.querySelector('[data-sbc-fixed="logo"] .ib-sbc-grip')).toBeNull();
@@ -265,24 +265,12 @@ test.skipIf(!hasDom)('the grip\'s menu moves an item: Move to bottom, Move up, a
   expect(stackOf('board')).toBe('bottom');
   // At the start of the bottom stack, next to the lists.
   expect(document.querySelector('.ib-side-foot [data-sidebar-item]')!.getAttribute('data-sidebar-item')).toBe('board');
-  await click(panel()!.querySelector('[data-sidebar-grip="inbox"]'));
-  expect(document.querySelector('[data-sbc-move-menu="inbox"] [data-sbc-move="up"]')!.hasAttribute('data-disabled')).toBe(true);
-  await click(document.querySelector('[data-sbc-move-menu="inbox"] [data-sbc-move="down"]'));
+  await click(panel()!.querySelector('[data-sidebar-grip="search"]'));
+  expect(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="up"]')!.hasAttribute('data-disabled')).toBe(true);
+  await click(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="down"]'));
+  // On a computer both are icons on the heading row, so the panel's order is where the move shows.
   const order = [...panel()!.querySelectorAll('[data-sidebar-grip]')].map((el) => el.getAttribute('data-sidebar-grip'));
-  expect(order.indexOf('drafts')).toBe(order.indexOf('inbox') - 1);
-});
-
-test.skipIf(!hasDom)('a layout saved while Search and New thread were in the sidebar: hidden or moved, they are not drawn or listed, and the save keeps them', async () => {
-  const saved = { v: 2, top: ['inbox', 'new-message', 'drafts', 'board', 'artifacts', 'reviews'], bottom: ['search', 'copy-prompt', 'settings'], hidden: ['new-message'] };
-  await act(async () => hearSidebarEvent(saved));
-  draw();
-  expect(document.querySelector('.ib-side :is([data-open-search], [data-open-compose])')).toBeNull();
-  await act(async () => openSidebarCustomizer(null));
-  expect(panel()!.querySelector('[data-sbc-row="search"], [data-sbc-row="new-message"]')).toBeNull();
-  await click(panel()!.querySelector('[data-sidebar-switch="board"]'));
-  const last = saves.at(-1) as { bottom: string[]; hidden: string[] };
-  expect(last.bottom).toContain('search');
-  expect([...last.hidden].sort()).toEqual(['board', 'new-message']);
+  expect(order.indexOf('new-message')).toBe(order.indexOf('search') - 1);
 });
 
 test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a change reads Custom; Reset is off at the default; Escape closes and focus goes back', async () => {
@@ -296,6 +284,7 @@ test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a ch
   expect(preset('all-top').getAttribute('aria-pressed')).toBe('true');
   await click(preset('minimal'));
   expect(document.querySelector('[data-help-button]')).toBeNull();
+  expect(item('new-message')).toBeNull();
   await click(panel()!.querySelector('[data-sidebar-switch="board"]'));
   expect(panel()!.querySelector('[data-sidebar-preset]')!.getAttribute('data-sidebar-preset')).toBe('custom');
   expect(panel()!.textContent).toContain('Custom');
@@ -396,7 +385,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
   expect(panel()!.querySelector('[data-sbc-zone="top"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(panel()!.querySelector('[data-sbc-zone="bottom"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   await rightClick(agentsHeading()!);
-  expect(toggles()).toEqual(['logo', 'drafts', 'board', 'reviews', 'starred', 'agents', 'projects', 'copy-prompt', 'help', 'theme']);
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'drafts', 'board', 'reviews', 'starred', 'agents', 'projects', 'copy-prompt', 'help', 'theme']);
 });
 
 test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and a reload keeps it; showing puts it back', async () => {
