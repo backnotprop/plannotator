@@ -1,8 +1,7 @@
 /**
- * Context notes, take Line (approval "inbox-context-notes"): each note is one
- * row under its lines, the writer in words and the first words; a click (or
- * Enter / Space: it is a button) opens it in place. A note has no reply, edit,
- * count or Post. A stale one is grey and says the code changed, with Ask again.
+ * Context notes (approval "inbox-context-notes"): each note starts open under its lines, the writer's name and its
+ * words; the name or the arrow (a button) folds it to one row and opens it again. A note has no reply, edit, count
+ * or Post. A stale one is grey, starts folded and says the code changed, with Ask again.
  *
  * The diff draws the rows through review-editor's `contextNotes` seam: the
  * reader gets the anchors and `renderContextNote(id)`, which draws a row that
@@ -23,24 +22,18 @@ export interface ContextNoteActions {
 
 interface NotesApi extends ContextNoteActions {
   byId: ReadonlyMap<string, ContextNote>;
-  open: ReadonlySet<string>;
-  toggle: (id: string) => void;
+  isOpen: (note: ContextNote) => boolean;
+  setOpen: (id: string, open: boolean) => void;
 }
 
 const NotesContext = createContext<NotesApi | null>(null);
 
 /** The host's notes and the state of each row; `renderContextNote` and `anchors` go to the reader. */
 export function useContextNotes(notes: readonly ContextNote[], actions: ContextNoteActions) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = useCallback((id: string) => {
-    setOpen((was) => {
-      const next = new Set(was);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const byId = useMemo(() => new Map(notes.map((note) => [note.id, note] as const)), [notes]);
+  const isOpen = useCallback((note: ContextNote) => chosen.get(note.id) ?? !note.stale, [chosen]);
+  const setOpen = useCallback((id: string, open: boolean) => setChosen((was) => (was.get(id) === open ? was : new Map(was).set(id, open))), []);
   // The anchors are kept by identity while the places are the same, so the diff republishes only what moved.
   const anchorKey = notes.map((n) => `${n.id}\u0000${n.file}\u0000${n.side}\u0000${n.lineStart}-${n.lineEnd}`).join('\n');
   const anchors = useMemo<ContextNoteAnchor[]>(
@@ -52,16 +45,16 @@ export function useContextNotes(notes: readonly ContextNote[], actions: ContextN
   const api = useMemo<NotesApi>(
     () => ({
       byId,
-      open,
-      toggle,
+      isOpen,
+      setOpen,
       ...(actions.onAskAgain ? { onAskAgain: (note: ContextNote) => actionsRef.current.onAskAgain?.(note) } : {}),
     }),
-    [byId, open, toggle, !!actions.onAskAgain], // eslint-disable-line react-hooks/exhaustive-deps
+    [byId, isOpen, setOpen, !!actions.onAskAgain], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const renderContextNote = useCallback((id: string) => <ContextNoteRow id={id} />, []);
   /** Open a note and bring its row into view (it may still be drawing: a file that just opened, a chapter scrolled to). */
   const show = useCallback((id: string) => {
-    setOpen((was) => (was.has(id) ? was : new Set([...was, id])));
+    setOpen(id, true);
     let tries = 0;
     const look = () => {
       const row = document.querySelector<HTMLElement>(`[data-context-note="${CSS.escape(id)}"]`);
@@ -99,6 +92,7 @@ function noteByParts(note: ContextNote): ReactNode[] {
  * one. Screen readers get these words once, in the open body (`NoteByForReaders`); here they are hidden from them.
  */
 function NoteByInline({ note }: { note: ContextNote }) {
+  if (note.writer === 'guide') return null; // the review's heading names its writer
   const parts = noteByParts(note);
   if (parts.length === 0) return null;
   return (
@@ -182,7 +176,7 @@ export function ContextNoteRow({ id }: { id: string }) {
   const bodyId = useId();
   const note = api?.byId.get(id);
   if (!api || !note) return null;
-  const open = api.open.has(id);
+  const open = api.isOpen(note);
   return (
     <div
       className="ib-ctxn ib-ctxn-line"
@@ -195,7 +189,7 @@ export function ContextNoteRow({ id }: { id: string }) {
       onMouseDown={(event) => event.stopPropagation()}
       onMouseUp={(event) => event.stopPropagation()}
     >
-      <button type="button" className="ib-ctxn-row" aria-expanded={open} aria-controls={bodyId} onClick={() => api.toggle(id)}>
+      <button type="button" className="ib-ctxn-row" aria-expanded={open} aria-controls={bodyId} onClick={() => api.setOpen(id, !open)}>
         <NoteHead note={note} open={open} />
         {!open && (
           <span className="ib-ctxn-first" dir="auto">
