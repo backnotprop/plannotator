@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import { Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 
 /**
  * A `#board` link while the Board is off (approval "inbox-board", 2026-10-26:
@@ -13,7 +13,7 @@ export function BoardOff({ onTurnOn, error }: { onTurnOn: () => void; error: str
   return (
     <section className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view="off">
       <div className="ib-bhead">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 id={titleId} tabIndex={-1}>
           Board
         </h1>

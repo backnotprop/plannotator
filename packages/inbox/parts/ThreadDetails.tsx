@@ -3,6 +3,7 @@ import { Menu } from '@base-ui/react/menu';
 import { cutMiddle } from '../cutMiddle';
 import { Icon } from '../icons';
 import { threadFacts, type FactWords, type ThreadFactsInput } from './threadFacts';
+import { ThreadSessionRows, type ThreadSessionRowsProps } from './ThreadSessionRows';
 import './quietTop.css';
 
 const NAME_KEEP = 32;
@@ -25,13 +26,15 @@ function Words({ words }: { words: FactWords }) {
   );
 }
 
+export type ThreadDetailsProps = ThreadFactsInput & { sessions: Omit<ThreadSessionRowsProps, 'threadId' | 'shown'> };
+
 /** Details in a thread's ⋯ menu: one row that opens the facts under it, arrow at its right end; Enter or a press toggles. */
-export function ThreadDetailsItem(props: ThreadFactsInput) {
+export function ThreadDetailsItem({ sessions, ...props }: ThreadDetailsProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const factsRef = useRef<HTMLDivElement>(null);
+  const partRef = useRef<HTMLDivElement>(null);
   // Opened at the foot of a phone's sheet, its facts would sit below the fold.
-  useEffect(() => { if (open) factsRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [open]);
+  useEffect(() => { if (open) partRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [open]);
   const facts = threadFacts(props);
   if (facts.length === 0) return null;
   return (
@@ -44,12 +47,15 @@ export function ThreadDetailsItem(props: ThreadFactsInput) {
           <Icon name={open ? 'chevU' : 'chevD'} size={13} />
         </span>
       </Menu.Item>
-      <div id={id} ref={factsRef} className="ib-tdx-facts" hidden={!open} data-thread-details="">
-        {facts.map((fact, i) => (
-          <div key={i} data-thread-fact="" data-path={fact.some((part) => typeof part !== 'string' && part.path) ? '' : undefined}>
-            <Words words={fact} />
-          </div>
-        ))}
+      <div ref={partRef} hidden={!open} data-thread-details="">
+        <div id={id} className="ib-tdx-facts">
+          {facts.map((fact, i) => (
+            <div key={i} data-thread-fact="" data-path={fact.some((part) => typeof part !== 'string' && part.path) ? '' : undefined}>
+              <Words words={fact} />
+            </div>
+          ))}
+        </div>
+        <ThreadSessionRows threadId={props.thread.thread_id} {...sessions} shown={open} />
       </div>
     </>
   );

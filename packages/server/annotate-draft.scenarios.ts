@@ -147,6 +147,16 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       expect(draft).not.toHaveProperty("patchChanged");
     });
 
+    test("a page left open from another file's review on the same address neither overwrites nor clears this one's draft", async () => {
+      const mine = await openFile("mine.md", "# Mine\n");
+      expect((await post(mine, "/api/draft", draftBody(1, ["mine"]))).ok).toBe(true);
+      const key = (await fetch(`${mine.url}/api/draft`)).headers.get("Plannotator-Draft-Key")!.split("/")[0]!;
+      expect((await post(mine, "/api/draft?key=another", draftBody(9, ["another file's"]))).status).toBe(409);
+      expect((await fetch(`${mine.url}/api/draft?key=another&generation=9`, { method: "DELETE" })).status).toBe(409);
+      expect(JSON.stringify(await (await fetch(`${mine.url}/api/draft`)).json())).toContain("mine");
+      expect((await post(mine, `/api/draft?key=${key}`, draftBody(2, ["mine", "more"]))).ok).toBe(true);
+    });
+
     test("different files with identical text save, restore and clear their own drafts", async () => {
       const text = "# Checklist\n\nBody\n";
       const alpha = await openFile("alpha.md", text);

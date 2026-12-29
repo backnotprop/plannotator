@@ -12,6 +12,7 @@
  * Build the binary first (review, hook, compile; see docs/agent-guides/project-and-development.md).
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWorking } from './working-thread';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -235,7 +236,7 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await waitFor('it went in', () => went('Skip the changelog.'));
     await expect.poll(() => deliveryOf('Skip the changelog.')).toMatchObject({ state: 'delivered', host: 'antigravity' });
     await expect(band).toHaveCount(0);
-    await expect(pane(page).locator('[data-work-strip] .ib-work-current')).toBeVisible();
+    await expectWorking(page);
     await page.screenshot({ path: join(proof, '2-went-in.png') });
 
     // Still the same work: the next two wait, and go in together.

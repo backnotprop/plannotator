@@ -1,6 +1,6 @@
 /**
- * A scheduled New message opened (Send later, docs/agent-guides/inbox-later.md): an ordinary thread page with what will
- * go out, drawn as the person's own message in a thread: "You in harbor · to Claude Code · Opus" (To as New message
+ * A scheduled New thread opened (Send later, docs/agent-guides/inbox-later.md): an ordinary thread page with what will
+ * go out, drawn as the person's own message in a thread: "You in harbor · to Claude Code · Opus" (To as New thread
  * showed it: agent, model, and the computer when it is another one), the whole message, its files as the usual tiles,
  * and under it the waiting line (when; pointed at, Send now, Edit, Cancel). No reply box: no agent is there yet. At its
  * time it becomes the thread it started, in place, and that thread's row comes into the list (data/later.ts); cancelled
@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef } from 'react';
 import type { InboxLaterRow } from '@plannotator/core/inbox-later';
+import { withoutInboxThreadMentions } from '@plannotator/core/inbox-thread-mention';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { CLAUDE_FALLBACK_MODELS, CODEX_FALLBACK_MODELS, modelLabel } from '@plannotator/core/model-catalog';
@@ -21,18 +22,19 @@ import { drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView'
 import { passedUpActs } from '../coordinator/passedUpBody';
 import { AttachmentTiles } from '../components/AttachmentTiles';
 import { attachmentImageUrl } from '../attachments';
+import { outsideImageUrl } from '../images';
 import type { ThreadSlotHost } from '../thread/slotHost';
 
 const NO_COUNTS: ReadonlyMap<string, number> = new Map();
 const nothing = () => {};
 
-/** The pane's slot for a scheduled New message's id (thread/ThreadSlot.tsx): closes as a thread does, follows it once sent. */
+/** The pane's slot for a scheduled New thread's id (thread/ThreadSlot.tsx): closes as a thread does, follows it once sent. */
 export function LaterSlot({ threadId, host }: { threadId: string; host: ThreadSlotHost }) {
   const onClose = host.fromCard ? host.backToCard : () => host.close({ ...host.route, thread: null, file: null });
   return <LaterThread id={threadId} phone={host.phone} backLabel={host.listTitle} onClose={onClose} onSent={(thread) => host.go({ ...host.route, thread, file: null })} />;
 }
 
-/** To's words as New message showed them: the agent, its model, and another computer by name. */
+/** To's words as New thread showed them: the agent, its model, and another computer by name. */
 export function laterToWords(row: Pick<InboxLaterRow, 'id' | 'to'>): string {
   const model = row.to?.model ? modelLabel([...CLAUDE_FALLBACK_MODELS, ...CODEX_FALLBACK_MODELS], row.to.model) : null;
   const machine = machineOf(row.id);
@@ -54,7 +56,7 @@ function LaterMessage({ row }: { row: InboxLaterRow }) {
   const message: InboxMessageWire = { id: row.id, project_id: '', thread_id: row.id, reply_to: null, author: { kind: 'person' }, subject: null, body: row.words, created_at: row.created_at, resolved_at: null, idempotency_key: null };
   const acts = useRef(passedUpActs({ change: nothing, tryPrototype: nothing, openThread: nothing, comments: { annotations: [], onSave: async () => false } }));
   const files = laterFiles(row);
-  const open = (file: InboxAttachmentState) => void window.open(attachmentImageUrl(file), '_blank', 'noopener');
+  const open = (file: InboxAttachmentState) => void window.open(outsideImageUrl(attachmentImageUrl(file)), '_blank', 'noopener');
   const body: MessageBodyData = {
     message, answers: new Map(), footers: [], replaced: [], readOnly: true, live: false, sentAnswers: undefined, sentActions: undefined,
     files: null, personMessageIds: null, root: '', threadAttachments: [], repo: null, codeReview: false, notes: null, refRepo: null,
@@ -101,8 +103,8 @@ export function LaterThread({ id, phone, backLabel, onClose, onSent }: { id: str
     // Once: the page leaves as its record does.
   }, [sentTo, gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const row = record && record !== 'gone' ? record : null;
-  const words = row?.words.trim() ?? '';
-  const title = row?.thread_name?.trim() || words.split('\n').find((line) => line.trim())?.trim() || 'New message';
+  const words = withoutInboxThreadMentions(row?.words ?? '').trim();
+  const title = row?.thread_name?.trim() || words.split('\n').find((line) => line.trim())?.trim() || 'New thread';
   return (
     <section className="ib-pane" aria-label={title} data-later-thread={id}>
       <div className="ib-phead">

@@ -23,9 +23,12 @@ export const COORDINATOR_PROJECTS_CHANGED = "The person changed your projects on
 /** The welcome answers or several setup fields changed together. */
 export const COORDINATOR_SETUP_CHANGED = "The person changed your setup page in their Plannotator Inbox. This holds from now on; there is nothing to answer.";
 
+/** Files added to or removed from its Context tab. */
+export const COORDINATOR_FILES_CHANGED = "The person changed the files in your Context tab in their Plannotator Inbox. There is nothing to answer.";
+
 /** Whether a note's body is about the setup page, not a thread: its wake takes the Inbox's plain notice line. */
 export const isCoordinatorSetupNote = (body: string) =>
-  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
+  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, COORDINATOR_FILES_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
 
 /** A project's name as one line of the Inbox's own words holds it: no brackets or line breaks. */
 const named = (name: string) => name.replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -72,6 +75,20 @@ export function coordinatorFilesLines(files: readonly Pick<InboxCoordinatorFile,
   return [
     "[Files the person gave you in your Context tab. They hold in every thread and project; read one whenever it bears on the work.]",
     ...files.map((file) => `- ${named(file.name)}: ${file.path}`),
+  ].join("\n");
+}
+
+export interface CoordinatorFilesChange {
+  added: readonly Pick<InboxCoordinatorFile, "id" | "name" | "path">[];
+  removed: readonly Pick<InboxCoordinatorFile, "id" | "name">[];
+}
+
+/** Only what changed, so the agent knows which file is new; "" when nothing did. */
+export function coordinatorFilesChangedLines(change: CoordinatorFilesChange | undefined): string {
+  if (!change) return "";
+  return [
+    ...(change.added.length ? ["[Added to your Context tab. They hold in every thread and project; read one whenever it bears on the work.]", ...change.added.map((file) => `- ${named(file.name)}: ${file.path}`)] : []),
+    ...(change.removed.length ? ["[Removed from your Context tab. They no longer hold.]", ...change.removed.map((file) => `- ${named(file.name)}`)] : []),
   ].join("\n");
 }
 

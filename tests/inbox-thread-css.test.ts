@@ -185,8 +185,7 @@ describe('the host gets the Inbox\'s cascade', () => {
 
   test('only a rule that ends on the page itself is dropped', () => {
     expect(generated.dropped.map(({ selector }) => selector).sort()).toEqual(
-      // Desktop's window-controls values sit on its page's root: a host draws its own.
-      ['#root', ':root[data-ib-keyboard-pin]:has(.pn-inbox)', 'body', 'body:has(.pn-inbox)', 'html', 'html:has(.pn-inbox)', 'html[data-desktop]', 'html[data-desktop="mac"]:not([data-fullscreen])'].sort(),
+      ['#root', ':root[data-ib-keyboard-pin]:has(.pn-inbox)', 'body', 'body:has(.pn-inbox)', 'html', 'html:has(.pn-inbox)'].sort(),
     );
   });
 });

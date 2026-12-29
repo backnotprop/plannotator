@@ -14,7 +14,7 @@ import { SpaceThreadIcon } from '@plannotator/ui/components/space/fileMarks';
 import css from '@plannotator/ui/components/space/space.css?inline';
 import type { PlanState } from '@plannotator/shared/inbox/spaces/fold';
 import { Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { listedRows, store, useRows, useSpace } from './spaceData';
 import { SpaceQuestionCard, type AskedQuestion } from './spaceQuestion';
 import type { SpaceEntry } from './spaceStore';
@@ -146,7 +146,7 @@ function Space({ id, entry, onOpenThread }: { id: string; entry: SpaceEntry & { 
     <div className="ib-spc" data-space-page={id}>
       <section ref={pane} tabIndex={-1} className="ib-spc-state" aria-label={state.title || 'Untitled'}>
         <div className="ib-phead ib-spc-head">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           {entry.origin && (
             <button type="button" className="ib-spc-open" onClick={() => onOpenThread(entry.origin!)} data-space-thread="">
               Open thread
@@ -191,7 +191,7 @@ function SpacesList({ open, onOpen }: { open: string | null; onOpen: (id: string
     <>
       <div className="ib-spc-list" aria-busy={list === null && !error ? true : undefined}>
         <div className="ib-lhead ib-spc-head">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1>Spaces</h1>
         </div>
         {error && <p className="ib-spc-quiet">Spaces could not be read.</p>}

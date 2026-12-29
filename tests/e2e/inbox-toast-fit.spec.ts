@@ -5,28 +5,12 @@
  * long name. Proved in a real browser against the compiled binary, with the
  * agents writing through `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
- *  - at 320 and 390 (a touch phone) and 1440, the stopped Mark read, a row's
- *    Mark read naming its thread, Looks good and Draft saved take at most two
- *    lines; the ×, Undo and the Drafts chip are on screen; an agent's name is
- *    stored cut at 40 characters with "…" (the server's cap), and the live
- *    region says each toast's whole sentence;
- *  - on a phone a toast keeps above the thread's foot when a thread opens
- *    under it (Back, then another thread: break 01), and above a full-screen
- *    file's bar and name chip (break 02);
- *  - on a phone a detail that names an agent says what happened first and
- *    the name last ("Stopped · Claude Code (worktree …"), so its "…" only
- *    ever cuts the name; a desktop keeps its words;
- *  - a desktop toast is as tall as before: one line 40 px, two lines 54, a
- *    one-line error 44;
- *  - a touch tablet (768 wide, coarse pointer) gets the desktop toast with no
- *    key hint and 44 px targets for Undo and the × (break 14);
- *  - a narrow desktop window (the phone layout, a mouse) keeps Reply and
- *    Undo's Z, and its screen reader hears "Press Z to undo" (break 15);
- *  - error toasts at 320 and 1440: a batch that stopped partway leaves the
- *    project out (break 07), a long server error keeps to 4 lines on a phone
- *    and 3 on a desktop with what to do whole (break 12), and a fetch that
- *    never reached the Inbox says so in plain words, never "Failed to fetch"
- *    (break 13).
+ *  - at 320 and 390 (a touch phone) and 1440: what was done is one line whatever the thread's name, which is the one
+ *    part cut; Undo, the chip and (off a phone) the × are on screen; the live region says each toast whole;
+ *  - a toast stands clear of the thread's foot (at 1280 its Send too), a phone's full-screen file bar and name chip;
+ *  - it stays while the pointer or focus is on it, and its Undo works inside an open dialog;
+ *  - a touch tablet gets no key hint and 44 px targets; a narrow desktop window keeps Reply and Undo's Z;
+ *  - a problem shows its whole text, however long, in plain words, and stays until it is closed.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-toast-fit.spec.ts`.
@@ -135,14 +119,17 @@ async function open(browser: Browser, options: BrowserContextOptions): Promise<P
   return page;
 }
 
-/** The toast's lines of text: its words' line boxes, by their distinct tops. */
+/** The toast's lines of text, by their distinct tops. */
 async function lines(toast: Locator): Promise<number> {
-  return toast.locator('.ib-tsay').evaluate((el) => {
-    const style = getComputedStyle(el);
-    const box = el.getBoundingClientRect();
-    const line = parseFloat(style.lineHeight) || 20;
-    // The clamp hides lines past the second, so the box (not the line boxes, which run on unseen) is what shows.
-    return Math.round((box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / line);
+  return toast.locator('.ib-tell-say').evaluate((el) => {
+    const tops = new Set<number>();
+    const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(words.currentNode);
+      for (const r of range.getClientRects()) if (r.width > 2) tops.add(Math.round((r.top + r.bottom) / 2));
+    }
+    return tops.size;
   });
 }
 
@@ -153,11 +140,18 @@ async function onScreen(page: Page, inner: Locator): Promise<boolean> {
   return !!box && box.width > 0 && box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width + 0.5 && box.y + box.height <= view.height + 0.5;
 }
 
-/** The toast fits: at most two lines, Undo (when it has one), its chip (when it has one) and the × on screen. */
-async function expectFits(page: Page, toast: Locator, what: string) {
+/** The toast fits: at most `most` lines, centred, its text whole but for a name; Undo, its chip and the × (when it has them) on screen. */
+async function expectFits(page: Page, toast: Locator, what: string, most = 1) {
   await expect(toast).toBeVisible();
   await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
-  expect(await lines(toast), `${what}: lines`).toBeLessThanOrEqual(2);
+  expect(await lines(toast), `${what}: lines`).toBeLessThanOrEqual(most);
+  const { left, right, cut } = await toast.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const whole = [...el.querySelectorAll<HTMLElement>('[data-toast-lead], [data-toast-detail], [data-toast-undo] > span')];
+    return { left: box.left, right: innerWidth - box.right, cut: whole.filter((part) => part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent) };
+  });
+  expect(Math.abs(left - right), `${what}: centred`).toBeLessThanOrEqual(1);
+  expect(cut, `${what}: words cut`).toEqual([]);
   for (const part of ['[data-toast-dismiss]', '[data-toast-undo]', '[data-toast-action]']) {
     if ((await toast.locator(part).count()) === 0) continue;
     expect(await onScreen(page, toast.locator(part)), `${what}: ${part} on screen`).toBe(true);
@@ -179,30 +173,16 @@ async function overlapsToast(page: Page, selector: string): Promise<string[]> {
   }, selector);
 }
 
-/**
- * The first `news.length` characters of `detail` (its text starts with them) show whole: the "…" that cuts the line,
- * when it is cut, comes after them. 'shows', else what is wrong.
- */
-async function newsShows(detail: Locator, news: string): Promise<string> {
-  return detail.evaluate((el, news) => {
-    const text = el.firstChild;
-    if (!(text instanceof Text) || !text.data.startsWith(news)) return `the detail does not start with ${JSON.stringify(news)}: ${JSON.stringify(el.textContent)}`;
-    const range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, news.length);
-    const end = range.getBoundingClientRect().right;
-    const context = document.createElement('canvas').getContext('2d')!;
-    const style = getComputedStyle(el);
-    context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const cut = el.scrollWidth > el.clientWidth + 1;
-    const room = el.getBoundingClientRect().right - (cut ? context.measureText('…').width : 0);
-    return end <= room + 0.5 ? 'shows' : `${JSON.stringify(news)} ends at ${end.toFixed(1)}, past ${room.toFixed(1)} where the line is cut`;
-  }, news);
-}
-
 /** The toast's height in CSS pixels, once its entrance has ended. */
 async function heightOf(toast: Locator): Promise<number> {
   return toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => Math.round(el.getBoundingClientRect().height * 2) / 2));
+}
+
+/** Every word of a problem shows: none clipped, all on screen. */
+async function expectWhole(page: Page, toast: Locator, what: string) {
+  expect(await onScreen(page, toast), `${what}: on screen`).toBe(true);
+  const clipped = await toast.evaluate((el) => [...el.querySelectorAll<HTMLElement>('[data-toast-lead], [data-toast-detail]')].filter((part) => part.scrollWidth > part.clientWidth + 1 || part.scrollHeight > part.clientHeight + 1).map((part) => part.textContent));
+  expect(clipped, `${what}: clipped`).toEqual([]);
 }
 
 const pane = (page: Page) => page.locator('section.ib-pane');
@@ -219,19 +199,18 @@ async function openThread(page: Page, thread: string, heading: RegExp) {
 }
 
 for (const vp of VIEWPORTS) {
-  test(`${vp.name}: the longest toasts take at most two lines, with Undo, the chip and the × on screen`, async ({ browser }) => {
+  test(`${vp.name}: the longest toasts are one line, with Undo, the chip and the × on screen`, async ({ browser }) => {
     const page = await open(browser, vp.options);
     try {
       // Mark read on the stopped thread: the warning names the agent, cut at 40 characters.
       await openThread(page, world.threads.stopped, /Fix flaky tests/);
       await pressMarkRead(page, vp.phone);
       const toast = toastOf(page);
-      // A phone: what happened first, the name last, so the "…" that cuts the line only ever cuts the name.
-      await expect(toast.locator('.ib-tdetail')).toHaveText(vp.phone ? `Stopped · ${AGENT_SHORT}` : `${AGENT_SHORT} was stopped`);
-      await expectFits(page, toast, 'stopped Mark read');
+      await expect(toast.locator('[data-toast-detail]')).toHaveText(`${AGENT_SHORT} was stopped`);
+      // News, not a name: a phone gives it lines of its own.
+      await expectFits(page, toast, 'stopped Mark read', vp.phone ? 3 : 1);
       // Show keys on buttons is off by default: no Z keycap on Undo; Undo still names Z.
-      await expect(toast.locator('.ib-tundo kbd')).toHaveCount(0);
-      if (vp.phone) expect(await newsShows(toast.locator('.ib-tdetail'), 'Stopped'), 'stopped Mark read: the news').toBe('shows');
+      await expect(toast.locator('[data-toast-undo] kbd')).toHaveCount(0);
       // The Inbox stores the name whole: the thread shows it, the toast shortens it, and the live region says the
       // whole sentence with the whole name, whatever the toast's line cuts.
       await expect(page.locator('[data-inbox-live]')).toContainText(`Marked read. ${AGENT} was stopped.`);
@@ -245,21 +224,19 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-inbox-live]')).toHaveText('Moved back.');
 
       if (!vp.phone) {
-        // A row's Mark read while another thread is open names the row's thread: its 120 characters held to two lines.
+        // A row's Mark read while another thread is open names the row's thread: one line, its 120 characters cut at their end.
         await openThread(page, world.threads.merged, /Merged the payouts table/);
         // The stopped thread was opened above, so its hover action is Mark unread (the owner, 2026-11-25): its row
         // menu's Mark read.
         const row = page.locator(`.ib-lbody [data-row="${world.threads.stopped}"]`);
         await row.locator('[data-thread-id]').click({ button: 'right' });
         await page.locator(`[data-row-menu="${world.threads.stopped}"] [data-row-action="read"]`).click();
-        await expect(toast.locator('.ib-tdetail')).toContainText('Fix flaky tests');
+        await expect(toast.locator('[data-toast-name]')).toHaveText(SUBJECT);
         await expectFits(page, toast, 'row Mark read');
-        // Two lines are as tall as before (54 px).
-        expect(await lines(toast), 'row Mark read: two lines').toBe(2);
-        expect(await heightOf(toast), 'row Mark read: height').toBe(54);
+        expect(await heightOf(toast), 'row Mark read: height').toBe(44);
         // Its words, cut, show whole in the window's component tooltip (never a native title).
         await expect(toast.locator('[title]')).toHaveCount(0);
-        await toast.locator('.ib-tsay').hover();
+        await toast.locator('.ib-tell-say').hover();
         await expect(page.locator('[data-pn-tooltip]')).toContainText(SUBJECT);
         await page.screenshot({ path: join(proofDir, `${vp.name}-row-mark-read.png`) });
         await toast.getByRole('button', { name: /Undo/ }).click();
@@ -274,7 +251,7 @@ for (const vp of VIEWPORTS) {
       };
       await looksGood();
       await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(1);
-      await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds and moves to Quiet.`);
+      await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds.`);
       await expect(toast).toHaveCount(0);
       await looksGood();
       await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(0);
@@ -289,10 +266,9 @@ for (const vp of VIEWPORTS) {
       else await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await expect(toast).toContainText('Draft saved');
-      await expectFits(page, toast, 'Draft saved');
+      await expectFits(page, toast, 'Draft saved', vp.phone ? 2 : 1);
       await expect(toast.locator('[data-toast-action]')).toHaveText('Reopen');
-      // One line is as tall as before (40 px).
-      if (!vp.phone) expect(await heightOf(toast), 'Draft saved: one line, height').toBe(40);
+      if (!vp.phone) expect(await heightOf(toast), 'Draft saved: one line, height').toBe(44);
       await page.screenshot({ path: join(proofDir, `${vp.name}-draft-saved.png`) });
     } finally {
       await page.context().close();
@@ -352,16 +328,15 @@ test('a touch tablet (768, coarse pointer): the desktop toast, no key hint, 44 p
   const page = await open(browser, { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
     // Show keys on buttons on (off by default), so the tablet's own rule is what hides the hint.
-    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
+    await page.context().addCookies([{ name: 'plannotator-inbox-key-hints', value: 'on', url: world.url }]);
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(true);
     await pane(page).locator('[data-thread-more]').tap();
     await page.locator('[data-thread-menu] [data-thread-read-item]').tap();
     const toast = toastOf(page);
     await expectFits(page, toast, 'tablet Mark read');
-    await expect(toast).not.toHaveClass(/ib-toast-phone/);
     // Undo's Z hint is not drawn (a tablet's keyboard may be away); Z still undoes.
-    await expect(toast.locator('.ib-tundo kbd')).toBeHidden();
+    expect(await toast.locator('[data-toast-undo] kbd').isVisible()).toBe(false);
     const target = (selector: string) =>
       toast.locator(selector).evaluate((el) => {
         const box = el.getBoundingClientRect();
@@ -382,15 +357,14 @@ test('a narrow desktop window (the phone layout, a mouse and keys) keeps Reply a
   const page = await open(browser, { viewport: { width: 600, height: 800 } });
   try {
     // Show keys on buttons on (off by default): this checks the Z hint is kept in the phone layout.
-    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
+    await page.context().addCookies([{ name: 'plannotator-inbox-key-hints', value: 'on', url: world.url }]);
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(false);
     await pressMarkRead(page, true);
     const toast = toastOf(page);
-    await expectFits(page, toast, 'narrow window Mark read');
-    await expect(toast).toHaveClass(/ib-toast-phone/);
+    await expectFits(page, toast, 'narrow window Mark read', 3);
     await expect(toast.locator('[data-toast-reply]')).toBeVisible();
-    await expect(toast.locator('.ib-tundo kbd')).toBeVisible();
+    await expect(toast.locator('[data-toast-undo] kbd')).toBeVisible();
     await expect(toast.locator('[data-toast-undo]')).toHaveAttribute('aria-keyshortcuts', 'Z');
     await expect(page.locator('[data-inbox-live]')).toContainText('Press Z to undo.');
     await page.screenshot({ path: join(proofDir, '600-narrow-window.png') });
@@ -406,29 +380,11 @@ test('a narrow desktop window (the phone layout, a mouse and keys) keeps Reply a
 
 /** A server error of 151 characters: what happened, then what to do (its last sentence). */
 const LONG_ERROR = 'Another window changed this thread while you were marking it read, so nothing was written to it and the list now shows its current state. Try it again.';
-const LONG_ERROR_ACTION = 'Try it again.';
 const READ_ROUTE = '**/api/inbox/threads/*/read';
 
-/** Whether `action`'s words all show inside the toast's words (none past a line clamp or the edge): 'whole', else how not. */
-async function actionWhole(toast: Locator, action: string): Promise<string> {
-  return toast.evaluate((el, action) => {
-    const say = el.querySelector('.ib-tsay')!.getBoundingClientRect();
-    const node = el.querySelector('.ib-taction') ?? el.querySelector('.ib-tlead')!;
-    const text = [...node.childNodes].find((n) => n instanceof Text && n.data.includes(action)) as Text | undefined;
-    if (!text) return `no text holds ${JSON.stringify(action)}`;
-    const range = document.createRange();
-    range.setStart(text, text.data.indexOf(action));
-    range.setEnd(text, text.data.indexOf(action) + action.length);
-    const rects = [...range.getClientRects()];
-    const cut = rects.some((r) => r.bottom > say.bottom + 0.5 || r.right > say.right + 0.5) || node.scrollHeight > node.clientHeight + 1;
-    return cut ? `cut: its lines at ${JSON.stringify(rects.map((r) => [r.top, r.bottom]))}, the words end at ${say.bottom}` : 'whole';
-  }, action);
-}
-
 for (const vp of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
-  test(`${vp.name}: error toasts: plain words when the Inbox did not answer (13), a long error keeps what to do (12), no project in a stopped batch (07)`, async ({ browser }) => {
+  test(`${vp.name}: error toasts: plain words when the Inbox did not answer (13), a long error whole (12), no project in a stopped batch (07)`, async ({ browser }) => {
     const page = await open(browser, vp.options);
-    const most = vp.phone ? 4 : 3;
     try {
       const toast = toastOf(page);
       const settled = () => toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
@@ -439,25 +395,20 @@ for (const vp of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
       await pressMarkRead(page, vp.phone);
       await expect(toast).toContainText('The Inbox did not answer. Try again in a moment.');
       await expect(toast).not.toContainText(/failed to fetch/i);
-      await expect(toast).toHaveClass(/ib-toast-warn/);
+      await expect(toast).toHaveAttribute('data-tone', 'warn');
       await settled();
-      expect(await lines(toast), '13: lines').toBeLessThanOrEqual(most);
-      // A one-line error with its × is as tall as before (44 px).
-      if (!vp.phone) expect(await heightOf(toast), '13: one-line error, height').toBe(44);
+      await expectWhole(page, toast, '13');
       await page.screenshot({ path: join(proofDir, `${vp.name}-error-unreachable.png`) });
       await page.unroute(READ_ROUTE);
       await toast.locator('[data-toast-dismiss]').click();
       await expect(toast).toHaveCount(0);
 
-      // 12: the Inbox answers with a long sentence: held to its most lines, what to do whole and on screen.
-      expect(LONG_ERROR.length).toBe(151);
+      // 12: the Inbox answers with a long sentence.
       await page.route(READ_ROUTE, (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: LONG_ERROR, code: 'conflict' }) }));
       await pressMarkRead(page, vp.phone);
-      await expect(toast).toContainText(LONG_ERROR_ACTION);
+      await expect(toast).toContainText(LONG_ERROR.split('. ')[0]!);
       await settled();
-      expect(await lines(toast), '12: lines').toBeLessThanOrEqual(most);
-      expect(await onScreen(page, toast), '12: the toast on screen').toBe(true);
-      expect(await actionWhole(toast, LONG_ERROR_ACTION), '12: what to do').toBe('whole');
+      await expectWhole(page, toast, '12');
       await page.screenshot({ path: join(proofDir, `${vp.name}-error-long.png`) });
       await page.unroute(READ_ROUTE);
       await toast.locator('[data-toast-dismiss]').click();
@@ -483,7 +434,7 @@ for (const vp of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
       // The live region still names it.
       await expect(page.locator('[data-inbox-live]')).toContainText(PROJECT);
       await settled();
-      expect(await lines(toast), '07: lines').toBeLessThanOrEqual(most);
+      await expectWhole(page, toast, '07');
       expect(await onScreen(page, toast.locator('[data-toast-undo]')), '07: Undo on screen').toBe(true);
       await page.screenshot({ path: join(proofDir, `${vp.name}-error-batch.png`) });
       await page.unroute('**/api/inbox/projects/*/read');
@@ -497,3 +448,58 @@ for (const vp of [VIEWPORTS[0]!, VIEWPORTS[2]!]) {
     world.errors = [];
   });
 }
+
+test('1280: clear of the reply and Send; it stays under the pointer and under focus, and goes when both have left', async ({ browser }) => {
+  const page = await open(browser, { viewport: { width: 1280, height: 800 } });
+  try {
+    await openThread(page, world.threads.stopped, /Fix flaky tests/);
+    await pressMarkRead(page, false);
+    const toast = toastOf(page);
+    await expectFits(page, toast, '1280 Mark read');
+    expect(await overlapsToast(page, 'section.ib-pane .ib-pfoot button')).toEqual([]);
+    // With the reply open it goes over the whole of it.
+    await toast.locator('[data-toast-lead]').hover();
+    await page.keyboard.press('r');
+    await expect(pane(page).locator('.ib-pfoot :is(textarea, [contenteditable])').first()).toBeVisible();
+    await expect.poll(() => overlapsToast(page, 'section.ib-pane .ib-pfoot')).toEqual([]);
+    await page.screenshot({ path: join(proofDir, '1280-over-foot.png') });
+    await toast.locator('[data-toast-lead]').hover();
+    await page.waitForTimeout(8_500);
+    await expect(toast).toBeVisible();
+    await toast.locator('[data-toast-undo]').focus();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(3_000);
+    await expect(toast).toBeVisible();
+    await toast.locator('[data-toast-undo]').blur();
+    // What was left of its 7 s.
+    await expect(toast).toHaveCount(0, { timeout: 9_000 });
+  } finally {
+    await page.context().close();
+  }
+  expect(world.errors).toEqual([]);
+});
+
+test('a toast raised before a dialog opens is on the dialog, where its Undo can be pressed', async ({ browser }) => {
+  const page = await open(browser, { viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(world.url);
+    const row = page.locator(`.ib-lbody [data-row="${world.threads.other}"]`);
+    await row.locator('[data-thread-id]').click({ button: 'right' });
+    await page.locator(`[data-row-menu="${world.threads.other}"] [data-row-action="archive"]`).click();
+    const toast = toastOf(page);
+    await expect(toast).toContainText('Archived');
+    await page.locator('[data-open-compose]:visible').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-inbox-toast]')).toBeVisible();
+    await expectFits(page, toast, 'over compose');
+    await page.screenshot({ path: join(proofDir, '1440-over-dialog.png') });
+    await toast.locator('[data-toast-undo]').click();
+    await expect(toast).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(row).toBeVisible();
+  } finally {
+    await page.context().close();
+  }
+  expect(world.errors).toEqual([]);
+});

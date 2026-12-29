@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { HostMark, Icon } from '../icons';
-import { useReducedMotion } from '../tour/Tour';
+import { useReducedMotion } from '../tour/tourShell';
 import { Modal } from './Updates';
 
 export function RulesIntro({ phone, onClose, onAdd }: { phone: boolean; onClose: () => void; onAdd: () => void }) {

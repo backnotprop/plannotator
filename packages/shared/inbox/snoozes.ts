@@ -2,7 +2,7 @@
  * Plannotator Inbox: snoozed threads (approval "inbox-snooze",
  * .product/approved/inbox-snooze/).
  *
- *   inbox/snoozes.json   { v: 1, snoozes: [{ thread_id, until, at }] }, 0600, written whole (temp, then rename)
+ *   inbox/snoozes.json   { v: 1, snoozes: [{ thread_id, until, at }], back?: [{ thread_id, at }] }, 0600, written whole (temp, then rename)
  *
  * A file outside the store's JSONL, like pins: a snooze belongs to the person
  * and the window, and must never enter the event log, which agents' cursors,
@@ -10,6 +10,7 @@
  * agent sees nothing: `read_thread`, sections and cursors are unchanged and a
  * question stays open. An entry outlives its `until` until the person reads
  * the thread, which is what keeps a returned thread's clock across a restart.
+ * `back` is when a thread whose snooze is over came back: the list places it by that.
  * A deleted thread leaves the file.
  */
 
@@ -32,16 +33,23 @@ export function refuseInboxSnoozeUntil(until: unknown, now: Date): void {
   if (refusal) throw new InboxError("validation_error", `until: a time within ${INBOX_SNOOZE_MAX_DAYS} days.`, { field: "until" });
 }
 
+/** When each thread whose snooze is over came back (ISO, UTC), by thread. */
+export type InboxSnoozeBacks = ReadonlyMap<string, string>;
+
 /** The snoozes on disk. A file that does not parse reads as none; a bad or repeated entry is skipped. */
-export function readInboxSnoozes(inboxDirPath: string): InboxSnooze[] {
+export function readInboxSnoozes(inboxDirPath: string): { snoozes: InboxSnooze[]; back: Map<string, string> } {
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(fileOf(inboxDirPath), "utf8"));
   } catch {
-    return [];
+    return { snoozes: [], back: new Map() };
   }
-  const file = value as { v?: unknown; snoozes?: unknown } | null;
-  if (!file || typeof file !== "object" || file.v !== 1 || !Array.isArray(file.snoozes)) return [];
+  const file = value as { v?: unknown; snoozes?: unknown; back?: unknown } | null;
+  if (!file || typeof file !== "object" || file.v !== 1 || !Array.isArray(file.snoozes)) return { snoozes: [], back: new Map() };
+  const back = new Map<string, string>();
+  for (const entry of Array.isArray(file.back) ? (file.back as ({ thread_id?: unknown; at?: unknown } | null)[]) : []) {
+    if (isInboxId("msg", entry?.thread_id) && typeof entry?.at === "string" && !Number.isNaN(Date.parse(entry.at))) back.set(entry.thread_id as string, entry.at);
+  }
   const out: InboxSnooze[] = [];
   const seen = new Set<string>();
   for (const entry of file.snoozes as unknown[]) {
@@ -52,7 +60,7 @@ export function readInboxSnoozes(inboxDirPath: string): InboxSnooze[] {
     seen.add(snooze.thread_id);
     out.push({ thread_id: snooze.thread_id, until: snooze.until, at: snooze.at });
   }
-  return out;
+  return { snoozes: out, back };
 }
 
 /**
@@ -80,10 +88,10 @@ function fileState(inboxDirPath: string): "missing" | "ok" | "bad" | "newer" {
 /**
  * Write the snoozes whole (temp, then rename), 0600. A newer version's file is
  * refused (`snoozes_newer`), never replaced; a file that cannot be read is
- * moved aside first, so nothing of the person's is lost. No snoozes left
+ * moved aside first, so nothing of the person's is lost. Nothing left
  * removes the file.
  */
-export function writeInboxSnoozes(inboxDirPath: string, snoozes: readonly InboxSnooze[]): void {
+export function writeInboxSnoozes(inboxDirPath: string, snoozes: readonly InboxSnooze[], back: InboxSnoozeBacks): void {
   const path = fileOf(inboxDirPath);
   const state = fileState(inboxDirPath);
   if (state === "newer") throw new InboxError("snoozes_newer", "A newer Plannotator keeps your snoozes here: update this one to change them.");
@@ -94,7 +102,7 @@ export function writeInboxSnoozes(inboxDirPath: string, snoozes: readonly InboxS
       // Gone already, or not movable: the write below says which.
     }
   }
-  if (snoozes.length === 0) {
+  if (snoozes.length === 0 && back.size === 0) {
     try {
       unlinkSync(path);
     } catch (e) {
@@ -103,7 +111,7 @@ export function writeInboxSnoozes(inboxDirPath: string, snoozes: readonly InboxS
     return;
   }
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ v: 1, snoozes: snoozes.map(({ thread_id, until, at }) => ({ thread_id, until, at })) })}\n`, { mode: 0o600 });
+  writeFileSync(temp, `${JSON.stringify({ v: 1, snoozes: snoozes.map(({ thread_id, until, at }) => ({ thread_id, until, at })), ...(back.size > 0 ? { back: [...back].map(([thread_id, at]) => ({ thread_id, at })) } : {}) })}\n`, { mode: 0o600 });
   chmodSync(temp, 0o600);
   renameSync(temp, path);
 }

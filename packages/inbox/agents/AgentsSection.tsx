@@ -10,9 +10,10 @@ import type { MachineView } from '../api';
 import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
+import { SidebarAgentTip } from './AgentTip';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
 import { agentPlaceOf } from './places';
-import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
+import { agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
@@ -75,10 +76,9 @@ export interface AgentsSectionProps {
   /** A live agent with no thread in the window, and the menu's New message…: New message to it. */
   onMessageAgent: (session: string, opener: HTMLElement) => void;
   /**
-   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). `linked`: To lists linked
-   * machines' agents (launch is on here). Absent: not offered.
+   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). Absent: not offered.
    */
-  newMessage?: { linked: boolean };
+  newMessage?: boolean;
   /** Add agent: New message with a new session chosen. */
   onAddAgent: (opener: HTMLElement) => void;
   /** Add machine: Settings → Machines, where a machine is linked. Absent on an Inbox that cannot link. */
@@ -130,27 +130,6 @@ function LaptopPlus() {
     <svg className="ib-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-icon="laptopPlus">
       <path d="M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM2 20h20M12 7.5v5M9.5 10h5" />
     </svg>
-  );
-}
-
-function AgentTip({ entry, machine }: { entry: AgentEntry; machine: MachineView | null }) {
-  const facts = agentFacts(entry, machine);
-  return (
-    <span className="ib-agtip" data-agent-tip="">
-      <bdi className="ib-agtip-t">{facts.title}</bdi>
-      <span className="ib-agtip-s">{facts.sub}</span>
-      <span className="ib-agtip-st">{facts.state}</span>
-      {facts.rows.length > 0 && (
-        <span className="ib-agtip-dl">
-          {facts.rows.map(([key, value]) => (
-            <span key={key} className="ib-agtip-r">
-              <span className="ib-agtip-k">{key}</span>
-              <bdi className="ib-agtip-v">{value}</bdi>
-            </span>
-          ))}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -335,7 +314,7 @@ const AgentRow = memo(
     };
     const content = (
       <>
-        <Tip content={<AgentTip entry={entry} machine={machine} />} side="right" align="start">
+        <Tip content={<SidebarAgentTip entry={entry} machine={machine} />} side="right" align="start">
           <button
             type="button"
             className={`ib-proj${on ? ' ib-on' : ''}${away ? ' ib-proj-quiet' : ''}`}
@@ -420,6 +399,7 @@ const AgentRow = memo(
     a.onStop === b.onStop &&
     a.onDelete === b.onDelete &&
     a.onShowInRex === b.onShowInRex &&
+    a.onCloudMove === b.onCloudMove &&
     a.announce === b.announce &&
     a.picks === b.picks,
 );
@@ -588,7 +568,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
-              {(folded ? [] : rows).map((entry) => {
+              {(folded ? [] : rows).flatMap((entry) => {
                 const machine = rowMachine(entry);
                 const away = machine ? isAway(machine) : false;
                 // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
@@ -607,7 +587,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
                     onOpen={onOpen}
                     phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
                     onRename={names ? onRename : undefined}
                     onStop={onStop}
                     onDelete={onDelete}

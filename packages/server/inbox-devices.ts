@@ -302,10 +302,6 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   // Swarm's Make this a swarm: the thread under way becomes a swarm, on the thread's own computer.
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/start$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/start` },
-  // The ghost pane of a thread with two or more agents that is no swarm (inbox-ghost-route.ts): the phone's, and a
-  // linked computer's window, read it and write the person's words to the agents on the thread's own computer.
-  { method: "GET", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
-  { method: "POST", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
@@ -331,10 +327,14 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // The Board's cards (mark `cards`): a linked machine's window lists this Inbox's cards, opens one, and moves,
   // edits, links and tags it here; the look and "Got it" are this store's too. Phones have no Board.
   { method: "GET", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
+  // New card sent to one of this Inbox's agents (mark `card-create`): the card is made here, beside the agent's thread.
+  { method: "POST", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)\/refs$/, window: (m) => `/api/inbox/cards/${m[1]}/refs`, machineOnly: true },
   { method: "POST", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
   // The Board's select mode: a linked machine's window moves several of this Inbox's cards together, every one or none.
+  // A card sent to an agent on another machine leaves this one (mark `card-take`).
+  { method: "POST", route: /^cards\/(crd_[^/]+)\/moved$/, window: (m) => `/api/inbox/cards/${m[1]}/moved`, machineOnly: true },
   { method: "POST", route: /^cards\/move$/, window: () => "/api/inbox/cards/move", machineOnly: true },
   { method: "POST", route: /^cards\/seen$/, window: () => "/api/inbox/cards/seen", machineOnly: true },
   { method: "POST", route: /^cards\/dropped\/seen$/, window: () => "/api/inbox/cards/dropped/seen", machineOnly: true },

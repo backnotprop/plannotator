@@ -18,4 +18,5 @@
 @source "../../packages/review-editor/components/**/*.tsx";
 
 @import "../../packages/ui/theme.css";
+@import "../../packages/ui/code-block.css";
 @import "../../packages/inbox/surface/surface.css";

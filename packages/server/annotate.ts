@@ -21,7 +21,7 @@ import { isSameOriginRequest, refuseCrossOriginWrite } from "./request-origin-gu
 import { getSourceRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
 import type { Origin } from "@plannotator/shared/agents";
-import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse } from "./shared-handlers";
+import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, draftKeyRefused, withDraftKey } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { handleDoc, handleDocExists, handleFileBrowserFiles, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, resolveAllowedDocPath, type FolderAnnotateHistory } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
@@ -1490,6 +1490,8 @@ export async function startAnnotateServer(
 
           // API: Annotation draft persistence
           if (url.pathname === "/api/draft") {
+            const refused = draftKeyRefused(url, annotateDrafts.identity);
+            if (refused) return refused;
             if (req.method === "POST") {
               try {
                 // Refusals (decided, or stale with a path copy) are shaped by
@@ -1507,8 +1509,7 @@ export async function startAnnotateServer(
               return Response.json({ ok: true });
             }
             const loaded = annotateDrafts.load();
-            if (loaded.found) return Response.json(loaded.draft);
-            return missingDraftResponse(loaded.draftGeneration);
+            return withDraftKey(loaded.found ? Response.json(loaded.draft) : missingDraftResponse(loaded.draftGeneration), annotateDrafts.identity);
           }
 
           // API: per-document draft copies (annotate-draft.ts). GET one

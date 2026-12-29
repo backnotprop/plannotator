@@ -79,12 +79,12 @@ test.skipIf(!hasDom)('an image shows inline in the message and as a tile with it
   expect(inline).not.toBeNull();
   // (happy-dom fails every image load, so the frame's src is read off the frame.)
   // A frame is a few hundred pixels wide: the 1280-wide picture loads as a copy 800 wide.
-  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?w=800`);
+  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?h=${'a'.repeat(64)}&w=800`);
   expect(inline.getAttribute('aria-label')).toBe('View checkout.png, PNG image, 2 comments');
   expect(inline.textContent).toContain('1280 × 800');
   const tile = host!.querySelector<HTMLButtonElement>(`button[data-attachment-id="${shot.id}"]`)!;
   // The 30-pixel icon loads a copy 128 wide, not the 1280-wide picture (images.ts `drawnImageUrl`).
-  expect(tile.querySelector('.ib-thumb img')!.getAttribute('src')).toBe(`${route}?w=128`);
+  expect(tile.querySelector('.ib-thumb img')!.getAttribute('src')).toBe(`${route}?h=${'a'.repeat(64)}&w=128`);
   await act(async () => inline.click());
   await act(async () => tile.click());
   expect(opened).toEqual([shot.id, shot.id]);
@@ -100,11 +100,11 @@ test.skipIf(!hasDom)('the gallery and the tile icons load a big picture as a sma
   // (happy-dom fails every image load, so the gallery's src is read off its frame.)
   const gallery = (a: InboxAttachmentState) => host!.querySelector(`[data-gallery-image="${a.id}"] .ib-gal-frame`)!.getAttribute('data-src');
   const icon = (a: InboxAttachmentState) => host!.querySelector(`button[data-attachment-id="${a.id}"] .ib-thumb img`)!;
-  const route = (a: InboxAttachmentState) => `/api/inbox/attachments/${a.id}/image`;
-  expect(gallery(big)).toBe(`${route(big)}?w=800`);
-  expect(icon(big).getAttribute('src')).toBe(`${route(big)}?w=128`);
+  const route = (a: InboxAttachmentState) => `/api/inbox/attachments/${a.id}/image?h=${'a'.repeat(64)}`;
+  expect(gallery(big)).toBe(`${route(big)}&w=800`);
+  expect(icon(big).getAttribute('src')).toBe(`${route(big)}&w=128`);
   expect(gallery(small)).toBe(route(small));
-  expect(icon(small).getAttribute('src')).toBe(`${route(small)}?w=128`);
+  expect(icon(small).getAttribute('src')).toBe(`${route(small)}&w=128`);
   expect(gallery(unknown)).toBe(route(unknown));
   expect(icon(unknown).getAttribute('src')).toBe(route(unknown));
   for (const img of host!.querySelectorAll('.ib-thumb img')) {
@@ -158,7 +158,7 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
       strip={{ picks: 0, annotations: 0, onWriteReply: noop }}
     />,
   );
-  expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image`);
+  expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image?h=${'a'.repeat(64)}`);
   expect(host!.querySelector('[data-image-composer] textarea')).not.toBeNull();
   // Mark up is its pencil alone (the person, 2026-12-16): named for screen readers, no words drawn beside it.
   const markupButton = host!.querySelector('[data-markup-open]')!;

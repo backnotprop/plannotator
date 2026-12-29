@@ -14,7 +14,7 @@ import { createPlannotatorAccount, plainText } from "@plannotator/server/plannot
 import { runAccountCommand, type AccountCommandDeps } from "./account-command";
 import { hasHelpFlag, SPACE_COMMAND_USAGE } from "./cli";
 import { inboxShellAgentOf } from "./inbox-call-command";
-import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
+import { inboxShellSessionFromEnv } from "./inbox-mcp-shim";
 
 /** Each tool's arguments, as the service names them. */
 export const SPACE_TOOLS: Record<string, readonly string[]> = {
@@ -151,7 +151,7 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
   const env = deps.env as Record<string, string | undefined>;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${key}`,
-    "x-plannotator-agent": agent ?? inboxHostSessionFromEnv(env)?.name ?? inboxShellAgentOf(env)?.name ?? "Terminal",
+    "x-plannotator-agent": agent ?? inboxShellSessionFromEnv(env)?.name ?? inboxShellAgentOf(env)?.name ?? "Terminal",
     ...(team ? { "x-plannotator-team": team } : {}),
   };
   try {

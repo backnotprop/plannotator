@@ -6,6 +6,7 @@
  *  - the line not opening on its hooks, its tool not in it, or a turn left working after Stop said nothing runs;
  *  - a turn still running past Stop when a subagent or background work goes on (`fullyIdle: false`) ending early;
  *  - a subagent's hook taken as its root's;
+ *  - a held question's alert waiting out its minute because its turn's end is not said, or let go while work still runs;
  *  - an agy CLI conversation that never handed over showing no line, or one whose agy is gone still working.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -41,7 +42,7 @@ function world() {
     quiet: () => false,
     now: () => w.clock,
   });
-  const agy = createAntigravitySteps({ dir, now: () => w.clock, live: () => w.live, running: () => w.running, moved: () => outside.sync(), take: (c, events) => outside.take(c, events) });
+  const agy = createAntigravitySteps({ dir, now: () => w.clock, live: () => w.live, running: () => w.running, moved: () => outside.sync(), take: (c, events) => outside.take(c, events), ended: () => {} });
   const look = () => {
     agy.want(outside.wantedSessions());
     outside.watchChanged();
@@ -117,9 +118,21 @@ test("a conversation that is no longer live has no turn, and files an Inbox befo
   dirs.push(root);
   mkdirSync(join(root, "steps"));
   writeFileSync(join(root, "steps", CONV), "");
-  const agy = createAntigravitySteps({ dir: join(root, "steps"), now: () => 1, live: () => false, running: () => false, moved: () => {}, take: () => {} });
+  const agy = createAntigravitySteps({ dir: join(root, "steps"), now: () => 1, live: () => false, running: () => false, moved: () => {}, take: () => {}, ended: () => {} });
   expect(existsSync(join(root, "steps", CONV))).toBe(false);
   agy.want([CONV]);
   agy.take({ event: "PreInvocation", conversation: CONV });
   expect(agy.state(CONV)).toBeNull();
+});
+
+test("a conversation wanted only since its turn's last call says its end once nothing of it runs", () => {
+  const root = mkdtempSync(join(tmpdir(), "agy-steps-"));
+  dirs.push(root);
+  const ended: string[] = [];
+  const agy = createAntigravitySteps({ dir: join(root, "steps"), now: () => 1, live: () => true, running: () => false, moved: () => {}, take: () => {}, ended: (conversation) => ended.push(conversation) });
+  agy.want([CONV]);
+  agy.take({ event: "Stop", conversation: CONV, idle: false });
+  expect(ended).toEqual([]);
+  agy.take({ event: "Stop", conversation: CONV, idle: true });
+  expect(ended).toEqual([CONV]);
 });

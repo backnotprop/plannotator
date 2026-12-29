@@ -1,6 +1,6 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { deleteInboxCommentDraft, readInboxCommentDraft, saveInboxCommentDraft } from "@plannotator/shared/inbox/comment-drafts";
+import { deleteInboxCommentDraft, readInboxCommentDraft, sameCommentDraftContent, saveInboxCommentDraft } from "@plannotator/shared/inbox/comment-drafts";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
 /** The comment-draft keys of decision mode's reasons (decisions/reasonDrafts.ts `reasonDraftKey`). */
@@ -48,9 +48,12 @@ export function createInboxCommentDrafts(options: {
     const key = here ? body.key : farKey(body.machine, body.key);
     if (key === null) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
     if (match[2]) return json({ ok: true, deleted: deleteInboxCommentDraft(store.dir, threadId, key, body.base) });
+    // A draft changed or dropped is the person's doing in the thread ("Recent activity", acted.ts); a save of the same
+    // draft (the box re-saving untouched words) is not, as a reply draft's is not (inbox-reply-drafts.ts `onEdited`).
+    const before = here ? readInboxCommentDraft(store.dir, threadId, key) : null;
     const saved = saveInboxCommentDraft(store.dir, threadId, { ...body, key, ...(here ? {} : { images: [] }) });
     if ("conflict" in saved) return json({ error: "This comment changed in another window.", code: "draft_conflict", draft: saved.conflict }, 409);
-    if (here) options.onSaved?.(threadId);
+    if (here && !sameCommentDraftContent(before, saved.draft)) options.onSaved?.(threadId);
     return json(saved);
   };
 

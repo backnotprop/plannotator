@@ -15,6 +15,7 @@ import {
   applyHighlight,
   ensureHighlight,
   flushPendingHighlights,
+  holdHighlight,
   isHighlightPending,
   setCodeHighlightWorker,
   setDeferOffscreenCodeHighlight,
@@ -265,27 +266,142 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     layoutNotice();
     await tick();
     runIdle();
+    await tick();
+    runIdle();
     expect(asked.sort()).toEqual(['const fromWorker = 1;', 'const onPage = 1;']);
     expect(made.innerHTML).toBe('<span style="color:#00ff00">const fromWorker = 1;</span>');
     expect(refused.innerHTML).toBe(markupFor('const onPage = 1;'));
   });
 
-  test('a fence that comes near before the worker answers is highlighted on the page, not left plain', () => {
-    setCodeHighlightWorker({ html: () => new Promise(() => {}) });
+  /** A worker answered by hand: `asked` in order, `answer(code)` settles it in green. */
+  function heldWorker() {
+    const asked: string[] = [];
+    const answers = new Map<string, (html: string | null) => void>();
+    setCodeHighlightWorker({
+      html: (code) => {
+        asked.push(code);
+        return new Promise((resolve) => answers.set(code, resolve));
+      },
+    });
+    const green = (code: string) => `<span style="color:#00ff00">${code}</span>`;
+    return { asked, green, answer: (code: string, html: string | null = green(code)) => (answers.get(code)!(html), tick()) };
+  }
+
+  test('a fence on screen shows its text until the worker answers, and is never tokenized on the page', async () => {
+    const worker = heldWorker();
     setDeferOffscreenCodeHighlight(true);
-    const el = fence(screen() * 6);
+    const el = fence(50);
     applyHighlight(el, 'const soon = 1;', LANG, THEME);
     layoutNotice();
-    place(el, 50);
     document.dispatchEvent(new Event('scroll'));
-    expect(el.innerHTML).toBe(markupFor('const soon = 1;'));
+    runIdle();
+    expect(el.innerHTML).toBe('const soon = 1;');
+    await worker.answer('const soon = 1;');
+    expect(el.innerHTML).toBe(worker.green('const soon = 1;'));
+  });
+
+  test('a fence on screen the worker could not make is highlighted on the page', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const refused = 1;', LANG, THEME);
+    layoutNotice();
+    await worker.answer('const refused = 1;', null);
+    expect(el.innerHTML).toBe(markupFor('const refused = 1;'));
+  });
+
+  test('the worker gets the fence on screen first, then the nearest few, folded ones last', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const folded = fence(0, 0);
+    applyHighlight(folded, 'folded', LANG, THEME);
+    for (const n of [9, 8, 7, 6, 5]) applyHighlight(fence(screen() * n), `far${n}`, LANG, THEME);
+    applyHighlight(fence(50), 'seen', LANG, THEME);
+    layoutNotice();
+    runIdle();
+    expect(worker.asked).toEqual(['seen', 'far5', 'far6', 'far7']);
+    for (let i = 0; i < worker.asked.length; i++) {
+      await worker.answer(worker.asked[i]!);
+      runIdle();
+    }
+    expect(worker.asked).toEqual(['seen', 'far5', 'far6', 'far7', 'far8', 'far9', 'folded']);
+    place(folded, 60);
+    layoutNotice();
+    expect(folded.innerHTML).toBe(worker.green('folded'));
+  });
+
+  test('code made once is there at its first paint when it is drawn again', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const first = fence(50);
+    applyHighlight(first, 'const again = 1;', LANG, THEME);
+    layoutNotice();
+    // The thread closes before the answer: the markup is kept all the same.
+    first.remove();
+    await worker.answer('const again = 1;');
+    const second = fence(50);
+    applyHighlight(second, 'const again = 1;', LANG, THEME);
+    layoutNotice();
+    expect(second.innerHTML).toBe(worker.green('const again = 1;'));
+    expect(worker.asked).toEqual(['const again = 1;']);
+  });
+
+  test('while a fence is still being written, what was coloured stays coloured', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const a', LANG, THEME);
+    layoutNotice();
+    await worker.answer('const a');
+    applyHighlight(el, 'const a = 1 < 2;\nnext', LANG, THEME);
+    expect(el.innerHTML).toBe(`${worker.green('const a')} = 1 &lt; 2;\nnext`);
+    layoutNotice();
+    await worker.answer('const a = 1 < 2;\nnext', 'done');
+    expect(el.innerHTML).toBe('done');
+  });
+
+  test('a selection made in the plain text keeps its words: the colours wait until it is let go', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    const other = fence(200);
+    applyHighlight(el, 'const picked = 1;', LANG, THEME);
+    applyHighlight(other, 'const free = 1;', LANG, THEME);
+    layoutNotice();
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(el.firstChild!, 6, el.firstChild!, 12);
+    await worker.answer('const picked = 1;');
+    await worker.answer('const free = 1;');
+    runIdle();
+    expect(selection.toString()).toBe('picked');
+    expect(highlighted(el)).toBe(false);
+    expect(highlighted(other)).toBe(true);
+    selection.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(highlighted(el)).toBe(true);
+  });
+
+  test('a comment open on plain text stays where it is: the colours come once the last one closes', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const held = 1;', LANG, THEME);
+    layoutNotice();
+    const closeToolbar = holdHighlight(el);
+    const closeBox = holdHighlight(el);
+    await worker.answer('const held = 1;');
+    runIdle();
+    closeToolbar();
+    expect(highlighted(el)).toBe(false);
+    closeBox();
+    expect(highlighted(el)).toBe(true);
   });
 
   test('markup for an older version of a fence never lands on the newer one', async () => {
     const answers = new Map<string, (html: string) => void>();
     setCodeHighlightWorker({ html: (code) => new Promise((resolve) => answers.set(code, resolve)) });
     setDeferOffscreenCodeHighlight(true);
-    const el = fence(screen() * 6);
+    const el = fence(50);
     applyHighlight(el, 'const before = 1;', LANG, THEME);
     layoutNotice();
     applyHighlight(el, 'const after = 2;', LANG, THEME);
@@ -312,6 +428,23 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     await tick();
     layoutNotice();
     expect(el.innerHTML).toBe(markupFor('const themed = 1;', OTHER_THEME));
+  });
+
+  test('a new theme that cannot be loaded leaves plain text, not the old colours', async () => {
+    const pierre = {
+      ...fakePierre,
+      getSharedHighlighter: ({ themes }: { themes: string[] }) => (themes[0] === THEME ? Promise.resolve() : Promise.reject(new Error('no theme'))),
+    } as unknown as typeof import('@pierre/diffs');
+    __setCodeHighlightModuleForTests(pierre);
+    await ensureHighlight(LANG, THEME);
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const themed = 1;', LANG, THEME);
+    layoutNotice();
+    expect(el.innerHTML).toBe(markupFor('const themed = 1;'));
+    applyHighlight(el, 'const themed = 1;', LANG, OTHER_THEME);
+    await tick();
+    expect(el.innerHTML).toBe('const themed = 1;');
   });
 
   test('a fence that loses its language while waiting stays plain', () => {

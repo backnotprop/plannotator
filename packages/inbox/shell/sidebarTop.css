@@ -1,0 +1,16 @@
+/* The sidebar's heading row on a computer: the name, then Search and New message as plain icons at its right end, on
+   the strip's buttons' edge (10 px from the sidebar's). No search row below it. */
+.pn-inbox .ib-brand:has(> .ib-head-acts) { padding-right: 0; }
+/* The name is one line high: where "Inbox" no longer fits beside the icons it wraps out of sight, whole. */
+.pn-inbox .ib-brand-name { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; font-size: var(--ib-fs-15, 15px); height: 1lh; overflow: hidden; }
+.pn-inbox .ib-brand-name :is(b, span) { white-space: nowrap; margin-left: 0; }
+/* An empty first item, so a "Plannotator" too wide for its line wraps out whole too; the mark stays. */
+.pn-inbox .ib-brand-name::before { content: ""; height: 1lh; align-self: flex-start; margin-right: -4px; }
+/* The icons' own 6 px of air is the gap to the name: the narrowest sidebar (200 px) then holds the whole name. */
+.pn-inbox .ib-head-acts { display: flex; align-items: center; gap: 2px; flex: none; margin-left: -8px; }
+.pn-inbox .ib-head-act { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.pn-inbox .ib-head-act:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-head-act:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-head-act svg.ib-ic { width: 16px; height: 16px; }
+/* Peeking, the list header's own pair is showing (the sidebar is closed): the panel's would be a second. */
+.pn-inbox .ib-peek .ib-head-acts { visibility: hidden; }

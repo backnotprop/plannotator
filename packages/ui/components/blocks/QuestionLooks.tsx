@@ -11,7 +11,7 @@
  */
 import React, { createContext, useContext, useState } from 'react';
 import type { QuestionShows } from '@plannotator/core/question-block';
-import { Icon, type IconName } from '../inbox-thread/icons';
+import { PlanIcon, type PlanIconName } from '../inbox-thread/planIcons';
 import { Tip } from '../inbox-thread/Tip';
 import { useLocalLinkMatch, useLocalLinkResolver } from '../LocalLinkContext';
 
@@ -65,7 +65,7 @@ export function plainReason(text: string): string {
     .replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/gi, '$1');
 }
 
-export const LOOK_KIND_ICON: Record<LookKind, IconName> = { picture: 'frame', recording: 'film', log: 'terminal', pr: 'pullRequest', web: 'link', code: 'code', file: 'doc' };
+export const LOOK_KIND_ICON: Record<LookKind, PlanIconName> = { picture: 'frame', recording: 'film', log: 'terminal', pr: 'pullRequest', web: 'link', code: 'code', file: 'doc' };
 
 /** A thing's name: its label as written, else the last part of its address. */
 export function lookName(look: QuestionShows): string {
@@ -136,7 +136,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink, ski
                 </span>
               ) : (
                 <span className={`${PREVIEW} bg-muted text-muted-foreground`} style={PREVIEW_EDGE} aria-hidden="true" data-question-look-tile="">
-                  <Icon name={LOOK_KIND_ICON[kind]} size={16} />
+                  <PlanIcon name={LOOK_KIND_ICON[kind]} size={16} />
                 </span>
               )}
               <span className="flex min-w-0 flex-1 flex-col">

@@ -132,7 +132,7 @@ async function render(thread: InboxThread) {
   act(() =>
     root!.render(
       <div className="pn-inbox">
-        <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onMessageAgent={{ open: () => {}, linked: false }} />
+        <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onMessageAgent={{ open: () => {} }} />
       </div>,
     ),
   );

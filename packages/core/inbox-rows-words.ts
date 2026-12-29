@@ -93,7 +93,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
     ],
     changes: "What the row starts with.",
     get: (on) => (on.has("titleFirst") ? "name" : "project"),
-    set: (value) => ({ titleFirst: value === "name" }),
+    set: (value) => ({ titleFirst: value === "name", projectPicture: value === "name" }),
   },
   {
     name: "time",
@@ -132,6 +132,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
   },
   showSetting("project-name", "hideProject", "Project name", "The project's name on each row."),
   showSetting("pull-requests", "hidePulls", "Pull requests", "A pull request's state at the end of the row."),
+  onSetting("agent-doing", "agentDoing", "What the agent is doing", "Working, or what the agent waits on, at the end of the row."),
   {
     name: "new-threads",
     label: "New threads",
@@ -191,9 +192,9 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
 /** The whole looks (`look=`): the page's "Start from". */
 export const INBOX_ROWS_LOOKS: readonly { value: string; label: string; rows: readonly InboxRowsOption[] }[] = [
   // The defaults (`INBOX_ROWS_DEFAULT`), written out for the reason above; rowsWords.test.ts holds them equal.
-  { value: "balanced", label: "Balanced", rows: ["smallNames"] },
+  { value: "balanced", label: "Balanced", rows: ["smallNames", "titleFirst", "projectPicture"] },
   { value: "dense", label: "Dense", rows: ["compact", "smallNames", "relativeTime", "dividers", "statusMark"] },
-  { value: "minimal", label: "Minimal", rows: ["smallNames", "hidePreview", "titleFirst"] },
+  { value: "minimal", label: "Minimal", rows: ["smallNames", "hidePreview", "titleFirst", "projectPicture"] },
   { value: "detailed", label: "Detailed", rows: ["roomy", "previewTwo", "marksThreads", "marksProjects", "repoLogo"] },
 ];
 export const INBOX_ROWS_LOOK_NAME = "look";

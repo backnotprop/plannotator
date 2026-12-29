@@ -7,7 +7,7 @@ import { setFileTreeBackend, type FileTreeBackend } from './hooks/useFileBrowser
 import { setDraftTransport, type DraftTransport } from './hooks/useAnnotationDraft';
 import { setExternalAnnotationTransport, type ExternalAnnotationTransport } from './hooks/useExternalAnnotations';
 import { setAITransport, type AITransport } from './hooks/useAIChat';
-import { setSkillCatalogExportRegistration, setSkillCatalogTransport, setSkillContentTransport, type SkillCatalogTransport, type SkillContentTransport } from './utils/skillCatalog';
+import { setSkillCatalogDeferFetch, setSkillCatalogExportRegistration, setSkillCatalogTransport, setSkillContentTransport, type SkillCatalogTransport, type SkillContentTransport } from './utils/skillCatalog';
 import { setWebMcpPolicy, type WebMcpPolicy } from './webmcp/policy';
 import { setMathRendererLoader, type MathRenderer, type MathRendererLoader } from './utils/math';
 import { setIdentityGenerator, type IdentityGenerator } from './utils/generateIdentity';
@@ -26,6 +26,7 @@ import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
 import { setTouchSelectionAddressSwitch } from './utils/touchSelectionSwitch';
 import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
+import { setMediaBack, type MediaBack } from './utils/mediaBack';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
 import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWithoutRepo } from './components/InlineMarkdown';
 import { setRefCardBitbucket, setRefCardForgejo, setRefCardTransport, type RefCardTransport } from './utils/refCard';
@@ -98,6 +99,14 @@ export interface PlannotatorUIConfig {
    * `$name` stays plain text in its export.
    */
   skillReferenceExport?: boolean;
+  /**
+   * Defer `useSkillReferenceAutocomplete`'s catalog fetch until the field's
+   * text holds a `/` or `$` trigger (instead of fetching on mount and every
+   * `reloadSkillCatalog()`). Default: false, today's behavior unchanged. The
+   * Plannotator Inbox passes true so opening or switching threads never
+   * requests skills until the person types `/` or `$`.
+   */
+  deferSkillCatalogFetch?: boolean;
   /**
    * What a composer's "Includes skill instructions" line says a human-only
    * skill's instructions go with. Default: "your feedback". The Plannotator
@@ -236,10 +245,9 @@ export interface PlannotatorUIConfig {
    */
   touchSelectionAddressSwitch?: boolean;
   /**
-   * Mark the page's root while a part a theme.css or comments.css `:has()` on
-   * `html` or `body` keys on is there: `<body data-pn-popout>` while a popout
-   * dialog is open, `<html data-pn-selection-chooser>` while the diff's
-   * selection chooser shows (`utils/pageMarks`). For a host that rewrites
+   * Mark the page's root while a part a theme.css `:has()` on `html` or `body`
+   * keys on is there: `<body data-pn-popout>` while a popout dialog is open
+   * (`utils/pageMarks`). For a host that rewrites
    * those `:has()` selectors to the marks in its build: on a long page each
    * such `:has()` costs a style pass over the whole document on every DOM
    * change. Default: false, nothing is marked. The Plannotator Inbox passes
@@ -287,19 +295,21 @@ export interface PlannotatorUIConfig {
    * Highlight a code fence only when it comes near the screen (a screen
    * above or below it), and the rest in idle time, nearest first
    * (`utils/codeHighlight`). A fence on screen is still highlighted before
-   * it is drawn; one farther away keeps its plain text (the same characters
+   * it is drawn (unless `codeHighlightWorker` makes it); one farther away keeps its plain text (the same characters
    * and size) until then. For a host that shows many fences at once (a long
    * thread), where highlighting all of them at once blocks the page for
    * seconds. Default: false, every fence highlighted when it mounts, as
-   * before. The Plannotator Inbox passes true.
+   * before. The Inbox, plan review and annotate pass true.
    */
   deferOffscreenCodeHighlight?: boolean;
   /**
-   * With `deferOffscreenCodeHighlight`: make a waiting fence's markup off the
+   * With `deferOffscreenCodeHighlight`: make every fence's markup off the
    * main thread (`utils/codeHighlight` `CodeHighlightWorker`, e.g. a Web
-   * Worker with its own Shiki core). Only the markup is written on the page.
-   * Default: none, every fence's tokens made on the page. The Plannotator
-   * Inbox passes one (`packages/inbox/codeHighlightWorker.ts`).
+   * Worker with its own Shiki core). A fence shows its plain text until the
+   * answer, the ones on screen first; markup already made is there at once.
+   * It must always answer: null, and the page highlights that fence itself.
+   * Default: none, every fence's tokens made on the page. The Inbox, plan
+   * review and annotate pass one (`packages/fence-worker`).
    */
   codeHighlightWorker?: CodeHighlightWorker;
   /**
@@ -319,6 +329,11 @@ export interface PlannotatorUIConfig {
    * (HANDOFF.md "Diagrams that load nothing from another host"). Read at each render.
    */
   diagramRemoteLoads?: boolean;
+  /**
+   * Says when the server a film's `src` is on can be reached again: a film
+   * that failed then loads again at its moment. Default: it stays failed.
+   */
+  mediaBack?: MediaBack;
   /**
    * Replace the words for a whole-page ("global") comment
    * (`utils/globalCommentLabels`). Strings only, shown as given: pass final,
@@ -358,6 +373,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.skillCatalogTransport) setSkillCatalogTransport(config.skillCatalogTransport);
   if (config.skillContentTransport) setSkillContentTransport(config.skillContentTransport);
   if (config.skillReferenceExport !== undefined) setSkillCatalogExportRegistration(config.skillReferenceExport);
+  if (config.deferSkillCatalogFetch !== undefined) setSkillCatalogDeferFetch(config.deferSkillCatalogFetch);
   if (config.skillInstructionsDestination) setSkillInstructionsDestination(config.skillInstructionsDestination);
   if (config.serverSync) configStore.setServerSync(config.serverSync);
   if (config.webmcp) setWebMcpPolicy(config.webmcp);
@@ -378,6 +394,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.pageMarks !== undefined) setPageMarks(config.pageMarks);
   if (config.clickAWord !== undefined) setClickAWord(config.clickAWord);
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
+  if (config.mediaBack !== undefined) setMediaBack(config.mediaBack);
   if (config.refCardTransport) setRefCardTransport(config.refCardTransport);
   if (config.refCardBitbucket !== undefined) setRefCardBitbucket(config.refCardBitbucket);
   if (config.refCardForgejo !== undefined) setRefCardForgejo(config.refCardForgejo);

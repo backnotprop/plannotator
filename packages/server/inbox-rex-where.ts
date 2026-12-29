@@ -65,7 +65,7 @@ export function inboxRexServerSocket(value: string | undefined): string | null {
  * Where this computer's Rex server may listen, the likeliest first: the server the environment names (`REX_SERVER`),
  * then Rex's own runtime folder (`REX_RUNTIME_DIR`), then where a personal server lives on this system. On macOS the
  * app's server comes first, before either: a Mac whose app runs is read exactly as before, whatever is set. None on
- * Windows (a named pipe, which this client does not speak).
+ * Windows: there Rex is reached through its own command (inbox-rex-program.ts).
  */
 export function inboxRexSockets(platform: string, homeDir: string, env: Readonly<Record<string, string | undefined>>, uid: number | null): InboxRexSocket[] {
   if (platform === "win32") return [];

@@ -542,7 +542,8 @@ describe('an agent the Inbox launched', () => {
   const inbox = (skips: boolean, asked: string[] = []): Inbox => (url, init) => {
     asked.push(url)
     if (url !== `http://127.0.0.1:4321/api/inbox/launch/${LAUNCH}/skip-rm-prompts` || init.headers.authorization !== `Bearer ${TOKEN}`) return { status: 404, text: '' }
-    return JSON.parse(init.body ?? '{}').key === KEY ? { status: 200, text: JSON.stringify({ skip_rm_prompts: skips }) } : { status: 403, text: '{}' }
+    const { key, session } = JSON.parse(init.body ?? '{}')
+    return key === KEY && session === 'sess-rm' ? { status: 200, text: JSON.stringify({ skip_rm_prompts: skips }) } : { status: 403, text: '{}' }
   }
   const launched = (skips = true, asked: string[] = []) => ({ flag, settings, files: files(), inbox: inbox(skips, asked) })
 
@@ -554,8 +555,18 @@ describe('an agent the Inbox launched', () => {
       expect(asked).toEqual([`http://127.0.0.1:4321/api/inbox/launch/${LAUNCH}/skip-rm-prompts`])
       expect(ran).toBe(0)
     }
-    // The person's variable in the session (a Terminal launch whose shell exported it): its own card hook does not count either.
-    expect(await removalPrompt({ ...launched(false), variable: '1' })).toEqual(ALLOWED)
+    // The variable in the session's env as well (a Terminal launch whose shell exported it): the record still decides.
+    expect(await removalPrompt({ ...launched(true), variable: '1' })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(false), variable: '1' })).toEqual(BENEATH)
+  })
+
+  test("the default data folder: the launch's file names it by its own name, which wins over PLANNOTATOR_DATA_DIR and is never read from env", async () => {
+    const { PLANNOTATOR_DATA_DIR: dataDir, ...plain } = flag.env
+    const named = { ...plain, PLANNOTATOR_LAUNCH_DATA_DIR: dataDir }
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: named } })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_DATA_DIR: '/other', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' } } })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(), env: named, settings: { env: named }, flag: { ...flag, env: plain } })).toEqual(BENEATH)
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_LAUNCH_DATA_DIR: 'relative/data' } } })).toEqual(BENEATH)
   })
 
   // A repo's .claude/settings.json or an .envrc sets env: the launch's names, a matching switch, a data dir of its own.

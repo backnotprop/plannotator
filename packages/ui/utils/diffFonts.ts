@@ -10,6 +10,8 @@
  * until that list names its place.
  */
 
+import { configStore } from '../config/configStore';
+
 export const DIFF_FONT_URLS: Readonly<Record<string, string>> = {
   'Red Hat Mono': 'https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@300..700&display=swap',
   'Fira Code': 'https://fonts.googleapis.com/css2?family=Fira+Code:wght@300..700&display=swap',
@@ -26,7 +28,7 @@ const FONT_URLS = DIFF_FONT_URLS;
 const loaded = new Set<string>();
 
 export function loadDiffFont(fontFamily: string): void {
-  if (!fontFamily || loaded.has(fontFamily)) return;
+  if (!fontFamily || loaded.has(fontFamily) || configStore.peek('managedOffline') === true) return;
   // Own keys only: a typed custom name such as `constructor` or `__proto__`
   // must never resolve to something inherited from Object.prototype.
   if (!Object.hasOwn(FONT_URLS, fontFamily)) return;

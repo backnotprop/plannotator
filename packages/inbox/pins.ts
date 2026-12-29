@@ -111,10 +111,7 @@ export function pinEnds(pins: readonly InboxListRow[], index: number): { first: 
   return { first: index === 0 || (pins[index - 1]!.machine ?? null) !== machine, last: index === pins.length - 1 || (pins[index + 1]!.machine ?? null) !== machine };
 }
 
-/** Where an unpinned thread still is, for the toast: "Still in Waiting on you", "Still in Archived". */
+/** Where an unpinned thread still is, for the toast. */
 export function unpinnedWhere(row: InboxListRow | null | undefined): string {
-  if (!row) return 'Still in the Inbox';
-  if (inboxRowArchived(row)) return 'Still in Archived';
-  const label = INBOX_SECTIONS.find((section) => section.id === row.section)?.label;
-  return label ? `Still in ${label}` : 'Still in the Inbox';
+  return row && inboxRowArchived(row) ? 'Still in Archived' : 'Still in the Inbox';
 }

@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { openEveryMessage } from './open-every-message';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -115,9 +116,8 @@ test.afterAll(async () => {
 test('answers, comments on a message and a comment on a picture are rows; the stored text swaps in and back; plain words are as before', async () => {
   const { page } = world;
   await page.goto(`${world.url}#thread=${world.thread}`);
-  const expand = page.getByRole('button', { name: /expand all/i });
   await body(page, world.picture).waitFor({ timeout: 20_000 });
-  if (await expand.count()) await expand.first().click();
+  await openEveryMessage(page.locator('section.ib-pane'));
 
   // Answers: the person's words, then one row per answer.
   const answers = body(page, world.answers);

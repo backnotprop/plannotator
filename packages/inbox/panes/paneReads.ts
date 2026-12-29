@@ -4,10 +4,11 @@ import { firstWindow, plainChat } from './firstWindow';
 import type { QueryClient } from '@tanstack/react-query';
 import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import { InboxApiError, type ListModel, type ThreadModel } from '../api';
-import { FIRST_LIST_WAIT_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
+import { InboxApiError, inboxApi, type ListModel, type ThreadModel } from '../api';
+import { FIRST_LIST_WAIT_MS, THREAD_READ_QUIET_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
 import { machineOnline } from '../data/machineStates';
-import { dropThread, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
+import { heldAsNew, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
+import { dropThread } from '../data/queries/threadKeep';
 import { deletedHere } from '../data/deletedHere';
 import { sameThreadFiles } from '../data/queries/files';
 import { lookBoundary } from '../folding';
@@ -17,7 +18,8 @@ import { perfThreadOpenDropped, perfThreadOpenStart, perfThreadReadLanded } from
 import { latestAgentSeq } from '../seenOnSight';
 import type { KeyedSignal } from '../signal';
 import { joinThreadRead, type ThreadFlight } from '../threadFlights';
-import { linkFailed } from '../linkRetry';
+import { linkFailed, linkFailure } from '../linkRetry';
+import { STALE_HEALTH_MS } from '../stalePage';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { paneOf, paneThread, type PaneId, type PaneSet } from './model';
 
@@ -79,16 +81,30 @@ export interface PaneReadsDeps {
   filesSignals: KeyedSignal;
   /** The views changed: the window draws them. */
   drawn: (views: ReadonlyMap<PaneId, PaneOpenView>) => void;
+  /** Whether the Inbox answers its health now. Default: a health read within STALE_HEALTH_MS. */
+  answers?: () => Promise<boolean>;
 }
 
 export type PaneReads = ReturnType<typeof createPaneReads>;
 
 export function createPaneReads(deps: PaneReadsDeps) {
   const { client } = deps;
+  const answers = deps.answers ?? (() => inboxApi.healthWithin(STALE_HEALTH_MS).then(() => true, () => false));
+  // One health read at a time for the whole window, however many reads fail together.
+  let probe: Promise<boolean> | null = null;
+  const busy = () => (probe ??= answers().finally(() => (probe = null)));
   let views: ReadonlyMap<PaneId, PaneOpenView> = new Map();
   const records = new Map<PaneId, PaneRecord>();
   const flights = new Map<string, ThreadFlight>();
   const failures = new Map<string, number>();
+  /** A thread's quiet wait: when its first failed read began, and the timer that ends the wait. */
+  const quiet = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const endQuiet = (threadId: string, keepSince = false) => {
+    const q = quiet.get(threadId);
+    if (q?.timer) clearTimeout(q.timer);
+    if (q) q.timer = null;
+    if (!keepSince) quiet.delete(threadId);
+  };
   /** The reads of shown threads on their way: given up when no pane shows their thread any more. */
   const out = new Set<{ threadId: string; controller: AbortController }>();
   /** Panes kept off the page (ThreadPanes.tsx): their threads are not read while there. */
@@ -117,12 +133,12 @@ export function createPaneReads(deps: PaneReadsDeps) {
   };
   const shownIn = (threadId: string): PaneId | null => paneOf(deps.panes(), threadId);
   /**
-   * A linked machine's read that answers from before the copy on screen (that machine's cursor, same session): a slow
-   * read that started before a newer one landed. It is not drawn, so the newer copy is never replaced by an older one.
+   * Whether a read is newer than the held copy, whoever stored that: the one from further in its Inbox's records,
+   * whichever was asked for or landed first; from the same place, the read asked for last.
    */
-  const olderThanShown = (threadId: string, next: ThreadModel): boolean => {
-    const shown = machineOf(threadId) ? heldThread(client, threadId) : undefined;
-    return !!shown && shown.serverSession === next.serverSession && next.cursor < shown.cursor;
+  const newerThanHeld = (threadId: string, next: ThreadModel, latest: boolean): boolean => {
+    const held = heldThread(client, threadId);
+    return !held || held.serverSession !== next.serverSession || held.cursor === next.cursor ? latest : next.cursor > held.cursor;
   };
   const stopLive = (paneId: PaneId) => {
     const r = record(paneId);
@@ -139,6 +155,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     if ((askedIn === null ? null : record(askedIn).loaded)?.thread_id !== threadId) perfThreadOpenStart(threadId);
     const askedOwner = machineOf(threadId);
     const reading = askedIn !== null && !given ? { threadId, controller: new AbortController() } : null;
+    const startedAt = Date.now();
     if (reading) out.add(reading);
     // Its place among the stale marks: a linked machine's read sent before one that concerns it lands stale.
     const sentAt = given ? undefined : readMark();
@@ -156,6 +173,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
       const timeout = THREAD_READ_TIMEOUT_MS * 2 ** Math.min(failures.get(threadId) ?? 0, 3);
       const next = given ?? await deps.read(threadId, timeout, reading?.controller.signal, options);
       failures.delete(threadId);
+      endQuiet(threadId);
       owed.delete(threadId);
       await deps.drawReady(next.thread);
       const pane = shownIn(threadId);
@@ -168,15 +186,19 @@ export function createPaneReads(deps: PaneReadsDeps) {
       }
       if (pane !== null && record(pane).unlisted?.threadId === threadId) record(pane).unlisted = null;
       const r = pane === null ? null : record(pane);
-      if (pane !== null && r && mine > r.applied && !olderThanShown(threadId, next)) {
-        r.applied = mine;
+      // A Send's answer is numbered as it lands, not as it was taken: the held copy alone says whether it is new.
+      const latest = !!r && mine > r.applied;
+      const newer = given ? !heldAsNew(client, threadId, given) : newerThanHeld(threadId, next, latest);
+      if (pane !== null && r && (newer || latest)) {
+        if (!given) r.applied = Math.max(r.applied, mine);
         const before = r.loaded;
         const reread = before?.thread_id === threadId;
-        const read = putThread(client, threadId, next, sentAt).thread;
+        // Not newer (the Send stored its answer itself, or another read landed): the pane goes on from the held copy.
+        const read = (newer ? putThread(client, threadId, next, sentAt) : heldThread(client, threadId)!).thread;
         // Every real read reads the thread's files again too (a file edited on disk, an image captured since): the
         // pane reads them by itself when the read changed a message's files (data/queries/files.ts), so a read that
-        // did not says so here.
-        if (reread && sameThreadFiles(before, read)) deps.filesSignals.emit(threadId);
+        // did not says so here. A send's answer (`given`) is no read of the files: the send reads what it moved itself.
+        if (!given && reread && sameThreadFiles(before, read)) deps.filesSignals.emit(threadId);
         r.loaded = read;
         r.loadedAt = Date.now();
         r.wake?.();
@@ -201,10 +223,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
         if (view(pane).look?.threadId !== threadId) change(pane, { look: { threadId, seq: lookBoundary(next.thread), through: latestAgentSeq(next.thread) } });
       } else {
         perfThreadReadLanded(threadId, null, pane !== null);
-        // A linked machine's read not drawn here that is newer than its held copy: a reply carries the newest cursor read
-        // (api.ts `seenThrough`), so that copy is never drawn again as if the person had seen what this read brought.
+        // A linked machine's read not drawn here that is newer than its held copy is that copy now: a reply carries the
+        // newest cursor read (api.ts `seenThrough`), so the older one is never drawn again as if it had what this brought.
         const held = machineOf(threadId) ? heldThread(client, threadId) : undefined;
-        if (held && next.cursor > held.cursor) staleThread(client, threadId);
+        if (held && next.cursor > held.cursor) {
+          if (firstWindow(next.thread)) staleThread(client, threadId);
+          else putThread(client, threadId, next, sentAt);
+        }
       }
       return next.thread;
     } catch (cause) {
@@ -238,6 +263,22 @@ export function createPaneReads(deps: PaneReadsDeps) {
           waiting = unread.length === 1 ? `Waiting for ${unread[0]!.name}: this thread may be there.` : 'Waiting for linked machines: this thread may be on one of them.';
         }
       }
+      // No answer in time from an Inbox that still answers its health (a busy computer): a wait, not a failure, for
+      // THREAD_READ_QUIET_MS from the first failed read's start (hung reads take 8 s and more each) or until the retries
+      // reach THREAD_READ_RETRY_MS's last wait; then the failure and its Try again show while the reads go on. The
+      // thread on screen stays, an opening one says it is opening. A linked machine not online keeps its away line.
+      const q = quiet.get(threadId) ?? { since: startedAt, timer: null };
+      quiet.set(threadId, q);
+      const left = THREAD_READ_QUIET_MS - (Date.now() - q.since);
+      const slow = !waiting && linkFailure(cause) && (!askedOwner || machineOnline(askedOwner)) && failures.get(threadId)! < THREAD_READ_RETRY_MS.length && left > 0 && shownIn(threadId) !== null && (await busy());
+      if (!slow) endQuiet(threadId, true);
+      else if (!q.timer && quiet.get(threadId) === q && shownIn(threadId) !== null) {
+        q.timer = setTimeout(() => {
+          q.timer = null;
+          const at = shownIn(threadId);
+          if (at !== null && failures.has(threadId)) setLoad(at, { threadId, state: 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting: null });
+        }, left);
+      }
       const pane = shownIn(threadId);
       if (pane !== null && mine > record(pane).applied) {
         // What is open stays open (the owner, 2026-11-23): only the Inbox saying it has no such thread is "missing", and
@@ -251,7 +292,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
         // Two linked machines claim it: it opens on neither, and says so (no retry would change that).
         const refused = cause instanceof InboxApiError && cause.code === 'machine_conflict';
         if (missing) dropThread(client, threadId);
-        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
+        setLoad(pane, slow ? null : { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
         // The thread is on screen already (the open retries a first read itself): this re-read is tried again, or
         // what it would have brought (an agent's new message) waits until some other record re-reads the thread.
         const r = record(pane);
@@ -286,6 +327,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
     }, (id) => shownIn(id) !== null && isThreadStale(client, id));
   };
 
+  /** After a Send to a linked thread: the read its delivery started has the reply, else the thread is read. */
+  const readReply = async (threadId: string, messageId: string): Promise<void> => {
+    const has = () => !isThreadStale(client, threadId) && !!heldThread(client, threadId)?.thread.messages.some((m) => m.id === messageId);
+    if (!has()) await flights.get(threadId)?.promise;
+    if (!has() && shownIn(threadId) !== null) await refreshThread(threadId);
+  };
+
   /** The reads of a thread no pane shows any more are given up: only the ones the person landed on are read. */
   const dropUnshown = () => {
     for (const reading of [...out]) {
@@ -312,6 +360,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
   const remove = (paneId: PaneId) => {
     const thread = records.get(paneId)?.openedFor ?? null;
     stopLive(paneId);
+    if (thread) endQuiet(thread, true);
     for (const reading of [...out]) {
       if (reading.threadId !== thread || (shownIn(thread) ?? paneId) !== paneId) continue;
       reading.controller.abort();
@@ -339,6 +388,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
       r.openedFor = threadId;
       r.history = false;
       r.openRead = { threadId, after: seq };
+      endQuiet(threadId);
       r.unlisted = null;
       change(paneId, { openedWith: null });
     }
@@ -347,15 +397,11 @@ export function createPaneReads(deps: PaneReadsDeps) {
     r.loaded = null;
     // Opened a moment ago and current since (data/queries/thread.ts): drawn at once from the cache while its read goes
     // out again below. What the open does with its first read (the look, what it opened with) waits for that read.
-    // Only listed threads; a copy that may have missed something is dropped, so it is never drawn. A linked machine's
-    // copy is current as this Inbox's own are: its records and its going away mark it stale (data/apply/stream.ts
-    // `staleMachineRecord`, data/machineStates.ts), as a gap in this Inbox's own stream marks every copy, and it is
-    // drawn only while that machine is online.
+    // Only listed threads; a copy that may have missed something (data/heard.ts) is dropped, so it is never drawn.
     if (newOpen) {
-      const owner = machineOf(threadId);
-      const cached = listsThread(deps.latest(), threadId) && (!owner || machineOnline(owner)) ? showableThread(client, threadId) : null;
+      const cached = listsThread(deps.latest(), threadId) ? showableThread(client, threadId) : null;
       if (cached) setLoad(paneId, null);
-      else if (heldThread(client, threadId)) dropThread(client, threadId);
+      else if (heldThread(client, threadId)) dropThread(client, threadId, true);
     }
     /** Another read (the event stream's) already put this thread on screen. */
     const landed = () => (r.loaded?.thread_id === threadId ? r.loaded : null);
@@ -386,6 +432,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
       r.wake = null;
       // Closed or changed: a failed re-read of this thread is not tried again.
       stopLive(paneId);
+      endQuiet(threadId, true);
     };
   };
 
@@ -393,6 +440,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
   return {
     view,
     refreshThread,
+    readReply,
     open,
     close,
     remove,

@@ -21,7 +21,6 @@ import { Tip } from '../components/Tip';
 import { DiffControls, nextCollapseAll, type CollapseAllState } from '../components/DiffControls';
 import { REVIEW_FOLD_PANEL_BELOW } from '../components/ReviewPane';
 import { holdBarAfterClose, usePhoneCommentsSheet } from '../components/phoneCommentsSheet';
-import { SidebarTrigger } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
 import { inOverlay } from '../shortcuts/guards';
 import { useSheetEscape } from '../shortcuts/useSheetEscape';
@@ -232,7 +231,6 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
       data-local-page={work.changes}
     >
       <div className="ib-vhead">
-        {!phone && <SidebarTrigger />}
         <Tip content="Reviews">
           <button type="button" className="ib-back" onClick={onClose} aria-label="Reviews" data-local-close="">
             <Icon name="back" size={15} />

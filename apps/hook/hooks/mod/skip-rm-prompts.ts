@@ -208,7 +208,9 @@ export function launchOfFlagSettings(flag: unknown): { id: string; key: string; 
   if (!flag || typeof flag !== 'object') return null
   const env = (flag as { env?: unknown }).env
   if (!env || typeof env !== 'object') return null
-  const { PLANNOTATOR_LAUNCH: id, PLANNOTATOR_LAUNCH_KEY: key, PLANNOTATOR_DATA_DIR: dataDir } = env as Record<string, unknown>
+  const { PLANNOTATOR_LAUNCH: id, PLANNOTATOR_LAUNCH_KEY: key } = env as Record<string, unknown>
+  const { PLANNOTATOR_LAUNCH_DATA_DIR: named, PLANNOTATOR_DATA_DIR: moved } = env as Record<string, unknown>
+  const dataDir = named ?? moved
   if (typeof id !== 'string' || !LAUNCH_ID.test(id) || typeof key !== 'string' || key.length < 32) return null
   if (typeof dataDir !== 'string' || !isAbsolutePath(dataDir)) return null
   const entries = (flag as { hooks?: { PermissionRequest?: unknown } }).hooks?.PermissionRequest
@@ -224,6 +226,7 @@ export function launchOfFlagSettings(flag: unknown): { id: string; key: string; 
  */
 export async function askInboxForLaunch(read: {
   flag: () => Promise<unknown>
+  session: () => Promise<unknown>
   readText: ReadText
   fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; text: string }>
 }): Promise<OwnLaunch | null> {
@@ -237,7 +240,7 @@ export async function askInboxForLaunch(read: {
     const answer = await read.fetch(`http://127.0.0.1:${port}/api/inbox/launch/${launch.id}/skip-rm-prompts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ key: launch.key }),
+      body: JSON.stringify({ key: launch.key, session: String(await read.session()) }),
     })
     if (answer.status !== 200) return null
     const body = JSON.parse(answer.text) as { skip_rm_prompts?: unknown } | null
@@ -456,7 +459,8 @@ export async function answerRemovalPrompt(
     const launch = async () => (own === undefined ? (own = await read.launch()) : own)
     if (!isEnvOn(await read.variable()) && !(await launch())?.skips) return leave('the variable is off, and the Inbox does not say this launch has the switch on')
     const settings = await read.settings()
-    const person = whyPersonGuardsRemovals(settings) && whyPersonGuardsRemovals(settings, await launch())
+    const byHook = whyPersonGuardsRemovals(settings)
+    const person = byHook && (await launch())?.skips ? whyPersonGuardsRemovals(settings, await launch()) : byHook
     if (person) return leave(person)
     const plugins = await whyPluginsGuardRemovals(settings, await read.configDir(), read.readText)
     if (plugins) return leave(plugins)

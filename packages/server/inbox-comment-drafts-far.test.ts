@@ -10,7 +10,7 @@ import { mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { inboxCommentDraftUploadIds } from "@plannotator/shared/inbox/comment-drafts";
+import { inboxCommentDraftUploadFiles, removeInboxCommentDraftsOfGoneThreads } from "@plannotator/shared/inbox/comment-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-reasons-")));
@@ -33,13 +33,19 @@ const read = async (machine: string, key = KEY) => {
   return (await drafts.route(new Request(at), at))!;
 };
 
+const sweepDrafts = async () => {
+  const files = inboxCommentDraftUploadFiles(dir);
+  await files.read();
+  await removeInboxCommentDraftsOfGoneThreads(files, () => false);
+};
+
 test("a reason for a linked computer's thread is this Inbox's draft, overwritten on each save, and read back", async () => {
   expect((await save({ key: KEY, text: "Bob Tully holds the key", images: [], base: null, force: true, machine: LAPTOP })).status).toBe(200);
   expect((await save({ key: KEY, text: "Blocked until Friday", images: [], base: null, force: true, machine: LAPTOP })).status).toBe(200);
   expect(((await (await read(LAPTOP)).json()) as { draft: { text: string } }).draft.text).toBe("Blocked until Friday");
   expect(readdirSync(join(dir, "comment-drafts"))).toHaveLength(1);
   // The upload sweep keeps it: its thread is on Laptop, not in this store.
-  inboxCommentDraftUploadIds(dir, () => false);
+  await sweepDrafts();
   expect(readdirSync(join(dir, "comment-drafts"))).toHaveLength(1);
 });
 
@@ -54,6 +60,6 @@ test("a computer that is not linked, a key that is not a reason, or no computer:
 test("a plan card's switched decisions on a linked computer's thread are kept here too, and the upload sweep keeps them", async () => {
   const key = "plan-switch:msg_01JZ4444444444444444444444";
   expect((await save({ key, text: '{"1":"Adaptive size per upload"}', images: [], base: null, force: true, machine: LAPTOP })).status).toBe(200);
-  inboxCommentDraftUploadIds(dir, () => false);
+  await sweepDrafts();
   expect(((await (await read(LAPTOP, key)).json()) as { draft: { text: string } }).draft.text).toBe('{"1":"Adaptive size per upload"}');
 });

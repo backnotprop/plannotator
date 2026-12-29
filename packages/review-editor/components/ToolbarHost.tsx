@@ -18,7 +18,7 @@ import { ExpandedCommentDialog } from './ExpandedCommentDialog';
 import { getEnabledLabels } from './ConventionalLabelPicker';
 import type { AIChatEntry } from '../hooks/useAIChat';
 import { formatLineRange, formatTokenContext } from '../utils/formatLineRange';
-import { SelectionChooser, type DiffSelectionActions } from './SelectionChooser';
+import type { DiffSelectionActions } from '../utils/diffSelectionActions';
 
 export interface ToolbarHostHandle {
   handleLineSelectionEnd: (range: SelectedLineRange | null) => void;
@@ -57,7 +57,7 @@ interface ToolbarHostProps {
   aiHistoryMessages?: AIChatEntry[];
   /** Selected lines can only be asked about (no comments): the toolbar is the Ask box. */
   askOnly?: boolean;
-  /** A host's choices before the comment box (Comment · Ask). Absent: the comment box opens at once. */
+  /** A host's own Ask, inside the comment box. Absent: none. */
   selectionActions?: DiffSelectionActions;
 }
 
@@ -91,7 +91,6 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     onAddAnnotation,
     onEditAnnotation,
     askOnly,
-    chooser: !!selectionActions && !askOnly,
   });
 
   // A drag over the diff becomes a line range (or a token) and the composer's
@@ -177,28 +176,16 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
   const fieldKey = feedbackTools && target ? JSON.stringify([filePath, target.side, target.start, target.end, toolbar.editingAnnotationId]) : undefined;
   const canSubmitAnnotation = toolbar.canSubmit;
 
-  const takeSelection = useCallback(
-    (act: ((selection: { filePath: string; lineStart: number; lineEnd: number; side: 'old' | 'new' }) => void) | undefined) => {
-      const range = toolbar.toolbarState?.range;
-      if (!range || !act) return;
-      act({ filePath, lineStart: Math.min(range.start, range.end), lineEnd: Math.max(range.start, range.end), side: range.side === 'deletions' ? 'old' : 'new' });
-      toolbar.handleHide();
-    },
-    [filePath, toolbar.toolbarState, toolbar.handleHide],
-  );
-
-  if (toolbar.toolbarState && toolbar.choosing && selectionActions) {
-    return (
-      <SelectionChooser
-        toolbarRef={toolbar.toolbarRef}
-        position={toolbar.toolbarState.position}
-        range={toolbar.toolbarState.range}
-        actions={selectionActions}
-        onComment={toolbar.chooseComment}
-        onAsk={() => takeSelection(selectionActions.onAsk)}
-      />
+  const hostAsk = selectionActions?.onAsk;
+  const handleHostAsk = () => {
+    if (!hostAsk || !target) return;
+    hostAsk(
+      { filePath, lineStart: Math.min(target.start, target.end), lineEnd: Math.max(target.start, target.end), side: target.side === 'deletions' ? 'old' : 'new' },
+      toolbar.commentText.trim(),
     );
-  }
+    toolbar.handleAsked();
+  };
+  const onHostAsk = hostAsk && !toolbar.editingAnnotationId ? handleHostAsk : undefined;
 
   return (
     <>
@@ -234,6 +221,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           onViewAIResponse={onViewAIResponse}
           aiHistoryMessages={aiHistoryMessages}
           askOnly={askOnly}
+          onHostAsk={onHostAsk}
         />
       )}
 
@@ -247,6 +235,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           canSubmit={canSubmitAnnotation}
           aiAvailable={aiAvailable && !toolbar.editingAnnotationId}
           onAskAI={handleExpandedAskAI}
+          onHostAsk={onHostAsk}
           onSubmit={toolbar.handleSubmitAnnotation}
           onCollapse={handleCollapseCommentModal}
           onCancel={handleCancelCommentModal}

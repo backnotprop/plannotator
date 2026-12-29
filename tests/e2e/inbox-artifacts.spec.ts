@@ -7,8 +7,7 @@
  * review, SQL, Mermaid and a ZIP; the person pastes a sketch into their reply.
  *
  * - The header's right side is icons only with component tooltips:
- *   Artifacts with its count (11), Expand all, Archive, then the close; Mark
- *   read keeps its label and its E.
+ *   Artifacts with its count (11) on its icon, ⋯, then the close.
  * - Artifacts swaps the messages for one grid, newest message first, each tile
  *   with its preview, name, kind and size, sender and time, "in text", the
  *   changed chip and the comment count; the address carries `&artifacts`.
@@ -244,12 +243,10 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   await expect(button).not.toHaveAttribute('title');
   // No read button in the bar (it leads the ⋯ menu, the owner 2026-11-11).
   await expect(header().locator('.ib-readbtn')).toHaveCount(0);
-  // Expand all is an icon now, named by its label.
-  const expand = header().locator('[data-expand-all]');
-  await expect(expand).toHaveAttribute('aria-label', /Expand all messages|Fold the earlier messages/);
-  await expect(expand).toHaveText('');
+  // Its number on the icon (the owner, PR #6032).
+  await expect(button.locator('.ib-artbtn-n')).toHaveText('11');
   // The order: the thread's full screen and its hairline lead (approval "inbox-files-tabs", amendment 2026-10-30, B);
-  // at the right Artifacts, Expand, Archive, a hairline, the close.
+  // at the right Artifacts, Expand all, ⋯, a hairline, the close.
   const order = await header().evaluate((head) =>
     [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map(
       (el) => el.getAttribute('data-artifacts-button') !== null ? 'artifacts' : el.hasAttribute('data-expand-all') ? 'expand' : el.hasAttribute('data-thread-more') ? 'more' : el.classList.contains('ib-vsep') ? '|' : 'close',
@@ -257,7 +254,7 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   );
   expect(order).toEqual(['artifacts', 'expand', 'more', '|', 'close']);
   await button.hover();
-  await expect(page.locator('[data-pn-tooltip]')).toContainText('Artifacts: every file, image and guided review in this thread');
+  await expect(page.locator('[data-pn-tooltip]')).toContainText('11 artifacts');
   await shot(page, '01-thread-header-desktop');
   await page.mouse.move(10, 600);
 });
@@ -414,9 +411,10 @@ test('a phone (iPhone 15, WebKit): a screen of its own, two columns, Back to the
     await shot(page, '06-artifacts-phone', { reload: true });
     // A tile opens the file full screen; Back returns to the grid, Back again to the thread.
     await tiles(page).nth(4).tap();
-    await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+    const large = page.locator('[data-attachment-pane], [data-image-lightbox]');
+    await expect(large).toBeVisible();
     await page.goBack();
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await expect(large).toHaveCount(0);
     await expect(tiles(page)).toHaveCount(11);
     await page.locator('[data-artifacts-phone-back]').tap();
     await expect(page.locator('[data-artifacts-view]')).toHaveCount(0);
@@ -458,7 +456,9 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   await expect(last).toHaveAttribute('aria-current', 'true');
   await expect(last).toBeInViewport();
   await page.locator('[data-attachment-pane]').getByRole('button', { name: 'Close section-95.md' }).click();
-  await expect(last).toBeInViewport();
+  // The sidebar opens again as the pane closes: the grid goes from two columns to four, then to three.
+  await page.waitForTimeout(800);
+  await expect(last).toBeInViewport({ ratio: 0.99 });
   await last.focus();
   await page.keyboard.press('Home');
   await expect(first).toBeFocused();

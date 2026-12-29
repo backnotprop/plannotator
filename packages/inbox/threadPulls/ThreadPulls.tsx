@@ -3,12 +3,12 @@
  * look: `.product/approved/inbox-pr-binding/approval.md`, round 2's pictures).
  *
  * - The row's mark (`RowPullsMark`): the state icon of the PR still in play,
- *   at the right end of the row; several PRs put a grey count over the
- *   icon's top-right corner. Inside the row's button, so it opens its card on
+ *   at the right end of the row, never a number: its words and card say how
+ *   many. Inside the row's button, so it opens its card on
  *   a pointer's hover only; keyboard users hear the state in the row's name,
  *   and reach the card from the thread's button.
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
- *   the same icon and count, at the shapes icon's size. Hover or a click
+ *   the same icon, the count of PRs after it (several only), at the shapes icon's size. Hover or a click
  *   opens the card; a click keeps it open.
  * - The card (`PullsCard`): one PR is the existing hover card (RefCardView) as a
  *   recap, its comment count in its numbers; several are a list in the same
@@ -43,8 +43,8 @@ import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
-import { isPhone } from '../phone';
 import { formatCount } from '../format';
+import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -56,9 +56,9 @@ const WIDTH = 400;
 const EDGE = 12;
 const GAP = 6;
 
-const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+export const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's count is a number after it). */
+/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button carries the count as a number after it). */
 export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
   const counted = badge && summary.count > 1;
   return (
@@ -212,7 +212,7 @@ function usePopover() {
 }
 
 /** The floating card (or the sheet), beside its anchor: below and right-aligned, above when there is no room. */
-function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
+export function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const id = useId();
@@ -780,7 +780,7 @@ export function PullsCard({
 }
 
 /**
- * The row's mark: the state icon at the row's right end, the count over its corner for several. A pointer's hover
+ * The row's mark: the state icon alone at the row's right end; its words and its card say how many. A pointer's hover
  * opens the card after the hover card's delay; on a touch screen a tap opens the sheet instead of the thread.
  */
 export function RowPullsMark({ threadId, summary }: { threadId: string; summary: InboxThreadPullsSummary | undefined }) {
@@ -811,7 +811,7 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
       >
         <span className="ib-sr">{words}</span>
         <span aria-hidden="true">
-          <PullsMarkIcon summary={shown} size={14} />
+          <PullsMarkIcon summary={shown} size={14} badge={false} />
         </span>
       </span>
       {open && (
@@ -824,13 +824,12 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
 }
 
 /**
- * The thread's button, left of the artifacts icon: the state icon only (no number), the count over its corner for
- * several. Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
+ * The thread's button, left of the artifacts icon: the state icon with the count after it (several PRs only; its name
+ * and card say how many too). Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
  * menu asked to add a PR, so the button shows with none and its card opens on the Add field. `review` (Code review
  * on): each open PR's "Open review thread"; following one closes the card.
  */
-/** On a computer the count is a number after the icon, as the bar's other buttons have theirs; a phone keeps it over the icon (its bar is fitted by width, headFit.ts). */
-export function ThreadPullsButton({ threadId, summary, adding = false, onAddingDone, onPost, postOnAdd = false, review, phone = false }: { threadId: string; summary: InboxThreadPullsSummary | undefined; adding?: boolean; onAddingDone?: () => void; onPost?: (ref: string) => void; postOnAdd?: boolean; review?: ThreadPullReview; phone?: boolean }) {
+export function ThreadPullsButton({ threadId, summary, adding = false, onAddingDone, onPost, postOnAdd = false, review }: { threadId: string; summary: InboxThreadPullsSummary | undefined; adding?: boolean; onAddingDone?: () => void; onPost?: (ref: string) => void; postOnAdd?: boolean; review?: ThreadPullReview }) {
   const { open, setOpen, hover, cardHover, close } = usePopover();
   const button = useRef<HTMLButtonElement>(null);
   // The thread is open: its PRs are read now (states older than 30 s again), and on every change.
@@ -862,7 +861,7 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
       <button
         ref={button}
         type="button"
-        className={phone ? 'ib-iconbtn ib-prbtn' : 'ib-iconbtn ib-artbtn ib-prbtn'}
+        className="ib-iconbtn ib-artbtn ib-prbtn"
         aria-label={words}
         aria-haspopup="dialog"
         aria-expanded={!!open}
@@ -875,8 +874,8 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
           setOpen((now) => (now?.pinned ? null : { anchor, sheet: isPhone(), pinned: true }));
         }}
       >
-        {shown ? <PullsMarkIcon summary={shown} size={17} badge={phone} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
-        {!phone && shown && shown.count > 1 && (
+        {shown ? <PullsMarkIcon summary={shown} size={17} badge={false} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown && shown.count > 1 && (
           <span className="ib-artbtn-n" aria-hidden="true">
             {formatCount(shown.count)}
           </span>

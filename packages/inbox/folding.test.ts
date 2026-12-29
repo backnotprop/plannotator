@@ -29,6 +29,11 @@ test("the boundary is the later of the person's last look and their last reply; 
   expect([...newSinceLook(messages, null)]).toEqual([]);
 });
 
+test('a withdrawn start message stays open, so its line is seen beside the one of the message after it', () => {
+  const messages = [msg('m1', PERSON, 2, { to: { host: 'claude-code', session: 'ses_a' }, passed_on: true }), msg('m2', PERSON, 5), msg('m3', PERSON, 7)];
+  expect([...planFolds(messages, new Set(), 7).folded]).toEqual(['m2']);
+});
+
 test("the Inbox's own notes (set-aside, reopened) are not a look: news before a note stays new", () => {
   const messages = [
     msg('m1', AGENT, 2, { person_seen_seq: 2 }),

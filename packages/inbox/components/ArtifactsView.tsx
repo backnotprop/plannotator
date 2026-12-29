@@ -53,8 +53,10 @@ import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
 import { threadPinnedKeys, useArtifactPins } from '../artifactPins';
+import { useShownMedia } from '../data/machineBack';
 import { markOfFile, useThreadMarks } from '../data/artifactMarks';
 import { ARTIFACT_PIN_LOOK, ArtifactPinButton } from './ArtifactPinButton';
+import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 
 /** The words under a tile's name: "PNG image, 1280 × 800, 38.4 KB", "Code (.sql), 331 B", "WebM video · 0:03 · 48.2 KB". */
@@ -120,7 +122,7 @@ export function artifactLabel(artifact: Artifact, comments: number): string {
 
 /** Cards are windowed. Video metadata can still cost the whole file: only attach
  * a source once the preview is visible and the person has stopped scrolling. */
-export function ArtifactVideo({ src, onError }: { src: string; onError: () => void }) {
+export function ArtifactVideo({ id, src, onError }: { id?: string; src: string; onError: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [load, setLoad] = useState(false);
   useEffect(() => {
@@ -151,7 +153,7 @@ export function ArtifactVideo({ src, onError }: { src: string; onError: () => vo
       view?.removeEventListener('scroll', wait);
     };
   }, [load]);
-  return <video ref={ref} src={load ? src + '#t=0.001' : undefined} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" onError={onError} />;
+  return <video {...(id ? smallMedia(id) : {})} ref={ref} src={load ? src + '#t=0.001' : undefined} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" onError={onError} />;
 }
 
 /** Text previews are read up to this size; a larger file keeps its typed face. */
@@ -241,7 +243,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   const kind = readInboxAttachmentKind(attachment.kind);
   const version = readableVersion(attachment);
   const [preview, setPreview] = useState<{ text: string; html: string | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const media = useShownMedia(attachment.id, attachment.id);
   const wantsText = kind === 'markdown' || kind === 'text' || kind === 'code' || kind === 'html' || kind === 'mermaid' || kind === 'graphviz';
   const small = (attachment.current?.size ?? attachment.size) <= PREVIEW_MAX_BYTES;
   useEffect(() => {
@@ -249,7 +251,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
     let cancelled = false;
     previewOf(source, attachment).then(
       (next) => !cancelled && setPreview(next),
-      () => !cancelled && setFailed(true),
+      () => {},
     );
     return () => {
       cancelled = true;
@@ -264,15 +266,15 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   if (kind === 'image') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="image">
-        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
+        {!media.failed ? <img key={media.key} {...smallMedia(attachment.id)} src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={media.onError} /> : typed}
       </span>
     );
   }
   if (kind === 'video') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="video">
-        {!failed ? (
-          <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
+        {!media.failed ? (
+          <ArtifactVideo key={media.key} id={attachment.id} src={source.videoUrl(attachment, version)} onError={media.onError} />
         ) : (
           typed
         )}
@@ -532,11 +534,13 @@ export interface ArtifactsViewProps {
   openIn?: OpenInSurface;
   /** A phone: a tile has no "Open in". */
   phone?: boolean;
+  /** Pictures and films open large first; absent: straight in the file viewer. */
+  media?: MediaHost;
 }
 
 /** The grid itself, with its heading ("Artifacts") as the region's name and the focus target when it opens. */
 export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(function ArtifactsView(
-  { threadId, artifacts, annotationCounts, openId, focusTile, onOpen, onOpenGuide, onOpenHtml, onOpenAs, openIn, phone = false },
+  { threadId, artifacts, annotationCounts, openId, focusTile, onOpen, onOpenGuide, onOpenHtml, onOpenAs, openIn, phone = false, media },
   headingRef,
 ) {
   const openHtml = onOpenHtml ?? ((artifact: HtmlArtifact) => threadId !== undefined && openHtmlArtifact(threadId, artifact.key));
@@ -615,6 +619,11 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     },
   };
   useShortcutScope({ scope: inboxArtifactsShortcuts, handlers: { move: tileKey, ends: tileKey } });
+  const inOrder = [...pinned, ...keyed, ...rest, ...archivedOnes].filter((artifact): artifact is FileArtifact => artifact.type === 'file');
+  const lightbox = useMediaLightbox(inOrder.map((artifact) => artifact.attachment), media, (file) => {
+    const artifact = inOrder.find((one) => one.attachment.id === file.id);
+    if (artifact) onOpen(artifact);
+  });
   const mini = useGridSize() === 'mini';
   const tileOf = (artifact: Artifact, defer: boolean) => {
     const current = isCurrent(artifact);
@@ -624,7 +633,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
       const name = artifact.type === 'file' ? artifact.attachment.name : artifact.type === 'html' ? htmlArtifactName(artifact) : artifact.guide.title;
       return <MiniArtifact id={artifactKey(artifact)} threadId={threadId} name={name} current={current} file={file} defer={defer}
         label={defer ? name : artifactLabel(artifact, comments)} download={!!file && !opensInWindow(file)} openIn={phone ? undefined : openIn}
-        onOpen={() => artifact.type === 'file' ? onOpen(artifact) : artifact.type === 'guide' ? onOpenGuide(artifact) : openHtml(artifact)}
+        onOpen={() => artifact.type === 'file' ? lightbox.open(artifact.attachment) : artifact.type === 'guide' ? onOpenGuide(artifact) : openHtml(artifact)}
         onOpenAs={artifact.type === 'file' && onOpenAs ? view => onOpenAs(artifact, view) : undefined} />;
     }
     return (
@@ -635,7 +644,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
         comments={comments}
         current={current}
         openIn={phone ? undefined : openIn}
-        onOpen={onOpen}
+        onOpen={(one) => lightbox.open(one.attachment)}
         onOpenGuide={onOpenGuide}
         onOpenHtml={openHtml}
         onOpenAs={onOpenAs}
@@ -701,6 +710,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
           )}
         </>
       )}
+      {lightbox.view}
     </section>
   );
   return <MiniMenus enabled={mini}>{content}</MiniMenus>;

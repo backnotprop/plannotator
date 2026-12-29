@@ -45,6 +45,8 @@ const bubbles = (pane: Locator) =>
         out: out.map((part) => part.tagName + '.' + part.className),
         // Where what was written starts, under the bubble's top edge.
         start: Math.round([...body.querySelector('[data-print-region="article"]')!.children].map((part) => part.getBoundingClientRect()).find((at) => at.height > 1)!.top - bubble.top),
+        // Where its words, code, table or picture start, in from the bubble's side.
+        inset: Math.round(Math.min(...[...body.querySelector('[data-print-region="article"]')!.children].map((part) => part.getBoundingClientRect()).filter((at) => at.width > 1).map((at) => at.left)) - bubble.left),
         files: !!article.querySelector('.ib-attachments'),
         card: card && { left: Math.round(card.left), right: Math.round(card.right) },
         filled: getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)',
@@ -61,17 +63,18 @@ async function expectBubbles(pane: Locator, name: string, touch: boolean) {
   expect(sideways, `${name}: the chat scrolls sideways`).toBeLessThanOrEqual(0);
   rows.forEach((row, i) => {
     const said = `${name}: ${JSON.stringify(row)}`;
-    expect.soft(row.filled, said).toBe(!row.card);
+    expect.soft(row.filled, said).toBe(row.who === 'person');
     if (row.card) expect.soft(row.card, said).toEqual(feed);
     expect.soft(row.out, said).toEqual([]);
     expect.soft(row.start, said).toBeLessThanOrEqual(12);
+    if (row.who !== 'person') expect.soft(row.inset, said).toBeLessThanOrEqual(1);
     expect.soft(row.empty, said).toBeLessThanOrEqual(1);
     if (row.who === 'person') expect.soft(Math.abs(row.right - feed.right), said).toBeLessThanOrEqual(1);
     else expect.soft(Math.abs(row.left - feed.left), said).toBeLessThanOrEqual(1);
     if (row.gap === null) return;
     const last = rows[i - 1]!.who;
     const near = last === row.who && row.who !== 'guest';
-    expect.soft(row.gap, said).toBe(near && rows[i - 1]!.files ? 14 : near ? 6 : touch && last === 'coordinator' && row.who === 'person' ? 8 : 20);
+    expect.soft(row.gap, said).toBe(near && rows[i - 1]!.files ? 14 : near ? 6 : touch && last === 'coordinator' && row.who === 'person' ? 8 : 26);
   });
   return rows;
 }
@@ -222,6 +225,11 @@ test('cards fill the column and other messages keep their bubbles, on a computer
     expect(strip.x, words).toBeGreaterThanOrEqual(bubble.x + bubble.width);
     await expect(article.locator('[data-message-reply]')).toBeVisible();
   }
+  // The person's strip, with ⋯ under the pointer, is not filled, so the button cannot stick out of a fill.
+  const mine = articles.filter({ hasText: 'Thanks' }).first();
+  await mine.locator('.ib-body').hover();
+  await mine.locator('[data-message-more]').hover();
+  await expect(mine.locator(':scope > .ib-fline')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   // The other agent's name is whole.
   const name = articles.filter({ hasText: 'I checked the installer' }).locator('.ib-who-btn');
   await expect(name).toHaveText('Codex');

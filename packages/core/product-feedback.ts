@@ -91,6 +91,8 @@ export type ProductFeedbackResult = { ok: true } | { ok: false; reason: string; 
 /** The URL to send to: a valid http(s) override from the env, else the constant. */
 export function productFeedbackUrl(env: Record<string, string | undefined> = {}): string {
   const override = env[PRODUCT_FEEDBACK_URL_ENV]?.trim();
+  // `off` (set by the managed settings): a closed loopback port, so a Send fails as an unreachable service does.
+  if (override?.toLowerCase() === "off") return "http://127.0.0.1:1/feedback";
   if (override) {
     try {
       const url = new URL(override);

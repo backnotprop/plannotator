@@ -132,12 +132,19 @@ export function createInboxLater(deps: InboxLaterDeps) {
       if (record.kind === "reply") {
         const state = deps.threadState(record.thread_id ?? "");
         if (state === "gone") return void fail(record, "thread_gone", "The thread was deleted.");
-        if (state === "archived" && !record.anyway) return void fail(record, "thread_archived", "The thread was archived meanwhile. Try again sends it there anyway.");
+        if (state === "archived" && !record.anyway) return void fail(record, "thread_archived", "The thread was archived meanwhile. Try again unarchives it and sends.");
       }
       const path = record.kind === "reply" ? `/api/inbox/messages/${record.message_id}/reply` : "/api/inbox/messages";
       let answer: { status: number; body: Record<string, unknown> };
       try {
-        answer = await deps.send(path, { ...record.request, idempotency_key: `later:${record.id}` });
+        const send = () => deps.send(path, { ...record.request, idempotency_key: `later:${record.id}` });
+        answer = await send();
+        // Try again on a message the archive closed: the thread comes back, then it goes. One an agent wrote after the
+        // archive takes the reply as it is, and that thread stays archived.
+        if (record.kind === "reply" && record.anyway && answer.body.code === "thread_resolved") {
+          const back = await deps.send(`/api/inbox/messages/${record.message_id}/resolve`, { resolved: false });
+          answer = back.status < 300 ? await send() : back;
+        }
       } catch (error) {
         // Nothing answered (the Inbox is stopping): it stays `sending` and goes again, under the same key, at the next start.
         deps.log?.(`Inbox later ${id}: ${error instanceof Error ? error.name : "error"}`);
@@ -230,7 +237,7 @@ export function createInboxLater(deps: InboxLaterDeps) {
       return inboxLaterRow(made);
     },
     /**
-     * `edit` (`request` and/or `send_at`), `send_now`, `retry` (a failed one, now; into an archived thread too), `ok`
+     * `edit` (`request` and/or `send_at`), `send_now`, `retry` (a failed one, now; an archived thread comes back for it), `ok`
      * (the person's OK on a command's words), `cancel` (answers the words and files, to go back in the box as a draft).
      */
     async act(id: string, input: Record<string, unknown>, by: InboxLater["by"]): Promise<{ later: InboxLaterRow | null; cancelled?: InboxLaterRow; draft?: InboxDraft }> {

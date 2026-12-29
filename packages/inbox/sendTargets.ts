@@ -4,7 +4,7 @@
  */
 import { parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
-import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread, isAgentAuthor } from '@plannotator/core/inbox-types';
 
 /**
  * One reply of a Send: the message it answers, its picks and the questions it
@@ -14,7 +14,7 @@ import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAn
  */
 export interface SendTarget {
   message: InboxMessageWire;
-  questions: { message_id?: string; key: string; revision: number }[];
+  questions: { message_id?: string; key: string; revision: number | null }[];
   skip: { message_id?: string; key: string }[];
   /** The action items whose Done or Can't do it waits in the draft (approval "inbox-action-items-in-reply"). */
   actions: { message_id?: string; key: string }[];
@@ -46,7 +46,7 @@ export function routeSendAnnotations(
     const onPlanFile = !record.guide && record.attachment_id !== '' && thread.messages.some((m) => m.id === record.message_id && planHoldsFiles(m));
     const aboutSender = !!record.message || onPlanFile || parseDiagramAnchor(record.annotation.diagramAnchor)?.family === 'plannotator-diagram';
     const message = aboutSender ? thread.messages.find((m) => m.id === record.message_id) : undefined;
-    if (!message || message.author.kind !== 'agent' || message.id === last.message.id || sameSession(message, last.message)) {
+    if (!message || !isAgentAuthor(message.author) || message.id === last.message.id || sameSession(message, last.message)) {
       put(last.message.id, record);
       continue;
     }
@@ -85,7 +85,7 @@ export function routeReplyContents(thread: InboxThread, plain: readonly SendTarg
 
 /** Two agent messages one session wrote (a message with no session matches none). */
 export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
-  if (a.author.kind !== 'agent' || b.author.kind !== 'agent') return false;
+  if (!isAgentAuthor(a.author) || !isAgentAuthor(b.author)) return false;
   return !!a.author.session && a.author.session === b.author.session && (a.author.host ?? '') === (b.author.host ?? '');
 }
 
@@ -107,14 +107,14 @@ export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
 export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = new Set(), wordsAt?: InboxMessageWire): SendTarget[] {
   const groups = new Map<string, SendTarget>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'agent' || (!m.questions?.length && !m.actions?.length)) continue;
+    if (!isAgentAuthor(m.author) || (!m.questions?.length && !m.actions?.length)) continue;
     const picks = (m.questions ?? []).filter((q) => q.state === 'picked');
     const skips = (m.questions ?? []).filter((q) => q.state === 'open' && skip.has(`${m.id}/${q.key}`));
     const drafted = (m.actions ?? []).filter((a) => inboxActionInDraft(a));
     if (picks.length === 0 && skips.length === 0 && drafted.length === 0) continue;
     const group = groupKey(m);
     const target = groups.get(group) ?? { message: m, questions: [], skip: [], actions: [] };
-    target.questions.push(...picks.map((q) => ({ message_id: m.id, key: q.key, revision: q.revision })));
+    target.questions.push(...picks.map((q) => ({ message_id: m.id, key: q.key, revision: q.answer?.unread?.includes('revision') ? null : q.revision })));
     target.skip.push(...skips.map((q) => ({ message_id: m.id, key: q.key })));
     target.actions.push(...drafted.map((a) => ({ message_id: m.id, key: a.key })));
     // The reply answers the latest message of the session it touches (thread order: the last seen).

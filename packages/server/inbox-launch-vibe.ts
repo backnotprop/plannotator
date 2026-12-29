@@ -29,18 +29,18 @@
  *   `trusted_folders.toml`.
  */
 
-import { isAbsolute, resolve } from "node:path";
-import { findCli } from "@plannotator/shared/cli-lookup";
-import { envPathOf, pathFoldersOf } from "./env-path";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { INBOX_VIBE_HOST, INBOX_VIBE_LAUNCH_MIN_VERSION, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, parseVibeModels, parseVibeVersion, vibeModelEnv } from "@plannotator/core/inbox-types";
 import { agentVersionRun, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
 import { acpCause, ACP_INITIALIZE, createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
 import { launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
+import { powerShellAgentCommand } from "./inbox-launch-windows";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 
 /** The run line's cause when Vibe has no API key for its provider (`session/new` answers -32000). */
 export const VIBE_SIGNED_OUT = "Vibe isn't signed in. Run vibe --setup in Terminal, then try again.";
@@ -65,19 +65,14 @@ export const vibeCause = acpCause;
  * `vibe-acp`'s absolute path on `env`'s PATH, through the shared lookup (packages/shared/cli-lookup.ts): an empty or
  * relative PATH entry (`.`), the Inbox's own working folder, `folder` (the launch's project folder) and a world-writable
  * folder or file never count, so no file in a project can be the program the Inbox starts. Only the PATH given is
- * searched, as before. Windows (no launch support there) keeps the environment's own lookup.
+ * searched, as before.
  */
-export function findVibeAcp(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string, which?: (command: string) => string | null): string | null {
-  if (platform === "win32") return which?.("vibe-acp") ?? null;
-  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
-  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
-    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
-    .join(":");
-  return findCli("vibe-acp", { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+export function findVibeAcp(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null {
+  return findLaunchCli("vibe-acp", platform, env, folder);
 }
 
 /** `findVibeAcp` over an agent environment (its platform, env and lookup). */
-const vibeAcpIn = (e: AgentEnvironment, folder?: string): string | null => findVibeAcp(e.platform, e.env, folder, (command) => e.which(command));
+const vibeAcpIn = (e: AgentEnvironment, folder?: string): string | null => findVibeAcp(e.platform, e.env, folder);
 
 /**
  * Whether a start step's error is Vibe's "no API key" (-32000, "Missing API key for … provider."). Both the code and
@@ -112,12 +107,14 @@ export function vibeInboxMcpServer(selfCommand: readonly string[], session: stri
 }
 
 /** What Copy attach command copies: the session, opened in Vibe's own terminal UI in its folder. */
-export function vibeAttachCommand(folder: string, ref: string): string {
+export function vibeAttachCommand(folder: string, ref: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["vibe", "--resume", ref]);
   return `cd ${shellQuote(folder)} && vibe --resume ${shellQuote(ref)}`;
 }
 
 /** Open in Terminal while the Inbox's `vibe-acp` `pid` runs: it waits for that process to end, so one Vibe holds the session. */
-export function vibeHandoffCommand(folder: string, ref: string, pid: number): string {
+export function vibeHandoffCommand(folder: string, ref: string, pid: number, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["vibe", "--resume", ref], pid);
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; vibe --resume ${shellQuote(ref)}`)}`;
 }
 
@@ -139,14 +136,17 @@ type Rpc = AcpRpc;
 export async function listVibeModels(vibeAcp: string, env: Readonly<Record<string, string>>, cwd: string, ms: number): Promise<LaunchChoiceLists | null> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([vibeAcp], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    proc = Bun.spawn(launchCliArgv([vibeAcp], process.platform, (command) => findLaunchCli(command, process.platform, env)), { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
   } catch {
     return null;
   }
   const stdin = proc.stdin as ChildInput;
   // A Vibe gone before it answers ends its stdout, and the listing answers null.
   const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
+  const kill = () => {
+    if (proc.exitCode === null && proc.signalCode === null) killLaunchChild(proc, process.platform, "SIGKILL");
+  };
+  const timer = setTimeout(kill, ms);
   try {
     send({ id: 1, method: "initialize", params: INITIALIZE });
     const decoder = new TextDecoder();
@@ -180,7 +180,7 @@ export async function listVibeModels(vibeAcp: string, env: Readonly<Record<strin
   } finally {
     clearTimeout(timer);
     closeChildInput(stdin);
-    setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
+    setTimeout(kill, 2_000).unref?.();
   }
 }
 
@@ -203,7 +203,7 @@ export const VIBE_ACP: AcpAgentSpec = {
   stopNote: vibeStopNote,
   attachCommand: vibeAttachCommand,
   handoffCommand: vibeHandoffCommand,
-  freshCommand: (folder) => `cd ${shellQuote(folder)} && vibe`,
+  freshCommand: (folder, platform) => (platform === "win32" ? powerShellAgentCommand(folder, ["vibe"]) : `cd ${shellQuote(folder)} && vibe`),
   stopped: {
     itself: (code) => `Vibe ended on its own (exit ${code ?? "unknown"}). Your reply continues it.`,
     handoff: "It was opened in Terminal. Your reply continues it here once Vibe there has quit.",

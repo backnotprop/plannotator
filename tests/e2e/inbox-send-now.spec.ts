@@ -304,9 +304,6 @@ test('an MCP-only agent: "Saved for … It sees it when it next reads this threa
   const line = pane.locator('[data-delivery]');
   await expect(line.locator('.ib-dl-text')).toHaveText('Saved for Claude Code. It sees it when it next reads this thread.');
   await expect(pane.locator('[data-send-now]')).toHaveCount(0);
-  // The list holds still while the thread is open: when its first read came after the look, the row sits in
-  // Quiet (folded), where the reply shows in place.
-  if ((await page.locator('[data-section-id="quiet"] .ib-band').count()) > 0) await openQuiet(page);
   const row = page.locator(`.ib-lbody [data-thread-id="${sent.thread_id}"]`).first();
   await expect(row.locator('.ib-tick')).toHaveAttribute('data-tick', 'saved');
   await expect(row.locator('.ib-title')).toHaveText('Docs pass done');
@@ -361,13 +358,6 @@ async function windowPost(page: Page, path: string, body: Record<string, unknown
 }
 
 const replyApi = (page: Page, messageId: string, words: string) => windowPost(page, `/api/inbox/messages/${messageId}/reply`, { idempotency_key: `k-${messageId}`, words });
-
-async function openQuiet(page: Page): Promise<void> {
-  const band = page.locator('[data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
 
 async function ticksShot(page: Page, name: string): Promise<void> {
   mkdirSync(ticksDir, { recursive: true });
@@ -438,7 +428,6 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
 
   // Wide rows, 1440.
   await page.reload();
-  await openQuiet(page);
   await expectStates(page);
   // Sent rows keep their own subject.
   await expect(page.locator(`.ib-lbody [data-thread-id="${saved.thread_id}"] .ib-title`).first()).toHaveText('App Store screenshots: light or dark?');
@@ -454,7 +443,6 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${world.url}#thread=${queued.thread_id}`);
   await expect(page.locator('section.ib-pane').getByRole('heading', { name: 'Retry policy for the Stripe webhook' })).toBeVisible();
-  await openQuiet(page);
   await expectStates(page);
   await ticksShot(page, 'ticks-beside-thread-1280');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -464,12 +452,9 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
   try {
     const phone = await context.newPage();
     await phone.goto(world.url);
-    await openQuiet(phone);
     await expectStates(phone);
     expect(await phone.locator('.ib-mrow .ib-tick').count()).toBeGreaterThanOrEqual(5);
     await ticksShot(phone, 'ticks-phone');
-    await phone.locator('[data-section-id="quiet"]').scrollIntoViewIfNeeded();
-    await ticksShot(phone, 'ticks-phone-quiet');
   } finally {
     await context.close();
   }

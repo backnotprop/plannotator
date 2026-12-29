@@ -23,7 +23,7 @@ import { whatsNewImageUrl } from '../data/whatsNewImage';
 import { clockTime, dayWords, formatCount, tildePath, whenTime } from '../format';
 import { Icon } from '../icons';
 import { CopyButton } from './ConnectPicker';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { releasesBetween } from '../whatsNew';
 import { useMarkWhatsNewSeen } from '../whatsNewSeen';
 import { useBackdropClose } from '../parts/backdropClose';
@@ -353,7 +353,7 @@ export function UpdateDialog({ details, update, error, busy, onUpdateNow, onRemi
         </button>
         {managed && (
           <button type="button" className="ib-btn ib-pri" onClick={onUpdateNow} disabled={busy} data-update-now="">
-            Update now
+            {update.staged ? 'Restart to update' : 'Update now'}
           </button>
         )}
       </div>
@@ -708,7 +708,7 @@ export function WhatsNewPage({
   return (
     <div className="ib-wn" aria-label="What's new" tabIndex={-1} data-whats-new-page={model?.version ?? version ?? ''} ref={page}>
       <div className="ib-wn-bar">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <button type="button" className="ib-pback" onClick={onBack} data-whats-new-back="">
           <Icon name="chevL" size={16} />
           <span className="ib-pback-l">Inbox</span>

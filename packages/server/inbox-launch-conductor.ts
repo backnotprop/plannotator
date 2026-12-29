@@ -47,6 +47,7 @@ import { conductorLeft, type ConductorLeft } from "./inbox-conductor-left";
 import { ConductorNoAnswer, ConductorRefused, conductorMessageId, type ConductorApi, type ConductorMessage, type ConductorSessionStatus, type ConductorWorkspace } from "./inbox-conductor-api";
 import { readConductorEntry } from "./inbox-conductor-transcript";
 import { stayedWords, type LocalChanges } from "./inbox-launch-boat-work";
+import { fetchLinkedFile, takeOutLinked, type LinkedFiles } from "./inbox-linked-files";
 import { launchTurnErrorNote, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchHostDelivery, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 const FILE = "conductor.json";
@@ -104,7 +105,7 @@ interface Kept {
   agent?: string;
   cursor?: string | null;
   /** Each item's message id and try; `ok` once Conductor answered for it. */
-  sent?: Record<string, { id: string; n: number; ok: boolean }>;
+  sent?: Record<string, { id: string; n: number; ok: boolean; linked?: { ids: { id: string }[]; missed: string[] } }>;
   /** The ids of the messages the Inbox sent (the latest few hundred), so the transcript's copy is not the person's twice. */
   ours?: string[];
   lastErrorAt?: string | null;
@@ -155,6 +156,8 @@ export interface ConductorHostOptions {
   linked: () => boolean;
   /** What the folder has that GitHub does not (inbox-launch-boat-work.ts `changesNotOnOrigin`). Absent: nothing goes. */
   changes?: (folder: string) => Promise<LocalChanges | null>;
+  /** Files of a wake from one of the person's linked computers. */
+  linkedFiles?: LinkedFiles;
   quickMs?: number;
   slowMs?: number;
   aloneMs?: number;
@@ -590,25 +593,36 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   };
 
   /** The files of an item of the thread, where its agent finds them; `missed`: the names of those Conductor can't take. */
-  const attachFiles = async (launchId: string, session: string, item: InboxMessage | null): Promise<{ ids: { id: string }[]; missed: string[] }> => {
+  const attachFiles = async (launchId: string, session: string, item: string | null, given: readonly { name: string; path: string | null; read?: () => Promise<Uint8Array | null> }[]): Promise<{ ids: { id: string }[]; missed: string[] }> => {
     const ids: { id: string }[] = [];
     const missed: string[] = [];
-    for (const [at, file] of (item?.attachments ?? []).entries()) {
-      const size = existsSync(file.path) ? statSync(file.path).size : null;
-      if (size === null || size > FILE_MAX || ids.length >= FILES_MAX - 1) {
-        missed.push(file.name);
+    for (const [at, { name, path, read }] of given.entries()) {
+      const full = ids.length >= FILES_MAX - 1;
+      const got = read && !full ? await read() : null;
+      const size = got ? got.byteLength : path && existsSync(path) ? statSync(path).size : null;
+      if (size === null || size > FILE_MAX || full) {
+        missed.push(name);
         continue;
       }
       try {
-        const { id } = await api.attach(session, { attachmentId: conductorMessageId(`${launchId}:${item!.id}:file:${at}`), filename: file.name, contentType: Bun.file(file.path).type || "application/octet-stream", bytes: readFileSync(file.path) });
+        const { id } = await api.attach(session, { attachmentId: conductorMessageId(`${launchId}:${item}:file:${at}`), filename: name, contentType: Bun.file(path ?? name).type || "application/octet-stream", bytes: got ?? readFileSync(path!) });
         ids.push({ id });
       } catch (error) {
         // Refused for what it is: asked again it is refused again, and all that comes after would wait for it.
         if (!(error instanceof ConductorRefused) || ![400, 413, 415, 422].includes(error.status)) throw error;
-        missed.push(file.name);
+        missed.push(name);
       }
     }
     return { ids, missed };
+  };
+  /** A linked wake's files. What came of them is kept before the words go: Conductor takes a retry only with the same words, and that computer can come or go meanwhile. */
+  const attachLinked = async (t: Track, item: string, files: readonly { message_id: string; file: string; name: string }[]): Promise<{ ids: { id: string }[]; missed: string[] }> => {
+    const send = t.kept.sent![item]!;
+    if (!send.linked) {
+      send.linked = await attachFiles(t.launchId, t.session, item, files.map(({ name, ...file }) => ({ name, path: null, read: () => fetchLinkedFile(options.linkedFiles!, file).then(({ bytes }) => bytes, () => null) })));
+      save(t);
+    }
+    return send.linked;
   };
   const missedWords = (missed: readonly string[]) => `${missed.join(", ")} could not be passed on to the agent in Conductor. It was told so.`;
   const withMissed = (text: string, missed: readonly string[]) => (missed.length ? `${text}\n\n(They also sent ${missed.join(", ")}, which could not be passed on to you. Say so if you need it.)` : text);
@@ -693,7 +707,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         let wentNot = false;
         let missed: string[] = [];
         try {
-          const files = await attachFiles(launch.id, made.sessionId, root ?? null);
+          const files = await attachFiles(launch.id, made.sessionId, root?.id ?? null, root?.attachments ?? []);
           missed = files.missed;
           let patch: { id: string; path: string } | null = null;
           if (local?.patch) {
@@ -769,6 +783,8 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         }
       }
       t.kept.stopped = false;
+      // After a Stop an earlier Inbox kept, the engine counts it live from its next poll on.
+      t.polls++;
       save(t);
       kick();
       return { exitCode: 0, text: "Conductor: goes on", failure: null };
@@ -788,8 +804,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         }
       } else if (!t.busy) return "hold";
       if (signal.aborted || t.kept.stopped) return "hold";
-      const given = typeof text === "string" ? { text, item: item ?? null } : text();
-      if (!given) return "hold";
+      const asked = typeof text === "string" ? { text, item: item ?? null } : text();
+      if (!asked) return "hold";
+      const linked = (asked.item && options.linkedFiles && takeOutLinked(options.linkedFiles, asked.text, asked.item)) || null;
+      const given = linked ? { ...asked, text: linked.text || "(The files are all they sent.)" } : asked;
       // Its words first, then its id: both written before it is sent (`idFor` saves).
       if (!(t.kept.sent ?? {})[given.item ?? ""] || (t.kept.sent ?? {})[given.item ?? ""]!.ok) t.kept.pending = [...(t.kept.pending ?? []), normal(given.text)].slice(-50);
       const id = idFor(t, given.item);
@@ -801,7 +819,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       t.lastItem = given.item;
       let missed: string[] = [];
       try {
-        const files = await attachFiles(t.launchId, t.session, given.item ? (threads?.store.message(given.item) ?? null) : null);
+        const files = linked ? await attachLinked(t, given.item!, linked.files) : await attachFiles(t.launchId, t.session, given.item, (given.item && threads?.store.message(given.item)?.attachments) || []);
         missed = files.missed;
         const words = withMissed(given.text, files.missed);
         if (words !== given.text) t.kept.pending = [...(t.kept.pending ?? []).filter((p) => p !== normal(given.text)), normal(words)].slice(-50);
@@ -814,7 +832,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       }
       if (missed.length) say(t.launchId, t.session, t.kept, missedWords(missed), `conductor-files-${given.item}`);
       const sent = t.kept.sent![given.item ?? Object.keys(t.kept.sent!).at(-1)!];
-      if (sent) sent.ok = true;
+      if (sent) {
+        sent.ok = true;
+        delete sent.linked;
+      }
       save(t);
       kick();
       return "delivered";
@@ -874,9 +895,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     },
     purge: async () => ({ exitCode: 0, text: "", skipped: "Conductor keeps its workspaces in its cloud, not in a folder here" }),
 
-    /** The workspace in the Conductor app. */
+    /** The workspace in the Conductor app, which has no Windows version. */
     attach(launch) {
-      const link = read(launch.id)?.link;
+      const link = ctx.platform === "win32" ? null : read(launch.id)?.link;
       return link ? `open '${link.replace(/'/g, "")}'` : null;
     },
     terminal(launch) {

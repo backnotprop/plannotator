@@ -35,7 +35,7 @@ import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { refuseCrossOriginWrite } from "./request-origin-guard.ts";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "../generated/review-draft.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGuideSharingEnabled, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "../generated/feedback-archive.ts";
 import { getExtraMarkdownExtensions } from "../generated/resolve-file.ts";
@@ -47,6 +47,7 @@ export type {
 } from "../generated/review-core.ts";
 
 import {
+	AGENT_ONLY_REFUSAL,
 	getDisplayRepo,
 	getMRLabel,
 	getMRNumberLabel,
@@ -56,7 +57,9 @@ import {
 	type PRListItem,
 	type PRRef,
 	type PRReviewFileComment,
+	type PRNoteLists,
 	prRefFromMetadata,
+	readPRNoteLists,
 } from "../generated/pr-types.ts";
 import {
 	PR_CONTEXT_HEARTBEAT_COMMENT,
@@ -70,6 +73,7 @@ import {
 	PRArtifactDocumentError,
 } from "../generated/pr-artifact-document.ts";
 import {
+	type DiffFingerprint,
 	type DiffType,
 	type GitContext,
 	type RemoteDefaultInfo,
@@ -166,6 +170,8 @@ import { type AgentJobInfo, REVIEW_OUTPUT_FAILED, getAgentJobAnnotationContext, 
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
 import {
 	handleReviewDraftRequest,
+	refuseDraftKey,
+	sayDraftKey,
 	handleCustomThemesScript,
 	customThemesPage,
 	handleFavicon,
@@ -214,6 +220,7 @@ import {
 } from "../generated/codex-review.ts";
 import { buildAgentReviewUserMessage, buildAgentReviewUserMessageForTarget, type WorkspaceReviewPromptContext } from "../generated/agent-review-message.ts";
 import {
+	CLAUDE_JOB_SHELL_GUIDANCE,
 	composeClaudeReviewPrompt,
 	buildClaudeCommand,
 	parseClaudeStreamOutput,
@@ -322,7 +329,7 @@ export interface ReviewServerResult {
 	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
 	readerUrl: string;
 	isRemote: boolean;
-	waitForDecision: () => Promise<{
+	waitForDecision: () => Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -412,7 +419,7 @@ export async function startReviewServer(options: {
 	 */
 	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
-	initialFingerprint?: string;
+	initialFingerprint?: DiffFingerprint;
 	initialFileIdentities?: Record<string, string>;
 	error?: string;
 	sharingEnabled?: boolean;
@@ -430,6 +437,8 @@ export async function startReviewServer(options: {
 	prMetadata?: PRMetadata;
 	/** Platform review writer override used by isolated runtime tests. */
 	prReviewSubmitter?: typeof submitPRReview;
+	/** `review --agent-only`: never post this PR review to the platform; `/api/diff` tells the page. */
+	agentOnly?: boolean;
 	/** In-place PR switch fetcher override used by isolated runtime tests. */
 	prFetcher?: typeof fetchPR;
 	/**
@@ -672,7 +681,7 @@ export async function startReviewServer(options: {
 	// compares so the client can show a "diff out of date — refresh" notice when
 	// files change mid-review. Best-effort: null = "cannot fingerprint" and is
 	// reported fresh, never stale.
-	let currentFingerprint = options.initialFingerprint ?? getGitButlerPatchFingerprint(
+	let currentFingerprint = typeof options.initialFingerprint === "string" ? options.initialFingerprint : getGitButlerPatchFingerprint(
 			currentDiffType as DiffType,
 			currentPatch,
 			clientGitContext,
@@ -757,7 +766,7 @@ export async function startReviewServer(options: {
 		vcsType: sessionVcsType,
 		workspaceRoot: workspace?.root,
 	}, reviewRuntime.runGit);
-	const captureDiffFingerprint = (knownFingerprint?: string, knownDraftTarget?: string | null): void => {
+	const captureDiffFingerprint = (knownFingerprint?: DiffFingerprint, knownDraftTarget?: string | null): void => {
 		snapshotCapturedAt = Date.now();
 		repoListing.invalidate();
 		progressSnapshot = captureProgress();
@@ -767,7 +776,7 @@ export async function startReviewServer(options: {
 		callFlowService.cancelAll();
 		fileContentFingerprintProbes.clear();
 		const generation = ++fingerprintGeneration;
-		if (knownFingerprint !== undefined) {
+		if (typeof knownFingerprint === "string") {
 			currentFingerprint = knownFingerprint;
 			pendingFingerprintCapture = null;
 			return;
@@ -775,7 +784,7 @@ export async function startReviewServer(options: {
 		// Never leave the previous snapshot's baseline attached while the new
 		// capture is pending. Expansion waits for this promise when necessary.
 		currentFingerprint = null;
-		const capture = computeDiffFingerprint();
+		const capture = knownFingerprint ? knownFingerprint().catch(() => null) : computeDiffFingerprint();
 		pendingFingerprintCapture = capture;
 		void capture.then((fingerprint) => {
 			if (generation === fingerprintGeneration) {
@@ -787,7 +796,7 @@ export async function startReviewServer(options: {
 	// Host control is synchronous too: resolve identity before serving, then
 	// publish each new target atomically with its patch at a snapshot change.
 	localDraftTarget = await captureDraftTarget();
-	if (currentFingerprint === null) captureDiffFingerprint();
+	if (currentFingerprint === null) captureDiffFingerprint(options.initialFingerprint);
 	else progressSnapshot = captureProgress();
 
 	// --- Base staleness vs the remote (mirrors Bun review.ts) -----------------
@@ -1007,7 +1016,7 @@ export async function startReviewServer(options: {
 								// new id and stay fresh. That per-client signal is what lets
 								// the fingerprint re-baseline unconditionally here.
 								draftKey = contentHash(currentPatch);
-								captureDiffFingerprint(undefined, rebuiltDraftTarget);
+								captureDiffFingerprint(rebuilt.fingerprint, rebuiltDraftTarget);
 							}
 						} catch {
 							/* keep the initial base+patch — they still match each other */
@@ -1670,7 +1679,7 @@ export async function startReviewServer(options: {
 				// Per-job nonce embedded in the marker contract; recovered from job.prompt
 				// at parse time so echoed/quoted bare tags can't be mistaken for the payload.
 				const nonce = makeMarkerNonce();
-				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
+				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce, markerEngine.acp ? CLAUDE_JOB_SHELL_GUIDANCE : undefined);
 				const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
 				return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
 			}
@@ -2029,7 +2038,7 @@ export async function startReviewServer(options: {
 	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 	let reviewDecided = false;
 	const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
-	let resolveDecision!: (result: {
+	let resolveDecision!: (result: PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2049,7 +2058,7 @@ export async function startReviewServer(options: {
 		 */
 		target?: string;
 	}) => void;
-	const decisionPromise = new Promise<{
+	const decisionPromise = new Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2401,7 +2410,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const existing = (await guideStore.locateEnvelope(jobId))?.envelope.share;
 			json(res, {
-				enabled: resolveSharingEnabled(config),
+				enabled: resolveGuideSharingEnabled(config),
 				serviceUrl: resolveGuideShareUrl(config),
 				...(existing ? { existing: { url: existing.url, createdAt: existing.createdAt } } : {}),
 			});
@@ -2420,7 +2429,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const serviceUrl = resolveGuideShareUrl(config);
 			if (req.method === "POST") {
-				if (!resolveSharingEnabled(config)) {
+				if (!resolveGuideSharingEnabled(config)) {
 					json(res, { error: "sharing disabled" }, 403);
 					return;
 				}
@@ -2638,9 +2647,11 @@ export async function startReviewServer(options: {
 			const servedSnapshotId = currentSnapshotId();
 			const servedGitContext = clientGitContext;
 			const servedDraftTarget = localDraftTarget;
-			const sections = await buildSectionsSidecar(servedBase, servedDiffType as string);
-			const commitInfo = await buildCommitInfoSidecar(servedDiffType as string);
-			const generatedFiles = await buildGeneratedFilesSidecar(servedPatch, servedDiffType as string);
+			const [sections, commitInfo, generatedFiles] = await Promise.all([
+				buildSectionsSidecar(servedBase, servedDiffType as string),
+				buildCommitInfoSidecar(servedDiffType as string),
+				buildGeneratedFilesSidecar(servedPatch, servedDiffType as string),
+			]);
 			json(res, {
 				rawPatch: servedPatch,
 				aiReviewContext: buildCurrentAiReviewContext(servedPatch, servedBase, servedDiffType as DiffType),
@@ -2692,6 +2703,7 @@ export async function startReviewServer(options: {
 				...(isPRMode && {
 					prMetadata: prMeta,
 					platformUser,
+					...(options.agentOnly && { agentOnly: true }),
 					prStackInfo,
 					prStackTree,
 					prDiffScope: servedPRDiffScope,
@@ -3066,19 +3078,15 @@ export async function startReviewServer(options: {
 				// Skipped for same-cwd commit:<sha> switches (the commit-rail hot
 				// path — mirrors Bun review.ts): the recompute dominated click
 				// latency and a historical commit's diff can't change any of it.
-				let updatedContext = resultContext;
-				let updatedContextRevision = resultContext
-					? getGitButlerContextRevision(resultContext) ?? ""
-					: undefined;
-				if (!updatedContext && options.gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newType as string)) {
+				const readContext = async (): Promise<GitContext | undefined> => {
+					if (resultContext || !options.gitContext || isSameCwdCommitSwitch(previousDiffType as string, newType as string)) return resultContext;
 					try {
-						const effectiveCwd = resolveVcsCwd(newType as DiffType, options.gitContext.cwd);
-						updatedContext = await getVcsContext(effectiveCwd, sessionVcsType);
-						updatedContextRevision = getGitButlerContextRevision(updatedContext) ?? "";
+						return await getVcsContext(resolveVcsCwd(newType as DiffType, options.gitContext.cwd), sessionVcsType);
 					} catch {
-						/* best-effort */
+						return undefined; // best-effort
 					}
-				}
+				};
+				const contextRead = readContext();
 
 				// Base may have changed — re-evaluate behind-ness from the cached
 				// remote tip (cheap, local-only).
@@ -3086,18 +3094,22 @@ export async function startReviewServer(options: {
 				// freshly-recomputed baseBehindRemote — otherwise the banner lags a
 				// poll cycle switching INTO a base-relative mode, or lingers stale
 				// switching AWAY from one. Local rev-parse only; cheap.
-				const nextBase = updatedContext && sessionVcsType === "gitbutler"
-					? updatedContext.defaultBranch
-					: resultBase;
-				const nextBaseBehindRemote = await computeBaseBehindRemote(
-					nextBase,
-					newType as string,
-					nextBaseExplicitlyChosen,
-				).catch(() => false);
-				const sections = await buildSectionsSidecar(nextBase, newType as string);
-				const commitInfo = await buildCommitInfoSidecar(newType as string);
-				const generatedFiles = await buildGeneratedFilesSidecar(result.patch, newType as string);
-				const [switchCallFlow, nextDraftTarget] = await Promise.all([
+				// Only a GitButler context names the base, so only it is waited for here.
+				const nextBase = (sessionVcsType === "gitbutler" && (await contextRead)?.defaultBranch) || resultBase;
+				const [
+					updatedContext,
+					nextBaseBehindRemote,
+					sections,
+					commitInfo,
+					generatedFiles,
+					switchCallFlow,
+					nextDraftTarget,
+				] = await Promise.all([
+					contextRead,
+					computeBaseBehindRemote(nextBase, newType as string, nextBaseExplicitlyChosen).catch(() => false),
+					buildSectionsSidecar(nextBase, newType as string),
+					buildCommitInfoSidecar(newType as string),
+					buildGeneratedFilesSidecar(result.patch, newType as string),
 					getCallFlowAdvert(newType as DiffType),
 					isPRMode ? null : localGitDraftTargetKey({
 						diffType: newType, base: nextBase, cwd: options.gitContext?.cwd ?? process.cwd(),
@@ -3105,6 +3117,7 @@ export async function startReviewServer(options: {
 						vcsType: sessionVcsType,
 					}, reviewRuntime.runGit),
 				]);
+				const updatedContextRevision = updatedContext && (getGitButlerContextRevision(updatedContext) ?? "");
 				// Final guard: a newer switch during trailing awaits wins.
 				if (switchEpoch !== diffSwitchEpoch) {
 					json(res, { superseded: true });
@@ -3579,6 +3592,10 @@ export async function startReviewServer(options: {
 					json(res, serverSessionMismatchBody(), 409);
 					return;
 				}
+				if (options.agentOnly) {
+					json(res, AGENT_ONLY_REFUSAL, 403);
+					return;
+				}
 				const action = parsePRReviewAction(body.action);
 				if (!action) {
 					json(res, { error: "action must be one of approve, comment, request_changes" }, 400);
@@ -3813,6 +3830,8 @@ export async function startReviewServer(options: {
 			// Bind expansion to the patch snapshot held by this tab. GitButler
 			// topology and other VCS state can move without a route change; serving
 			// newly-resolved contents beside an old patch would corrupt context.
+			const readContents = () => readDiffFileContents(filePath, oldPath, url.searchParams.get("base") ?? undefined);
+			let reading: ReturnType<typeof readContents> | undefined;
 			const requestedSnapshot = url.searchParams.get("snapshot");
 			if (requestedSnapshot) {
 				if (requestedSnapshot !== currentSnapshotId()) {
@@ -3833,7 +3852,11 @@ export async function startReviewServer(options: {
 					return;
 				}
 				if (baseline != null) {
-					const probe = await fileContentFingerprintProbes.run(
+					// The probe starts once the text is read, so it vouches for that
+					// text; a save landing between a probe and a later read would not show.
+					reading = readContents();
+					await reading.catch(() => {}); // a failed read is reported below, after the verdict
+					const probe = await fileContentFingerprintProbes.runAfterNow(
 						`${requestedSnapshot}:${baselineGeneration}`,
 						computeDiffFingerprint,
 					);
@@ -3848,7 +3871,7 @@ export async function startReviewServer(options: {
 				}
 			}
 
-			const result = await readDiffFileContents(filePath, oldPath, url.searchParams.get("base") ?? undefined);
+			const result = await (reading ?? readContents());
 			if ("error" in result) {
 				json(res, { error: result.error }, result.status);
 				return;
@@ -4181,6 +4204,8 @@ export async function startReviewServer(options: {
 				json(res, { code: "draft_target_changed", error: "Review draft target changed" }, 409);
 				return;
 			}
+			if (refuseDraftKey(url, res, keys)) return;
+			if (keys.targetKey) sayDraftKey(res, keys);
 			await handleReviewDraftRequest(req, res, keys, reviewDrafts);
 		} else if (url.pathname === "/favicon.png" || url.pathname === "/favicon.ico") {
 			handleFavicon(res, url.pathname);
@@ -4349,11 +4374,12 @@ export async function startReviewServer(options: {
 					...(options.includeReviewDirectory && !prMeta && options.diffType !== STATIC_PATCH_DIFF_TYPE
 						? { reviewDirectory: resolveAgentCwd() } : {}),
 					annotations: annotationList,
+					...readPRNoteLists(body),
 					agentSwitch: body.agentSwitch as string | undefined,
 					// The platform path's status post marks itself; only a real
 					// boolean true counts, so consumers never infer it from an
 					// empty annotation list (PR description, PR comment and
-					// editor comments ride only in `feedback`).
+					// editor comments are never in it).
 					...(body.platform === true && { platform: true as const }),
 				});
 				json(res, { ok: true });

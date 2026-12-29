@@ -29,7 +29,7 @@ const { listGroups } = await import('./held');
 const { resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
 const { resetSentViewForTests, showSentView, leaveSentView } = await import('./listSentView');
-const { ROWS_COOKIE, resetListLookForTests } = await import('./listLook');
+const { ROWS_COOKIE, adoptSavedRows, resetListLookForTests } = await import('./listLook');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
 const { resetScheduledForTests } = await import('./scheduled/store');
@@ -99,6 +99,7 @@ beforeEach(() => {
   resetActedHereForTests();
   resetRecentActsForTests();
   resetListLookForTests();
+  adoptSavedRows(['smallNames'], 1);
   latest = SENT;
 });
 
@@ -139,7 +140,7 @@ function Harness({ route, phone = false }: { route: Route; phone?: boolean }) {
     heldOpen: () => null,
     listSort: { epoch: 1, keep: null },
     heldRead: new Set(),
-    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
   });
   return (
     <InboxList
@@ -244,7 +245,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     // Turned on again after leaving: said again.
-    await act(async () => done().click());
+    await act(async () => $('[data-view-switch-new]')!.click());
     await turnOn();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toContain('Last sent');
@@ -252,7 +253,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
 
   test('one list, newest send first, only threads the person sent in; each row shows their last message and when they sent it', async () => {
     draw();
-    expect(bands()).toEqual(['waiting', 'sent']);
+    expect(bands()).toEqual([]);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
     await turnOn();
     expect(bands()).toEqual([]);
@@ -278,13 +279,13 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
     expect(timeIn('t-ledger')).toContain(shortTime(hoursAgo(3)));
   });
 
-  test('its button again leaves it: the groups, every thread and their own previews come back', async () => {
+  test('New leaves it: every thread and their own previews come back', async () => {
     draw();
     await turnOn();
-    await act(async () => done().click());
+    await act(async () => $('[data-view-switch-new]')!.click());
     expect(sentBar()).toBeNull();
-    expect(bands()).toEqual(['waiting', 'sent']);
-    expect(rowIds()).toEqual(['t-harbor', 't-fern', 't-ledger', 't-quill']);
+    expect(bands()).toEqual([]);
+    expect(rowIds()).toEqual(['t-harbor', 't-ledger', 't-fern', 't-quill']);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
   });
 
@@ -334,7 +335,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
       else act(() => showSentView(listPlaceOf(route)!));
       expect(previewIn('t-harbor')).toBe('Rotate the read-only keys first.');
       expect(previewIn('t-ledger')).toBe('Match the bank lines first.');
-      if (form === 'narrow') await act(async () => done().click());
+      if (form === 'narrow') await act(async () => $('[data-view-switch-new]')!.click());
       else act(() => leaveSentView());
       expect(rowEl('t-harbor').querySelector(line3)).toBeNull();
       expect(previewIn('t-harbor')).toBeNull();
@@ -365,7 +366,7 @@ describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibl
       draw(route);
       await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
       expect(sentBar()).toBeNull();
-      expect(bands()).toEqual(['waiting', 'sent']);
+      expect(bands()).toEqual([]);
     } finally {
       window.removeEventListener('keydown', rung);
     }

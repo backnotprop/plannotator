@@ -143,6 +143,8 @@ export function launchPlainEnv(own: Readonly<Record<string, string | undefined>>
 const stringsOf = (env: Readonly<Record<string, string | undefined>>): LaunchEnv =>
   Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === "string"));
 
+export const LAUNCH_DATA_DIR_ENV = "PLANNOTATOR_LAUNCH_DATA_DIR";
+
 export function launchSettingsEnv(
   login: Readonly<LaunchEnv>,
   input: { launchId: string; key: string; dataDir: string | null; fullPermissions: boolean; bypassAvailable: boolean },

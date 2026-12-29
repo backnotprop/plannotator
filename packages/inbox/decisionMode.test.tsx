@@ -230,7 +230,7 @@ function choose(label: string) {
 const checkedChoice = () => options().find((o) => radioOf(o)?.checked);
 
 /** The card on screen is tagged "Draft" (answered, not sent), as the thread tags it. */
-const draftTagged = (card: ParentNode | null = cardEl()) => [...(card?.querySelectorAll('[data-question-tag]') ?? [])].some((t) => t.textContent?.trim() === 'Draft');
+const draftTagged = (card: ParentNode | null = cardEl()) => card?.querySelector('[data-question-status-word]')?.textContent === 'Picked';
 
 async function questionsOf(messageId: string, threadId = world.decide.a): Promise<InboxQuestion[]> {
   const model = await api<{ thread: InboxThread }>(`/api/inbox/threads/${threadId}`);
@@ -330,9 +330,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(3);
   await settle();
   expect(el.querySelector('[data-decide-nav]')).toBeNull();
-  // Even folding the only group with waiting questions must not add an entry above the list.
-  act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
-  await settle();
+  // Nor an entry above the list.
   expect(el.querySelector('[data-decide-head], [data-decision-pill]')).toBeNull();
   expect([...el.querySelectorAll('button')].some((b) => /^Decide\b/.test(b.textContent?.trim() ?? ''))).toBe(false);
   unmountApp();
@@ -430,7 +428,7 @@ test.skipIf(!hasDom)("the dialog from a thread holds only that thread's decision
 
 // ─────────────────────────────── Drafts and Send ───────────────────────────────
 
-test.skipIf(!hasDom)('nothing sends without a press: each click saves a draft the card tags "Draft"; every card answered and longer than the old Hold, no reply goes', async () => {
+test.skipIf(!hasDom)('nothing sends without a press: each click saves a draft the card reads "Picked"; every card answered and longer than the old Hold, no reply goes', async () => {
   const el = await renderApp();
   await openDecide(el);
   // Nothing answered: Send is there, and takes no press.
@@ -530,7 +528,7 @@ async function decideOnly(run: (thread: string, stateNow: () => Promise<InboxQue
     await apiPost(`/api/inbox/messages/${thread}/resolve`, { resolved: true });
   }
 }
-const toastButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.ib-toast button')].find((b) => b.textContent?.trim() === label) ?? null;
+const toastButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-inbox-toast] button')].find((b) => b.textContent?.trim() === label) ?? null;
 
 test.skipIf(!hasDom)("a thread's only decision sends its pick by itself, says Sent and closes; Take back opens it again, the pick a draft", async () => {
   await decideOnly(async (thread, stateNow) => {
@@ -1148,7 +1146,7 @@ test.skipIf(!hasDom)('Send, then close while the answer is still saving: the thr
   // Nothing replaces it with a Send's line (that answer is not a draft in the thread).
   await sleep(600);
   expect(toasts()).toHaveLength(1);
-  expect(toasts()[0]!.textContent).toContain('Pick not saved.');
+  expect(toasts()[0]!.textContent).toContain('Pick not saved yet.');
   expect(toasts()[0]!.textContent).not.toContain('A reply was not sent');
   expect(toasts()[0]!.querySelector('[data-toast-action]')?.textContent?.trim()).toBe('Open the thread');
   expect(replies()).toHaveLength(0);

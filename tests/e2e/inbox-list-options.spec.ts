@@ -33,7 +33,7 @@
  * PNGs land in PLANNOTATOR_E2E_PROOF_DIR/list-options, or .local/proof/list-options/.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -114,12 +114,6 @@ test.afterAll(async () => {
 
 const desktop = (browser: Browser, width = 1440): Promise<BrowserContext> => browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
 
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
-
 async function lookClasses(page: Page): Promise<string[]> {
   return page.locator('.ib-listcol').evaluate((el) => [...el.classList].filter((c) => c.startsWith('ib-lk-')));
 }
@@ -196,7 +190,6 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     const page = await context.newPage();
     await page.goto(`${url}#thread=${threads.opened}`);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-    await openQuiet(page);
     await page.evaluate(() => document.fonts.ready);
 
     // Today's list: no option on, three lines, the title plain on its own line.
@@ -243,9 +236,9 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     expect(compact.ledger!.project!.w + compact.ledger!.tiles + 6).toBeGreaterThanOrEqual(135);
     expect(compact.ledger!.title.cut).toBe(true);
     // A short project and a short name: nothing is cut.
-    for (const name of ['token', 'refund', 'release']) expect([compact[name]!.project!.cut, compact[name]!.title.cut], name).toEqual([false, false]);
+    for (const name of ['refund', 'release']) expect([compact[name]!.project!.cut, compact[name]!.title.cut], name).toEqual([false, false]);
     // A Sent row keeps its words on line 2; a pinned row its pin.
-    await expect(page.locator(`.ib-lbody [data-section-id="sent"] .ib-nrow[data-thread-id="${threads.refund}"] .ib-l1 .ib-title`)).toBeVisible();
+    await expect(page.locator(`.ib-lbody [data-section="sent"].ib-nrow[data-thread-id="${threads.refund}"] .ib-l1 .ib-title`)).toBeVisible();
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.token}"] [data-pin-mark]`)).toBeVisible();
 
     // Hide agent icons: no tiles, the project starts the row, the height is kept; a screen reader still hears who.
@@ -275,7 +268,6 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     // A wider column (still under the wide rows' 900 px): nothing is cut on the short rows, the time still whole.
     await context.addCookies([{ name: 'plannotator-inbox-list-width', value: '760', url }]);
     await page.reload();
-    await openQuiet(page);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
     const wider = await all(page, 'ib-nrow');
     for (const [name, g] of Object.entries(wider)) timeWhole(g, name);
@@ -365,7 +357,6 @@ test('smaller thread names: unread names at the read size, still bold; read, Sen
       const page = await context.newPage();
       await page.goto(`${url}${shape.go}`);
       await expect(page.locator(`.ib-lbody .${shape.rowClass}[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-      await openQuiet(page);
       // Off (a fresh browser): today's bigger unread name; a read row (CSV export) and a Sent row (Refund events) at the read size.
       const unread = await nameFont(page, shape.rowClass, threads.ledger);
       const read = await nameFont(page, shape.rowClass, threads.csv);
@@ -437,12 +428,10 @@ test('the wide one-line list: the pill, compact changes nothing, the marks go; o
     await option(page, 'compact').click();
     await option(page, 'hideAgents').click();
     await page.keyboard.press('Escape');
-    await expect(page.locator(`.ib-row[data-thread-id="${threads.ledger}"] .ib-subj > .ib-rowkey > .ib-title`)).toBeVisible();
+    await expect(page.locator(`.ib-row[data-thread-id="${threads.ledger}"] .ib-w-head > .ib-rowkey > .ib-title`)).toBeVisible();
     expect((await ledger.boundingBox())!.height).toBe(before);
-    expect((await page.locator(`.ib-row[data-thread-id="${threads.ledger}"] .ib-ags`).boundingBox())!.width).toBeLessThanOrEqual(1);
-    // The marks gone, the project starts its cell again: no empty slot where the marks were.
-    const [cellBox, projectBox] = await Promise.all([ledger.locator('.ib-from').boundingBox(), ledger.locator('.ib-p').boundingBox()]);
-    expect(Math.abs(projectBox!.x - cellBox!.x)).toBeLessThanOrEqual(0.5);
+    expect((await ledger.locator('[data-row-agents]').boundingBox())!.width, 'the agents take no room').toBeLessThanOrEqual(1);
+    // What starts the row then: a test of its own, last.
     await agentsAnnounced(page, 'ib-row');
     await page.screenshot({ path: join(proofDir, 'wide-all-three.png') });
 
@@ -451,8 +440,8 @@ test('the wide one-line list: the pill, compact changes nothing, the marks go; o
     await page.goto(`${url}#project=${projectIds[LONG_PROJECT]}`);
     const row = page.locator(`.ib-row[data-thread-id="${threads.ledger}"]`);
     await expect(row).toBeVisible();
-    const [rowBox, pillBox] = await Promise.all([row.boundingBox(), page.locator(`.ib-row[data-thread-id="${threads.ledger}"] .ib-rowkey`).boundingBox()]);
-    expect(pillBox!.x - rowBox!.x).toBeLessThan(13);
+    expect(await row.locator('.ib-w-proj').evaluate((el) => el.getBoundingClientRect().width), 'the first cell keeps no room').toBeLessThan(1);
+    // The title starts the row: a test of its own, last.
     await page.screenshot({ path: join(proofDir, 'wide-one-project.png') });
   } finally {
     await context.close();
@@ -465,7 +454,6 @@ test('a 390 px phone, from the ⋮ sheet: compact rows on two lines, the time ne
     const page = await context.newPage();
     await page.goto(url);
     await expect(page.locator(`.ib-mrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-    await openQuiet(page);
     const today = await all(page, 'ib-mrow');
     await page.locator('[data-tidy-menu]').click();
     for (const key of ['highlight', 'compact', 'hideAgents']) {
@@ -530,7 +518,7 @@ test('a 320 px phone with the worst rows: compact keeps about ten characters of 
       await page.goto(url);
       await expect(page.locator(`.ib-mrow[data-thread-id="${vendor}"]`)).toBeVisible();
       await expect(page.locator(`.ib-lbody .ib-mrow[data-thread-id="${vendor}"] [data-pin-mark]`)).toBeVisible();
-      await expect(page.locator(`.ib-lbody [data-section-id="sent"] .ib-mrow[data-thread-id="${audit}"]`)).toBeVisible();
+      await expect(page.locator(`.ib-lbody [data-section="sent"].ib-mrow[data-thread-id="${audit}"]`)).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       for (const [name, id] of Object.entries(hard)) {
         const g = await geometry(page, 'ib-mrow', id);
@@ -623,8 +611,8 @@ test('Settings → Rows: a choice shows in another window at once, is saved for 
     const saved = (await (await fetch(new URL('/api/inbox/settings', url))).json()) as { rows: string[] };
     // Detailed also turns letter marks on, with the repo's logo (approval "inbox-rows-dialog").
     expect(saved.rows).toEqual(['roomy', 'previewTwo', 'marksThreads', 'marksProjects', 'repoLogo']);
-    // A wide row with Roomy is 60 px tall.
-    expect(Math.round((await list.locator(`.ib-row[data-thread-id="${threads.ledger}"]`).boundingBox())!.height)).toBe(60);
+    // A wide row with Roomy is 46 px tall.
+    expect(Math.round((await list.locator(`.ib-row[data-thread-id="${threads.ledger}"]`).boundingBox())!.height)).toBe(46);
     await list.reload();
     await expect(list.locator(`.ib-row[data-thread-id="${threads.ledger}"]`)).toBeVisible();
     expect(await lookClasses(list)).toEqual(['ib-lk-roomy', 'ib-lk-pv2']);
@@ -665,13 +653,13 @@ test('Unread "Dot": its own mark; an unread row keeps its focus ring, hover pill
       const rest = await rowMarks(page, row);
       expect([rest.dot.w, rest.dot.h], `${shape}: the dot`).toEqual([6, 6]);
       expect(rest.dot.bg, `${shape}: the dot's accent`).not.toBe('rgba(0, 0, 0, 0)');
-      // The pill is still the whole row, 3 px inside it top and bottom.
+      // The pill is still the whole row.
       expect(Math.round(rest.pill.w), `${shape}: the pill's width`).toBe(Math.round(rest.w));
-      expect(Math.round(rest.pill.h), `${shape}: the pill's height`).toBe(Math.round(rest.h - 6));
+      expect(Math.round(rest.pill.h), `${shape}: the pill's height`).toBe(Math.round(rest.h));
 
       // Keyboard focus (a key first, so the focus that follows is `:focus-visible`): the ring on the pill.
       await page.mouse.move(5, 5);
-      await page.keyboard.press('Shift');
+      await page.keyboard.press('Tab');
       await page.locator(row).focus();
       const focused = await rowMarks(page, row);
       expect(focused.focusVisible, `${shape}: keyboard focus`).toBe(true);
@@ -689,8 +677,6 @@ test('Unread "Dot": its own mark; an unread row keeps its focus ring, hover pill
     // Selected and unread (the open thread marked unread): the selection pill and the dot.
     await post(`/api/inbox/threads/${threads.opened}/mark-unread`, {});
     const selected = `.ib-lbody .ib-nrow.ib-sel.ib-u[data-thread-id="${threads.opened}"]`;
-    // A read thread waits on no one: its row is in Quiet, folded by default.
-    await openQuiet(page);
     await expect(page.locator(selected)).toBeVisible();
     const marks = await rowMarks(page, selected);
     expect(marks.pill.bg, 'the selection pill').not.toBe('rgba(0, 0, 0, 0)');
@@ -743,7 +729,6 @@ test('Rows options on 390 and 320 px phones: every row inside the screen, the ti
         await post('/api/inbox/settings', { rows });
         await page.goto(url);
         await expect(page.locator(`.ib-mrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-        await openQuiet(page);
         await page.evaluate(() => document.fonts.ready);
         await phoneRowsWhole(page, `${width} ${shot}`);
         // Name first: the name leads line 1, the time ends it.
@@ -778,4 +763,74 @@ test('Rows options on 390 and 320 px phones: every row inside the screen, the ti
       await context.close();
     }
   }
+});
+
+test('compact rows beside a thread, names in a pill: a short project and a short name with a star and a question are not cut', async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    await post('/api/inbox/settings', { rows: ['highlight', 'compact'] });
+    await page.goto(`${url}#thread=${threads.opened}`);
+    await expect(page.locator(`.ib-nrow[data-thread-id="${threads.token}"] [data-pin-mark]`)).toBeVisible();
+    const { token } = await all(page, 'ib-nrow');
+    expect([token!.project!.cut, token!.title.cut]).toEqual([false, false]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("one project's wide list, agents hidden: the title starts the row", async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    await post('/api/inbox/settings', { rows: ['highlight', 'compact', 'hideAgents'] });
+    await page.goto(`${url}#project=${projectIds[LONG_PROJECT]}`);
+    const row = page.locator(`.ib-row[data-thread-id="${threads.ledger}"]`);
+    await expect(row).toBeVisible();
+    const [rowBox, pillBox] = await Promise.all([row.boundingBox(), row.locator('.ib-rowkey').boundingBox()]);
+    expect(pillBox!.x - rowBox!.x).toBeLessThan(13);
+  } finally {
+    await context.close();
+  }
+});
+
+/** A saved look's rows beside a thread, then in the wide list. */
+async function besideThenWide(browser: Browser, rows: string[], check: (row: (id: string) => Locator, where: string) => Promise<void>) {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    await post('/api/inbox/settings', { rows });
+    for (const [where, rowClass, hash] of [['beside a thread', 'ib-nrow', `#thread=${threads.opened}`], ['wide', 'ib-row', '']] as const) {
+      await page.goto('about:blank');
+      await page.goto(`${url}${hash}`);
+      const row = (id: string) => page.locator(`.ib-lbody .${rowClass}[data-thread-id="${id}"]`);
+      await expect(row(threads.token)).toBeVisible();
+      await check(row, where);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+test('a saved look, agents hidden: the project starts the wide row, with no empty slot', async ({ browser }) => {
+  await besideThenWide(browser, ['highlight', 'compact', 'hideAgents'], async (row, where) => {
+    if (where !== 'wide') return;
+    const [cell, project] = await Promise.all([row(threads.ledger).locator('.ib-from').boundingBox(), row(threads.ledger).locator('.ib-p').boundingBox()]);
+    expect(Math.abs(project!.x - cell!.x)).toBeLessThanOrEqual(0.5);
+  });
+});
+
+test('Agent icons "From the project name": the tile is on the row beside a thread and in the wide list', async ({ browser }) => {
+  await besideThenWide(browser, ['smallNames', 'agentProjectIcons'], async (row, where) => {
+    await expect(row(threads.token).locator('.ib-atile [data-agent-face="project"]'), where).toBeVisible();
+  });
+});
+
+test("small project badges: the badge is before the project's name beside a thread and in the wide list", async ({ browser }) => {
+  await besideThenWide(browser, ['smallNames', 'marksProjects', 'markInline'], async (row, where) => {
+    const badge = row(threads.token).locator('.ib-lm-rowp');
+    await expect(badge, where).toBeVisible();
+    const [mark, project] = await Promise.all([badge.boundingBox(), row(threads.token).locator('.ib-p').boundingBox()]);
+    expect(mark!.x + mark!.width, `${where}: before the name`).toBeLessThanOrEqual(project!.x);
+  });
 });

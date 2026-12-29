@@ -141,7 +141,7 @@ for (const c of CASES) {
     if (films && !c.phone) {
       // A film shows the thread alone: the sidebar closed.
       await page.goto(viewer.url);
-      await page.locator('.ib-lhead .ib-sb-trigger').click();
+      await page.locator('[data-window-strip] .ib-sb-trigger').click();
       await page.waitForTimeout(500);
     }
     await page.goto(viewer.url + '#thread=' + id);

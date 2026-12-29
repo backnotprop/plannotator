@@ -15,14 +15,21 @@ const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-a
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
 const BOAT_START_WORDS = CLOUD_ACCOUNTS
-  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other, for claude-code and codex. Use it only when the person has said when and how to use boat (their rules, or what they asked), and only for work that can succeed there: work that out before you start it. Otherwise leave `--in` out (an agent that can't start here may still start on boat, as New message shows the person). There it has the project on a branch of its own, and what the person set up in boat's own environment. That branch starts from the newest main of the repository's origin, or from the checkout's last commit while the checkout has commits main lacks; `--from <branch or commit>` names another start. The answer of `start` says the branch and the commit it starts from: read it, and start again with `--from` when that is not the code you mean. It does not have uncommitted changes, files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. What it commits comes back to the repository here as that branch after each turn; the checkout here is never touched, so several can work in one repository. Merging the branch is yours to give to an agent. It pushes only with the GitHub access the person gave boat; without it, its thread says so at the start, and an agent here pushes the branch. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, on the same terms: only when the person has said so and `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
+  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other, for claude-code and codex. Use it only when the person has said when and how to use boat (their rules, or what they asked), and only for work that can succeed there: work that out before you start it. Otherwise leave `--in` out (an agent that can't start here may still start on boat, as New thread shows the person). There it has the project on a branch of its own, and what the person set up in boat's own environment. That branch starts from the newest main of the repository's origin, or from the checkout's last commit while the checkout has commits main lacks; `--from <branch or commit>` names another start. The answer of `start` says the branch and the commit it starts from: read it, and start again with `--from` when that is not the code you mean. It does not have uncommitted changes, files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. What it commits comes back to the repository here as that branch after each turn; the checkout here is never touched, so several can work in one repository. Merging the branch is yours to give to an agent. It pushes only with the GitHub access the person gave boat; without it, its thread says so at the start, and an agent here pushes the branch. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, on the same terms: only when the person has said so and `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
   : "";
+
+const WINDOWS = process.platform === "win32";
+const WINDOWS_SHELL = `**On this Windows computer.** The commands are the same in PowerShell, cmd and Git Bash. Text of more than one line, or with double quotes or letters such as é in it, goes in a file: write it with your file tool, then give the command \`--file <path>\` in place of the text. Windows PowerShell 5.1 drops double quotes from an argument and changes such letters in a pipe; a file arrives as you wrote it.
+\`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --file brief.md\`
+\`plannotator inbox coordinator tell msg_01FERN --file words.md\`
+
+`;
 
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
 This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
-## What it is
+${WINDOWS ? WINDOWS_SHELL : ""}## What it is
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
@@ -94,7 +101,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - \`usage\`: how busy this computer and each linked one is now (memory, disk, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
-- To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+- To read a thread's messages: ${WINDOWS ? "your Inbox tool's \`read_thread\`, or \`plannotator inbox call read_thread --file args.json\` with \`{\"thread_id\":\"msg_01FERN\",\"limit\":5}\` in the file" : "\`plannotator inbox call read_thread '{\"thread_id\":\"msg_01FERN\",\"limit\":5}'\`"}. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
 **Your inbox**
 
@@ -152,20 +159,23 @@ The Threads panel keeps **Goals & asks**, everything the person asked you for, s
 
 These are neither, so log nothing for them: an answer to a question card, a comment, a correction, or "where are we?". A message that adds to something already on the list belongs to that entry: pass it on to the agent doing that work, add it to the ask's details, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
 
+Your checklist in this chat (the \`steps\` action) is something else. Goals are everything the person asked for; the checklist is only the few steps you have in progress now, and the person sees it above the reply box. Clear it or replace it when its work ships.
+
 Move each ask along: in-progress when its work starts, complete when it is done. To the person, work is a **goal**, named by how things should be when it is done ("Back never reopens a tab you closed", not "Fix Back"), and a question is an **ask**, named by what they asked. The command is \`ask\` for both. Give each a short key of your own.
 
 Keep the goals true yourself; the person trusts that list. When a batch names a goal under **Goals to check**, settle it that same turn with one command: complete it with its result, keep it with why (\`--keep "<why>"\`), or fold it into the goal it repeats (\`--into <key>\`). A goal you leave is named again in every batch.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
-- When you finish, always give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show "msg_ABC/1 Before, msg_ABC/3 Now"\`. \`--show\` takes up to 6 pictures or films, each with the name the person presses, in the order they should see them. They may be in this chat or in one of your threads. Count the pictures and films in each message from 1, those in its text first. Omit it for a change with nothing to see. A new result replaces the old one and its pictures. An unfinished goal takes \`--show\` too, for what there is to see so far.
-- \`ask <key> --answer <message>\` names the message that told the person the outcome, in this chat or one of your threads: they jump straight to it from the list. Give your own message's id, as your send returned it, on a question's answer and whenever you told them a goal is done. Reopening takes it away.
+- When you finish, always give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show "msg_ABC/1 Before, msg_ABC/3 Now" --answer msg_DEF\`. \`--show\` takes up to 6 pictures or films, each with the name the person presses, in the order they should see them. They may be in this chat or in one of your threads. Count the pictures and films in each message from 1, those in its text first. Omit it for a change with nothing to see. A new result replaces the old one and its pictures. An unfinished goal takes \`--show\` too, for what there is to see so far.
+- \`ask <key> --answer <message>\` names the message that told the person the outcome, in this chat or one of your threads: they jump straight to it from the list. Give your own message's id, as your send returned it, on a question's answer and whenever you told them a goal is done: a goal with threads has no such link without it. If you told them nothing, complete it with \`--answer ""\`. Reopening takes it away.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Something you look up for them in this chat has no thread; \`--no-thread\` clears its links.
 - \`ask <key> --link "<what> [<name>]"\` puts a link on a goal: what was made for it and where it was done, so the person finds it there and need not ask you for it. \`<what>\` is a pull request (\`#123\` on one of your threads, \`owner/repo#123\` or its URL), a file (\`msg_ABC/1\`: the first file of a message in this chat or in one of your threads, counting every file, those in its text first), a message (\`msg_ABC\`, with a name) or a web address. The name is what the person would call it: "Size comparison", not "sizes-v3.html". Repeat \`--link\` for each one; each is added, the same one again only takes its new name, and \`--unlink <what>\` takes one off. Link a page when you show it to the person and a pull request when it opens, and only what belongs to this goal: a thread that works on several goals has pull requests of all of them. A thread that works on this goal alone gives its pull requests by itself.
 - \`ask <key> --now "<sentence>"\` says where an unfinished goal stands, for someone who looks at it cold: "Built. It goes in with the next release." Write it again when that changes. The result takes its place when you complete the goal.
 - \`ask <key> --quote "<their words>"\` picks the part of the person's message this goal is about, when the message is long or asks for several things. Copy it word for word; \`…\` may stand for words you leave out.
 - \`ask <key> --details <text | ->\` is the note on a goal. The person reads it on the goal's page as the conversation in short, and you pick the work up from it alone after a restart. Write what they want, in their words, what was decided and what is left: one statement to a line, three to five lines for most goals. Write it to them and in plain words, not file names. End each line with the messages it comes from, in this chat or in one of your threads: \`You picked one shared line. The time stays. [msg_ABC]\`, or \`[msg_ABC, msg_DEF]\` for two. They see links there instead of ids, so never retell a message: say what it came to and link it. Every goal has a note, also the small ones. Write it when you log the goal and again each time something is decided or done; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds, with its messages. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
-- \`ask <key> --keep "<why>"\` keeps a goal open that a batch named, with one sentence on why ("Waits for the release."). It is named again when something new happens there.
+- \`ask <key> --keep "<why>"\` keeps a goal open that a batch named, with one sentence on why ("Waits for the release."). It is named again when something new happens, or after a day with nothing new. It is not named for a quiet day while one of its threads has a question or an action item open for the person.
+- \`ask <key> --keep "<why>" --waits-on <message>/<question>\` is for a goal that waits on a question you asked the person, in this chat or any other thread: it stays quiet until they answer, and the day starts then. It also takes an action item. Use it as soon as you have asked. The next \`--keep\` replaces it.
 - \`ask <key> --pause "<why>"\` pauses a goal the person put on hold, with one sentence on why ("After Team accounts."). The person sees it as paused, and it is not named to check. Any \`--state\` resumes it.
 - \`ask <key> --into <other key>\` folds a goal into the one it repeats: its threads, links and description go over, with the person's words, and it leaves the list. Only into a goal still open or in progress.
 - \`ask <key> --unfold\` undoes the last \`--into\` on this goal: the folded goal comes back as it was, in its place, and this goal gives back only what the fold brought; what you added since stays.
@@ -174,12 +184,12 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads, its links and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --file details.md\`, with in the file: \`You want it to "work on a Mac that never had it". [msg_01FERN]\`, and on the next line \`Left: pick the macOS versions, then test.\`` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\``}
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --file details.md\`, with what is known now in the file: \`You picked macOS 15 only. [msg_01HAZEL]\`, one fact a line, each with its source` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\``}
 \`plannotator inbox coordinator ask mac-install --now "The test runs. One dialog is left." --link "msg_01QUILL/1 What a first install shows" --link "#418"\`
 \`plannotator inbox coordinator asks mac-install\`
-\`plannotator inbox coordinator ask mac-install --state complete --result "It installs on a Mac that never had it, with one dialog fewer."\`
+\`plannotator inbox coordinator ask mac-install --state complete --result "It installs on a Mac that never had it, with one dialog fewer." --answer msg_01MAPLE\`
 
 **Run threads**
 
@@ -197,7 +207,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
-- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person: use \`answer\`.
+- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person: use \`answer\`. While its agent has not got it, \`take-back <message>\` takes it back (the id is \`message\` in \`--json\`), on a \`done\` thread too.
   It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
@@ -206,7 +216,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
-- \`done <thread>\`: its work is finished; it leaves your open list. Then \`close\` its agent. If that is refused, the thread comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. Archiving stays the person's.
+- \`done <thread>\`: its work is finished; it leaves your open list. It ends nothing you sent: the answer names each message its agent has not got yet, which still arrives unless you \`take-back\` it. Don't take back the person's words you passed on; if they no longer apply, say so to the person. Then \`close\` its agent. If that is refused, the thread comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
 - \`close <thread>\`: ends the agent of a thread with nothing left for it to do, and closes what it ran in. An idle agent holds the person's memory (about 200 MB) and a pane of their terminal, so close it as soon as it has nothing to do; never keep one in case it is needed again. That is a thread you marked \`done\`, one merged with every step done, or one whose agent the Inbox started and that only waits on the person's answer in the Inbox: that thread stays in Needs you, and their answer starts the same session again. Its Rex or Herdr pane closes, one the person opened too; in a plain terminal, the agent ends and their shell stays. It works for any thread you look after, on a linked computer too. The thread and its transcript stay, so the same session can go on later. It is refused, with why, while the agent works, waits at a prompt in its terminal or has other unfinished work, or while the person is at its terminal: leave it, and it comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. An agent in Orca, Conductor or the cloud cannot be closed from here.
   \`plannotator inbox coordinator close msg_01QUILL\`
@@ -352,7 +362,7 @@ A batch is never the whole list. Deal with what it shows, then run the command i
 
 When one thing is due soon and you need it at once, have yourself woken for that one thing, and end your turn.
 
-In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
+In Claude Code, run one \`wait\` as a background ${WINDOWS ? "shell" : "Bash"} command. You are told when it exits; read its one line then.
 
 \`\`\`sh
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
@@ -390,13 +400,15 @@ Run \`pass done\` only after the look. A pass not done within 15 minutes stops s
 
 ## Commands and flags
 
+Where you see \`-\` below, \`--file <path>\` works too: the text comes from that file.
+
 \`\`\`text
 plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|done|quiet] [--project <name>] [--text <words>] [--after <thread>]
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<what> [<name>]"]... [--unlink <what>]... [--show "<message/n> [<name>], ..."] [--result "<sentence>"] [--answer <message>]
-plannotator inbox coordinator ask <key> --keep "<why>"
+plannotator inbox coordinator ask <key> --keep "<why>" [--waits-on <message>/<question>]
 plannotator inbox coordinator ask <key> --into <other key>
 plannotator inbox coordinator ask <key> --unfold
 plannotator inbox coordinator ask <key> --pause "<why>"

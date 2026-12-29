@@ -160,6 +160,8 @@ async function landsOn(page: Page, path: string): Promise<void> {
 test('at 1440×900 J past the last open file unfolds each folded chapter in turn; K walks back; J at the very end stays', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
+  // A slow runner's pace on every machine: the unfolded chapter's files draw after the landing (main's CI, 2026-12-20).
+  await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {

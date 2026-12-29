@@ -2,7 +2,7 @@
  * Add a file already in the Inbox to the message being written (approval
  * "reuse-attachments"): the first item of a file tile's ⋯, and one quiet button on a big preview, a picture in
  * a message's text, an Artifacts card and the viewer; in an archived thread, which
- * takes no reply, it opens New message with the file. The composer's files
+ * takes no reply, it opens New thread with the file. The composer's files
  * (ComposeFiles.tsx `addExisting`) do the rest: a pending upload naming the same
  * blob (POST /api/inbox/uploads/reuse), so nothing is written and the message
  * carries an ordinary attachment. See docs/agent-guides/inbox-files-and-guides.md.
@@ -42,7 +42,7 @@ export function sourceOf(file: InboxAttachmentState, version: ReuseVersion, imag
 }
 
 export interface ReuseApi {
-  /** `reply`: into this thread's reply box. `new`: no reply can be written here (archived): New message with it. */
+  /** `reply`: into this thread's reply box. `new`: no reply can be written here (archived): New thread with it. */
   target: 'reply' | 'new';
   isAdded: (file: InboxAttachmentState, version?: ReuseVersion) => boolean;
   toggle: (file: InboxAttachmentState, version?: ReuseVersion) => void;
@@ -65,7 +65,7 @@ export function ReuseIcon({ size = 15, className }: { size?: number; className?:
 
 function reuseWords(file: Pick<InboxAttachmentState, 'name'>, target: ReuseApi['target'], added: boolean): { tip: string; label: string } {
   if (added) return { tip: 'In your reply. Click to take it out', label: `${file.name} is in your reply. Take it out` };
-  if (target === 'new') return { tip: 'New message with this', label: `New message with ${file.name}` };
+  if (target === 'new') return { tip: 'New thread with this', label: `New thread with ${file.name}` };
   return { tip: 'Add to your reply', label: `Add ${file.name} to your reply` };
 }
 
@@ -126,10 +126,11 @@ const MIN_PICTURE = 72;
  * its own focus. A picture with no captured file (remote, refused) gets none,
  * and a very small one gets none here (the viewer still has it).
  */
-export function InlineReuseLayer({ bodyRef }: { bodyRef: RefObject<HTMLElement | null> }) {
+export function InlineReuseLayer({ bodyRef, onView }: { bodyRef: RefObject<HTMLElement | null>; onView?: (id: string) => void }) {
   const reuse = useReuse();
+  const on = !!reuse || !!onView;
   const layer = useRef<HTMLDivElement>(null);
-  const [spots, setSpots] = useState<{ id: string; top: number; right: number }[]>([]);
+  const [spots, setSpots] = useState<{ id: string; top: number; right: number; card: boolean }[]>([]);
   const [hover, setHover] = useState<string | null>(null);
   const measure = useRef(() => {});
   measure.current = () => {
@@ -137,18 +138,18 @@ export function InlineReuseLayer({ bodyRef }: { bodyRef: RefObject<HTMLElement |
     const host = layer.current;
     if (!body || !host) return;
     const origin = host.getBoundingClientRect();
-    const next: { id: string; top: number; right: number }[] = [];
+    const next: { id: string; top: number; right: number; card: boolean }[] = [];
     for (const img of body.querySelectorAll<HTMLImageElement>('img[data-inline-image]')) {
       const box = img.getBoundingClientRect();
       if (box.width < MIN_PICTURE || box.height < MIN_PICTURE) continue;
-      next.push({ id: img.getAttribute('data-inline-image')!, top: Math.round(box.top - origin.top), right: Math.round(origin.right - box.right) });
+      next.push({ id: img.getAttribute('data-inline-image')!, top: Math.round(box.top - origin.top), right: Math.round(origin.right - box.right), card: !!img.closest('[data-question-key]') });
     }
     setSpots((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
   };
   useLayoutEffect(() => measure.current());
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body || !reuse) return;
+    if (!body || !on) return;
     const run = () => measure.current();
     const observer = new ResizeObserver(run);
     observer.observe(body);
@@ -171,13 +172,15 @@ export function InlineReuseLayer({ bodyRef }: { bodyRef: RefObject<HTMLElement |
       body.removeEventListener('mouseout', out);
       body.removeEventListener('load', run, true);
     };
-  }, [bodyRef, reuse]);
-  if (!reuse) return null;
+  }, [bodyRef, on]);
+  if (!on) return null;
   return (
     <div className="ib-reuse-layer" ref={layer}>
       {spots.map((spot) => {
-        const file = reuse.fileOf(spot.id);
-        if (!file) return null;
+        const file = reuse?.fileOf(spot.id);
+        // A question card's picture has its own buttons on its tile.
+        const view = onView && !spot.card;
+        if (!file && !view) return null;
         return (
           <div
             key={spot.id}
@@ -186,7 +189,25 @@ export function InlineReuseLayer({ bodyRef }: { bodyRef: RefObject<HTMLElement |
             onMouseEnter={() => setHover(spot.id)}
             onMouseLeave={() => setHover(null)}
           >
-            <ReuseButton file={file} surface="inline" />
+            {view && (
+              <Tip content="Open in viewer">
+                <button
+                  type="button"
+                  className="ib-reuse ib-reuse-inline"
+                  tabIndex={0}
+                  aria-label="Open in viewer"
+                  data-picture-view={spot.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    onView(spot.id);
+                  }}
+                >
+                  <Icon name="expand" size={15} />
+                </button>
+              </Tip>
+            )}
+            {file && <ReuseButton file={file} surface="inline" />}
           </div>
         );
       })}

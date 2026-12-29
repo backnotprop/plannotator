@@ -9,7 +9,7 @@ import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 describe("a connection's undeliverable word", () => {
   test("one line when it starts, none while it repeats, one when the reason changes or it comes back", () => {
     const lines: string[] = [];
-    const note = inboxUndeliverableNotes((line) => lines.push(line));
+    const { note } = inboxUndeliverableNotes((line) => lines.push(line));
     const word = (reason: string) => ({ id: "msg_1", reason, since: 1_000 });
     note("s1", word("claim_failed"));
     note("s1", word("claim_failed"));

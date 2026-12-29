@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from "
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -236,6 +237,19 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "From the laptop LAP1");
     expect(launchOf(thread_id).from?.machine).toBe(laptop.id);
   }, 40_000);
+
+  test("New coordinator never starts on boat: asked for, or as the only place its agent runs, nothing is written and no machine is made", async () => {
+    const threads = studio.server.store.listRows().length;
+    const machines = boat.machines.size;
+    const asked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO1", { start_in: "boat" }), coordinator: {} });
+    expect(asked.status).toBe(422);
+    expect(((await asked.json()) as Json).error).toContain("A coordinator runs on a computer, not on boat.");
+    const unpicked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO2"), coordinator: {} });
+    expect(unpicked.ok).toBe(false);
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(boat.machines.size).toBe(machines);
+    expect(fake.turnTexts().some((text) => /BOATCO/.test(text))).toBe(false);
+  });
 
   test("all of it together: the code as it is here, the agent's own message with a file of its machine, and its work back in the folder", async () => {
     const repo = join(root, "shop");
@@ -554,6 +568,55 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       expect((await windowPost(studio, "/api/inbox/launch/settings", { start_in: "inbox" })).status).toBe(200);
     }
   }, 60_000);
+
+  test("a message written while the switch is off starts nothing, and goes in by itself once it is on again", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Before OFF1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "Before OFF1");
+    const machine = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine as string;
+    // A reply starts it again only past the minute its own start had.
+    await Bun.sleep(INBOX_RUN_START_GRACE_MS + 1_000);
+    switchOn = false;
+    try {
+      boat.sleepLost(machine);
+      await waitFor("nothing is open to boat", () => boat.openStreams() === 0, 40_000);
+      expect((await windowPost(studio, `/api/inbox/messages/${thread_id}/reply`, { words: "While off OFF2", idempotency_key: "off-2" })).status).toBe(200);
+      await waitFor("its line says so", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "failed", 20_000);
+      expect(boat.machines.get(machine)!.state).toBe("archived");
+    } finally {
+      switchOn = true;
+    }
+    await waitFor("it went in", () => fake.turnTexts().some((text) => text.includes("OFF2")), 30_000);
+  }, 180_000);
+
+  test("a linked computer's thread whose Codex lost its conversation: a new one starts in it, reads the thread first, and gets each reply once", async () => {
+    const forward = `/api/inbox/m/${studio.id}`;
+    const { thread_id } = (await (await windowPost(laptop, `${forward}/messages`, send(project.id, "Before it is lost LOST1", { start_in: "boat" }))).json()) as Json;
+    await answered(thread_id, "Before it is lost LOST1");
+    const old = launchOf(thread_id).session_ref!;
+    const machine = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine as string;
+    await Bun.sleep(INBOX_RUN_START_GRACE_MS + 1_000);
+    fake.set({ noThread: true });
+    try {
+      boat.sleepLost(machine);
+      for (const [key, words] of [["lost-2", "To the next LOST2"], ["lost-3", "And this LOST3"]]) {
+        const { cursor } = await getJson(laptop, `${forward}/threads/${thread_id}`);
+        const sent = await windowPost(laptop, `${forward}/messages/${thread_id}/reply`, { words, questions: [], seen_through_seq: cursor, idempotency_key: key });
+        expect([200, 202]).toContain(sent.status);
+      }
+      // Well inside a minute: the delivery's own failed try is no start under way.
+      const told = (word: string) => fake.turnTexts().filter((text) => text.includes(word));
+      await waitFor("both went in", () => told("LOST2").length > 0 && told("LOST3").length > 0, 30_000);
+      expect([told("LOST2").length, told("LOST3").length]).toEqual([1, 1]);
+      expect(told("LOST2")[0]).toContain("you have not seen it. Read it first with read_thread");
+      const all = fake.turnTexts().join("\n");
+      expect(all.indexOf("LOST2")).toBeLessThan(all.indexOf("LOST3"));
+      expect(launchOf(thread_id).session_ref).not.toBe(old);
+      expect(launchOf(thread_id).lost_sessions).toEqual([old]);
+    } finally {
+      fake.set({});
+    }
+  }, 180_000);
 
   // A machine whose thread is gone costs the person money and no window shows it.
   describe("a deleted thread leaves no machine on the account", () => {

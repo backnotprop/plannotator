@@ -196,12 +196,12 @@ test.skipIf(!hasDom)('another client saves the same answer between the save and 
     if (bumped.status !== 200) throw new Error(`the other client's save failed: ${bumped.text}`);
   };
   act(() => button(el, 'Send').click());
-  await until(async () => (el.textContent?.includes('changed since you read it') ?? false) || (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the Send or its refusal');
+  await until(async () => (el.textContent?.includes('changed after you opened it') ?? false) || (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the Send or its refusal');
   await settle();
   expect(beforeReply).toBeNull();
   const replies = posted.filter((p) => p.path.endsWith('/reply'));
   expect(replies).toHaveLength(2);
-  expect(el.textContent).not.toContain('changed since you read it');
+  expect(el.textContent).not.toContain('changed after you opened it');
   const q = (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
   expect(q.answer?.selected).toEqual(['Orama']);
   const sent = (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
@@ -223,7 +223,7 @@ test.skipIf(!hasDom)('another client saves a DIFFERENT answer meanwhile: the ref
     if (bumped.status !== 200) throw new Error(`the other client's save failed: ${bumped.text}`);
   };
   act(() => button(el, 'Send').click());
-  await until(() => el.textContent?.includes('changed since you read it') ?? false, 'the refusal');
+  await until(() => el.textContent?.includes('changed after you opened it') ?? false, 'the refusal');
   expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
   const model = await readThread(world.waiting);
   expect(model.thread.messages[0]!.questions![0]!.state).toBe('picked');

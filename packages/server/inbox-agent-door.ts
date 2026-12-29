@@ -1,3 +1,4 @@
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { inboxCloudHostOf } from "@plannotator/core/inbox-cloud";
 import type { InboxProject } from "@plannotator/core/inbox-types";
@@ -134,7 +135,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (!threadId) return false;
     for (const message of store.thread(threadId)?.messages ?? []) {
       if (message.author.kind === "agent" && message.author.session === session) return true;
-      if (message.author.kind !== "person") continue;
+      if (!isPersonAuthor(message.author)) continue;
       if (message.to?.session === session) return true;
       if (message.tags?.some((tag) => tag.session === session && !tag.handed_away)) return true;
     }

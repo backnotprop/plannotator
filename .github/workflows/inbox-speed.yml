@@ -1,0 +1,78 @@
+name: Inbox speed
+
+# This build's Inbox against the last release's, in turn on one runner: scripts/inbox-perf/README.md, "Against the last release".
+
+on:
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
+    inputs:
+      # The heavy run builds the apps once (heavy.yml, job apps) and names the
+      # artifact here; empty (a manual run) builds them in this workflow.
+      apps:
+        description: "Artifact of this run with the built apps (apps/hook, review and inbox dist); empty builds them here"
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inbox-speed-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  inbox-speed:
+    name: Inbox speed (against the last release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # In the background: the image is ready by the time the builds are.
+      - name: Pull the Playwright image while the apps build
+        run: |
+          version="$(jq -r '.devDependencies["@playwright/test"]' package.json)"
+          nohup docker pull --quiet "mcr.microsoft.com/playwright:v${version}-noble" > "$RUNNER_TEMP/playwright-pull.log" 2>&1 &
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Get the built apps (built once for the heavy run)
+        if: inputs.apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.apps }}
+          path: apps
+
+      - name: Build the apps
+        if: ${{ !inputs.apps }}
+        run: bun run build:review && bun run build:hook
+
+      # Built outside the checkout (Tailwind skips what a parent's .gitignore names), then moved in, where the image sees it.
+      - name: Build the last release's window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          echo "The last release is ${tag}"
+          git clone --quiet --depth 1 --branch "${tag}" "https://github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/release"
+          (cd "$RUNNER_TEMP/release" && bun install --frozen-lockfile && bun run --cwd apps/inbox build)
+          mkdir -p .local
+          mv "$RUNNER_TEMP/release" .local/release
+
+      - name: Measure both, in turn
+        env:
+          E2E_SPEED_SUMMARY: .local/inbox-speed.md
+        run: bash scripts/ci-e2e-in-image.sh . bun scripts/inbox-perf/release-speed.ts --base .local/release
+
+      - name: Show the numbers
+        if: ${{ !cancelled() }}
+        run: if [ -f .local/inbox-speed.md ]; then cat .local/inbox-speed.md >> "$GITHUB_STEP_SUMMARY"; fi

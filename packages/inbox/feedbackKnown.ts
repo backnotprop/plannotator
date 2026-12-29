@@ -57,7 +57,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     faq: {
       question: 'The list moves while I’m reading it',
       answer:
-        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is. Want no groups at all? Use Simple list: one list, newest first.',
+        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is.',
     },
     match: {
       phrases: ['list moves', 'list jumps', 'rows jump', 'threads jump', 'keeps reordering'],
@@ -72,8 +72,8 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     answer: 'Simple list: one list, newest first',
     action: { kind: 'simple-list', label: 'Use Simple list' },
     faq: {
-      question: 'Can I have one plain list instead of groups?',
-      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first. Smart groups stay one click away.',
+      question: 'Can I have one plain list, newest first?',
+      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first.',
     },
     match: {
       phrases: ['simple list', 'plain list', 'flat list', 'chronological', 'sort by date', 'sort by newest', 'newest first', 'sort by time', 'like email', 'like gmail', 'like an email'],
@@ -145,7 +145,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'start-agents',
-    answer: 'New message can start Claude Code or Pi for you',
+    answer: 'New thread can start Claude Code or Pi for you',
     action: { kind: 'settings-agents', label: 'Open Settings → Agents' },
     link: { label: 'What changed in 0.28.52', href: `${RELEASE}v0.28.52` },
     match: {
@@ -154,7 +154,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
         'start an agent', 'start agents', 'start a new agent', 'start new agents', 'launch an agent', 'launch agents', 'launch a new agent', 'spawn an agent', 'spawn agents',
         'start a session', 'start a new session', 'start sessions', 'start claude', 'launch claude', 'start pi', 'kick off an agent', 'start themselves', 'start by themselves',
       ],
-      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'compose', 'own']],
+      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'new thread', 'compose', 'own']],
     },
   },
   {

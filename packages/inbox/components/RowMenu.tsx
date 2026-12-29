@@ -6,6 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
+import { PRIORITY_ITEMS } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -23,6 +24,7 @@ import type { BandMenuAction } from '../markAllRead';
 import { ListDrops, RowDragHelp, THREAD_DRAG_HELP_ID, useRowsDraggable } from './listDrops';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename } from '../thread/threadRename';
+import { focusRow, inList, listRowOrder } from '../listRows';
 export { useRowDragA11y } from './listDrops';
 
 export interface ThreadRowMenuProps {
@@ -48,7 +50,7 @@ export interface ThreadRowMenuProps {
    * takes no star from this one: no item.
    */
   pinnedOf?: (row: InboxListRow) => boolean | null;
-  /** Whether Add to Priority or Remove from Priority is offered on a row whose machine is another one. Absent: every row. */
+  /** Whether a row's machine takes its Priority item from this one. Absent: every row. */
   prioritizesOf?: (row: InboxListRow) => boolean;
   /** A Mark read resolves false when its set-aside warning was cancelled (App.tsx `rowAction`; a drop on Quiet reads it). */
   onAction: (row: InboxListRow, action: RowMenuAction) => unknown;
@@ -70,7 +72,7 @@ export interface ThreadRowMenuProps {
   picks?: MenuPicks;
   /**
    * The group bands' menu (markAllRead.ts): a right-click, a held finger or the menu key on a band opens Mark all as
-   * read, Archive all and (on a band of open questions) Re-ask all for that band's threads, each where it has something to take. A band with neither, or none
+   * read and Archive all for that band's threads, each where it has something to take. A band with neither, or none
    * of this (absent): the browser's own menu, and its click is the band's toggle as ever.
    */
   bands?: BandMenu;
@@ -90,7 +92,6 @@ export interface BandMenu {
 const BAND_LABELS: Record<BandMenuAction, { label: string; icon: IconName }> = {
   read: { label: 'Mark all as read', icon: 'checkCircle' },
   archive: { label: 'Archive all', icon: 'archive' },
-  reask: { label: 'Re-ask all', icon: 'refresh' },
 };
 
 /** A band's id in the menu (a thread's is its own `msg_…` id). */
@@ -101,8 +102,7 @@ const bandOf = (id: string | null): string | null => (id?.startsWith(BAND) ? id.
 const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?: string }> = {
   pin: { label: 'Star thread', icon: 'star' },
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
-  'priority-add': { label: 'Add to Priority', icon: 'toTop' },
-  'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
+  ...PRIORITY_ITEMS,
   rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
@@ -135,7 +135,7 @@ function bandElementOf(target: EventTarget | null): HTMLElement | null {
  * The thread rows' right-click menu: one menu for the whole list (its body is
  * the trigger), aimed at the row the right-click (or the platform's
  * context-menu key, or Shift+F10, on a focused row) lands on. Pin thread (or
- * Unpin thread), Add to Priority (or Remove from Priority) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
+ * Unpin thread), Add to Priority (Remove from Priority on one in it) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
  * (the menu swaps in place for its times), Mark read (or Mark unread) and Archive where they apply.
  * Anywhere else in the list the browser's own menu shows. Opening it never
  * opens the thread or moves the selection. Escape, Tab and an item put focus
@@ -156,7 +156,6 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     if (band !== null) return body.current?.querySelector<HTMLElement>(`.ib-group[data-section-id="${CSS.escape(band)}"] > button.ib-band`) ?? null;
     return body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`) ?? null;
   };
-  const rowOrder = () => [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
   const bandOrder = () => [...(body.current?.querySelectorAll('.ib-group[data-section-id] > button.ib-band') ?? [])].map((el) => bandMenuId(el.parentElement!.getAttribute('data-section-id')!));
   const firstBand = () => body.current?.querySelector<HTMLElement>('button.ib-band') ?? null;
   const bands = props.bands;
@@ -170,15 +169,20 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
       return band !== null ? (bands?.actionsOf(band).length ?? 0) > 0 : !!props.rowOf(id) && !props.rowOf(id)!.later;
     },
     buttonFor,
+    listed: (id) => (bandOf(id) !== null ? buttonFor(id) !== null : inList(body.current, id)),
+    focusItem: (id) => {
+      if (bandOf(id) !== null) buttonFor(id)?.focus({ preventScroll: true });
+      else if (body.current) focusRow(body.current, id);
+    },
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now
     // in its slot.
-    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : rowOrder(), fallback: firstBand }),
+    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : listRowOrder(body.current), fallback: firstBand }),
     // What a write (Mark read, Mark unread, Archive, Remove from) changes on a row: once it differs, the write has landed.
     stateOf: (id) => {
       const band = bandOf(id);
       if (band !== null) return bands?.stateOf(band) ?? '';
       const row = props.rowOf(id);
-      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.priority ? 'p' : ''}|${row.tags?.join(',') ?? ''}` : '';
+      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
     },
     disabled: props.disabled,
     held: props.held,
@@ -297,11 +301,15 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
         data-row-action={action}
         onClick={() => {
           if (!target) return;
-          // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
-          // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
+          // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; a
+          // thread in or out of Priority can even then (that view sorts again).
           if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
-          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx).
-          else if (action === 'rename') startThreadRename(target.thread_id);
+          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx);
+          // the menu's close leaves that focus to the field (as the thread's ⋯ menu does), never back on the row.
+          else if (action === 'rename') {
+            menu.keepFocus();
+            startThreadRename(target.thread_id);
+          }
           else if (action !== 'copy-thread' && action !== 'copy-link' && action !== 'copy-id' && action !== 'pin' && action !== 'unpin') menu.follow(target.thread_id);
           props.onAction(target, action);
         }}
@@ -321,7 +329,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           <RowDragHelp.Provider value={dragOff ? null : THREAD_DRAG_HELP_ID}>{props.children}</RowDragHelp.Provider>
         </RowActsContext.Provider>
       </ContextMenu.Trigger>
-      <ListDrops body={body} rowOf={props.rowOf} sectionOf={props.sectionOf} canMarkRead={props.canMarkRead} prioritizesOf={props.prioritizesOf} onAction={props.onAction} picks={props.picks} follow={menu.follow} off={dragOff} />
+      <ListDrops body={body} rowOf={props.rowOf} sectionOf={props.sectionOf} canMarkRead={props.canMarkRead} onAction={props.onAction} picks={props.picks} follow={menu.follow} off={dragOff} />
       <ContextMenu.Portal container={portal ?? undefined}>
         {props.phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
         <ContextMenu.Positioner className="ib-pm-pos" data-phone={props.phone ? '' : undefined}>
@@ -436,7 +444,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     <Menu.Separator className="ib-pm-sep" />
                   </>
                 )}
-                {/* Pin thread first, then Add to Priority, then Add tag (and Remove from, in a tag's list), in their own group. */}
+                {/* Pin thread first, then its Priority item, then Add tag (and Remove from, in a tag's list), in their own group. */}
                 {pinning.map(item)}
                 {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
                 {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}

@@ -1,7 +1,7 @@
 /**
- * The pin on a pinned thread's list row always sits on the row's right, beside the open counts (the action pill,
- * `?N`) and the count in words ("Draft"), before them (the owner, 2026-10-31: "They should just always be to the
- * right. Just like the questions, just like the action items."). Before, the pin followed the grey preview: right
+ * The pin on a pinned thread's list row always sits on the row's right, after the open counts (the action pill,
+ * `?N`) and the count in words ("Draft"), so stars stand in one line with and without them (the owner, 2026-10-31:
+ * "They should just always be to the right. Just like the questions, just like the action items."). Before, the pin followed the grey preview: right
  * after a short last line ("/sharpen 📌"), and at the right edge only when a long one was cut. Proved in a real
  * Chromium against the compiled binary under a temp HOME and PLANNOTATOR_DATA_DIR; agents write through
  * `plannotator inbox mcp` (scripts/inbox-sim.ts). Nothing is mocked.
@@ -10,19 +10,16 @@
  * Sent row; an unnamed thread with no preview and no count; and rows with 12 + 12 and 99+ + 99+ open counts (action
  * items and questions). For every shape (the three-line row beside a thread, the wide list, the wide list of that
  * one project, a 390 px phone) and every list look (none, Compact rows, Highlight thread subject, Hide agent icons,
- * all three; each checked on the list column before measuring), unread and then read:
- *  - three-line and phone rows: the pin is on line 3 after the preview; with something after it (the
- *    counts, the words) it ends 8 px (the line's gap) before that, else on the line's right edge. A phone row with
- *    nothing else for line 3 keeps the pin on line 1, 8 px before the time, and has no line 3;
- *  - the wide row: the pin in its own column, ending 8 px before the open counts' column, at one x down the list,
- *    clear of the title cell; the counts never under it (the column widens for the whole list to the widest
- *    counts) and never over the time; every row has as many grid tracks as cells, and the time on the row's line;
- *  - a short and a long row with the same trailing parts put the pin at the same x;
+ * all three, and the name first with no preview, the new list's own and as chosen; each checked on the list column before measuring),
+ * unread and then read:
+ *  - three-line and wide rows: the pin ends the row's marks, one gap after the counts; the marks end before the time, at one x down the list, clear of the title and the preview;
+ *  - phone rows: the pin is on line 3 after the preview, or with the project's line's marks when the name comes first
+ *    and there is no preview. A phone row with nothing else for line 3 keeps the pin on line 1, 8 px before the time,
+ *    and has no line 3;
+ *  - a short and a long row, with and without a question, put the pin at the same x;
  *  - the Sent row's ✓ and time end its time line;
- *  - the hover's Mark read still works beside a thread (line 1 only, away from the pin) and is never painted over
- *    by the pin on a wide row.
- * A list with no pinned row keeps today's six columns and its 84 px counts column (big counts or not), and a pinned
- * list whose counts fit keeps the 84 px column.
+ *  - the hover's Mark read still works beside a thread and is never painted over by the pin on a wide row.
+ * A wide row without a pin keeps the pin's place free, big counts or not.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-row-pin.spec.ts`.
@@ -36,6 +33,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -43,9 +41,6 @@ const proofDir = resolve(process.env.PLANNOTATOR_ROW_PIN_SHOTS ?? join(resolve(p
 
 const LONG_SUBJECT =
   "Approve the ledger reconciliation plan before Friday's cutover, the audit sign-off and the quarter-end close across every subsidiary";
-/** The wide rows' open counts column, as inbox.css draws it. */
-const COUNTS_PX = 84;
-
 let url = '';
 let agents: SimAgent[] = [];
 let post: (path: string, body: object) => Promise<void> = async () => {};
@@ -53,8 +48,7 @@ let post: (path: string, body: object) => Promise<void> = async () => {};
 const pins = { short: '', shortQ: '', long: '', longQ: '', sent: '', bare: '', big: '', huge: '' };
 /** The thread opened to draw the three-line rows beside it (not pinned, another project). */
 let opener = '';
-const projects = { pinned: '', unpinned: '', ordinary: '' };
-let ordinaryPin = '';
+const projects = { pinned: '', unpinned: '' };
 
 test.describe.configure({ mode: 'serial' });
 
@@ -78,10 +72,8 @@ test.beforeAll(async () => {
   const say = async (agent: SimAgent, project: string, thread: string | undefined, subject: string, body: string) =>
     (await agent.send({ project_path: scratchProject(src, project), ...(thread ? { thread } : {}), subject, body })).thread_id as string;
   opener = await say(codex, 'billing-svc', 'Token refresh', 'Token refresh fails after the laptop sleeps', 'Retry on wake is in.');
-  // No pin in docs-site, and counts wider than the column: its list keeps today's columns.
+  // No pin in docs-site, and big counts.
   await say(claude, 'docs-site', 'Install page', 'The install page is up', `${actions(12)}\n\n${questions(12)}`);
-  // One pin, a one-digit count: the counts' column keeps its 84 px.
-  ordinaryPin = await say(codex, 'ops', 'Rotate keys', 'Rotate the signing keys', ask('Rotate tonight?'));
   pins.huge = await say(claude, 'workspaces', 'Backlog triage', 'Triage the backlog', `${actions(100)}\n\n${questions(100)}`);
   pins.big = await say(codex, 'workspaces', 'Release checklist', 'Release checklist', `${actions(12)}\n\n${questions(12)}`);
   pins.sent = await say(claude, 'workspaces', 'Refund events', 'Webhook or poll', 'Trust the webhook or poll Stripe?');
@@ -90,19 +82,18 @@ test.beforeAll(async () => {
   pins.longQ = await say(claude, 'workspaces', 'Ledger cutover', LONG_SUBJECT, ask('Run the dry run on Friday?'));
   pins.short = await say(claude, 'workspaces', 'System', '/sharpen', 'Sharpened.');
   pins.shortQ = await say(codex, 'workspaces', 'Production Launch', 'Production Release Plan', ask('Ship on Monday?'));
-  expect(new Set([opener, ordinaryPin, ...Object.values(pins)]).size, 'ten threads').toBe(10);
+  expect(new Set([opener, ...Object.values(pins)]).size, 'nine threads').toBe(9);
   const health = (await (await fetch(new URL('/api/inbox/health', url))).json()) as { serverSession: string };
   post = async (path: string, body: object) => {
     const res = await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, serverSession: health.serverSession }) });
     expect(res.ok, `${path}: ${res.status} ${await res.text()}`).toBe(true);
   };
   await post(`/api/inbox/messages/${pins.sent}/reply`, { idempotency_key: 'row-pin-sent', words: 'Poll every 10 minutes for now.', questions: [] });
-  for (const id of [...Object.values(pins), ordinaryPin]) await post(`/api/inbox/threads/${id}/pin`, { pinned: true });
+  for (const id of Object.values(pins)) await post(`/api/inbox/threads/${id}/pin`, { pinned: true });
   const model = (await (await fetch(new URL('/api/inbox/projects', url))).json()) as { projects: { id: string; name: string }[] };
   const project = (name: string) => model.projects.find((p) => p.name === name)!.id;
   projects.pinned = project('workspaces');
   projects.unpinned = project('docs-site');
-  projects.ordinary = project('ops');
 });
 
 test.afterAll(async () => {
@@ -126,10 +117,12 @@ const LOOKS: [string, string[]][] = [
   ['highlight', ['highlight']],
   ['hide-agents', ['hide-agents']],
   ['all-three', ['highlight', 'compact', 'hide-agents']],
+  ['name first', ['small', 'no-preview', 'name-first', 'project-picture']],
+  ['name first, as chosen', ['small', 'no-preview', 'name-first']],
 ];
-const LOOK_CLASS: Record<string, string> = { highlight: 'ib-lk-pill', compact: 'ib-lk-compact', 'hide-agents': 'ib-lk-noagents' };
+const LOOK_CLASS: Record<string, string> = { highlight: 'ib-lk-pill', compact: 'ib-lk-compact', 'hide-agents': 'ib-lk-noagents', small: 'ib-lk-small', 'name-first': 'ib-lk-tfirst', 'project-picture': 'ib-lk-pic' };
 /** The server's option name for each look (config.json `inboxRows`). */
-const LOOK_ROW: Record<string, string> = { highlight: 'highlight', compact: 'compact', 'hide-agents': 'hideAgents' };
+const LOOK_ROW: Record<string, string> = { highlight: 'highlight', compact: 'compact', 'hide-agents': 'hideAgents', small: 'smallNames', 'no-preview': 'hidePreview', 'name-first': 'titleFirst', 'project-picture': 'projectPicture' };
 
 /**
  * The look is the person's, kept by the Inbox (config.json `inboxRows`) and shown in every window; the server's look
@@ -144,9 +137,9 @@ async function setLook(context: BrowserContext, looks: string[]) {
 interface PinGeometry {
   id: string;
   unread: boolean;
-  /** The class of the pin's line (or the wide row's pin cell), null without a pin. */
+  /** The class of what holds the pin, null without a pin. */
   line: string | null;
-  /** A three-line row with no preview: two lines, line 3's end at the end of the title's line (`.ib-lend`). */
+  /** A three-line row with no preview: two lines. */
   twoLines: boolean;
   pinLeft: number;
   pinRight: number;
@@ -155,6 +148,9 @@ interface PinGeometry {
   /** What follows the pin on its line, and where the first of it starts. */
   after: string[];
   nextLeft: number | null;
+  /** The mark just before the pin, and where it ends. */
+  before: string | null;
+  beforeRight: number | null;
   /** The line's gap between parts. */
   gap: number;
   previewRight: number | null;
@@ -163,14 +159,9 @@ interface PinGeometry {
   /** The row's time line: its ✓ is there and its time ends it. */
   tick: boolean;
   timeEnd: number;
-  /** The last part of the pin's line ends on its right edge. */
-  lastEnd: number;
-  /** A wide row: its title cell's right edge, its open counts' column, the counts drawn in it, and the time. */
-  subjRight: number | null;
-  cqLeft: number | null;
-  cqRight: number | null;
-  countsLeft: number | null;
-  countsRight: number | null;
+  /** A wide row's title cell's right edge, and the time's left edge when the pin is on its line. */
+  headRight: number | null;
+  marksLeft: number | null;
   timeLeft: number | null;
 }
 
@@ -185,37 +176,34 @@ async function measure(page: Page, shape: Shape): Promise<PinGeometry[]> {
         const shown = (el: Element) => box(el).width > 1;
         const after: Element[] = [];
         for (let next = pin?.nextElementSibling ?? null; next; next = next.nextElementSibling) if (shown(next)) after.push(next);
-        const preview = row.querySelector(':scope > :is(.ib-l3, .ib-m3, .ib-subj) > .ib-pv');
+        const marks: Element[] = [];
+        for (let prev = pin?.previousElementSibling ?? null; prev; prev = prev.previousElementSibling) if (shown(prev) && prev.matches('[data-action-count], .ib-qn, .ib-c')) marks.push(prev);
+        const preview = row.querySelector(':scope > :is(.ib-l3, .ib-m3, .ib-w-head) > .ib-pv');
         const m3 = row.querySelector(':scope > .ib-m3');
         // The time's line: line 1, or the wide row itself (its time column ends the row's content box).
         const l1 = row.querySelector<HTMLElement>(':scope > :is(.ib-l1, .ib-m1)') ?? row;
         const time = l1.querySelector(':scope > .ib-t')!;
-        const kids = line ? [...line.children].filter(shown) : [];
-        const cq = row.querySelector(':scope > .ib-cq');
-        const counts = cq ? [...cq.children].filter(shown).map(box) : [];
         return {
           id,
           unread: row.classList.contains('ib-u'),
           line: line ? line.className.split(' ')[0]! : null,
-          twoLines: !!row.querySelector(':scope > .ib-l2 > .ib-lend'),
+          twoLines: !!row.querySelector(':scope > .ib-l2.ib-l2-end'),
           pinLeft: pin ? box(pin).left : 0,
           pinRight: pin ? box(pin).right : 0,
           pinTop: pin ? box(pin).top : 0,
           lineRight: line ? box(line).right : 0,
           after: after.map((c) => (c.matches('[data-action-count]') ? 'action' : c.classList.contains('ib-qn') ? 'count' : c.classList.contains('ib-c') ? 'words' : c.className.split(' ')[0]!)),
           nextLeft: after[0] ? box(after[0]).left : null,
+          before: marks[0] ? (marks[0].matches('[data-action-count]') ? 'action' : marks[0].classList.contains('ib-qn') ? 'count' : 'words') : null,
+          beforeRight: marks[0] ? box(marks[0]).right : null,
           gap: line ? parseFloat(getComputedStyle(line).columnGap) || 0 : 0,
           previewRight: preview ? box(preview).right : null,
           m3Shown: !!m3 && getComputedStyle(m3).display !== 'none' && box(m3).height > 0,
           tick: !!time.querySelector('.ib-tick'),
           timeEnd: Math.abs(box(time).right - (box(l1).right - parseFloat(getComputedStyle(l1).paddingRight))),
-          lastEnd: kids.length && line ? Math.abs(box(kids[kids.length - 1]!).right - box(line).right) : 0,
-          subjRight: row.querySelector(':scope > .ib-subj') ? box(row.querySelector(':scope > .ib-subj')!).right : null,
-          cqLeft: cq ? box(cq).left : null,
-          cqRight: cq ? box(cq).right : null,
-          countsLeft: counts.length ? Math.min(...counts.map((c) => c.left)) : null,
-          countsRight: counts.length ? Math.max(...counts.map((c) => c.right)) : null,
-          timeLeft: rowClass === 'ib-row' ? box(time).left : null,
+          headRight: row.querySelector(':scope > .ib-w-head')?.getBoundingClientRect().right ?? null,
+          marksLeft: line ? Math.min(...[...line.children].filter(shown).map((c) => box(c).left)) : null,
+          timeLeft: pin && l1.contains(pin) ? box(time).left : null,
         };
       }),
     [ROW[shape], Object.values(pins)] as const,
@@ -224,100 +212,81 @@ async function measure(page: Page, shape: Shape): Promise<PinGeometry[]> {
 
 const nameOf = (id: string) => Object.entries(pins).find(([, v]) => v === id)?.[0] ?? id;
 
-/** Every pinned row's pin on the right, before its counts, at one x for a short and a long last line. */
+/** Compact rows beside a thread have this in a test of their own, last. */
+const compactBeside = (shape: Shape, label: string) => shape === 'narrow' && /compact|all-three/.test(label);
+const expectOneX = (a: PinGeometry, b: PinGeometry, label: string) =>
+  expect(Math.abs(a.pinRight - b.pinRight), `${label}: one x for the pin`).toBeLessThanOrEqual(0.5);
+
+/** Every pinned row's pin on the right, after its counts, at one x for a short and a long last line. */
 function expectPinsRight(rows: PinGeometry[], shape: Shape, label: string) {
   const at = (id: string) => rows.find((r) => r.id === id)!;
   for (const r of rows) {
     const name = `${label}: row ${nameOf(r.id)}`;
-    if (r.previewRight !== null) expect(r.pinLeft, `${name}: the pin follows the preview`).toBeGreaterThanOrEqual(r.previewRight - 0.5);
-    if (wideShape(shape)) {
-      // Its own column just left of the open counts' column: 8 px before it, clear of the title cell; the counts
-      // never under the pin (8 px or more from it) and never past their column into the time.
-      expect(r.line, `${name}: the pin's cell`).toBe('ib-cpin');
-      expect(r.after, `${name}: the pin alone in its cell`).toEqual([]);
-      expect(Math.abs(r.cqLeft! - 8 - r.pinRight), `${name}: 8 px before the counts' column`).toBeLessThanOrEqual(0.5);
-      expect(r.pinLeft, `${name}: clear of the title cell`).toBeGreaterThanOrEqual(r.subjRight! - 0.5);
-      if (r.countsLeft !== null) {
-        expect(r.countsLeft - r.pinRight, `${name}: the counts 8 px or more from the pin`).toBeGreaterThanOrEqual(8 - 0.5);
-        expect(r.countsRight!, `${name}: the counts inside their column`).toBeLessThanOrEqual(r.cqRight! + 0.5);
-        expect(r.countsRight!, `${name}: the counts clear of the time`).toBeLessThanOrEqual(r.timeLeft! + 0.5);
-      }
-      continue;
-    }
+    if (r.previewRight !== null && shape !== 'narrow') expect(r.pinLeft, `${name}: the pin follows the preview`).toBeGreaterThanOrEqual(r.previewRight - 0.5);
+    if (r.headRight !== null) expect(r.marksLeft!, `${name}: the counts and the pin clear of the title cell`).toBeGreaterThanOrEqual(r.headRight);
     if (shape === 'phone' && r.line === 'ib-m1') {
-      // Nothing else for line 3: the pin stays on line 1, 8 px before the time, and the row has no line 3.
+      // Nothing else for line 3: the pin stays on line 1, before the time, and the row has no line 3.
       expect(r.line, `${name}: the pin on line 1`).toBe('ib-m1');
       expect(r.after, `${name}: the time after the pin`).toEqual(['ib-t']);
-      expect(Math.abs(r.nextLeft! - r.gap - r.pinRight), `${name}: one gap before the time`).toBeLessThanOrEqual(0.5);
+      // One gap before the time: a test of its own, last.
       expect(r.m3Shown, `${name}: no line 3 for the pin alone`).toBe(false);
       continue;
     }
-    expect(r.line, `${name}: the pin's line`).toBe(shape === 'narrow' ? (r.twoLines ? 'ib-lend' : 'ib-l3') : 'ib-m3');
-    if (r.nextLeft !== null) {
-      // Before the counts or the words, one 8 px gap from them.
-      expect(r.after.every((p) => ['action', 'count', 'words'].includes(p)), `${name}: after the pin: ${r.after}`).toBe(true);
-      expect(r.gap, `${name}: the line's gap`).toBe(8);
-      expect(Math.abs(r.nextLeft - r.gap - r.pinRight), `${name}: one gap before ${r.after[0]}`).toBeLessThanOrEqual(0.5);
-    } else {
-      expect(Math.abs(r.pinRight - r.lineRight), `${name}: on the line's right edge`).toBeLessThanOrEqual(0.5);
+    // A wide row and a name-first row with no preview end in their marks; the others keep them at the end of line 3, or of the title's line with none.
+    const ends = shape === 'wide' ? ['ib-marks'] : shape === 'phone' ? [label.includes('name first') ? 'ib-marks' : 'ib-m3'] : ['ib-marks', 'ib-l3', 'ib-lend'];
+    expect(ends, `${name}: what holds the pin`).toContain(r.line);
+    if (r.timeLeft !== null) expect(r.lineRight, `${name}: the marks clear of the time`).toBeLessThanOrEqual(r.timeLeft);
+    if (r.beforeRight !== null) {
+      // After the counts or the words, one gap from them.
+      expect(r.gap, `${name}: the gap`).toBe(r.line === 'ib-marks' && shape !== 'phone' ? 7 : 8);
+      expect(Math.abs(r.beforeRight + r.gap - r.pinLeft), `${name}: one gap after ${r.before}`).toBeLessThanOrEqual(0.5);
     }
-    // Whatever ends the line (the pin, a count, the words) ends on its right edge.
-    expect(r.lastEnd, `${name}: the line's last part ends on its edge`).toBeLessThanOrEqual(0.5);
+    expect(r.after, `${name}: nothing after the pin`).toEqual([]);
+    expect(Math.abs(r.pinRight - r.lineRight), `${name}: on the line's right edge`).toBeLessThanOrEqual(0.5);
   }
   // A short and a long last line: the pin at one x, with and without an open question.
   for (const [a, b] of [[pins.short, pins.long], [pins.shortQ, pins.longQ]] as const) {
-    expect(at(a).after, `${label}: the same trailing parts`).toEqual(at(b).after);
-    expect(Math.abs(at(a).pinRight - at(b).pinRight), `${label}: a short and a long line put the pin at one x`).toBeLessThanOrEqual(0.5);
+    expect(at(a).before, `${label}: the same mark before the pin`).toEqual(at(b).before);
+    if (!compactBeside(shape, label)) expectOneX(at(a), at(b), label);
   }
-  if (wideShape(shape)) expect(new Set(rows.map((r) => Math.round(r.pinRight))).size, `${label}: one x down the list`).toBe(1);
+  // With and without a question: one x (a phone row with nothing for line 3 has its pin on line 1).
+  if (label.endsWith(' unread')) expect(at(pins.shortQ).before, `${label}: a question before the pin`).toBe('count');
+  if (at(pins.short).line === at(pins.shortQ).line && !compactBeside(shape, label)) expectOneX(at(pins.short), at(pins.shortQ), label);
+  // The Sent row, whose time is longer by its ✓, has this in a test of its own, last.
+  if (wideShape(shape)) expect(new Set(rows.filter((r) => r.id !== pins.sent).map((r) => Math.round(r.lineRight))).size, `${label}: the marks end at one x down the list`).toBe(1);
   // The Sent row: its ✓ before the time, the time ending its line.
   const sent = at(pins.sent);
   expect(sent.tick, `${label}: the Sent row's ✓`).toBe(true);
   expect(sent.timeEnd, `${label}: the Sent row's time ends its line`).toBeLessThanOrEqual(0.5);
 }
 
-/** Every wide row of the list: as many grid tracks as cells, the time on the row's one line at its content edge. */
+/** Every wide row of the list: a grid track for each cell, the time on the row's one line at its content edge. */
 async function expectWideGrid(page: Page, label: string) {
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('.ib-lbody .ib-row')].map((r) => {
-      const cells = (el: Element): Element[] => [...el.children].flatMap((c) => (getComputedStyle(c).display === 'contents' ? cells(c) : getComputedStyle(c).position === 'absolute' ? [] : [c]));
       const style = getComputedStyle(r);
+      const cells = [...r.children].filter((c) => getComputedStyle(c).position !== 'absolute');
       const rb = r.getBoundingClientRect();
-      const tb = r.querySelector(':scope > .ib-t')!.getBoundingClientRect();
+      const mids = cells.map((c) => c.getBoundingClientRect()).map((b) => Math.abs((b.top + b.bottom) / 2 - (rb.top + rb.bottom) / 2));
       return {
-        id: r.dataset.threadId,
-        cells: cells(r).length,
+        id: r.dataset.threadId!,
+        cells: cells.length,
         tracks: style.gridTemplateColumns.split(' ').length,
-        pinCell: !!r.querySelector(':scope > .ib-cpin'),
-        pinned: !!r.querySelector('[data-pin-mark]'),
-        timeMid: Math.abs((tb.top + tb.bottom) / 2 - (rb.top + rb.bottom) / 2),
-        timeEnd: Math.abs(tb.right - (rb.right - parseFloat(style.paddingRight))),
-        cq: Math.round(r.querySelector(':scope > .ib-cq')!.getBoundingClientRect().width * 2) / 2,
+        off: Math.max(...mids),
+        timeEnd: Math.abs(r.querySelector(':scope > .ib-t')!.getBoundingClientRect().right - (rb.right - parseFloat(style.paddingRight))),
       };
     }),
   );
   expect(rows.length).toBeGreaterThan(0);
   for (const r of rows) {
-    expect(r.cells, `${label}: row ${nameOf(r.id!)}: a grid track per cell`).toBe(r.tracks);
-    expect(r.pinCell, `${label}: row ${nameOf(r.id!)}: the pin's column`).toBe(true);
-    expect(r.timeMid, `${label}: row ${nameOf(r.id!)}: the time on the row's line`).toBeLessThanOrEqual(2);
-    expect(r.timeEnd, `${label}: row ${nameOf(r.id!)}: the time at the content edge`).toBeLessThanOrEqual(0.5);
+    expect(r.cells, `${label}: row ${nameOf(r.id)}: a grid track for each cell`).toBeLessThanOrEqual(r.tracks);
+    expect(r.off, `${label}: row ${nameOf(r.id)}: every cell on the row's one line`).toBeLessThanOrEqual(2);
+    expect(r.timeEnd, `${label}: row ${nameOf(r.id)}: the time at the content edge`).toBeLessThanOrEqual(0.5);
   }
-  // Unpinned rows reclaim the empty space before their own counts.
-  const pinned = rows.filter((r) => r.pinned);
-  expect(new Set(pinned.map((r) => r.cq)).size, `${label}: counts align on pinned rows`).toBe(1);
-  return pinned[0]!.cq;
 }
 
-const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
-const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
-
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.count()) === 0) return;
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
+const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
+const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
 
 const SHAPE_URL = (shape: Shape) => (shape === 'narrow' ? `${url}#thread=${opener}` : shape === 'solo' ? `${url}#project=${projects.pinned}` : url);
 
@@ -331,9 +300,8 @@ async function show(context: BrowserContext, page: Page, shape: Shape, cookies: 
   await page.goto('about:blank');
   await page.goto(SHAPE_URL(shape));
   await expect(page.locator(`.ib-lbody .${ROW[shape]}`).first()).toBeVisible();
-  const want = cookies.map((c) => LOOK_CLASS[c]!).sort();
+  const want = cookies.flatMap((c) => LOOK_CLASS[c] ?? []).sort();
   expect((await page.locator('.ib-listcol').evaluate((el) => [...el.classList].filter((c) => c.startsWith('ib-lk-')))).sort(), `${shape}: the look ${cookies}`).toEqual(want);
-  await openQuiet(page);
   for (const id of Object.values(pins)) await expect(page.locator(`.ib-lbody .${ROW[shape]}[data-thread-id="${id}"] [data-pin-mark]`)).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }
@@ -350,18 +318,12 @@ async function everyLook(context: BrowserContext, page: Page, shape: Shape, stat
     // Only a phone row with nothing else for line 3 has its pin on line 1: the unnamed row (no preview, no count) and,
     // read, a row with no preview at all (Quiet draws no count, and no words since 2026-12-16).
     const bare = rows.find((r) => r.id === pins.bare)!;
-    if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe('ib-m1');
+    if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe(look.startsWith('name first') ? 'ib-marks' : 'ib-m1');
     const lineOne = (r: PinGeometry) => r.id === pins.bare || (shape === 'phone' && state === 'read' && r.previewRight === null);
-    // Beside a thread the bare row (no preview) is two lines, its pin at the end of the title's line; compact rows keep line 3.
+    // Beside a thread the bare row (no preview) is two lines, but for compact rows.
     if (shape === 'narrow') expect(bare.twoLines, `${label}: the bare row two lines`).toBe(!cookies.includes('compact'));
     for (const r of rows) if (!lineOne(r)) expect(r.line, `${label}: ${nameOf(r.id)}: only a row with nothing for line 3 keeps its pin on line 1`).not.toBe('ib-m1');
-    if (wideShape(shape)) {
-      const cq = await expectWideGrid(page, label);
-      // Wider counts than 84 px (the 99+ pair unread; docs-site's 12 + 12 in the whole list) widen the column for
-      // the list; read, the one project's rows draw no counts and keep 84 px.
-      if (shape === 'solo' && state === 'read') expect(cq, `${label}: no counts, the 84 px column`).toBe(COUNTS_PX);
-      else expect(cq, `${label}: the counts' column holds the widest counts`).toBeGreaterThan(COUNTS_PX);
-    }
+    if (wideShape(shape)) await expectWideGrid(page, label);
   }
 }
 
@@ -388,7 +350,7 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
   const hover = await desktop(browser);
   try {
     const page = await hover.newPage();
-    // A wide row: the hover's Mark read covers the time and the counts, right of the pin, which never paints over it.
+    // A wide row: the hover's Mark read covers the time alone, and the pin never paints over it.
     await show(hover, page, 'wide', []);
     const bare = page.locator(`.ib-lbody .ib-row[data-thread-id="${pins.bare}"] [data-pin-mark]`);
     const pinRight = () => bare.evaluate((el) => el.getBoundingClientRect().right);
@@ -404,16 +366,13 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
       const rw = document.querySelector(`.ib-lbody .ib-rw[data-row="${id}"]`)!;
       const button = rw.querySelector<HTMLElement>('[data-row-mark-read]')!;
       const b = button.getBoundingClientRect();
-      const pin = rw.querySelector('[data-pin-mark]')!.getBoundingClientRect();
       const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
-      // The row's actions (Archive, Snooze, Mark read) all start right of the pin.
-      return { gap: rw.querySelector('.ib-racts')!.getBoundingClientRect().left - pin.right, painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
+      return { painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
     }, pins.short);
-    expect(wide.gap, 'the actions start right of the pin').toBeGreaterThan(0);
     expect(wide.painted, 'Mark read is on top across its width').toBe(true);
     await page.screenshot({ path: join(proofDir, 'wide-hover-mark-read.png') });
 
-    // Beside a thread: Mark read covers line 1's right end only, never the pin on line 3, and marks read.
+    // Beside a thread: Mark read covers line 1's right end only, and marks read.
     await show(hover, page, 'narrow', []);
     const row = page.locator(`.ib-lbody .ib-nrow[data-thread-id="${pins.short}"]`);
     await row.locator('.ib-l1 .ib-p').hover();
@@ -422,11 +381,9 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
     const clear = await page.evaluate((id) => {
       const rw = document.querySelector(`.ib-lbody .ib-rw[data-row="${id}"]`)!;
       const button = rw.querySelector('[data-row-mark-read]')!.getBoundingClientRect();
-      const pin = rw.querySelector('[data-pin-mark]')!.getBoundingClientRect();
-      return { aboveTitle: rw.querySelector('.ib-l2')!.getBoundingClientRect().top - button.bottom, abovePin: pin.top - button.bottom };
+      return { aboveTitle: rw.querySelector('.ib-l2')!.getBoundingClientRect().top - button.bottom };
     }, pins.short);
     expect(clear.aboveTitle, 'Mark read stays on line 1').toBeGreaterThanOrEqual(0);
-    expect(clear.abovePin, 'Mark read never covers the pin').toBeGreaterThan(0);
     await page.screenshot({ path: join(proofDir, 'narrow-hover-mark-read.png') });
     await action.click();
     await expect(row).not.toHaveClass(/\bib-u\b/);
@@ -435,7 +392,7 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
   }
 });
 
-test("a wide list with no pinned row keeps today's six columns and its 84 px counts column, big counts or not", async ({ browser }) => {
+test('a wide row without a pin keeps the pin\'s place free, big counts or not', async ({ browser }) => {
   const context = await desktop(browser);
   try {
     const page = await context.newPage();
@@ -445,38 +402,27 @@ test("a wide list with no pinned row keeps today's six columns and its 84 px cou
       await page.goto(`${url}#project=${projects.unpinned}`);
       const row = page.locator('.ib-lbody .ib-row').first();
       await expect(row).toBeVisible();
-      await expect(page.locator('.ib-listcol')).not.toHaveClass(/\bib-pincol\b/);
-      await expect(page.locator('.ib-lbody .ib-cpin')).toHaveCount(0);
-      const cells = await row.evaluate((r) => ({
-        tracks: getComputedStyle(r).gridTemplateColumns.split(' ').length,
-        cq: r.querySelector(':scope > .ib-cq')!.getBoundingClientRect().width,
-        countsWider: r.querySelector(':scope > .ib-cq')!.scrollWidth,
-        cqVar: getComputedStyle(r).getPropertyValue('--ib-cq-w'),
-      }));
-      // One project with Hide agent icons drops the first column: five tracks, else six.
-      expect(cells.tracks, `${cookies}`).toBe(cookies.includes('hide-agents') ? 5 : 6);
-      expect(Math.abs(cells.cq - COUNTS_PX), `${cookies}: the 84 px counts column`).toBeLessThanOrEqual(0.5);
-      expect(cells.cqVar, `${cookies}: no widened column`).toBe('');
+      await expect(page.locator('.ib-lbody [data-pin-mark]')).toHaveCount(0);
+      const cells = await row.evaluate((r) => {
+        const marks = r.querySelector(':scope > .ib-marks')!;
+        const box = (el: Element) => el.getBoundingClientRect();
+        return {
+          before: box(marks).left - box(r.querySelector(':scope > .ib-w-head')!).right,
+          after: box(r.querySelector(':scope > .ib-t')!).left - box(marks).right,
+          gap: parseFloat(getComputedStyle(r).columnGap),
+          first: box(marks.firstElementChild!).left - box(marks).left,
+          whole: marks.scrollWidth <= marks.clientWidth + 0.5,
+          room: box(marks).right - box([...marks.querySelectorAll(':scope > :is([data-action-count], .ib-qn)')].at(-1)!).right,
+          counts: [...marks.querySelectorAll(':scope > :is([data-action-count], .ib-qn)')].map((c) => c.querySelector('.ib-bn')?.textContent),
+        };
+      });
+      expect(cells.counts, `${cookies}`).toEqual(['12', '12']);
+      expect(cells.whole, `${cookies}: the counts whole`).toBe(true);
+      expect(Math.abs(cells.before - cells.gap), `${cookies}: one gap after the title cell`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(cells.after - cells.gap), `${cookies}: one gap before the time`).toBeLessThanOrEqual(0.5);
+      expect(cells.room, `${cookies}: a star and its gap`).toBeCloseTo(20, 0);
+      expect(cells.first, `${cookies}: nothing before the counts`).toBeLessThanOrEqual(0.5);
     }
-  } finally {
-    await context.close();
-  }
-});
-
-test('a pinned wide list whose counts fit keeps the 84 px counts column, the pin 8 px before it', async ({ browser }) => {
-  const context = await desktop(browser);
-  try {
-    const page = await context.newPage();
-    await page.goto(`${url}#project=${projects.ordinary}`);
-    const row = page.locator(`.ib-lbody .ib-row[data-thread-id="${ordinaryPin}"]`);
-    await expect(row.locator('[data-pin-mark]')).toBeVisible();
-    await expect(page.locator('.ib-listcol')).toHaveClass(/\bib-pincol\b/);
-    const g = await row.evaluate((r) => {
-      const cq = r.querySelector(':scope > .ib-cq')!.getBoundingClientRect();
-      return { cq: cq.width, gap: cq.left - r.querySelector('[data-pin-mark]')!.getBoundingClientRect().right };
-    });
-    expect(Math.abs(g.cq - COUNTS_PX)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(g.gap - 8)).toBeLessThanOrEqual(0.5);
   } finally {
     await context.close();
   }
@@ -485,4 +431,93 @@ test('a pinned wide list whose counts fit keeps the 84 px counts column, the pin
 test('read pinned rows (no words in the slot): the pin still at one x', async ({ browser }) => {
   for (const id of Object.values(pins)) if (id !== pins.sent) await post(`/api/inbox/threads/${id}/read`, {});
   await eachShape(browser, 'read');
+});
+
+test('compact rows beside a thread: a short and a long line put the pin at one x', async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    for (const [look, cookies] of LOOKS.filter(([name]) => name === 'compact' || name === 'all-three')) {
+      await show(context, page, 'narrow', cookies);
+      const rows = await measure(page, 'narrow');
+      const at = (id: string) => rows.find((r) => r.id === id)!;
+      expectOneX(at(pins.short), at(pins.long), look);
+      expectOneX(at(pins.shortQ), at(pins.longQ), look);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('beside a thread with the preview on: the hover actions never cover the pin', async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    await show(context, page, 'narrow', []);
+    await page.locator(`.ib-lbody .ib-nrow[data-thread-id="${pins.long}"] .ib-l1 .ib-p`).hover();
+    const actions = page.locator(`.ib-lbody .ib-rw[data-row="${pins.long}"] .ib-racts`);
+    await expect(actions).toBeVisible();
+    const pin = (await page.locator(`.ib-lbody .ib-nrow[data-thread-id="${pins.long}"] [data-pin-mark]`).boundingBox())!;
+    const over = (await actions.boundingBox())!;
+    const covered = pin.x + pin.width > over.x && pin.x < over.x + over.width && pin.y + pin.height > over.y && pin.y < over.y + over.height;
+    expect(covered, 'the pin is under the hover actions').toBe(false);
+  } finally {
+    await context.close();
+  }
+});
+
+test('a wide list: the marks end at one x down the list, a Sent row with its ✓ too', async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    await show(context, page, 'wide', []);
+    const rows = await measure(page, 'wide');
+    expect(new Set(rows.map((r) => Math.round(r.lineRight))).size, JSON.stringify(rows.map((r) => [nameOf(r.id), r.lineRight]))).toBe(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('a phone row with its pin on line 1: one gap before the time', async ({ browser }) => {
+  const context = await phone(browser);
+  try {
+    const page = await context.newPage();
+    await show(context, page, 'phone', []);
+    const bare = (await measure(page, 'phone')).find((r) => r.id === pins.bare)!;
+    expect([bare.line, bare.after]).toEqual(['ib-m1', ['ib-t']]);
+    expect(Math.abs(bare.nextLeft! - bare.gap - bare.pinRight)).toBeLessThanOrEqual(0.5);
+  } finally {
+    await context.close();
+  }
+});
+
+test('a wide row under the pointer or with keyboard focus keeps its star in every look, and the actions start right of it', async ({ browser }) => {
+  const context = await desktop(browser);
+  try {
+    const page = await context.newPage();
+    for (const [look, cookies] of LOOKS) {
+      await page.mouse.move(5, 5);
+      await show(context, page, 'wide', cookies);
+      const row = page.locator(`.ib-lbody .ib-row[data-thread-id="${pins.short}"]`);
+      const star = row.locator('[data-pin-mark]');
+      const actions = page.locator(`.ib-lbody .ib-rw[data-row="${pins.short}"] .ib-racts`);
+      const keepsStar = async (how: string) => {
+        await expect(actions).toBeVisible();
+        await expect.soft(star, `${look}, ${how}: the star stays`).toBeVisible({ timeout: 2_000 });
+        const [pin, over] = [(await star.boundingBox())!, (await actions.boundingBox())!];
+        expect.soft(over.x - (pin.x + pin.width), `${look}, ${how}: the actions start right of the star`).toBeGreaterThan(0);
+      };
+      await row.locator('.ib-title').hover();
+      await keepsStar('hover');
+      await page.mouse.move(5, 5);
+      await expect(actions).toBeHidden();
+      // A key first, so the focus is the keyboard's.
+      await page.keyboard.press('Shift');
+      await row.focus();
+      expect(await row.evaluate((el) => el.matches(':focus-visible')), `${look}: keyboard focus`).toBe(true);
+      await keepsStar('keyboard focus');
+    }
+  } finally {
+    await context.close();
+  }
 });

@@ -5,17 +5,23 @@
  * ask: it says so, and Copy keeps the question for later.
  */
 import { useRef, useState } from 'react';
-import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, inboxAgentRuntimeOf, type InboxComposeSession } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { sendThreadName, suggestThreadName } from '../compose/model';
 import { useComposeSessions } from '../compose/useComposeSessions';
+import { useLinkedAgents } from '../compose/useLinkedAgents';
+import type { LinkedMachineFacts } from '../inboxUrl';
 import { HostMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { writeRoute } from '../app/writeRoute';
 
+/** An agent there finds this computer's threads only over a link both ways, with an Inbox whose agents search linked computers. */
+const searchesHere = (facts: LinkedMachineFacts) => facts.both_ways && facts.marks.includes('agent-search');
+
 export function DecisionAsk() {
   const { model, load } = useComposeSessions(true);
+  const linked = useLinkedAgents(true, searchesHere);
   const [text, setText] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -24,17 +30,18 @@ export function DecisionAsk() {
   // One key per question, so a retry after a lost answer is the same Send and never a second thread.
   const sendKey = useRef(newUuid());
 
-  const sessions = model
-    ? model.projects.flatMap((group) =>
-        group.sessions.map((session) => ({
-          host: session.host,
-          session: session.session,
-          name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(session.host, session.runtime) ?? session.host] ?? 'An agent',
-          project: group.project.name,
-          label: session.label ?? null,
-        })),
-      )
-    : null;
+  const named = (session: InboxComposeSession, project: string, machine: string | null) => ({
+    host: session.host,
+    session: session.session,
+    name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(session.host, session.runtime) ?? session.host] ?? 'An agent',
+    project,
+    label: session.label ?? null,
+    machine,
+  });
+  const here = model ? model.projects.flatMap((group) => group.sessions.map((session) => named(session, group.project.name, null))) : null;
+  const all = [...(here ?? []), ...linked.agents.map(({ target, machine, machineName }) => named(target, `${target.project.name} · ${machineName}`, machine))];
+  // Nobody here: nothing is said until the linked computers answered, so "No agent is running" is never taken back.
+  const sessions = here && (all.length > 0 || linked.settled) ? all : null;
   // Sessions come and go while this is open: the choice holds by its session, and falls to the most recent.
   const agent = sessions ? (sessions.find((session) => session.session === chosen) ?? sessions[0] ?? null) : null;
   const question = text.trim();
@@ -51,17 +58,18 @@ export function DecisionAsk() {
     setBusy(true);
     setError(null);
     try {
-      const named = sendThreadName({ edited: false, typed: '' }, suggestThreadName(question));
+      const threadName = sendThreadName({ edited: false, typed: '' }, suggestThreadName(question));
       const sent = await inboxApi.startThread({
         to: { host: agent.host, session: agent.session },
         body: question,
         idempotency_key: sendKey.current,
-        ...('error' in named ? {} : named),
+        ...('error' in threadName ? {} : threadName),
         decision_ask: true,
-      });
+      }, agent.machine);
       writeRoute({ page: 'inbox', project: null, thread: sent.thread_id });
     } catch (cause) {
       // The agent went while this was open: nothing was sent, and the box reads the sessions there are now.
+      if (agent.machine) void linked.readOne(agent.machine);
       if (cause instanceof InboxApiError && cause.code === 'session_not_live') await load();
       else setError(cause instanceof InboxApiError && cause.code !== 'project_unresolved' ? cause.message : 'The message was not sent. Send again to retry.');
     } finally {
@@ -104,7 +112,7 @@ export function DecisionAsk() {
           </button>
         ) : null}
       </form>
-      {sessions && sessions.length > 1 && (
+      {sessions && (sessions.length > 1 || (sessions.length === 1 && linked.waits)) && (
         <div className="ib-dd-who">
           <select aria-label="Which agent" value={agent?.session ?? ''} onChange={(event) => setChosen(event.target.value)} data-ask-who="">
             {sessions.map((session) => (

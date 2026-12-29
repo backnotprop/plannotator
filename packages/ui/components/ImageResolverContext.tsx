@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
 /**
  * What a host makes of an image a document references (`![shot](img/a.png)`,
@@ -57,7 +57,12 @@ export function useImageResolver(): ImageResolver | null {
  * placeholder stays meanwhile, and stays when it fails again. For a picture
  * that may be written after the document names it.
  */
-export type ImageRetry = { key: string | number; retries: (src: string) => boolean };
+export type ImageRetry = {
+  key: string | number;
+  retries: (src: string) => boolean;
+  /** The person can ask too: a failed picture `retries` accepts is a line with this icon, its name and "Try again", there from the start when it is drawn again. */
+  line?: ReactNode;
+};
 
 /** Absent (null), a picture that failed stays failed, as it always has. */
 export const ImageRetryContext = createContext<ImageRetry | null>(null);

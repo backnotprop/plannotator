@@ -5,7 +5,7 @@
 import type { InboxCloudFacts } from "@plannotator/core/inbox-types";
 import { cleanLine } from "./coordinator-fields";
 import { ageWords } from "./coordinator-view";
-import { ghostQuoted } from "./ghost-thread";
+import { shellQuoted } from "./thread-agents";
 
 const STATES = new Set(["awake", "asleep", "waking", "gone"]);
 const NOT_HERE = ["machine", "waits", "beside"] as const;
@@ -73,7 +73,7 @@ export function cloudFactsLines(facts: InboxCloudFacts, now: number): string[] {
     ...(l
       ? [`machine load: memory ${Math.round(l.memory)}%${l.memory_mb ? ` of ${size(l.memory_mb)}` : ""}${l.disk === undefined ? "" : `, disk ${Math.round(l.disk)}%${l.disk_gb ? ` of ${Math.round(l.disk_gb)} GB` : ""}`}, processor ${Math.round(l.cpu)}%, as of ${ago(l.at)} ago`]
       : []),
-    ...(l && l.programs.length > 0 ? [`busiest programs then: ${l.programs.map((p) => `${ghostQuoted(p.name)} (processor ${Math.round(p.cpu)}%, ${size(p.memory_mb)})`).join(", ")}`] : []),
+    ...(l && l.programs.length > 0 ? [`busiest programs then: ${l.programs.map((p) => `${shellQuoted(p.name)} (processor ${Math.round(p.cpu)}%, ${size(p.memory_mb)})`).join(", ")}`] : []),
     ...(c ? [`conversation: ${c.window ? `${Math.min(100, Math.round((c.tokens / c.window) * 100))}% full, ` : ""}${number(c.tokens)}${c.window ? ` of ${number(c.window)}` : ""} tokens, as of ${ago(c.at)} ago`] : []),
     ...(work.length > 0 ? [`work: ${work.join("; ")}`] : []),
   ];

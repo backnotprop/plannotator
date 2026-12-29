@@ -336,6 +336,7 @@ export function createMachineDrafts(options: {
   const shows = (record: HeldDraft | null | undefined): boolean => !!record && (waits(record) || !!record.conflict);
   const uploads = new Map<string, InboxUpload>();
   const draining = new Map<string, Promise<void>>();
+  const previewInflight = new Map<string, Promise<InboxReplyDraft | null>>();
   const again = new Set<string>();
   const retries = new Map<string, { timer: ReturnType<typeof setTimeout> | null; ms: number }>();
   /**
@@ -978,16 +979,43 @@ export function createMachineDrafts(options: {
           const peer = takers.get(row.machine)!;
           let draft = previewDraft(row);
           if (draft === undefined && row.unsent!.reply_at !== null && peer.state === "online") {
-            const answer = await peer.request(`threads/${row.thread_id}/draft`, "", { method: "GET", headers: {}, timeoutMs: PREVIEW_WAIT_MS }).catch(() => null);
-            const body = answer?.ok ? await answer.json().catch(() => null) : null;
-            if (body) {
-              draft = draftOf(body);
-              hear(key(peer.id, row.thread_id), draft);
+            const k = key(peer.id, row.thread_id);
+            let pending = previewInflight.get(k);
+            if (!pending) {
+              pending = (async () => {
+                const answer = await peer.request(`threads/${row.thread_id}/draft`, "", { method: "GET", headers: {}, timeoutMs: PREVIEW_WAIT_MS }).catch(() => null);
+                const body = answer?.ok ? await answer.json().catch(() => null) : null;
+                if (!body) return null;
+                const read = draftOf(body);
+                hear(k, read);
+                return read;
+              })();
+              previewInflight.set(k, pending);
+              void pending.finally(() => {
+                if (previewInflight.get(k) === pending) previewInflight.delete(k);
+              });
             }
+            const fetched = await pending;
+            if (fetched !== null || heard(k) === null) draft = fetched;
           }
           return { ...row, reply_preview: replyDraftPreview(draft) };
         }),
       );
+    },
+    /** Same as `rowsFor`, scanning each peer's list directly without copying/overlaying rows that hold no unsent work. */
+    rowsForPeers(peers: readonly DraftPeer[]): Promise<InboxReplyDraftRow[]> {
+      const candidates: (InboxListRow & { machine: string })[] = [];
+      for (const peer of peers) {
+        if (!peer.list || !inboxMarksHave(peer.list.marks, "reply-drafts")) continue;
+        for (const row of peer.list.rows) {
+          if (inboxRowArchived(row)) continue;
+          const k = key(peer.id, row.thread_id);
+          if (!inboxHasUnsent(row.unsent) && !held.has(k)) continue;
+          const overlaid = held.has(k) ? overlayRow(row) : row;
+          if (inboxHasUnsent(overlaid.unsent)) candidates.push(overlaid);
+        }
+      }
+      return this.rowsFor(peers, candidates);
     },
     /** How many threads hold a draft here for that machine, not landed yet: Unlink says they would be lost. */
     heldCount(machine: string): number {
@@ -1016,6 +1044,7 @@ export function createMachineDrafts(options: {
       if (retry?.timer) clearTimeout(retry.timer);
       retries.delete(machine);
       for (const k of [...known.keys()]) if (k.startsWith(`${machine} `)) known.delete(k);
+      for (const k of [...previewInflight.keys()]) if (k.startsWith(`${machine} `)) previewInflight.delete(k);
       for (const k of [...movedOn]) if (k.startsWith(`${machine} `)) movedOn.delete(k);
       for (const k of [...landedAs.keys()]) if (k.startsWith(`${machine} `)) landedAs.delete(k);
       return lost;

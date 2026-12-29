@@ -266,7 +266,8 @@ test('first visit, dismissal and readings replace setup on both computers', asyn
     await expect(row('opencode')).toContainText('Studio', { timeout: 20000 });
     await expect(row('claude-code')).toHaveCount(2);
     await expect(page.locator('[data-usage-step]')).toHaveCount(0);
-    expect(fakeAgyCalls(mini.bin).every((call) => call === '--version' || call === 'usage --json')).toBe(true);
+    // Besides the usage read, only the New menu's model list (`agy acp`, read once per agy file): never a prompt or a sign-in.
+    expect(fakeAgyCalls(mini.bin).filter((call) => call !== '--version' && call !== 'usage --json' && call !== 'acp')).toEqual([]);
     expect(mini.codex.calls().filter((c) => c.event === 'cli' && c.argv[0] === 'login' && c.argv[1] !== 'status')).toEqual([]);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);

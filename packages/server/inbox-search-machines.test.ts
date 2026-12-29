@@ -154,3 +154,54 @@ test("a machine that never answers costs one wait, Show all pages in the first v
   a.routes.dispose();
   b.routes.dispose();
 });
+
+test("thread search scopes before paging and goes to the exact owner in both directions", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-thread-search-machines-")));
+  roots.push(root);
+  const a = await inbox(root, "a");
+  const b = await inbox(root, "b");
+  const seed = ({ server }: typeof a, name: string) => {
+    const project = server.store.ensureProject({ name, root: join(root, name, "src") });
+    const send = (thread: string, body: string, author = AGENT) =>
+      server.store.sendMessage({ project_id: project.id, author, subject: "Notes", body, thread }).message;
+    const first = send("target", "zebracorn first");
+    const next = send("target", "zebracorn second");
+    send("target", "Unrelated words", { ...AGENT, name: "zebracorn" });
+    for (let i = 0; i < 53; i++) send(`other-${i}`, "zebracorn");
+    return { thread: first.thread_id, messages: [first.id, next.id] };
+  };
+  const inA = seed(a, "a");
+  const inB = seed(b, "b");
+  const offer = async (here: typeof a) => (await (await fetch(`${here.base}/api/inbox/machines/offer`, { method: "POST", body: "{}" })).json()) as Json;
+  const offered = await offer(b);
+  const link = await fetch(`${a.base}/api/inbox/machines/link`, { method: "POST", body: JSON.stringify({ link: offered.link, address: b.base, back: a.base }) });
+  expect(link.status).toBe(201);
+  await until("each Inbox sees the other thread", async () =>
+    rowsOf(await get(a.base, "/api/inbox/threads?machines=1")).some((r) => r.thread_id === inB.thread)
+    && rowsOf(await get(b.base, "/api/inbox/threads?machines=1")).some((r) => r.thread_id === inA.thread));
+  const stateB = await get(b.base, "/api/inbox/threads?machines=1");
+  const aId = rowsOf(stateB).find((r) => r.thread_id === inA.thread)?.project?.machine
+    ?? ((await get(b.base, "/api/inbox/machines")).machines as Json[]).find((m) => !m.self)?.id;
+  const directions = [[a.base, offered.machine.id as string, inB], [b.base, aId as string, inA]] as const;
+  for (const [base, owner, target] of directions) {
+    expect(owner).toMatch(/^ibx_/);
+    const url = `/api/inbox/m/${owner}/search?thread=${target.thread}`;
+    await until("owner search index", async () => (await get(base, `${url}&q=zebracorn`)).indexing === false);
+    const first = await get(base, `${url}&q=zebracorn&limit=1&sort=newest`);
+    const next = await get(base, `${url}&q=zebracorn&limit=1&sort=newest&offset=1`);
+    for (const page of [first, next]) {
+      expect(page.thread).toBe(target.thread);
+      expect(page.hits).toEqual(target.messages);
+      expect(page.totals).toMatchObject({ messages: 2, threads: 0, projects: 0, files: 0 });
+      expect(page.groups.messages[0].thread_id).toBe(target.thread);
+    }
+    expect(new Set([first.groups.messages[0].id, next.groups.messages[0].id])).toEqual(new Set(target.messages));
+    const blank = await get(base, url);
+    expect(blank.recent).toBeNull();
+    expect(blank.totals.messages).toBe(0);
+    expect(blank.recent_searches).toBeUndefined();
+    const lexical = await get(base, `${url}&q=%22zebracorn%20first%22`);
+    expect(lexical.groups.messages.map((row: Json) => row.id)).toEqual([target.messages[0]]);
+  }
+  expect((await fetch(`${a.base}/api/inbox/search?thread=bad&q=zebracorn`)).status).toBe(400);
+}, 60_000);

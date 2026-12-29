@@ -7,17 +7,28 @@ import { ContextNoteChip } from '../../contextNotes/ContextNotes';
 import { rangeWord } from '../../contextNotes/model';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
-import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
+import type { IndexedQuestion, QuestionAnswer, QuestionStatus } from '@plannotator/core/question-block';
+import { QuestionFootContext, type QuestionFootTools } from '@plannotator/ui/components/QuestionFoot';
+import { QuestionEnlarged } from '../QuestionEnlarge/QuestionEnlarge';
+import { pickWords } from '../../components/ReplacedQuestion';
 import { DontAskFooterEnd } from '../../components/DontAsk';
 import { TryPrototypeTab } from '../../components/prototypeOptions';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';
+import { isQuestionAnswerEmpty } from '@plannotator/core/question-block';
 import { ARCHIVE_CLOSED_STATUS, closedByArchive } from '../../fileQuestions';
+import { endedWithoutAnswer } from '../endedElsewhere';
+import type { ClosingQuestion } from '../../thread/pendingReply';
 
 /** An unsent pick's tag on its card (statusLabel). */
 // A pick saved and not sent is part of the person's draft (approval "inbox-reply-drafts": "Draft" replaces "Not sent").
-const NOT_SENT_STATUS = { label: 'Draft', tone: 'open' } as const;
+const NOT_SENT_STATUS = { label: 'Draft', tone: 'open', mark: 'picked' } as const;
+const STATE_WORDS: Record<Exclude<QuestionStatus, 'answered'>, string> = { open: 'Open', skipped: 'Skipped', settled: 'Settled' };
+/** The status line's first word (thread/questionFooter.ts), which the card says itself. */
+const STATE_WORD = /^(?:Picked|Skipped|Sent|Answered)(?: ·)?\s*/;
+
+const noFooter = () => null;
 
 /** What the body's question cards, action items and context notes draw from the host. */
 export function useQuestionCards({
@@ -38,7 +49,8 @@ export function useQuestionCards({
   noteAtLine,
   notesRef,
   refRepo,
-}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'skipStays' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
+  hideQuestionStatus,
+}: Pick<MessageBodyProps, 'hideQuestionStatus' | 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'skipStays' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
@@ -48,15 +60,17 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, hideQuestionStatus ? footerFor : noFooter);
   // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
   // while its field is open.
   const footerEnd = useContext(DontAskFooterEnd);
   const footerEndRef = useRef(footerEnd);
   footerEndRef.current = footerEnd;
+  // An ended card says why under its prompt (statusLabel's `ended`), not again in its foot.
+  const endedOf = (question: IndexedQuestion) => endedWithoutAnswer(message.questions?.find((q) => q.key === question.question.key), !!movedThread);
   const renderFooter = useCallback(
-    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? statusFooter(question),
-    [statusFooter, footerEnd],
+    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? (endedOf(question) ? null : statusFooter(question)),
+    [statusFooter, footerEnd, message.questions, movedThread],
   );
   // Replaced questions: the host's Quiet card in place of the answer card, and
   // the newer card's "Replaces …" line. Kept stable across renders.
@@ -141,7 +155,7 @@ export function useQuestionCards({
     (indexed: IndexedQuestion) => {
       // "Try prototypes" when the window steps between several options' pages.
       const pages = prototypePageCount(indexed.question, message, projectRoot);
-      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key)} /> : null;
+      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key, indexed.question)} /> : null;
     },
     [message, projectRoot],
   );
@@ -162,11 +176,38 @@ export function useQuestionCards({
   const statusLabel = useCallback(
     (question: IndexedQuestion, status: QuestionStatus) => {
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
-      if (status !== 'answered' && status !== 'skipped') return undefined;
-      return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
+      const ended = endedOf(question);
+      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return { ...ARCHIVE_CLOSED_STATUS, ended };
+      if (ended) return { label: 'Skipped', tone: 'skip' as const, mark: 'skipped' as const, ended };
+      // Answered, with nothing of the answer that reads (threadReadable.ts): never "Open".
+      const answered = status === 'answered' || status === 'skipped' || (wire?.state !== 'open' && !!wire?.answer && (!!wire.answer.unread || isQuestionAnswerEmpty(wire.answer)));
+      if (!answered || !wire) return undefined;
+      if (wire.state === 'open' || wire.state === 'picked') return NOT_SENT_STATUS;
+      return status === 'answered' || status === 'skipped' ? undefined : { label: 'Answered', tone: 'ok' as const, mark: 'answered' as const };
     },
     [message.questions, movedThread],
   );
-  return { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
+  // The card's words above its question, and what a closed one shrinks to. Not in its large view, opened to read it whole.
+  const tools = useContext(QuestionFootContext);
+  const large = useContext(QuestionEnlarged);
+  const footers = (message.questions ?? []).map((q) => footerFor(q.key));
+  const footersKey = footers.join('\n');
+  const footTools = useMemo<QuestionFootTools>(() => {
+    const state = (question: IndexedQuestion, answer: QuestionAnswer | undefined, status: QuestionStatus) => {
+      const at = message.questions?.findIndex((q) => q.key === question.question.key) ?? -1;
+      const wire: ClosingQuestion | undefined = message.questions?.[at];
+      const label = statusLabel(question, status);
+      const unsent = wire?.state === 'open' || wire?.state === 'picked';
+      if (label && 'ended' in label && label.ended) return { word: label.label, closed: !large, said: label.ended };
+      const skipped = !!answer?.skipped;
+      const word = label && label !== NOT_SENT_STATUS ? label.label : skipped ? 'Skipped' : status !== 'answered' && label !== NOT_SENT_STATUS ? STATE_WORDS[status] : unsent ? 'Picked' : 'Answered';
+      // A note alone leaves it open: when the note was saved is not a time of the question's.
+      const time = (word === 'Open' && wire?.state === 'picked' ? '' : footers[at]?.replace(STATE_WORD, '')) || undefined;
+      const said = answer ? (skipped ? answer.note : pickWords(answer) || answer.note) : undefined;
+      return { word, time, closed: !large && (skipped || (!unsent && !!wire) || !!wire?.closing), said: said || undefined, note: answer?.note && said !== answer.note ? answer.note : undefined, answered: word === 'Answered' };
+    };
+    return { ...tools, state };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the footers by their words.
+  }, [tools, large, message.questions, statusLabel, footersKey]);
+  return { footTools, renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
 }

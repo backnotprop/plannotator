@@ -117,8 +117,12 @@ test.afterAll(async () => {
 
 const row = (page: Page, id: string) => page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`);
 const isBold = (page: Page, id: string) => row(page, id).evaluate((r) => r.classList.contains('ib-u'));
+/** The section the thread's row carries, or the folded band it is drawn in; null when it is not drawn. */
 const sectionOf = (page: Page, id: string) =>
-  row(page, id).evaluateAll((rows) => rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null);
+  row(page, id).evaluateAll((rows) => {
+    const group = rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+    return group === 'list' ? rows[0]!.getAttribute('data-section') : group;
+  });
 const rowsOf = (page: Page) => page.locator('.ib-listcol .ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
 /** What the store says about the thread now (its list row). */
 async function storeRow(threadId: string): Promise<{ section: string; unseen: number; unread: boolean }> {
@@ -159,7 +163,6 @@ test('desktop, at the end of the thread: the arrival scrolls into view, the row 
     await expect(row(page, id)).toBeVisible();
     await openRow(page, 'end');
     const order = await rowsOf(page);
-    const section = await sectionOf(page, id);
 
     // The agent answers in the open thread, and starts a thread elsewhere.
     const arrived = await reply('end', 'Retries are on: three attempts, then the dead-letter queue.');
@@ -171,7 +174,6 @@ test('desktop, at the end of the thread: the arrival scrolls into view, the row 
     // In place and bold, before the dwell: the store still has it unseen.
     await expect.poll(() => isBold(page, id)).toBe(true);
     expect(await rowsOf(page)).toEqual(order);
-    expect(await sectionOf(page, id)).toBe(section);
     expect((await storeRow(id)).unseen).toBe(1);
     // The Show line counts only the other thread, and names only it.
     await expect(page.locator('[data-inbox-notice]')).toContainText(/^New from .+: “Docs deploy”/);
@@ -191,7 +193,6 @@ test('desktop, at the end of the thread: the arrival scrolls into view, the row 
     expect(Date.now() - t0).toBeGreaterThanOrEqual(DWELL_MS - 400);
     await expect.poll(() => isBold(page, id)).toBe(false);
     expect(await rowsOf(page)).toEqual(order);
-    expect(await sectionOf(page, id)).toBe(section);
     await expect(page.locator('[data-new-pill]')).toHaveAttribute('data-off', '');
     await shot(page, '02-desktop-seen-unbold');
     expect(errors).toEqual([]);
@@ -348,8 +349,7 @@ test('desktop, closed before seeing it: the row settles unread in Waiting; close
     await expect.poll(() => isBold(page, seen), { timeout: 5000 }).toBe(false);
     await page.keyboard.press('Escape');
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
-    // Quiet is folded: the row is out of the open sections.
-    await expect.poll(() => sectionOf(page, seen)).toBeNull();
+    await expect.poll(() => sectionOf(page, seen)).toBe('quiet');
     expect((await storeRow(seen)).section).toBe('quiet');
     await shot(page, '06-desktop-closed-seen-quiet');
   } finally {

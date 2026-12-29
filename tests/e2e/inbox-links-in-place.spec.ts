@@ -427,10 +427,7 @@ for (const view of ['desktop', 'phone'] as const) {
         await openFirstThread(page);
         await press(inMessage('project alpha')(page));
         await expect(page).toHaveURL(`${world.origin}/#project=${world.project}`, { timeout: 5_000 });
-        // Quiet starts folded (a read thread with nothing waiting sits there): open it, then every row is drawn.
         await expect(page.locator('.ib-lbody [data-thread-id]:visible').first()).toBeVisible();
-        const quiet = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band[aria-expanded="false"]');
-        if (await quiet.count()) await press(quiet.first());
         // The rows drawn, so a failure says what the list shows.
         const rows = () =>
           page.evaluate(() => [...new Set([...document.querySelectorAll('.ib-lbody [data-thread-id]')].filter((el) => el.getClientRects().length > 0).map((el) => el.getAttribute('data-thread-id')))].sort());

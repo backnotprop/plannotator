@@ -43,7 +43,7 @@ import { useSkillReferenceAutocomplete } from '../../../hooks/useSkillReferenceA
 import type { SkillCatalogEntry } from '../../../utils/skillReferences';
 import type { MentionPerson, MentionSource } from '../../../utils/mentions';
 import { holdsImeEscape, isImeCompositionKey } from '../../../utils/commentSubmitKey';
-import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldThreadPicker, FieldThreadPickerHost, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
+import type { ComposerCommand, FieldMentionReader, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldThreadPicker, FieldThreadPickerHost, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
 import { REPLY_BOX_WORDS } from '../reply/words';
 import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from './caretMenu';
 import { isPhone } from './phone';
@@ -68,6 +68,8 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
   value: string;
   /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
   wordsAway?: boolean;
+  /** Which text this is, for a field that swaps between two (`useMentionAutocomplete`). */
+  textKey?: object;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -112,6 +114,11 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
    * Inbox's floating drafts pass `typed`: typed `[[` picks and pasted links, while its row menu keeps opening the thread.
    */
   mentionReach?: 'all' | 'typed';
+  /**
+   * The words answer no thread yet (the Inbox's New message): who they go to. `mentionThread` is then the draft's own
+   * id, where its mentions are kept. Absent: a reply, read by its thread's agent.
+   */
+  mentionReader?: FieldMentionReader;
   /** Where those mentions are kept (the Inbox's threadMentions.ts `createThreadMentions`). Absent: the part's own. Keep its identity stable. */
   mentionScope?: Scope;
   /**
@@ -148,6 +155,7 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
   wordsAway = false,
+  textKey,
   onChange,
   onKeyDown,
   enterPicks = false,
@@ -168,6 +176,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   mentionThread,
   mentionScope,
   mentionReach,
+  mentionReader,
   lead,
   onFocus,
   rows = 2,
@@ -199,7 +208,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
   // A hook part: the same one for the field's life (`parts` keeps its identity).
   const useThreadMentions = parts?.useThreadMentions ?? useNoThreadMentions;
-  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, reach: mentionReach, scope: mentionScope });
+  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, reach: mentionReach, scope: mentionScope, reader: mentionReader });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {
@@ -235,6 +244,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const tagsPart = parts?.tags;
   const options = tagsPart ? tags?.options : undefined;
   const onTagsChange = tags?.onChange;
+  const tagsRestore = tags?.restore;
   const tagsNone = words?.tagsNone ?? REPLY_BOX_WORDS.tagsNone;
   const tagsCount = words?.tagsCount ?? REPLY_BOX_WORDS.tagsCount;
   const people = useMemo(() => (options && tagsPart ? tagsPart.people(options) : NO_PEOPLE), [options, tagsPart]);
@@ -245,17 +255,19 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
             people,
             kinds: ['agent'],
             matchDetail: false,
+            ...(tagsPart.match ? { match: (query: string, tagged: ReadonlySet<string>) => tagsPart.people(tagsPart.match!(options, query, tagged)) } : {}),
             // Only a bare `@` with nobody to offer says so; a query nobody matches closes the picker (prose after a tag).
             emptyNotice: options.length === 0 ? tagsNone : null,
             tokenClassName: TAG_TOKEN_CLASS,
             onMentionsChange: (ids) => onTagsChange?.(ids),
+            ...(tagsRestore && tagsRestore.length > 0 ? { restoreIds: tagsRestore } : {}),
             // A session on an older Plannotator: nothing is inserted; say why.
             onPickBlocked: (person) => setAnnounce(`${person.label}: ${tagsPart.updateWords}.`),
           }
         : undefined,
-    [options, tagsPart, people, onTagsChange, tagsNone],
+    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, textKey, firstActive: enterPicks || !!tagsPart?.match });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
   const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });
@@ -267,7 +279,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // life. Its list waits while the `@`, `/` or `#` list is open, so only one list has the keys.
   const pickerPart = parts?.threadPicker;
   const useThreadPicker = pickerPart?.use ?? useNoThreadPicker;
-  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks });
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks, reader: mentionReader });
   const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
   const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
   const [threadShown, setThreadShown] = useState(false);

@@ -1,19 +1,13 @@
 /**
- * Every group in the list closes and opens by a click on its header
- * (approval "inbox-list-groups-close"). What is proved, on the window's own
- * InboxList: each group's header is a button with aria-expanded that hides and
- * shows its rows; its only chevron is a decorative one that shows at once
- * while the pointer is on the header, or on keyboard focus, never on a touch
- * (owner, 2026-11-08: no wait, as the sidebar's sections); for someone
- * who never closed one, Quiet and Snoozed start closed and every other group
- * open; the choice is this browser's (storage) and survives a remount, while
- * the tour's list ignores it; something new inside a closed group bolds its
- * count without opening it, and opening then closing again clears that;
- * closed Stopped and Holding up work keep the warning triangle; focus in a row
- * of the group that closes goes to its header; with cookies that are not kept,
- * a header still toggles its group. A closed header looks exactly as an open
- * one (owner's correction): same fill, words and weight, no outline; only a
- * count with something new goes bold. The list's keys: ↓ ↑ stop on the headers,
+ * The list's folded bands (Snoozed, Shipping, Done) close and open by a click on their header (approval
+ * "inbox-list-groups-close"). What is proved, on the window's own InboxList: a band's header is a button with
+ * aria-expanded that hides and shows its rows; its only chevron is a decorative one that shows at once while the
+ * pointer is on the header, or on keyboard focus, never on a touch (owner, 2026-11-08: no wait, as the sidebar's
+ * sections); every band starts closed; the choice is this browser's (storage) and survives a remount, while the tour's
+ * list ignores it, and a cookie naming the removed groups changes nothing; something new inside a closed band bolds
+ * its count without opening it; focus in a row of the band that closes goes to its header; with cookies that are not
+ * kept, a header still toggles its band. A closed header looks exactly as an open one (owner's correction): same fill,
+ * words and weight, no outline; only a count with something new goes bold. The list's keys: ↓ ↑ stop on the headers,
  * while Home End and J K (no thread open) go to threads only.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -30,7 +24,8 @@ const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { LIST_GROUPS_COOKIE } = await import('./listGroups');
-const { listKeyTarget } = await import('./listKeys');
+const { listKeyTarget, LIST_STOPS } = await import('./listKeys');
+const { listStops, stopElement } = await import('./listRows');
 const { loadCascade } = await import('./cssCascade.testing');
 const CSS = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -85,21 +80,17 @@ function row(id: string, section: InboxSectionId, extra: Partial<InboxListRow> =
   } as InboxListRow;
 }
 
-// This Inbox's own groups: Tagged you comes only from a Spaces server (listTaggedSection.test.tsx); Landed only in a curated super thread.
-const LABELS: Record<Exclude<InboxListGroupId, 'priority' | 'archived' | 'tagged' | 'shipping' | 'done' | 'landed'>, string> = {
-  stopped: 'Stopped on you',
-  holding: 'Holding up work',
-  waiting: 'Waiting on you',
-  new: 'New since you looked',
-  sent: 'Sent',
-  quiet: 'Quiet',
-  snoozed: 'Snoozed',
-};
-const GROUPS = Object.keys(LABELS) as (keyof typeof LABELS)[];
-const section = (id: keyof typeof LABELS, threads: InboxListRow[]): InboxListSection => ({ id, label: LABELS[id], threads });
-/** One row in every group (the Snoozed band's a snoozed Stopped row), plus `more` rows by group. */
-function sections(more: Partial<Record<InboxListGroupId, InboxListRow[]>> = {}): InboxListSection[] {
-  return GROUPS.map((id) => section(id, [row(`t_${id}`, id === 'snoozed' ? 'stopped' : id), ...(more[id] ?? [])]));
+const LABELS = { snoozed: 'Snoozed', shipping: 'Shipping', done: 'Done' } as const;
+type Band = keyof typeof LABELS;
+const GROUPS = Object.keys(LABELS) as Band[];
+/** Three rows in the list, one in every band (the Snoozed band's a snoozed Stopped row), plus `more` rows by band. */
+function sections(more: Partial<Record<Band, InboxListRow[]>> = {}): InboxListSection[] {
+  return [
+    { id: 'stopped', label: 'Stopped on you', threads: [row('t_stopped', 'stopped')] },
+    { id: 'waiting', label: 'Waiting on you', threads: [row('t_waiting', 'waiting')] },
+    { id: 'quiet', label: 'Quiet', threads: [row('t_quiet', 'quiet')] },
+    ...GROUPS.map((id) => ({ id, label: LABELS[id], threads: [row(`t_${id}`, id === 'snoozed' ? 'stopped' : 'quiet'), ...(more[id] ?? [])] })),
+  ];
 }
 
 function draw(list: InboxListSection[], opts: { remember?: boolean } = {}): void {
@@ -137,7 +128,7 @@ function remount(list: InboxListSection[], opts: { remember?: boolean } = {}): v
   draw(list, opts);
 }
 
-const group = (id: InboxListGroupId) => host!.querySelector<HTMLElement>(`[data-section-id="${id}"]`)!;
+const group = (id: InboxListGroupId | 'list') => host!.querySelector<HTMLElement>(`[data-section-id="${id}"]`)!;
 const header = (id: InboxListGroupId) => group(id).querySelector<HTMLButtonElement>('button.ib-band')!;
 const isOpen = (id: InboxListGroupId) => header(id).getAttribute('aria-expanded') === 'true';
 const rowsIn = (id: InboxListGroupId) => group(id).querySelectorAll('[data-thread-id]').length;
@@ -146,33 +137,29 @@ const click = (el: HTMLElement) => act(() => el.click());
 /** The header's icons but the closed group's warning triangle and its decorative chevron. */
 const otherIcons = (id: InboxListGroupId) => [...header(id).querySelectorAll('svg')].filter((svg) => !svg.closest('.ib-zband-tri') && !svg.classList.contains('ib-band-chev'));
 
-test.skipIf(!hasDom)('every header is a button that closes and opens its group; defaults as before', () => {
+test.skipIf(!hasDom)('every header is a button that closes and opens its band; all start closed', () => {
   if (!hasDom) return;
   draw(sections());
+  expect(GROUPS.filter(isOpen)).toEqual([]);
   for (const id of GROUPS) {
     const band = header(id);
     expect(band.tagName).toBe('BUTTON');
     expect(band.getAttribute('type')).toBe('button');
-    // One chevron, hidden from a screen reader (aria-expanded says open or closed); the only other icon a header
-    // may hold is the closed group's warning triangle.
+    // One chevron, hidden from a screen reader (aria-expanded says open or closed).
     expect(otherIcons(id)).toHaveLength(0);
     const chevs = band.querySelectorAll('svg.ib-band-chev');
     expect(chevs).toHaveLength(1);
     expect(chevs[0]!.getAttribute('aria-hidden')).toBe('true');
-  }
-  // Someone who never closed a group: Quiet and the Snoozed band closed, everything else open.
-  expect(GROUPS.filter(isOpen)).toEqual(['stopped', 'holding', 'waiting', 'new', 'sent']);
-  for (const id of GROUPS) {
-    const was = isOpen(id);
-    expect(rowsIn(id)).toBe(was ? 1 : 0);
+    expect(rowsIn(id)).toBe(0);
     click(header(id));
-    expect(isOpen(id)).toBe(!was);
-    expect(rowsIn(id)).toBe(was ? 0 : 1);
-    expect(otherIcons(id)).toHaveLength(0);
+    expect(isOpen(id)).toBe(true);
+    expect(rowsIn(id)).toBe(1);
     click(header(id));
-    expect(isOpen(id)).toBe(was);
-    expect(rowsIn(id)).toBe(was ? 1 : 0);
+    expect(isOpen(id)).toBe(false);
+    expect(rowsIn(id)).toBe(0);
   }
+  // A snoozed row that is stopped on the person draws the triangle while its band is folded.
+  expect(header('snoozed').querySelector('[data-snooze-blocker][data-stopped]')).not.toBeNull();
 });
 
 /** The header's chevron is showing (inbox.css fades it in on `data-chev`). */
@@ -191,141 +178,102 @@ test.skipIf(!hasDom)('a header shows its chevron at once while the pointer is on
     draw(sections());
     const cascade = loadCascade(CSS);
     const chev = (id: InboxListGroupId) => header(id).querySelector('svg.ib-band-chev')!;
-    // The pointer on the header: shown with no wait, and drawn (opacity 1), open or closed; gone on leave.
-    pointer(header('waiting'), 'pointerover');
-    expect(chevShown('waiting')).toBe(true);
-    expect(cascade.resolved(chev('waiting'), 'opacity')).toBe('1');
-    expect(chevShown('stopped')).toBe(false);
-    click(header('waiting'));
-    expect(isOpen('waiting')).toBe(false);
-    expect(chevShown('waiting')).toBe(true);
-    pointer(header('waiting'), 'pointerout');
-    expect(chevShown('waiting')).toBe(false);
-    pointer(header('quiet'), 'pointerover');
-    expect(isOpen('quiet')).toBe(false);
-    expect(chevShown('quiet')).toBe(true);
-    pointer(header('quiet'), 'pointerout');
+    // The pointer on the header: shown with no wait, and drawn (opacity 1), closed or open; gone on leave.
+    pointer(header('done'), 'pointerover');
+    expect(chevShown('done')).toBe(true);
+    expect(cascade.resolved(chev('done'), 'opacity')).toBe('1');
+    expect(chevShown('snoozed')).toBe(false);
+    click(header('done'));
+    expect(isOpen('done')).toBe(true);
+    expect(chevShown('done')).toBe(true);
+    pointer(header('done'), 'pointerout');
+    expect(chevShown('done')).toBe(false);
     // A touch shows nothing, however long.
-    pointer(header('new'), 'pointerover', 'touch');
+    pointer(header('snoozed'), 'pointerover', 'touch');
     wait(2000);
-    expect(chevShown('new')).toBe(false);
+    expect(chevShown('snoozed')).toBe(false);
     // Keyboard focus: at once; gone when focus leaves.
-    act(() => header('sent').focus());
-    expect(chevShown('sent')).toBe(true);
-    act(() => header('sent').blur());
-    expect(chevShown('sent')).toBe(false);
+    act(() => header('shipping').focus());
+    expect(chevShown('shipping')).toBe(true);
+    act(() => header('shipping').blur());
+    expect(chevShown('shipping')).toBe(false);
   } finally {
     jest.useRealTimers();
   }
 });
 
-test.skipIf(!hasDom)('the chevron is hidden until shown, and points right on a closed group and down on an open one', () => {
+test.skipIf(!hasDom)('the chevron is hidden until shown, and points right on a closed band and down on an open one', () => {
   if (!hasDom) return;
   draw(sections());
+  click(header('done'));
   const cascade = loadCascade(CSS);
   const chev = (id: InboxListGroupId) => header(id).querySelector('svg.ib-band-chev')!;
-  expect(cascade.resolved(chev('stopped'), 'opacity')).toBe('0');
-  expect(cascade.resolved(chev('stopped'), 'rotate')).toBe('90deg');
-  expect(cascade.resolved(chev('quiet'), 'rotate') ?? 'none').not.toBe('90deg');
+  expect(cascade.resolved(chev('done'), 'opacity')).toBe('0');
+  expect(cascade.resolved(chev('done'), 'rotate')).toBe('90deg');
+  expect(cascade.resolved(chev('snoozed'), 'rotate') ?? 'none').not.toBe('90deg');
 });
 
-test.skipIf(!hasDom)('the closed groups are this browser’s, kept across a remount; the tour ignores them', () => {
+test.skipIf(!hasDom)('the open bands are this browser’s, kept across a remount; the tour ignores them; a cookie naming the removed groups hides no row', () => {
   if (!hasDom) return;
+  stored.set(LIST_GROUPS_COOKIE, 'waiting:1762400000000,quiet:open');
   draw(sections());
-  click(header('waiting'));
-  click(header('new'));
-  click(header('quiet'));
-  expect(stored.get(LIST_GROUPS_COOKIE)).toMatch(/waiting:\d+/);
+  expect(group('list').querySelectorAll('[data-thread-id]')).toHaveLength(3);
+  click(header('done'));
+  expect(stored.get(LIST_GROUPS_COOKIE)).toContain('done:open');
   remount(sections());
-  expect(isOpen('waiting')).toBe(false);
-  expect(isOpen('new')).toBe(false);
-  expect(isOpen('quiet')).toBe(true);
-  expect(isOpen('stopped')).toBe(true);
-  expect(rowsIn('waiting')).toBe(0);
-  expect(rowsIn('quiet')).toBe(1);
-  // Opened again: the group is back to its default and leaves the cookie.
-  click(header('waiting'));
-  click(header('new'));
-  expect(stored.get(LIST_GROUPS_COOKIE)).toBe('quiet:open');
-  // The tour draws every group at its default whatever this browser chose, and does not keep its toggles.
-  click(header('stopped'));
+  expect(GROUPS.filter(isOpen)).toEqual(['done']);
+  expect(rowsIn('done')).toBe(1);
+  // The tour draws every band closed whatever this browser chose, and does not keep its toggles.
   const before = stored.get(LIST_GROUPS_COOKIE);
   remount(sections(), { remember: false });
-  expect(GROUPS.filter(isOpen)).toEqual(['stopped', 'holding', 'waiting', 'new', 'sent']);
-  click(header('waiting'));
-  expect(isOpen('waiting')).toBe(false);
+  expect(GROUPS.filter(isOpen)).toEqual([]);
+  click(header('snoozed'));
+  expect(isOpen('snoozed')).toBe(true);
   expect(stored.get(LIST_GROUPS_COOKIE)).toBe(before);
 });
 
-test.skipIf(!hasDom)('something new inside a closed group bolds its count and never opens it', () => {
+test.skipIf(!hasDom)('something new inside a closed band bolds its count and never opens it', () => {
   if (!hasDom) return;
   draw(sections());
-  click(header('new'));
-  click(header('waiting'));
-  expect(count('new').hasAttribute('data-new')).toBe(false);
+  expect(count('done').hasAttribute('data-new')).toBe(false);
   const now = new Date(Date.now() + 1000).toISOString();
-  // New: an agent's message after the close. Waiting: only an old row the person marked unread (no new message).
-  draw(
-    sections({
-      new: [row('t_news', 'new', { last_at: now, last_agent_at: now })],
-      waiting: [row('t_old', 'waiting', { last_at: now })],
-    }),
-  );
-  expect(isOpen('new')).toBe(false);
-  expect(rowsIn('new')).toBe(0);
-  expect(count('new').hasAttribute('data-new')).toBe(true);
-  expect(count('new').textContent).toContain('2');
-  expect(count('waiting').hasAttribute('data-new')).toBe(false);
-  // Read rows (not unread) arriving in a closed group are not news either.
-  draw(sections({ quiet: [row('t_read', 'quiet', { last_at: now, last_agent_at: now })] }));
-  expect(count('quiet').hasAttribute('data-new')).toBe(false);
-  // Opened and closed again: counted from the new close, the bold goes.
-  draw(sections({ new: [row('t_news', 'new', { last_at: now, last_agent_at: now })] }));
-  expect(count('new').hasAttribute('data-new')).toBe(true);
-  click(header('new'));
-  expect(count('new').hasAttribute('data-new')).toBe(false);
-  expect(rowsIn('new')).toBe(2);
+  // Done: an agent's message. Shipping: only an old row the person marked unread (no new message).
+  const news = { done: [row('t_news', 'new', { last_at: now, last_agent_at: now })], shipping: [row('t_old', 'waiting', { last_at: now })] };
+  draw(sections(news));
+  expect(isOpen('done')).toBe(false);
+  expect(rowsIn('done')).toBe(0);
+  expect(count('done').hasAttribute('data-new')).toBe(true);
+  expect(count('shipping').hasAttribute('data-new')).toBe(false);
+  click(header('done'));
+  expect(count('done').hasAttribute('data-new')).toBe(false);
+  expect(rowsIn('done')).toBe(2);
 });
 
-test.skipIf(!hasDom)('closed Stopped and Holding up work keep the warning triangle; other closed groups have none', () => {
+test.skipIf(!hasDom)('focus in a row of the band that closes moves to its header', () => {
   if (!hasDom) return;
   draw(sections());
-  const tri = (id: InboxListGroupId) => header(id).querySelector('[data-folded-blocker]');
-  for (const id of ['stopped', 'holding', 'waiting'] as const) expect(tri(id)).toBeNull();
-  for (const id of ['stopped', 'holding', 'waiting'] as const) click(header(id));
-  expect(tri('stopped')?.hasAttribute('data-stopped')).toBe(true);
-  expect(tri('holding')).not.toBeNull();
-  expect(tri('holding')?.hasAttribute('data-stopped')).toBe(false);
-  expect(tri('waiting')).toBeNull();
-  // The Snoozed band keeps today's: a snoozed Stopped row draws the stopped triangle while it is folded.
-  expect(header('snoozed').querySelector('[data-snooze-blocker][data-stopped]')).not.toBeNull();
-});
-
-test.skipIf(!hasDom)('focus in a row of the group that closes moves to its header', () => {
-  if (!hasDom) return;
-  draw(sections());
-  const focusable = group('waiting').querySelector<HTMLElement>('[data-thread-id]')!;
-  act(() => focusable.focus());
+  click(header('done'));
+  act(() => group('done').querySelector<HTMLElement>('[data-thread-id]')!.focus());
   // A click that does not move focus itself (Safari does not focus a clicked button).
-  click(header('waiting'));
-  expect(isOpen('waiting')).toBe(false);
-  expectFocusOn(header('waiting'), 'the Waiting header');
+  click(header('done'));
+  expect(isOpen('done')).toBe(false);
+  expectFocusOn(header('done'), 'the Done header');
   // Focus elsewhere stays where it is.
-  const other = group('stopped').querySelector<HTMLElement>('[data-thread-id]')!;
+  const other = group('list').querySelector<HTMLElement>('[data-thread-id]')!;
   act(() => other.focus());
-  click(header('new'));
-  expectFocusOn(other, 'the Stopped row');
+  click(header('snoozed'));
+  expectFocusOn(other, 'a list row');
 });
 
-test.skipIf(!hasDom)('with storage that keeps nothing (cookies blocked), a header still closes and opens its group', () => {
+test.skipIf(!hasDom)('with storage that keeps nothing (cookies blocked), a header still opens and closes its band', () => {
   if (!hasDom) return;
   setStorageBackend({ getItem: () => null, setItem: () => {}, removeItem: () => {} });
   draw(sections());
-  click(header('waiting'));
-  expect(isOpen('waiting')).toBe(false);
-  expect(rowsIn('waiting')).toBe(0);
-  click(header('waiting'));
-  expect(isOpen('waiting')).toBe(true);
+  click(header('done'));
+  expect(isOpen('done')).toBe(true);
+  expect(rowsIn('done')).toBe(1);
+  click(header('done'));
+  expect(isOpen('done')).toBe(false);
 });
 
 /** What a list key reaches from `from`, in words. */
@@ -349,43 +297,54 @@ const drawnRects = () => {
   return () => void (Element.prototype.getClientRects = real);
 };
 
-test.skipIf(!hasDom)('↓ ↑ stop on the headers; Home and End go to the first and last thread, past the closed groups’ headers', () => {
+test.skipIf(!hasDom)('↓ ↑ stop on the headers; Home and End go to the first and last thread, past the closed bands’ headers', () => {
   if (!hasDom) return;
   const restore = drawnRects();
   try {
     draw(sections());
-    act(() => rowEl('t_waiting').focus());
+    const ids = [...group('list').querySelectorAll('[data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
+    act(() => rowEl(ids[1]!).focus());
     press('End');
-    // Quiet and the Snoozed band are closed below Sent: their headers are not threads.
-    expectFocusOn(rowEl('t_sent'));
-    press('Home');
-    expectFocusOn(rowEl('t_stopped'));
+    expectFocusOn(rowEl(ids[2]!));
     press('ArrowDown');
-    expectFocusOn(header('holding'), 'the Holding header');
+    expectFocusOn(header('snoozed'), 'the Snoozed header');
     press('ArrowUp');
-    expectFocusOn(rowEl('t_stopped'));
-    press('ArrowUp');
-    expectFocusOn(header('stopped'), 'the Stopped header');
+    expectFocusOn(rowEl(ids[2]!));
+    press('Home');
+    expectFocusOn(rowEl(ids[0]!));
   } finally {
     restore();
   }
 });
 
-test.skipIf(!hasDom)('J K with no thread open go along the threads only: over a header, and from a header to its first thread', () => {
+test.skipIf(!hasDom)('the order as data is the order drawn, bands closed and open', () => {
+  const restore = drawnRects();
+  try {
+    draw(sections({ shipping: [row('t_second', 'quiet')] }));
+    const body = host!.querySelector<HTMLElement>('.ib-lbody')!;
+    for (const open of [null, 'snoozed', 'shipping'] as const) {
+      if (open) click(header(open));
+      expect(listStops(body).map((stop) => stopElement(body, stop))).toEqual([...body.querySelectorAll<HTMLElement>(LIST_STOPS)]);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('J K with no thread open go along the threads only: past a header, and from a header to its first thread', () => {
   if (!hasDom) return;
   const restore = drawnRects();
   try {
     draw(sections());
     const body = host!.querySelector<HTMLElement>('.ib-lbody')!;
-    expect(described(listKeyTarget(body, rowEl('t_stopped'), 'j'))).toBe('row t_holding');
-    expect(described(listKeyTarget(body, rowEl('t_holding'), 'k'))).toBe('row t_stopped');
-    expect(described(listKeyTarget(body, header('waiting'), 'j'))).toBe('row t_waiting');
-    expect(described(listKeyTarget(body, header('waiting'), 'k'))).toBe('row t_holding');
-    // No wrap, and nothing past the last thread (closed Quiet and Snoozed below it).
-    expect(described(listKeyTarget(body, rowEl('t_stopped'), 'k'))).toBe('nothing');
-    expect(described(listKeyTarget(body, rowEl('t_sent'), 'j'))).toBe('nothing');
-    // ↓ from the last thread still reaches the closed Quiet's header.
-    expect(described(listKeyTarget(body, rowEl('t_sent'), 'down'))).toBe('header quiet');
+    const last = [...group('list').querySelectorAll('[data-thread-id]')].at(-1)!;
+    // No wrap, and nothing past the last thread (every band below it closed); ↓ still reaches the first header.
+    expect(described(listKeyTarget(body, last, 'j'))).toBe('nothing');
+    expect(described(listKeyTarget(body, last, 'down'))).toBe('header snoozed');
+    click(header('shipping'));
+    expect(described(listKeyTarget(body, last, 'j'))).toBe('row t_shipping');
+    expect(described(listKeyTarget(body, header('shipping'), 'j'))).toBe('row t_shipping');
+    expect(described(listKeyTarget(body, header('shipping'), 'k'))).toBe(`row ${last.getAttribute('data-thread-id')}`);
   } finally {
     restore();
   }
@@ -394,20 +353,16 @@ test.skipIf(!hasDom)('J K with no thread open go along the threads only: over a 
 test.skipIf(!hasDom)('a closed header looks as an open one: same fill, words, weight and no outline; only a new count is bold', () => {
   if (!hasDom) return;
   draw(sections());
-  click(header('waiting'));
-  click(header('new'));
+  click(header('snoozed'));
   const now = new Date(Date.now() + 1000).toISOString();
-  draw(sections({ new: [row('t_news', 'new', { last_at: now, last_agent_at: now })] }));
-  expect(isOpen('stopped')).toBe(true);
+  draw(sections({ done: [row('t_news', 'new', { last_at: now, last_agent_at: now })] }));
+  expect(GROUPS.filter(isOpen)).toEqual(['snoozed']);
   const cascade = loadCascade(CSS);
   const look = (el: Element) =>
     ['background', 'background-color', 'color', 'font-weight', 'box-shadow', 'border', 'outline', 'opacity'].map((prop) => `${prop}: ${cascade.resolved(el, prop) ?? '-'}`);
-  // Closed by the person (Waiting), closed by default (Quiet), and with something new inside (New), against open Stopped.
-  for (const id of ['waiting', 'quiet', 'new'] as const) {
-    expect(isOpen(id)).toBe(false);
-    expect(look(header(id))).toEqual(look(header('stopped')));
-  }
-  expect(look(count('waiting'))).toEqual(look(count('stopped')));
-  expect(cascade.resolved(count('new'), 'font-weight')).toBe('700');
-  expect(cascade.resolved(count('stopped'), 'font-weight')).not.toBe('700');
+  // Closed (Shipping), and closed with something new inside (Done), against open Snoozed.
+  for (const id of ['shipping', 'done'] as const) expect(look(header(id))).toEqual(look(header('snoozed')));
+  expect(look(count('shipping'))).toEqual(look(count('snoozed')));
+  expect(cascade.resolved(count('done'), 'font-weight')).toBe('700');
+  expect(cascade.resolved(count('snoozed'), 'font-weight')).not.toBe('700');
 });

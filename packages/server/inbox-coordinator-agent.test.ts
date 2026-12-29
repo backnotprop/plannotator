@@ -6,7 +6,7 @@
  * coordinator's own live list; a count or rate limit coming back; text kept uncleaned or past its length.
  */
 import { answeredLine } from "./inbox-coordinator-answer";
-import type { GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import type { GoalQuestionFact, GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { parseCoordinatorCommand } from "../../apps/hook/server/inbox-coordinator-command";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,7 +42,7 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
 /** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
-function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void; goalFacts?: (threadId: string) => GoalThreadFact | null } = {}) {
+function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void; goalFacts?: (threadId: string) => GoalThreadFact | null; goalQuestion?: (id: string) => GoalQuestionFact | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>(), marks: [] as string[], rows: {} as Record<string, Partial<InboxListRow>>, agent: {} as Partial<InboxAgent> };
@@ -62,6 +62,7 @@ function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud
   const route = createCoordinatorAgentRoute({
     on: () => state.on,
     ...(start.goalFacts ? { goalFacts: () => start.goalFacts! } : {}),
+    ...(start.goalQuestion ? { goalQuestion: (_c: unknown, id: string) => start.goalQuestion!(id), readGoalQuestion: async (_c: unknown, id: string) => start.goalQuestion!(id) } : {}),
     coordinators,
     arrived: (session) => void state.marks.push(session),
     continues: (session) => (session === "ses_worker_again" ? ["ses_worker"] : []),
@@ -607,11 +608,34 @@ describe("coordinator asks", () => {
       expect(check.json.check).toEqual([{ key: "mac", kind: "landed", detail: "its threads are finished: msg_led merged #12", times: 0 }]);
       expect(check.text).toContain('mac "Test on a Mac": its threads are finished: msg_led merged #12.');
       expect((await call({ verb: "asks" }))!.json.text).toContain("[check: landed]");
-      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe("Kept mac open: Waits for the release. It is named again when something new happens.");
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toContain('\n--keep is not shown on the Goal page. To set what the person sees: plannotator inbox coordinator ask mac --now "…"');
       expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
       expect((await call({ verb: "asks" }))!.json.text).not.toContain("[check");
       // Kept across a restart: the file holds it.
       expect(createInboxCoordinators(dir).get(id)!.asks![0]!.kept).toMatchObject([{ fact: "landed:msg_led", why: "Waits for the release." }]);
+    });
+
+    test("keep omits the --now reminder when the goal already has a --now line", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"], now: "Waiting for the next desktop build." });
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).not.toContain("--now");
+    });
+
+    test("keep --waits-on: kept across a restart, also when nothing is named; unknown or closed is refused and changes nothing", async () => {
+      const goalQuestion = (id: string): GoalQuestionFact | null => (id === "msg_q/q-1" ? { open: true } : id === "msg_q/q-2" ? { open: false, ended: T0 } : null);
+      const { call, dir, id, state } = setup({ goalQuestion });
+      await call({ ...create, state: "in-progress" });
+      const keep = (waits_on: string) => call({ verb: "ask", key: "mac", keep: "Asked which Mac.", waits_on });
+      expect(await keep("msg_other/q-1")).toMatchObject({ status: 404, json: { code: "question_not_found" } });
+      expect(await keep("msg_q/q-2")).toMatchObject({ status: 409, json: { code: "question_not_open" } });
+      expect(await keep("msg_q")).toMatchObject({ status: 422, json: { field: "waits_on" } });
+      expect(await call({ verb: "ask", key: "mac", state: "open", waits_on: "msg_q/q-1" })).toMatchObject({ status: 422, json: { field: "waits_on" } });
+      const kept = () => createInboxCoordinators(dir).get(id)!.asks![0]!.kept;
+      expect(kept()).toBeUndefined();
+      expect(await keep("msg_q/q-1")).toMatchObject({ status: 200 });
+      expect(kept()).toMatchObject([{ why: "Asked which Mac.", waits_on: "msg_q/q-1" }]);
+      state.now = T0 + 72 * H;
+      expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
     });
 
     test("the answer after completing a named goal no longer marks it to check", async () => {
@@ -898,6 +922,28 @@ describe("coordinator asks", () => {
     await call({ verb: "ask", key: "mac", state: "in-progress" });
     expect(saved()).toBeUndefined();
     expect(await call({ verb: "ask", key: "mac", answer: "msg_told" })).toMatchObject({ status: 422, json: { field: "answer" } });
+  });
+
+  test("completing a goal with threads asks once for the message that told the person, unless the call names it or says there is none", async () => {
+    const { call } = setup({ chat: thread("msg_chat", "Chat", [THREADS.msg_chat!.messages[0]!, msg("msg_chat", "msg_told", 2, "It installs.", 1)]) });
+    const fix = (key: string) => `coordinator ask ${key} --answer <message>`;
+    const finish = async (key: string, more: Record<string, unknown> = {}, threads: string[] = ["msg_led"]) => {
+      await call({ ...create, key, threads });
+      return (await call({ verb: "ask", key, state: "complete", result: "It installs.", ...more }))!.json.text as string;
+    };
+    expect(await finish("untold")).toContain(fix("untold"));
+    // Said once: completing it again says nothing, and reopened it is asked for again.
+    expect(await finish("untold")).toContain(fix("untold"));
+    expect((await call({ verb: "ask", key: "untold", state: "complete", result: "It installs on a new Mac." }))!.json.text).not.toContain("--answer");
+    // Logged complete in one call, it became complete there too.
+    expect((await call({ ...create, key: "at-once", state: "complete", result: "It installs.", threads: ["msg_led"] }))!.json.text).toContain(fix("at-once"));
+    expect(await finish("told", { answer: "msg_told" })).not.toContain("--answer");
+    expect(await finish("nothing", { answer: "" })).not.toContain("--answer");
+    expect(await finish("alone", {}, [])).not.toContain("--answer");
+    // With no result either, both are asked for, the result first.
+    const both = await finish("both", { result: undefined });
+    expect(both.indexOf("ask both --state complete --result")).toBeGreaterThan(0);
+    expect(both.indexOf(fix("both"))).toBeGreaterThan(both.indexOf("ask both --state complete --result"));
   });
 
   test("--show names a goal's pictures in order, at any state, and a bad one changes nothing", async () => {

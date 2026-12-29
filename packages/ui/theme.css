@@ -6,6 +6,7 @@
 @import "./themes/plannotator.css";
 @import "./themes/plannotator-graphite.css";
 @import "./themes/plannotator-modern.css";
+@import "./themes/plannotator-onyx.css";
 @import "./themes/claude-plus.css";
 @import "./themes/soft-pop.css";
 @import "./themes/adwaita.css";
@@ -710,9 +711,9 @@
     --pn-safe-bottom: env(safe-area-inset-bottom, 0px);
     --pn-safe-left: env(safe-area-inset-left, 0px);
     --pn-touch-target: 2.75rem;
-    --surface-0: color-mix(in oklch, var(--muted) 40%, var(--background));
+    --surface-0: color-mix(in var(--pn-mix, oklab), var(--muted) 40%, var(--background));
     --surface-1: var(--muted);
-    --surface-2: color-mix(in oklch, var(--muted) 70%, var(--foreground));
+    --surface-2: color-mix(in var(--pn-mix, oklab), var(--muted) 70%, var(--foreground));
     --sidebar: var(--card);
     --sidebar-foreground: var(--foreground);
     --sidebar-primary: var(--primary);
@@ -743,8 +744,8 @@
      * --float-shadow to restyle every borderless float at once. */
     --float-shadow-ink: var(--background);
     --float-shadow:
-      0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent),
-      0 16px 40px -10px color-mix(in oklch, var(--float-shadow-ink) 70%, transparent);
+      0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent),
+      0 16px 40px -10px color-mix(in oklab, var(--float-shadow-ink) 70%, transparent);
   }
 
   html {
@@ -788,13 +789,13 @@
       0 2px 8px -2px rgba(0, 0, 0, 0.06);
     --float-shadow-ink: var(--foreground);
     --float-shadow:
-      0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent),
-      0 12px 32px -8px color-mix(in oklch, var(--float-shadow-ink) 22%, transparent);
+      0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent),
+      0 12px 32px -8px color-mix(in oklab, var(--float-shadow-ink) 22%, transparent);
   }
 
   @supports (color: oklch(from red l c h)) {
     :root:not(.light) {
-      --float-shadow-ink: oklch(from var(--background) calc(l * 0.2) calc(c * 0.5) h);
+      --float-shadow-ink: oklab(from var(--background) calc(l * 0.2) calc(a * 0.5) calc(b * 0.5));
     }
   }
 
@@ -1148,6 +1149,28 @@ html:has([data-pn-compact-touch-layout='true'])
   user-select: none;
 }
 
+/* On a touch screen a code block's buttons always show, so its text stays clear of them: the lines beside them wrap
+ * before them (a float, no node in the text), and a block that scrolls sideways (codeBlockStyle) starts under them. */
+@media screen and (hover: none) {
+  :is([data-code-copy], [data-code-tools], [data-diagram-source-tools]) + pre::before {
+    content: "";
+    float: right;
+    width: var(--code-corner, 40px);
+    height: 36px;
+  }
+  [data-code-tools] + pre {
+    --code-corner: 148px;
+  }
+  /* This pre has 1rem of padding of its own. */
+  [data-diagram-source-tools] + pre::before {
+    width: 56px;
+    height: 20px;
+  }
+  :is([data-code-copy], [data-code-tools]) + pre > code.pn-code[style*="--code-columns"] {
+    padding-top: clamp(1rem, (var(--code-columns) * 1ch + 1rem + var(--code-corner, 40px) - 100%) * 999, 2.5rem);
+  }
+}
+
 /* The selection toolbar on a touch screen, for hosts that opt in
  * (configurePlannotatorUI({ touchSelectionToolbar: true }); the attribute is
  * absent otherwise, so these rules are inert for every other host and on a
@@ -1278,11 +1301,11 @@ html:has([data-pn-compact-touch-layout='true'])
 
 /* Glow effects */
 .glow-primary {
-  box-shadow: 0 0 20px oklch(from var(--primary) l c h / 0.15), 0 0 40px oklch(from var(--primary) l c h / 0.05);
+  box-shadow: 0 0 20px oklab(from var(--primary) l a b / 0.15), 0 0 40px oklab(from var(--primary) l a b / 0.05);
 }
 
 .glow-sm {
-  box-shadow: 0 0 10px oklch(from var(--primary) l c h / 0.1);
+  box-shadow: 0 0 10px oklab(from var(--primary) l a b / 0.1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1292,8 +1315,8 @@ html:has([data-pn-compact-touch-layout='true'])
 .goal-shell {
   position: relative;
   border-radius: 1rem;
-  border: 1px solid oklch(from var(--border) l c h / 0.3);
-  background: oklch(from var(--muted) l c h / 0.5);
+  border: 1px solid oklab(from var(--border) l a b / 0.3);
+  background: oklab(from var(--muted) l a b / 0.5);
   padding: 1.25rem;
 }
 
@@ -1301,7 +1324,7 @@ html:has([data-pn-compact-touch-layout='true'])
   position: relative;
   border-radius: 0.625rem;
   background: var(--card);
-  border: 1px solid oklch(from var(--border) l c h / 0.3);
+  border: 1px solid oklab(from var(--border) l a b / 0.3);
   box-shadow: 0 1px 2px -1px rgba(0, 0, 0, 0.12);
   transition: background-color 150ms, box-shadow 150ms, border-color 150ms, opacity 120ms;
 }
@@ -1311,16 +1334,16 @@ html:has([data-pn-compact-touch-layout='true'])
 }
 
 .goal-row.answered {
-  border-color: oklch(from var(--success) l c h / 0.25);
+  border-color: oklab(from var(--success) l a b / 0.25);
 }
 
 .goal-row.skipped {
-  border-color: oklch(from var(--warning) l c h / 0.25);
+  border-color: oklab(from var(--warning) l a b / 0.25);
 }
 
 .goal-row.active {
   box-shadow:
-    0 0 0 1px oklch(from var(--primary) l c h / 0.3),
+    0 0 0 1px oklab(from var(--primary) l a b / 0.3),
     0 2px 8px -2px rgba(0, 0, 0, 0.12);
 }
 
@@ -1328,7 +1351,7 @@ html:has([data-pn-compact-touch-layout='true'])
 .goal-row-divider {
   height: 1px;
   margin: 0 0.875rem;
-  background: oklch(from var(--border) l c h / 0.2);
+  background: oklab(from var(--border) l a b / 0.2);
 }
 
 /* CSS-grid accordion — animate rows 0fr ↔ 1fr without measuring */
@@ -1370,8 +1393,8 @@ html:has([data-pn-compact-touch-layout='true'])
   height: 1rem;
   padding: 0 0.25rem;
   border-radius: 0.25rem;
-  border: 1px solid oklch(from var(--border) l c h / 0.5);
-  background: oklch(from var(--muted) l c h / 0.6);
+  border: 1px solid oklab(from var(--border) l a b / 0.5);
+  background: oklab(from var(--muted) l a b / 0.6);
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: 0.625rem;
@@ -1441,7 +1464,7 @@ diffs-container {
 
 /* Selection */
 ::selection {
-  background: oklch(from var(--primary) l c h / 0.3);
+  background: oklab(from var(--primary) l a b / 0.3);
 }
 
 /* No transition runs until the app has mounted and the theme is stable:
@@ -1549,7 +1572,7 @@ html.pn-theme-switching *::after {
 }
 
 .file-tree-item.active {
-  background: oklch(from var(--primary) l c h / 0.3);
+  background: oklab(from var(--primary) l a b / 0.3);
   color: var(--primary);
 }
 
@@ -1557,11 +1580,11 @@ html.pn-theme-switching *::after {
    the active row's primary tint and visually disappears — tint it with the
    row color instead. :not(:hover) leaves the button's own hover border. */
 .file-tree-item.active .stage-plus:not(:hover) {
-  border-color: oklch(from var(--primary) l c h / 0.5);
+  border-color: oklab(from var(--primary) l a b / 0.5);
 }
 
 .file-tree-item.has-annotations {
-  background: oklch(from var(--primary) l c h / 0.08);
+  background: oklab(from var(--primary) l a b / 0.08);
 }
 
 .file-tree-item.has-annotations:hover {
@@ -1569,7 +1592,7 @@ html.pn-theme-switching *::after {
 }
 
 .file-tree-item.active.has-annotations {
-  background: oklch(from var(--primary) l c h / 0.3);
+  background: oklab(from var(--primary) l a b / 0.3);
 }
 
 .file-tree-item .additions,
@@ -1643,7 +1666,7 @@ html.pn-theme-switching *::after {
 }
 
 .annotation-highlight.deletion {
-  background: oklch(from var(--destructive) l c h / 0.35);
+  background: oklab(from var(--destructive) l a b / 0.35);
   text-decoration: line-through;
   text-decoration-color: var(--destructive);
   text-decoration-thickness: 2px;
@@ -1664,8 +1687,8 @@ html.pn-theme-switching *::after {
 }
 
 .annotation-highlight.focused {
-  background: oklch(from var(--focus-highlight) l c h / 0.45) !important;
-  box-shadow: 0 0 8px oklch(from var(--focus-highlight) l c h / 0.4);
+  background: oklab(from var(--focus-highlight) l a b / 0.45) !important;
+  box-shadow: 0 0 8px oklab(from var(--focus-highlight) l a b / 0.4);
   border-bottom: 2px solid var(--focus-highlight);
   filter: none;
 }
@@ -1687,25 +1710,25 @@ html.pn-theme-switching *::after {
 /* Clean diff view - added content */
 .plan-diff-added {
   border-left: 3px solid var(--success);
-  background: oklch(from var(--success) l c h / 0.06);
+  background: oklab(from var(--success) l a b / 0.06);
   padding-left: 0.75rem;
   border-radius: 0 0.25rem 0.25rem 0;
   margin: 0.25rem 0;
 }
 .light .plan-diff-added {
-  background: oklch(from var(--success) l c h / 0.06);
+  background: oklab(from var(--success) l a b / 0.06);
 }
 
 /* Clean diff view - removed content */
 .plan-diff-removed {
   border-left: 3px solid var(--destructive);
-  background: oklch(from var(--destructive) l c h / 0.06);
+  background: oklab(from var(--destructive) l a b / 0.06);
   padding-left: 0.75rem;
   border-radius: 0 0.25rem 0.25rem 0;
   margin: 0.25rem 0;
 }
 .light .plan-diff-removed {
-  background: oklch(from var(--destructive) l c h / 0.06);
+  background: oklab(from var(--destructive) l a b / 0.06);
 }
 
 /* Clean diff view - modified content (mix of additions and deletions in one
@@ -1718,7 +1741,7 @@ html.pn-theme-switching *::after {
    background says "look inside, the change is in the text" while staying
    consistent with the green/red/yellow diff convention. */
 .plan-diff-modified {
-  border-left: 3px solid oklch(from var(--warning) l c h / 0.75);
+  border-left: 3px solid oklab(from var(--warning) l a b / 0.75);
   background: transparent;
   padding-left: 0.75rem;
   border-radius: 0 0.25rem 0.25rem 0;
@@ -1732,21 +1755,21 @@ html.pn-theme-switching *::after {
 
 /* Raw diff view - line styles */
 .plan-diff-line-added {
-  background: oklch(from var(--success) l c h / 0.15);
+  background: oklab(from var(--success) l a b / 0.15);
   color: var(--success);
 }
 .plan-diff-line-removed {
-  background: oklch(from var(--destructive) l c h / 0.15);
+  background: oklab(from var(--destructive) l a b / 0.15);
   color: var(--destructive);
   opacity: 0.75;
   text-decoration: line-through;
-  text-decoration-color: oklch(from var(--destructive) l c h / 0.4);
+  text-decoration-color: oklab(from var(--destructive) l a b / 0.4);
 }
 .light .plan-diff-line-added {
-  background: oklch(from var(--success) l c h / 0.12);
+  background: oklab(from var(--success) l a b / 0.12);
 }
 .light .plan-diff-line-removed {
-  background: oklch(from var(--destructive) l c h / 0.12);
+  background: oklab(from var(--destructive) l a b / 0.12);
 }
 
 /* Raw HTML blocks (CommonMark Type 6) rendered via dangerouslySetInnerHTML.
@@ -1996,7 +2019,7 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 }
 
 .annotation-highlight.deletion {
-  background: oklch(from var(--destructive) l c h / 0.35);
+  background: oklab(from var(--destructive) l a b / 0.35);
   text-decoration: line-through;
   text-decoration-color: var(--destructive);
   text-decoration-thickness: 2px;
@@ -2017,8 +2040,8 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 }
 
 .annotation-highlight.focused {
-  background: oklch(from var(--focus-highlight) l c h / 0.45) !important;
-  box-shadow: 0 0 8px oklch(from var(--focus-highlight) l c h / 0.4);
+  background: oklab(from var(--focus-highlight) l a b / 0.45) !important;
+  box-shadow: 0 0 8px oklab(from var(--focus-highlight) l a b / 0.4);
   border-bottom: 2px solid var(--focus-highlight);
   filter: none;
 }
@@ -2113,6 +2136,39 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 [data-doc-text-size] [data-doc-text-root] [data-question-control]:not(input) {
   font-size: calc(11px * var(--doc-text-scale, 1));
 }
+/* A card that takes no answer draws no control: the picked choice keeps a tick in the control's place, the others
+   an empty one, so nothing moves when a card locks. Over any host's own drawn control (the Inbox's on a touch
+   screen), hence !important. Two stay as they were: a locked card still tagged open, and forced colours (the
+   system's control). */
+@media not (forced-colors: active) {
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    opacity: 1 !important;
+  }
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled::before {
+    content: none !important;
+  }
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled:checked {
+    background: var(--primary) !important;
+    clip-path: polygon(12% 52%, 24% 40%, 41% 57%, 76% 20%, 88% 32%, 41% 81%);
+  }
+}
+/* Ended without an answer (QuestionStatusLabel.ended): all but the reason draws quiet. The foot keeps its strength:
+   what a host puts there on an ended card still takes a press. */
+.question-block[data-question-ended] > :not([data-question-ended-reason], [data-question-foot], :has([data-question-tiles])),
+.question-block[data-question-ended] :is([data-question-tile-picture], [data-question-tile-caption]) {
+  opacity: 0.6;
+}
+.question-block[data-question-ended] > [data-question-ended-reason] {
+  overflow-wrap: anywhere;
+}
+/* Nothing is recommended on a card that takes no answer; a tile keeps the tag's space, so the tiles keep their height. */
+.question-block[data-question-ended] [data-question-recommendation] { display: none; }
+.question-block[data-question-ended] [data-question-tile] [data-question-tag="rec"] { visibility: hidden; }
 
 /* Document font (Settings → Display → Document font, #1657; see
    utils/documentFont). The app sets data-doc-font and --doc-font-family on the

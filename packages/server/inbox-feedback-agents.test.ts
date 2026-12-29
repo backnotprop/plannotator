@@ -13,6 +13,7 @@ import { FEEDBACK_AGENTS_MAX, type ProductFeedbackPayload } from "@plannotator/c
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxFeedback, feedbackAgentNameOfHost, inboxFeedbackAgents, inboxStoreFeedbackAgents, INBOX_FEEDBACK_PATH, type InboxFeedbackStore } from "./inbox-feedback";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -98,17 +99,11 @@ describe("the Feedback route adds the names", () => {
   const storeOf = (hosts: string[] | null): InboxFeedbackStore =>
     hosts === null
       ? {
-          threadIds: () => {
+          agentHostsLastAt: () => {
             throw new Error("store gone");
           },
-          threadMessageIds: () => [],
-          message: () => null,
         }
-      : {
-          threadIds: () => hosts.map((_, i) => `msg_${i}`),
-          threadMessageIds: (id) => [id],
-          message: (id) => agent(hosts[Number(id.slice(4))]!, `2026-11-0${Number(id.slice(4)) + 1}T00:00:00.000Z`),
-        };
+      : { agentHostsLastAt: () => new Map(hosts.map((host, i) => [host, `2026-11-0${i + 1}T00:00:00.000Z`])) };
   const route = (hosts: string[] | null = []) => {
     const sent: ProductFeedbackPayload[] = [];
     const feedback = createInboxFeedback({
@@ -149,4 +144,17 @@ describe("the Feedback route adds the names", () => {
       expect(Object.keys(sent[0]!).sort()).toEqual(["message", "os", "surface", "version"]);
     }
   });
+});
+
+test("the names read no thread: the same as the walk of every message", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = inboxFeedbackAgents(w.store.threadIds().flatMap((id) => w.store.threadMessageIds(id).flatMap((m) => w.store.message(m) ?? [])));
+    expect(before).toEqual(["Codex", "OpenClaw", "Claude Code", "Pi"]);
+    expect(inboxStoreFeedbackAgents(w.store)).toEqual(before);
+    const evicted = w.evicted();
+    expect(withReads(evicted, () => inboxStoreFeedbackAgents(evicted))).toEqual({ value: before, reads: 0 });
+  } finally {
+    w.remove();
+  }
 });

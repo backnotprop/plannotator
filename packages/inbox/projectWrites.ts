@@ -5,18 +5,18 @@ import { formatCount } from './format';
 import { projectUrl } from './inboxUrl';
 import { pictureFromFile, type ProjectIconPick } from './projectPictures';
 import { errorToast } from './toastError';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import type { ListModel } from './api';
+import { because } from './readCauses';
 
 interface ProjectWritesHost {
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
   say: (text: string) => void;
   latestRef: { readonly current: ListModel | null };
 }
 
-export function projectWrites({ showToast, dismissToast, refreshList, say, latestRef }: ProjectWritesHost) {
+export function projectWrites({ showToast, refreshList, say, latestRef }: ProjectWritesHost) {
   const renameProject = async (projectId: string, name: string | null): Promise<boolean> => {
     try {
       await inboxApi.renameProject(projectId, name);
@@ -25,7 +25,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
       // Held for a linked machine that is away: it is sent when that machine is back, so the field closes (as a thread's).
       return cause instanceof InboxHeldError;
     }
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     const now = latestRef.current?.projects.find((p) => p.id === projectId)?.name;
     say(name === null ? `Name reset${now ? ` to ${now}` : ''}.` : `Renamed to ${name}.`);
     return true;
@@ -42,7 +42,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
         showToast(errorToast(cause, 'That was not saved.'));
         return false;
       }
-      await refreshList(false);
+      because('own-act'); await refreshList(false);
       return true;
     }
     const file = pick;
@@ -57,7 +57,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
       showToast(errorToast(cause, 'The picture did not change.'));
       return false;
     }
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     return true;
   };
 
@@ -75,7 +75,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
       return { done, failed: null };
     };
     const { done, failed } = await write(pairs.map((pair) => ({ project: pair.from, into: pair.into })));
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     const failure = failed === null ? null : failed instanceof Error ? failed.message : 'The projects did not change.';
     if (done.length === 0) {
       showToast(errorToast(failed, 'The projects did not change.'));
@@ -86,17 +86,13 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
     showToast({
       icon: 'check',
       lead,
-      onUndo: () => {
-        void (async () => {
-          const back = await write(undo);
-          await refreshList(false);
-          if (back.failed !== null) {
-            showToast(errorToast(back.failed, 'The projects did not change.'));
-            return;
-          }
-          dismissToast();
-          say('Combine undone.');
-        })();
+      onUndo: async () => {
+        const back = await write(undo);
+        because('own-act'); await refreshList(false);
+        if (back.failed !== null) {
+          return showToast(errorToast(back.failed, 'The projects did not change.'));
+        }
+        say('Combine undone.');
       },
     });
     say(`${lead}.`);

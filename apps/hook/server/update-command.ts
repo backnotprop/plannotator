@@ -16,7 +16,7 @@
  */
 
 import { homedir } from "node:os";
-import { loadConfig, parseUpdateCheckEnv, resolveUpdateCheck } from "@plannotator/shared/config";
+import { loadConfig, managedOffline, managedServer, parseUpdateCheckEnv, resolveUpdateCheck } from "@plannotator/shared/config";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import {
@@ -104,6 +104,11 @@ export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps):
     return 1;
   }
 
+  // Managed settings with no company server: there is nowhere to ask, so nothing leaves this computer.
+  if (managedOffline() && !managedServer()) {
+    err("Update checks are off (managed settings).\n");
+    return 1;
+  }
   const off = checksOffSource(env);
   if (off) err(`Update checks are off (${off}). Checking because you asked.\n`);
 

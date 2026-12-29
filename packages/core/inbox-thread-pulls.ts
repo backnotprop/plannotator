@@ -8,9 +8,10 @@
  *
  * Each coupling is its own record (store.ts, `pulls.jsonl`, kind
  * `thread_pull`), one per (thread, PR), a full snapshot per change: nothing
- * that routes, lists unread or notifies reads it. The union of its lines is
- * the event log: an add, a remove (`removed_by`, `removed_at`), a re-add, and
- * a state change the reader saw.
+ * that routes, lists unread or notifies reads it. Its lines keep each add,
+ * remove (`removed_by`, `removed_at`) and re-add in order; the forge state is
+ * read only from the latest line (compaction drops the lines where only it
+ * changed, store-log/compact.ts).
  *
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */
@@ -222,7 +223,11 @@ function inPlay(state: InboxThreadPullState): boolean {
  */
 export function inboxThreadPullGroups(pulls: readonly InboxThreadPull[]): InboxThreadPullGroup[] {
   const shaped: InboxPull[] = [];
-  for (const pull of pulls) {
+  const layers = pulls.filter((pull) => pull.base && pull.head && (inPlay(pull.state) || pull.state === "merged"));
+  const heads = new Set(layers.map((pull) => pull.head));
+  // Every list row asks this: with no open PR, or none based on another's head, there is no stack and no URL is parsed.
+  const stackable = layers.some((pull) => inPlay(pull.state)) && layers.some((pull) => heads.has(pull.base));
+  for (const pull of stackable ? layers : []) {
     const ref = inboxThreadPullRefOfKey(pull.pull, pull.url);
     if (!ref || !pull.base || !pull.head || (pull.state !== "open" && pull.state !== "draft" && pull.state !== "merged")) continue;
     shaped.push({

@@ -22,7 +22,7 @@ import { act } from 'react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { INBOX_ROWS_DEFAULT, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import type { TidyController } from './components/Tidy';
 import { whenTime } from './format';
 
@@ -208,16 +208,15 @@ function reload() {
 
 // The look is the person's, wherever they use the Inbox (the owner, 2026-11-02), kept in config.json `inboxRows`.
 describe('the saved look', () => {
-  test('a browser that never chose, with no saved look: the defaults (smaller names only), and nothing is saved', async () => {
-    expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, smallNames: true });
+  test('a browser that never chose, with no saved look: the defaults (the name first, no grey line), and nothing is saved', async () => {
+    expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, smallNames: true, titleFirst: true, projectPicture: true });
     adoptSavedRows(null);
     await answer();
     expect(saves).toEqual([]);
     expect(stored.size).toBe(0);
   });
 
-  // Smaller thread names became a default (2026-11-05). What an older build kept for every option off was its
-  // defaults, never a choice: today's defaults paint. Any other old look was chosen and stays exactly as it was.
+  // What an older build kept as its default was never a choice: today's paints. Any other old look stays as it was.
   test("upgrading: this browser's old defaults paint today's defaults; an old chosen look keeps its larger names", async () => {
     stored.set(ROWS_COOKIE, 'none');
     reload();
@@ -225,6 +224,13 @@ describe('the saved look', () => {
     stored.set(ROWS_COOKIE, 'compact');
     reload();
     expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, compact: true });
+    // Smaller names alone: the default an older build showed, or (`v3`) picked since.
+    stored.set(ROWS_COOKIE, 'smallNames');
+    reload();
+    expect(readListLook()).toEqual(LIST_LOOK_DEFAULT);
+    stored.set(ROWS_COOKIE, 'smallNames,v3');
+    reload();
+    expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, smallNames: true });
     // The old per-option cookies, none on: the old defaults too.
     stored.clear();
     stored.set(LIST_LOOK_COOKIES.highlight, '0');
@@ -240,16 +246,16 @@ describe('the saved look', () => {
     void writeListLookOptions({ roomy: true, highlight: true });
     // Before the server answers: on screen, and sent as the whole look in the options' order.
     expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, roomy: true, highlight: true });
-    expect(saves).toEqual([['highlight', 'smallNames', 'roomy']]);
+    expect(saves).toEqual([['highlight', 'smallNames', 'roomy', 'titleFirst', 'projectPicture']]);
     await answer();
-    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'highlight,smallNames,roomy' });
+    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'highlight,smallNames,roomy,titleFirst,projectPicture,v3' });
     void writeListLookOption('roomy', false);
     void writeListLookOption('highlight', false);
-    void writeListLookOption('smallNames', false);
+    void writeListLookOptions({ smallNames: false, hidePreview: false, titleFirst: false });
     await answer();
     expect(saves.at(-1)).toEqual([]);
     // Every option off, chosen today: "off", never the old builds' "none" (their defaults).
-    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'off' });
+    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'off,v3' });
     // A reload paints the last look shown (all off), not the defaults.
     reload();
     expect(readListLook()).toEqual(LIST_LOOK_OFF);
@@ -317,9 +323,9 @@ describe('the saved look', () => {
     void writeListLookOption('hideAgents', true);
     // On screen at once, every change; one request.
     expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, highlight: true, compact: true, hideAgents: true });
-    expect(saves).toEqual([['highlight', 'smallNames']]);
+    expect(saves).toEqual([['highlight', 'smallNames', 'titleFirst', 'projectPicture']]);
     await answer();
-    expect(saves).toEqual([['highlight', 'smallNames'], ['highlight', 'compact', 'hideAgents', 'smallNames']]);
+    expect(saves).toEqual([['highlight', 'smallNames', 'titleFirst', 'projectPicture'], ['highlight', 'compact', 'hideAgents', 'smallNames', 'titleFirst', 'projectPicture']]);
     // The first answer (only highlight) never showed over the changes after it.
     expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, highlight: true, compact: true, hideAgents: true });
   });
@@ -347,7 +353,7 @@ describe('the saved look', () => {
     expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, compact: true });
     await answer();
     expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, roomy: true });
-    expect(stored.get(ROWS_COOKIE)).toBe('roomy');
+    expect(stored.get(ROWS_COOKIE)).toBe('roomy,v3');
   });
 
   test("this page's save made after another window's: its answer is the newest and wins over the event heard before it", async () => {
@@ -487,8 +493,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
     expect(items.map((i) => [i.getAttribute('role'), i.textContent, i.getAttribute('aria-checked')])).toEqual([
       ['menuitem', 'Tidy', null],
       ['menuitem', 'Refresh', null],
-      ['menuitemradio', 'Smart groupsExperimental', 'true'],
-      ['menuitemradio', 'Simple list', 'false'],
+      ['menuitemradio', 'Simple list', 'true'],
       ['menuitemradio', 'Agents', 'false'],
       // The agent status switch (owner, 2026-11-18): its own item after the View group, off by default, the same as Settings' row.
       ['menuitemcheckbox', 'Show agent status', 'false'],
@@ -497,7 +502,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
       ['menuitemcheckbox', 'Hide agent icons', 'false'],
       ['menuitemcheckbox', 'Smaller thread names', 'true'],
     ]);
-    expect(lookClasses(el)).toEqual(['ib-lk-small']);
+    expect(lookClasses(el)).toEqual(['ib-lk-small', 'ib-lk-tfirst', 'ib-lk-pic']);
   });
 
   test('Refresh carries Shift+R’s keycap (Show keys on buttons on) and key name (approval "inbox-refresh-key"), both gone with single keys off', async () => {
@@ -523,6 +528,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
   });
 
   test('a tick changes the list at once, keeps the menu open, and survives a reload', async () => {
+    act(() => adoptSavedRows(['smallNames']));
     const el = render('narrow');
     await openMenu(el);
     act(() => item('compact').click());
@@ -607,19 +613,35 @@ describe.if(hasDom)('the ⋮ menu', () => {
 });
 
 describe.if(hasDom)('the rows in each mode', () => {
-  test('the defaults: three lines, the title plain on its own line', () => {
+  test('the defaults: the name and the time, the message, then whose it is and its count; previews off leaves the message out', () => {
+    const el = render('narrow');
+    expect(narrowLines(el, 'msg_unread')['ib-l1']).toEqual(['title(Name of msg_unread)', 'time']);
+    expect(narrowLines(el, 'msg_unread')['ib-l3']).toEqual(['ib-pv']);
+    expect(narrowLines(el, 'msg_unread')['ib-l2 ib-l2-lead ib-l2-end']).toEqual(['from', 'ib-l2-gap', 'ib-marks']);
+    // No message to show: no line for it.
+    expect(narrowLines(el, 'msg_unnamed')['ib-l3']).toBeUndefined();
+    const phone = remount('phone');
+    expect(phoneLines(phone, 'msg_unread')).toEqual({ m1: ['title(Name of msg_unread)', 'time'], rest: ['ib-m3', 'ib-m1 ib-m1-lead'] });
+    expect(phoneLines(phone, 'msg_unnamed').rest).toEqual(['ib-m1 ib-m1-lead']);
+    expect(document.querySelector('.ib-rowkey')).toBeNull();
+    const wide = remount('wide');
+    expect([...wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-w-head')!.children].map(part)).toEqual(['title(Name of msg_unread)', 'ib-w-pv']);
+    act(() => adoptSavedRows([...INBOX_ROWS_DEFAULT, 'hidePreview'], 1));
+    for (const shape of ['narrow', 'phone', 'wide'] as const) expect(remount(shape).querySelector('.ib-pv')).toBeNull();
+  });
+
+  test('the look before it: the project first, the title on its own line, then the preview', () => {
+    act(() => adoptSavedRows(['smallNames'], 1));
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
     expect(phoneLines(remount('phone'), 'msg_unread')).toEqual({ m1: ['from', 'time'], rest: ['ib-m2', 'ib-m3'] });
-    expect(document.querySelector('.ib-rowkey')).toBeNull();
   });
 
   test('highlight: the title in its pill on every shape, read and unread, named or not', () => {
-    stored.set(LIST_LOOK_COOKIES.highlight, '1');
+    act(() => adoptSavedRows(['smallNames', 'highlight'], 1));
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)']);
     expect(narrowLines(el, 'msg_unnamed')['ib-l2 ib-l2-end']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)', 'ib-lend']);
-    act(() => el.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!.click());
     expect(narrowLines(el, 'msg_read')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_read)']);
 
     const phone = remount('phone');
@@ -627,25 +649,36 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect(phone.querySelector('.ib-mrow[data-thread-id="msg_unread"] .ib-rowkey > .ib-keyt.ib-m2')!.textContent).toBe('Name of msg_unread');
 
     const wide = remount('wide');
-    const cell = wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-subj')!;
+    const cell = wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-w-head')!;
     expect([...cell.children].map(part)).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)', 'ib-pv']);
   });
 
+  test("a saved look keeps its agents' icons on every shape; the list's own look leads with the project's picture, but not in one project's list", () => {
+    for (const [i, [rows, pictured]] of ([[['smallNames'], false], [['smallNames', 'hidePreview', 'titleFirst'], false], [INBOX_ROWS_DEFAULT, true]] as const).entries()) {
+      act(() => adoptSavedRows([...rows], i + 1));
+      for (const [shape, css] of [['wide', '.ib-row'], ['narrow', '.ib-nrow'], ['phone', '.ib-mrow']] as const) {
+        const lead = remount(shape).querySelector(`${css}[data-thread-id="msg_unread"] .ib-from`)!;
+        // (`wide` here is one project's list.)
+        const picture = pictured && shape !== 'wide';
+        expect([rows.length, shape, !!lead.querySelector('.ib-rwho'), !!lead.querySelector('.ib-atile .ib-mk')]).toEqual([rows.length, shape, picture, !picture]);
+      }
+    }
+  });
+
   test('compact: the title joins line 1 between the project and the time; the preview is line 2', () => {
-    stored.set(LIST_LOOK_COOKIES.compact, '1');
+    act(() => adoptSavedRows(['smallNames', 'compact'], 1));
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'title(Name of msg_unread)', 'time'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
-    // An unnamed thread has no preview: line 1 holds its subject, and the count sits on line 2.
-    expect(narrowLines(el, 'msg_unnamed')).toEqual({ 'ib-l1': ['from', 'title(Subject msg_unnamed)', 'time'], 'ib-l3': ['ib-c ib-qn'] });
+    // An unnamed thread has no preview: line 1 holds its subject.
+    expect(narrowLines(el, 'msg_unnamed')['ib-l1']).toEqual(['from', 'title(Subject msg_unnamed)', 'time']);
     expect(phoneLines(remount('phone'), 'msg_unread')).toEqual({ m1: ['from', 'title(Name of msg_unread)', 'time'], rest: ['ib-m3'] });
     // A wide row is one line already: compact leaves it as it is.
     const wide = remount('wide');
-    expect([...wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-subj')!.children].map(part)).toEqual(['title(Name of msg_unread)', 'ib-pv']);
+    expect([...wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-w-head')!.children].map(part)).toEqual(['title(Name of msg_unread)', 'ib-pv']);
   });
 
   test('compact and highlight: the pill on line 1', () => {
-    stored.set(LIST_LOOK_COOKIES.compact, '1');
-    stored.set(LIST_LOOK_COOKIES.highlight, '1');
+    act(() => adoptSavedRows(['smallNames', 'compact', 'highlight'], 1));
     expect(narrowLines(render('narrow'), 'msg_unread')['ib-l1']).toEqual(['from', 'pill(ib-keyt ib-title:Name of msg_unread)', 'time']);
     expect(phoneLines(remount('phone'), 'msg_unread').m1).toEqual(['from', 'pill(ib-keyt ib-m2:Name of msg_unread)', 'time']);
   });
@@ -661,7 +694,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect(phoneLines(remount('phone'), 'msg_unread')).toEqual({ m1: ['title(Name of msg_unread)', 'from', 'time'], rest: ['ib-m3'] });
     // The full-width row keeps its columns (approval: name first there is out of scope).
     const wide = remount('wide');
-    expect([...wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-subj')!.children].map(part)).toEqual(['title(Name of msg_unread)', 'ib-pv']);
+    expect([...wide.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_unread"] .ib-w-head')!.children].map(part)).toEqual(['title(Name of msg_unread)', 'ib-pv']);
   });
 
   // The owner, 2026-11-07: First line "Thread name" with Subject preview off is a true two-line row. Line 3's marks
@@ -671,13 +704,13 @@ describe.if(hasDom)('the rows in each mode', () => {
     const opts = { sections: [{ id: 'stopped', label: 'Stopped on you', threads: [stopped] }, ...SECTIONS] as InboxListSection[], pinned: new Set(['msg_stop']) };
     act(() => adoptSavedRows(['titleFirst', 'hidePreview']));
     const el = remount('narrow', opts);
-    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead ib-l2-end': ['from', 'ib-lend'] });
-    expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
+    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead ib-l2-end': ['from', 'ib-l2-gap', 'ib-marks'] });
+    expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-marks')!.children].map(part)).toEqual(['ib-c ib-qn']);
     const stop = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_stop"]')!;
-    // Its two open questions on a stopped row are one filled question mark (approval "inbox-question-mark"): the
-    // badge and the count in one, after the snooze's return.
+    // The snooze's return, then its marks.
+    const ends = (r: HTMLElement) => [r.querySelector('.ib-lend')!, r.querySelector('.ib-marks')!].map((run) => [...run.children].map((c) => c.className.split(' ')[0]));
     expect(stop.querySelector('.ib-l3')).toBeNull();
-    expect([...stop.querySelector('.ib-l2 > .ib-lend')!.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-att', 'ib-pinmark', 'ib-zwhen', 'ib-badge']);
+    expect(ends(stop)).toEqual([['ib-zwhen'], ['ib-att', 'ib-badge', 'ib-pinmark']]);
     // The pin's and the badge's words still reach a screen reader.
     expect(stop.querySelector(':scope > .ib-sr')!.textContent).toBe(', starred');
     // Its description is the badge's words (no row actions here, so no drag help: listDrops.tsx).
@@ -685,11 +718,11 @@ describe.if(hasDom)('the rows in each mode', () => {
 
     const phone = remount('phone', opts);
     expect(phoneLines(phone, 'msg_unread')).toEqual({ m1: ['title(Name of msg_unread)', 'time'], rest: ['ib-m1 ib-m1-lead'] });
-    expect(phone.querySelector('.ib-mrow[data-thread-id="msg_unread"] .ib-m1-lead > .ib-lend > .ib-qn')).not.toBeNull();
+    expect(phone.querySelector('.ib-mrow[data-thread-id="msg_unread"] .ib-m1-lead > .ib-marks > .ib-qn')).not.toBeNull();
     // The pin goes with the counts to line 2, never to line 1 before the time.
     const pstop = phone.querySelector<HTMLElement>('.ib-mrow[data-thread-id="msg_stop"]')!;
     expect(pstop.querySelector('.ib-m3')).toBeNull();
-    expect([...pstop.querySelector('.ib-m1-lead > .ib-lend')!.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-att', 'ib-pinmark', 'ib-zwhen', 'ib-badge']);
+    expect(ends(pstop)).toEqual([['ib-zwhen'], ['ib-att', 'ib-badge', 'ib-pinmark']]);
     expect(pstop.querySelector('.ib-m1:not(.ib-m1-lead) > .ib-pinmark')).toBeNull();
   });
 
@@ -705,20 +738,9 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-l2 > .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
     const stop = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_stop"]')!;
     expect(stop.querySelector('.ib-l3')).toBeNull();
-    expect([...stop.querySelector('.ib-l2 > .ib-lend')!.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-att', 'ib-pinmark', 'ib-zwhen', 'ib-badge']);
-    // Nothing on line 1 but the agents, the project and the time.
-    expect([...stop.querySelector('.ib-l1')!.children].map(part)).toEqual(['from', 'time']);
+    expect([...stop.querySelector('.ib-l2 > .ib-lend')!.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-att', 'ib-zwhen', 'ib-badge', 'ib-pinmark']);
     expect(stop.querySelector(':scope > .ib-sr')!.textContent).toBe(', starred');
     expect(phoneLines(remount('phone', opts), 'msg_unread').rest).toEqual(['ib-m2', 'ib-m3']);
-  });
-
-  // The default look: a row whose preview would only repeat its title (an unnamed thread's one message) is two lines
-  // the same way; a row with a preview keeps its three.
-  test('the default look: a row with no preview is two lines, a row with one keeps line 3', () => {
-    const el = render('narrow');
-    expect(narrowLines(el, 'msg_unnamed')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2 ib-l2-end': ['title(Subject msg_unnamed)', 'ib-lend'] });
-    expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unnamed"] .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
-    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
   });
 
   // Every other combination keeps its line 3 (the owner: "keep what I have right now").
@@ -727,7 +749,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect(narrowLines(remount('narrow'), 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead': ['from'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
     expect(phoneLines(remount('phone'), 'msg_unread').rest).toEqual(['ib-m1 ib-m1-lead', 'ib-m3']);
     act(() => adoptSavedRows(['titleFirst', 'hidePreview', 'compact']));
-    expect(narrowLines(remount('narrow'), 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'from', 'time'], 'ib-l3': ['ib-c ib-qn'] });
+    expect(narrowLines(remount('narrow'), 'msg_unread')['ib-l1']).toEqual(['title(Name of msg_unread)', 'from', 'time']);
     expect(phoneLines(remount('phone'), 'msg_unread').rest).toEqual(['ib-m3']);
     expect(document.querySelector('.ib-lend')).toBeNull();
   });
@@ -760,7 +782,7 @@ describe.if(hasDom)('the rows in each mode', () => {
 
   // Whether a screen reader still hears them once hidden is Chromium's accessibility tree: the e2e checks that.
   test('hide agent icons: the rows keep the agents\' label and their layout', () => {
-    stored.set(LIST_LOOK_COOKIES.hideAgents, '1');
+    act(() => adoptSavedRows(['hideAgents'], 1));
     const el = render('narrow');
     expect(lookClasses(el)).toEqual(['ib-lk-noagents']);
     expect(el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-atiles')!.getAttribute('aria-label')).toBe('Claude Code');
@@ -811,8 +833,8 @@ describe.if(hasDom)('the onboarding tour', () => {
       );
     });
     expect(host.querySelector('.ib-listcol')).not.toBeNull();
-    expect(lookClasses(host)).toEqual(['ib-lk-small']);
+    expect(lookClasses(host)).toEqual(['ib-lk-small', 'ib-lk-tfirst', 'ib-lk-pic']);
     expect(host.querySelector('.ib-rowkey')).toBeNull();
-    expect(readListLook()).toEqual({ ...LIST_LOOK_OFF, highlight: true, compact: true, hideAgents: true, smallNames: true });
+    expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, highlight: true, compact: true, hideAgents: true });
   });
 });

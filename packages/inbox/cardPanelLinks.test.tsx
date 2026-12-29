@@ -84,7 +84,15 @@ function panel(more: Partial<CardPanelProps> = {}): HTMLElement {
     projectName: 'app',
     repo: null,
     state: null,
-    canAsk: false,
+    failed: null,
+    holderName: null,
+    givable: false,
+    give: { open: false, onToggle: noop, list: null },
+    before: null,
+    onTakeBack: null,
+    onAsk: null,
+    onTryAgain: noop,
+    onTitle: async () => true,
     rowOf: () => null,
     phone: false,
     now: Date.parse(AT),
@@ -93,15 +101,11 @@ function panel(more: Partial<CardPanelProps> = {}): HTMLElement {
     onShip: noop,
     onRestore: noop,
     onDrop: noop,
-    onSend: noop,
-    onStart: async () => null,
-    onAsk: async () => null,
     onNotes: async () => true,
     onLink: async () => null,
     onOpenThread: noop,
-    onCreateThread: noop,
     ...more,
-  } as CardPanelProps;
+  };
   return mount(createElement(CardPanel, props));
 }
 

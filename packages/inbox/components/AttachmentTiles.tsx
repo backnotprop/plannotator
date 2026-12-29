@@ -16,8 +16,10 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
+import { useShownMedia } from '../data/machineBack';
 import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
+import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -44,14 +46,11 @@ export function iconOf(attachment: InboxAttachmentState): IconName {
   }
 }
 
-/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 1920 × 1080 · 461 MB" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
+/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 461 MB · 1920 × 1080" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
 /** The line under a file's name as two parts: words, then its separator and size. A narrow tile cuts only the words. */
 function sizeParts(attachment: InboxAttachmentState): { words: string; size: string } {
   const size = formatBytes(attachment.current?.size ?? attachment.size);
   const kind = readInboxAttachmentKind(attachment.kind);
-  if (kind === 'video' || kind === 'audio') {
-    return { words: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta(attachment)].filter(Boolean).join(' · '), size: ` · ${size}` };
-  }
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
   // A drawing (`inboxViewKind`) is named as a diagram is.
   const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
@@ -61,18 +60,22 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
 /**
  * A video's or a recording's line as whole parts, in the order a narrow tile
  * keeps them: `keep` loses its first part before its last (the kind, then the
- * length, never the comment count) and `drop` goes before any of `keep` does,
- * its last part first (the size, then the frame). No part is ever cut.
+ * length, never the size or the comment count) and `drop`, the frame, goes
+ * before any of `keep` does. No part is ever cut.
  */
 function timedParts(attachment: InboxAttachmentState, count: number): { keep: string[]; drop: string[] } {
   const frame = inboxVideoMeta({ width: attachment.width, height: attachment.height });
   return {
-    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
-    drop: [frame, formatBytes(attachment.current?.size ?? attachment.size)].filter(Boolean),
+    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), formatBytes(attachment.current?.size ?? attachment.size), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
+    drop: [frame].filter(Boolean),
   };
 }
 
 export function sizeLine(attachment: InboxAttachmentState): string {
+  if (isInboxTimedKind(attachment.kind)) {
+    const { keep, drop } = timedParts(attachment, 0);
+    return [...keep, ...drop].join(' · ');
+  }
   const { words, size } = sizeParts(attachment);
   return `${words}${size}`;
 }
@@ -175,7 +178,6 @@ function GalleryImage({
   pin?: { threadId: string; key: string };
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const [failed, setFailed] = useState(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const local = localPictureOf(image);
   const width = natural?.width ?? image.width ?? local?.width ?? 4;
@@ -189,6 +191,8 @@ function GalleryImage({
   // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
   // one takes the message's whole width, so its copy is wider.
   const shownSrc = local?.url ?? drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
+  const media = useShownMedia(image.id, shownSrc);
+  const failed = media.failed;
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
@@ -235,9 +239,11 @@ function GalleryImage({
           </span>
         ) : (
           <img
+            {...smallMedia(image.id)}
             src={shownSrc}
             alt=""
             // Already here: drawn with the words, not some frames after them.
+            key={media.key}
             loading={local ? 'eager' : 'lazy'}
             decoding={local ? 'sync' : 'async'}
             draggable={false}
@@ -246,7 +252,7 @@ function GalleryImage({
               if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
             }}
             onError={() => {
-              if (!local) return setFailed(true);
+              if (!local) return media.onError();
               forgetLocalPicture(image);
               setNatural(null);
               redraw();
@@ -309,6 +315,7 @@ export function AttachmentTiles({
   newestId = null,
   newestKeycap = true,
   pinOf,
+  media,
   pageOf,
 }: {
   attachments: readonly InboxAttachmentState[];
@@ -334,6 +341,8 @@ export function AttachmentTiles({
    * a page builds in script is not seen and its picture stays laid out.
    */
   pageOf?: { body?: string | null; author?: { kind: string } | null };
+  /** Pictures and films open large first; absent: straight in the file viewer. */
+  media?: MediaHost;
 }) {
   const viewsOn = useViewsOn();
   // In trash, removed, or an older version of a file sent again (data/artifactMarks.ts).
@@ -358,13 +367,14 @@ export function AttachmentTiles({
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
   useCodeFilesWarm(attachments);
+  const lightbox = useMediaLightbox(attachments, media, onOpen);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const coordinator = placement === 'coordinator';
   const allTiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
   // Pictures the message's page draws: behind the line until it is opened.
   const folds = drawn !== null && drawn.size > 0;
-  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
+  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id) || approvalShown(a) === 'waiting';
   const tiles = allTiles.filter(shown);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
@@ -382,7 +392,7 @@ export function AttachmentTiles({
           {plural(attachments.length, 'attachment')}
         </div>
       ))}
-      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={lightbox.open} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
         {tiles.map((attachment, index) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
@@ -406,7 +416,7 @@ export function AttachmentTiles({
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
             <span className="ib-fi ib-thumb">
-              <img src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <img {...smallMedia(attachment.id)} src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
             </span>
           ) : (
             <span className="ib-fi">
@@ -435,7 +445,7 @@ export function AttachmentTiles({
                   </span>
                 </Tip>
               ) : timed ? (
-                // The count sits before the size, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
+                // The size and the count sit before the frame, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
                 <span className="ib-kd ib-kd-split ib-kd-timed" id={detailId}>
                   <span className="ib-kd-keep">
                     {timed.keep.map((part, index) => (
@@ -526,7 +536,7 @@ export function AttachmentTiles({
               type="button"
               className={`ib-att-t${isOpen ? ' ib-open-beside' : ''}`}
               key={attachment.id}
-              onClick={() => onOpen(attachment)}
+              onClick={() => lightbox.open(attachment)}
               aria-label={`${isVideo ? 'Play' : 'Open'} ${attachment.name}`}
               aria-current={isOpen ? 'true' : undefined}
               aria-describedby={detailId}
@@ -545,6 +555,7 @@ export function AttachmentTiles({
           );
         })}
       </div>}
+      {lightbox.view}
     </div>
   );
 }

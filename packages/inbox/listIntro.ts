@@ -84,9 +84,9 @@ export function listIntroMayAsk(load: ListIntroLoad, now: { modal: boolean; repl
 
 /** What the demo's picture shows at one moment (example projects, letter marks, logos, the stacked notes card). */
 export interface RowsIntroScene {
-  /** Which marks the rows and the sidebar show: none yet, the thread's with the project's on its corner, or the project's. */
-  marks: 'off' | 'both' | 'projects';
-  /** The projects' logos have landed on the marks. */
+  /** The projects' letters stand in the rows. */
+  marks: boolean;
+  /** Their pictures have landed on the letters. */
   logos: boolean;
   /** The stacked notes card is in. */
   card: boolean;
@@ -95,23 +95,16 @@ export interface RowsIntroScene {
 }
 
 /**
- * The demo's moments, ms after the dialog opens (approval "inbox-rows-dialog", NOTES.md, take C): letters pop in at
- * 0.3 s, logos land at 0.9 s, the row marks turn over to the projects at 1.5 s, back to the stacked look at 2.2 s as
- * the notes card rises in, and it holds from 2.6 s. Never under reduced motion: the dialog opens on the held picture.
+ * The demo's moments, ms after the dialog opens (approval "inbox-rows-dialog"): the projects' letters pop in at 0.3 s,
+ * their pictures land at 0.9 s, the notes card rises in at 1.5 s, and it holds from 1.9 s. Never under reduced motion: the dialog opens on the held
+ * picture.
  */
-export const ROWS_INTRO_STEPS_MS = [300, 900, 1500, 2200, 2600] as const;
+export const ROWS_INTRO_STEPS_MS = [300, 900, 1500, 1900] as const;
 export const ROWS_INTRO_END_MS = ROWS_INTRO_STEPS_MS[ROWS_INTRO_STEPS_MS.length - 1];
 
 /** The picture at `t` ms after the dialog opened. */
 export function rowsIntroScene(t: number): RowsIntroScene {
-  const [letters, logos, turn, back, end] = ROWS_INTRO_STEPS_MS;
-  return {
-    marks: t < letters ? 'off' : t >= turn && t < back ? 'projects' : 'both',
-    logos: t >= logos,
-    card: t >= back,
-    held: t >= end,
-  };
+  const [letters, logos, card, end] = ROWS_INTRO_STEPS_MS;
+  return { marks: t >= letters, logos: t >= logos, card: t >= card, held: t >= end };
 }
 
-/** The rows' crossfade on each change of look in a preview (ListLookIntro.tsx `PreviewList`), ms (none under reduced motion). */
-export const LIST_INTRO_SWAP_MS = 150;

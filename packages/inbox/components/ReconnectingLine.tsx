@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { markReconnecting } from '../pageMarks';
 import { keyboardFocused } from '../shortcuts/guards';
 
 /**
@@ -26,7 +27,7 @@ export function ReconnectingLine({ busy, onReload }: { busy: boolean; onReload: 
     };
   }, []);
   return (
-    <p className="ib-relink" data-inbox-reconnecting="">
+    <p ref={markReconnecting} className="ib-relink" data-inbox-reconnecting="">
       <span id={words}>Reconnecting…</span>
       <button
         ref={button}

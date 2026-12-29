@@ -138,5 +138,7 @@ test('⋯ Details opens by keyboard and lists the facts the top no longer shows'
   await expect(facts.first()).toHaveText('Claude Code started this thread in harbor');
   await expect(facts.last()).toHaveText(/^4 messages, /);
   await expect(page.locator('[data-thread-details]')).toContainText('harbor');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-thread-session="ses-quiet-1"] [data-copy-item="session-id"]')).toBeFocused();
   await page.context().close();
 });

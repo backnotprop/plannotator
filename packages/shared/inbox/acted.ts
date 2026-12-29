@@ -9,9 +9,9 @@
  *   from the window or the phone), and a guided review's reviewed ticks or a review's Viewed files changing (the
  *   line's time). Not the Inbox's own notes (Mark read's set-aside note, an Undo's reopened note, the note that carries
  *   a 👍 to the agent, Tidy's), and not a routine's run: none of those is the person doing something in the thread.
- * - `inbox/acted.json`, what the log does not hold: the person opening the thread (the window's opening look says
- *   `opened`), a film played in it, a reply or comment draft saved, a reply draft deleted, and a question asked in
- *   its Ask AI.
+ * - `inbox/acted.json`, what the log does not hold: a film played in the thread, a reply or comment draft saved, a
+ *   reply draft deleted, and a question asked in its Ask AI. Opening the thread is not one of them: a look is not an
+ *   act, so the window's opening look (`opened`) never stamps this, and opening a thread never puts it in Recent.
  *
  *   inbox/acted.json   { v: 1, threads: { <thread id>: <ISO time> } }, 0600, written whole (temp, then rename)
  *
@@ -28,7 +28,7 @@
 
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ACTED_KEPT_DAYS, isInboxCoordinatorReply, isInboxId, isInboxNote, type InboxAnnotationRecord, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { INBOX_ACTED_KEPT_DAYS, isInboxCoordinatorReply, isInboxId, isInboxNote, type InboxAnnotationRecord, type InboxMessage, type InboxQuestionRecord, isPersonAuthor } from "@plannotator/core/inbox-types";
 
 export const INBOX_ACTED_FILE = "acted.json";
 /** The threads the file keeps, newest first: far more than the list's Recent activity view ever shows. */
@@ -45,7 +45,7 @@ export function laterActed(a: string | null | undefined, b: string | null | unde
 
 /** A message the person wrote themselves: when; null for an agent's, the Inbox's own notes, a routine's run and their coordinator's answer or plan reply. */
 export function personActOfMessage(message: InboxMessage): string | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || isInboxCoordinatorReply(message) || message.scheduled_run) return null;
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || isInboxCoordinatorReply(message) || message.scheduled_run) return null;
   return message.created_at;
 }
 

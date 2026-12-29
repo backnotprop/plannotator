@@ -19,6 +19,7 @@ import { keyLive, MapKeys } from '../shortcuts/hint';
 import { useTouchPhone } from '../phone';
 import { setKeyHints, shortcutPrefs, useShortcutPrefs } from '../shortcuts/prefs';
 import { Modal } from './Updates';
+import { targetElement } from '../focusLanding';
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -36,8 +37,8 @@ function rowBindings(row: MapRow, touchPhone: boolean, hidden: ReadonlySet<strin
 
 /** Where focus goes when the map closes and nothing focusable opened it (a cold page, `?` from nowhere): what is on screen. */
 function mapFallback(): HTMLElement | null {
-  for (const selector of ['[data-attachment-pane]', '.ib-main .ib-lbody [aria-current="true"][data-thread-id], .ib-main .ib-lbody [data-thread-id].ib-sel', 'section.ib-pane h2.ib-subject', '.ib-main .ib-lbody [data-thread-id]', '.ib-main h1', '.ib-main h2']) {
-    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((candidate) => candidate.getClientRects().length > 0);
+  for (const target of ['[data-attachment-pane]', '.ib-main .ib-lbody [aria-current="true"][data-thread-id], .ib-main .ib-lbody [data-thread-id].ib-sel', 'section.ib-pane h2.ib-subject', { row: null }, '.ib-main h1', '.ib-main h2'] as const) {
+    const el = targetElement(target);
     if (el) return el;
   }
   return null;

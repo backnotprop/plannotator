@@ -11,7 +11,7 @@ import type { OpenCodeBridgeAgent } from "./cli-bridge";
 
 /** The subset of the V2 session domain this plugin touches. */
 export interface V2SessionDomain {
-  get?: (input: { sessionID: string }) => Promise<{ location?: { directory?: string }; title?: string }>;
+  get?: (input: { sessionID: string }) => Promise<{ location?: { directory?: string }; title?: string; model?: { id: string; providerID: string; variant?: string } }>;
   prompt?: (input: {
     sessionID: string;
     text: string;
@@ -85,6 +85,7 @@ export interface V2ContextLike {
   agent?: { list?: (input?: unknown) => Promise<unknown> };
   session?: V2SessionDomain;
   command?: V2CommandDomain;
+  model?: { list?: (input?: unknown) => Promise<unknown> };
   event?: V2EventDomain;
   location?: { directory?: string };
 }

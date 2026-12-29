@@ -147,3 +147,92 @@ for (const [list, delay] of [['local', 80], ['linked', 60]] as const) {
     }
   });
 }
+
+const LONE = { quietMs: 500, gatherMs: 16 };
+
+test('a record that comes alone is read at once, with the ones of the same write', async () => {
+  jest.useFakeTimers();
+  let latest = 0;
+  const seen: number[] = [];
+  const pause = createRecordPause(async () => seen.push(latest), 80, LONE);
+  try {
+    for (const i of [1, 2, 3]) {
+      latest = i;
+      pause.ask(false);
+    }
+    jest.advanceTimersByTime(16);
+    expect(seen).toEqual([3]);
+    await Promise.resolve();
+    jest.advanceTimersByTime(1000);
+    expect(seen).toHaveLength(1);
+  } finally {
+    pause.stop();
+    jest.useRealTimers();
+  }
+});
+
+for (const every of [20, 150]) {
+  test(`records ${every} ms apart cost one more read than the pause alone, and the last is read`, async () => {
+    jest.useFakeTimers();
+    const count = async (lone?: typeof LONE) => {
+      let latest = 0;
+      const seen: number[] = [];
+      const pause = createRecordPause(async () => seen.push(latest), 80, lone);
+      jest.advanceTimersByTime(1000);
+      for (let i = 1; i <= 60; i++) {
+        latest = i;
+        pause.ask(false);
+        jest.advanceTimersByTime(every);
+        await Promise.resolve();
+      }
+      jest.advanceTimersByTime(1000);
+      pause.stop();
+      expect(seen.at(-1)).toBe(60);
+      return seen.length;
+    };
+    try {
+      expect(await count(LONE)).toBeLessThanOrEqual((await count()) + 1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+}
+
+test('a record alone while a read is stalled starts no second one until its head start is over, and is read then', async () => {
+  jest.useFakeTimers();
+  let reads = 0;
+  const pause = createRecordPause(() => new Promise<void>(() => void reads++), 80, LONE);
+  try {
+    pause.ask(false);
+    jest.advanceTimersByTime(16);
+    jest.advanceTimersByTime(600);
+    pause.ask(false);
+    jest.advanceTimersByTime(80);
+    expect(reads).toBe(1);
+    jest.advanceTimersByTime(400);
+    expect(reads).toBe(2);
+  } finally {
+    pause.stop();
+    jest.useRealTimers();
+  }
+});
+
+test("a look on its way: its record waits for it, and one read answers both", async () => {
+  jest.useFakeTimers();
+  let reads = 0;
+  let looking = true;
+  const pause = createRecordPause(async () => ++reads, 80, { ...LONE, held: () => looking });
+  try {
+    pause.ask(false);
+    jest.advanceTimersByTime(40);
+    expect(reads).toBe(0);
+    const look = pause.afterLook(250);
+    looking = false;
+    expect(await look).toBe(1);
+    jest.advanceTimersByTime(1000);
+    expect(reads).toBe(1);
+  } finally {
+    pause.stop();
+    jest.useRealTimers();
+  }
+});

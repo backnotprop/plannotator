@@ -24,6 +24,8 @@ export interface FakeCodexLaunchState {
   version?: string;
   /** `codex login status` and `account/read`: signed in with ChatGPT (the default), an API key, or not at all. */
   login?: "chatgpt" | "apikey" | "none";
+  /** How long `codex login status` takes (ms). */
+  loginMs?: number;
   /** Whether the selected provider requires an OpenAI account. */
   requiresOpenaiAuth?: boolean;
   /** Reject the account read while leaving the CLI status available. */
@@ -34,6 +36,8 @@ export interface FakeCodexLaunchState {
   rateLimits?: Record<string, unknown> | "fail";
   /** `account/rateLimits/updated`, sent before each turn ends. */
   limitsUpdate?: Record<string, unknown>;
+  /** The model and effort it answers a new thread with. */
+  runsOn?: { model: string; reasoningEffort: string | null };
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
   /** Banked limit resets, by when each expires (epoch seconds; null: never); none when not given. A used one is gone, and the limits read 0 after it. */
@@ -55,8 +59,12 @@ export interface FakeCodexLaunchState {
   failAtOnce?: boolean;
   /** `turn/start` during a turn is refused (as an older Codex might), so the text must be steered in. */
   refuseSecondTurn?: boolean;
+  /** `thread/resume` never answers. */
+  hangResume?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
+  /** `thread/resume` finds no such thread on the machine. */
+  noThread?: boolean;
   /** `thread/start` and `thread/resume` with `approvalPolicy: "never"` are refused (a company-managed Codex). */
   refuseNever?: boolean;
   /** `thread/start` and `thread/resume` whose config sets the Inbox MCP server's tools approval are refused (an older Codex). */
@@ -72,6 +80,8 @@ export interface FakeCodexLaunchState {
   speak?: boolean;
   /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
   backgroundDone?: boolean;
+  /** Answer an Inbox turn through its real MCP endpoint, using the launched thread's identity. */
+  answerTurns?: boolean;
   /** A turn that waited behind another is in the thread's history as it starts, and says `turn/started` this long after. */
   startedNoticeMs?: number;
   /**
@@ -129,11 +139,14 @@ if (args[0] === "--version" && s.versionMs) { log({ event: "cli", argv: args });
 if (args[0] === "--version") { process.stdout.write((s.version || "codex-cli 0.165.0") + "\n"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") {
   log({ event: "cli", argv: args });
+  if (s.loginMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.loginMs);
   const login = s.login || "chatgpt";
   if (login === "none") { process.stderr.write("Not logged in\n"); process.exit(1); }
   process.stderr.write(login === "apikey" ? "API key configured - sk-***abcd\n" : "Logged in using ChatGPT\n");
   process.exit(0);
 }
+// Nobody is left to end it: the test process that installed it, or its folder, is gone.
+setInterval(() => { try { process.kill(OWNER, 0); fs.accessSync(__filename); } catch { process.exit(0); } }, 1000).unref();
 if (args[0] !== "app-server") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const env = {};
@@ -244,6 +257,18 @@ function runTurn(turn) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
     }
+    if (state().answerTurns) {
+      const item = /\((msg_[A-Z0-9]+)\)/.exec(turn.text.split("\n")[0]);
+      if (!item) throw new Error("Expected an Inbox item in the fake Codex turn");
+      const data = config["mcp_servers.plannotator-inbox.env.PLANNOTATOR_DATA_DIR"];
+      const inbox = JSON.parse(fs.readFileSync(path.join(data, "inbox", "inbox.json"), "utf8"));
+      await fetch("http://127.0.0.1:" + inbox.port + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + inbox.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done: " + turn.text, reply_to: item[1], agent_session: thread, agent_host: "codex", agent_name: "Codex" } } }),
+      });
+      if (active !== turn) return;
+    }
     const ms = turn.text.includes("SLOW") ? 600000 : (state().turnMs ?? 200);
     turn.timer = setTimeout(() => finish(turn, state().failTurn ? "failed" : "completed"), ms);
   })();
@@ -320,8 +345,10 @@ function handle(msg) {
       return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd }, ...now.runsOn }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      if (now.hangResume) return;
+      if (now.noThread) return fail("no rollout found for thread id " + p.threadId);
       if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));
       { const turns = []; for (const one of history(thread)) { const at = turns.find((turn) => turn.id === one.id) || (turns.push({ id: one.id, items: [], status: "completed" }), turns.at(-1)); at.items.push(userItem("user-" + at.items.length + "-" + one.id, one.text)); }
       return reply({ thread: { id: thread, turns } }); }
@@ -364,7 +391,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
   const file = (name: string) => join(bin, name);
   const set = (next: FakeCodexLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
-  writeFileSync(file("fake-codex-launch.cjs"), SCRIPT);
+  writeFileSync(file("fake-codex-launch.cjs"), `const OWNER = ${process.pid};\n${SCRIPT}`);
   writeFileSync(file("codex"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-codex-launch.cjs")}" "$@"\n`);
   chmodSync(file("codex"), 0o755);
   const calls = (): FakeCodexLaunchCall[] =>

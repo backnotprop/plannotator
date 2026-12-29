@@ -78,7 +78,7 @@ export function writeFakeClaude(dir: string, answers: Record<string, FakeClaudeA
       'all=$(/bin/cat "$answer")',
       'set -- $(printf \'%s\\n\' "$all" | /usr/bin/head -n 1)',
       'out=$(printf \'%s\\n\' "$all" | /usr/bin/tail -n +2)',
-      `[ "$1" = hang ] && while :; do printf . >> ${quoted(join(dir, 'ticks'))}; /bin/sleep 0.05; done`,
+      `[ "$1" = hang ] && { while kill -0 ${process.pid} 2>/dev/null; do printf . >> ${quoted(join(dir, 'ticks'))}; /bin/sleep 0.05; done; exit 0; }`,
       '[ "$1" != 0 ] && /bin/sleep "$1"',
       // A subshell: a closed pipe ends only it, and the run still goes on to its end.
       `(printf '%s\\n' "$out")`,

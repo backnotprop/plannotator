@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { writeWhole } from "../write-whole";
 
 const SCRIPT = resolve(__dirname, "fake-pi.cjs");
 
@@ -166,6 +167,7 @@ export function installFakePi(input: { bin: string; state: string; home: string;
   const agentRoot = join(home, flavor === "omp" ? ".omp" : ".pi");
   for (const dir of [bin, state, join(agentRoot, "agent")]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(state, "config.json"), JSON.stringify(input.config ?? {}));
+  writeFileSync(join(state, "owner.pid"), String(process.pid));
   const pi = join(bin, command);
   /** `exec` off: the wrapper runs Pi as its child, as Volta's shim or `node …/cli.js "$@"` does. */
   let exec = true;
@@ -227,7 +229,7 @@ export function installFakePi(input: { bin: string; state: string; home: string;
     state,
     shell,
     configure(patch) {
-      writeFileSync(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
+      writeWhole(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
       if (patch.version !== undefined) {
         rmSync(pi, { force: true });
         install();

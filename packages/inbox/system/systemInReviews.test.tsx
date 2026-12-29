@@ -265,7 +265,7 @@ describe('Reviews: the System button', () => {
     await settle();
     await press($('[data-system-button]')!);
     expect($('[data-system-menu-none]')?.textContent).toBe('No project is drawn yet.');
-    expect($$('[data-system-menu-project]')).toEqual([]);
+    expect($$('[data-system-menu-project]')).toHaveLength(0);
     expect($('[data-system-menu-setup]')).not.toBeNull();
   });
 

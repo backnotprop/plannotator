@@ -22,6 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { toastWindow } from './toastWindow.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -140,7 +141,10 @@ function draw(over: Partial<BoardPageProps> = {}, cards: InboxCardWire[] = CARDS
   root = createRoot(host);
   const picks: (string | null)[] = [];
   const initiativePicks: (string | null)[] = [];
+  const toast = toastWindow();
+  restorers.push(toast.stop);
   let props: BoardPageProps = {
+    onToast: toast.onToast,
     view: 'lanes',
     mcpCommand: null,
     claimIntro: false,
@@ -160,7 +164,6 @@ function draw(over: Partial<BoardPageProps> = {}, cards: InboxCardWire[] = CARDS
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     project: null,
     onProject: (next) => {
       picks.push(next);
@@ -234,7 +237,7 @@ test.if(hasDom)('a Board whose cards are all in one project: the filter offers i
   expect($('[data-board-filter-token]')).toBeNull();
   expect($('.ib-bfbar')).toBeNull();
   expect(shownCards()).toEqual(['web_backlog', 'web_design', 'web_look']);
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   await press($('[data-board-filter-button]')!);
   expect(rows('data-board-project-option')).toEqual([]);
   expect(rows('data-board-initiative-option').map((r) => r.name)).toEqual(['All tags', 'Shape', 'Memory', 'No tag']);
@@ -252,7 +255,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-head .ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).toBeNull();
   // The title stays first in the card's name (it is the button's visible words), the project right after it.
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. No agent. In progress');
 
   // Done lists every project too: its cards name theirs.
   drawn.rerender({ view: 'done' });
@@ -263,9 +266,9 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   // One project picked: no names, and the card is the title row it always was.
   drawn.rerender({ view: 'lanes', project: API });
   await settle();
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).not.toBeNull();
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. No agent. In progress');
 });
 
 test.if(hasDom)('All projects shows every card; picking a project narrows the lanes, the counts and the links', async () => {
@@ -479,10 +482,9 @@ test.if(hasDom)("linked machines: the Tags dialog, the filter and a card's menu 
 // The owner, 2026-11-04: "delete initiatives very simply without friction". The failures guarded: a question coming
 // back; an Undo drawn under the modal (the page behind it is inert, so it could not be pressed) or lost on Done; a
 // double click deleting the row that moved up under the pointer.
-test.if(hasDom)('Delete is one click with no question; the toast inside the dialog undoes it, and Done hands the Undo to the window', async () => {
+test.if(hasDom)('Delete is one click with no question; the toast shows on the dialog, undoes it there, and stays when the dialog closes', async () => {
   scriptFetch();
-  const toasts: ({ lead: string; detail?: string; onUndo?: () => void } | null)[] = [];
-  draw({ onToast: (toast) => toasts.push(toast) });
+  draw();
   await settle();
   await press($('[data-board-filter-button]')!);
   await act(async () => $('[data-board-initiative-edit]')!.click());
@@ -495,15 +497,15 @@ test.if(hasDom)('Delete is one click with no question; the toast inside the dial
   await settle();
   expect(posts.at(-1)).toMatchObject({ path: `/api/inbox/initiatives/${SHAPE}`, body: { op: 'delete' } });
   expect(row(SHAPE)).toBeNull();
-  const inside = dialog.querySelector<HTMLElement>('.ib-toast')!;
+  const inside = dialog.querySelector<HTMLElement>('[data-inbox-toast]')!;
   expect(inside.textContent).toContain('Deleted');
-  expect(inside.textContent).toContain('“Shape”');
+  expect(inside.textContent).toContain('Shape');
   // Undo by its button: the dialog's fields take a Z.
   expect(inside.querySelector('[data-toast-undo]')!.getAttribute('aria-keyshortcuts')).toBeNull();
   await act(async () => inside.querySelector<HTMLElement>('[data-toast-undo]')!.click());
   await settle();
   expect(posts.at(-1)).toMatchObject({ path: `/api/inbox/initiatives/${SHAPE}`, body: { op: 'restore' } });
-  expect(dialog.querySelector('.ib-toast')).toBeNull();
+  expect(dialog.querySelector('[data-inbox-toast]')).toBeNull();
   expect(row(SHAPE)).not.toBeNull();
 
   // The second click of a double click writes nothing.
@@ -517,13 +519,12 @@ test.if(hasDom)('Delete is one click with no question; the toast inside the dial
   await settle();
   await act(async () => del(MEMORY).click());
   await settle();
-  expect(dialog.querySelector('.ib-toast')!.textContent).toContain('2 tags');
+  expect(dialog.querySelector('[data-inbox-toast]')!.textContent).toContain('2 tags');
   await act(async () => dialog.querySelector<HTMLElement>('[data-initiatives-done]')!.click());
   await settle();
   expect($('[data-dialog="initiatives"]')).toBeNull();
-  const handed = toasts.at(-1)!;
-  expect(handed.lead).toBe('Deleted');
-  await act(async () => handed.onUndo!());
+  expect($('[data-inbox-toast]')!.textContent).toContain('Deleted');
+  await undoToast();
   await settle();
   expect(posts.slice(-2).map((p) => [p.path, p.body.op])).toEqual([
     [`/api/inbox/initiatives/${SHAPE}`, 'restore'],
@@ -586,6 +587,11 @@ function scriptRestores(answers: Record<string, 'taken' | 'offline' | undefined>
 }
 const restores = () => posts.filter((p) => p.body.op === 'restore').map((p) => p.path.split('/').at(-1));
 
+async function undoToast() {
+  await act(async () => $('[data-inbox-toast] [data-toast-undo]')!.click());
+  await settle();
+}
+
 async function openInitiatives() {
   await settle();
   await press($('[data-board-filter-button]')!);
@@ -599,7 +605,7 @@ async function openInitiatives() {
       await settle();
     },
     undo: async () => {
-      await act(async () => dialog.querySelector<HTMLElement>('.ib-toast [data-toast-undo]')!.click());
+      await act(async () => dialog.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!.click());
       await settle();
     },
     error: () => dialog.querySelector('[data-initiative-error]')?.textContent ?? null,
@@ -617,26 +623,26 @@ test.if(hasDom)('the dialog: a refused Undo stops offering it, the others still 
   await del(MEMORY);
   await undo();
   expect(error()).toBe('That did not save. Try again.');
-  expect(dialog.querySelector('.ib-toast [data-toast-undo]')).not.toBeNull();
+  expect(dialog.querySelector('[data-inbox-toast] [data-toast-undo]')).not.toBeNull();
 
   // Refused alone: the line, no toast, a read (who took the name shows), focus on the name field and not the page.
   answers[MEMORY] = 'taken';
   const before = changed;
   await undo();
   expect(error()).toBe('There is already a tag named Memory.');
-  expect(dialog.querySelector('.ib-toast')).toBeNull();
+  expect(dialog.querySelector('[data-inbox-toast]')).toBeNull();
   expect(changed).toBeGreaterThan(before);
   expectFocusOn(dialog.querySelector('[data-initiative-new-name]'), 'the name field');
 
   // Refused first, with another waiting behind it: that one is still restored.
   await del(MEMORY);
   await del(SHAPE);
-  expect(dialog.querySelector('.ib-toast')!.textContent).toContain('2 tags');
+  expect(dialog.querySelector('[data-inbox-toast]')!.textContent).toContain('2 tags');
   posts.length = 0;
   await undo();
   expect(restores()).toEqual([MEMORY, SHAPE]);
   expect(error()).toBe('There is already a tag named Memory.');
-  expect(dialog.querySelector('.ib-toast')).toBeNull();
+  expect(dialog.querySelector('[data-inbox-toast]')).toBeNull();
 });
 
 // The review's order: Alpha refused with two waiting, the second click of a double click took one of their Undos.
@@ -648,7 +654,7 @@ test.if(hasDom)('the dialog: a double click on Undo restores once and keeps what
   await del(MEMORY);
   await del(SHAPE);
   posts.length = 0;
-  const button = dialog.querySelector<HTMLElement>('.ib-toast [data-toast-undo]')!;
+  const button = dialog.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!;
   await act(async () => {
     button.click();
     button.click();
@@ -656,11 +662,11 @@ test.if(hasDom)('the dialog: a double click on Undo restores once and keeps what
   await settle();
   expect(restores()).toEqual([MEMORY, SHAPE]);
   expect(error()).toBe('That did not save. Try again.');
-  expect(dialog.querySelector('.ib-toast')!.textContent).toContain('2 tags');
+  expect(dialog.querySelector('[data-inbox-toast]')!.textContent).toContain('2 tags');
 });
 
-// Done pressed while the restore is on its way: the window's toast offered Undo for what was already back.
-test.if(hasDom)("Done during the dialog's Undo hands the window's toast only what the restore leaves out", async () => {
+// Done pressed while the restore is on its way: the toast offered Undo for what was already back.
+test.if(hasDom)("Done during an Undo: the toast then offers only what the restore left out, and says why", async () => {
   const answers: Record<string, 'taken' | 'offline' | undefined> = { [MEMORY]: 'offline' };
   scriptRestores(answers);
   const scripted = globalThis.fetch;
@@ -670,8 +676,7 @@ test.if(hasDom)("Done during the dialog's Undo hands the window's toast only wha
     if (init?.method === 'POST' && JSON.parse(String(init.body)).op === 'restore') await held;
     return scripted(input, init);
   }) as typeof fetch;
-  const toasts: ({ lead: string; detail?: string; onUndo?: () => void } | null)[] = [];
-  draw({ onToast: (toast) => toasts.push(toast) });
+  draw();
   const { dialog, del, undo } = await openInitiatives();
   await del(SHAPE);
   await del(MEMORY);
@@ -679,42 +684,22 @@ test.if(hasDom)("Done during the dialog's Undo hands the window's toast only wha
   await act(async () => dialog.querySelector<HTMLElement>('[data-initiatives-done]')!.click());
   await settle();
   expect($('[data-dialog="initiatives"]')).toBeNull();
-  expect(toasts.filter((t) => t?.lead === 'Deleted')).toEqual([]);
+  // It cannot be pressed again while the first press is on its way.
+  expect($('[data-inbox-toast] [data-toast-undo]')!.getAttribute('aria-disabled')).toBe('true');
 
   await act(async () => release());
   await settle();
-  const handed = toasts.at(-1)!;
-  expect([handed.lead, handed.detail]).toEqual(['Deleted', '“Memory”']);
-  expect(handed.onUndo).toBeDefined();
-});
-
-// Seven seconds from the delete would take the Undo away just after the line said to try again.
-test.if(hasDom)("a failed save in the dialog gives its Undo the toast's full time again", async () => {
-  scriptRestores({ [MEMORY]: 'offline' });
-  draw();
-  const { dialog, del, undo } = await openInitiatives();
-  await del(MEMORY);
-  const realSet = globalThis.setTimeout;
-  const armed: number[] = [];
-  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
-    armed.push(ms ?? 0);
-    return realSet(fn, ms, ...(rest as []));
-  }) as typeof setTimeout;
-  try {
-    await undo();
-  } finally {
-    globalThis.setTimeout = realSet;
-  }
-  expect(dialog.querySelector('.ib-toast [data-toast-undo]')).not.toBeNull();
-  expect(armed).toContain(7000);
+  expect($('[data-inbox-toast]')!.textContent).toContain('That did not save. Try again.');
+  posts.length = 0;
+  await undoToast();
+  expect(restores()).toEqual([MEMORY]);
 });
 
 // The review's blocker: after Done, one refused name lost every other initiative in the toast, and a failed save left nothing to press.
 test.if(hasDom)("the window's Undo after Done: every restore is tried; a failed save offers Undo again, for what is still out", async () => {
   const answers: Record<string, 'taken' | 'offline' | undefined> = { [MEMORY]: 'taken' };
   scriptRestores(answers);
-  const toasts: ({ lead: string; onUndo?: () => void } | null)[] = [];
-  draw({ onToast: (toast) => toasts.push(toast) });
+  draw();
   const { dialog, del } = await openInitiatives();
   const done = async () => {
     await act(async () => dialog.querySelector<HTMLElement>('[data-initiatives-done]')!.click());
@@ -726,35 +711,31 @@ test.if(hasDom)("the window's Undo after Done: every restore is tried; a failed 
   posts.length = 0;
 
   // A name taken, with another behind it: the other comes back, the line says why, and no Undo is left to fail again.
-  await act(async () => toasts.at(-1)!.onUndo!());
-  await settle();
+  await undoToast();
   expect(restores()).toEqual([MEMORY, SHAPE]);
-  expect(toasts.at(-1)!.lead).toBe('There is already a tag named Memory.');
-  expect(toasts.at(-1)!.onUndo).toBeUndefined();
+  expect($('[data-inbox-toast]')!.textContent!.trim()).toBe('There is already a tag named Memory.');
+  expect($('[data-inbox-toast] [data-toast-undo]')).toBeNull();
 });
 
 test.if(hasDom)("the window's Undo after a failed save: pressed again, it tries what is still out and nothing that came back", async () => {
   const answers: Record<string, 'taken' | 'offline' | undefined> = { [MEMORY]: 'offline' };
   scriptRestores(answers);
-  const toasts: ({ lead: string; onUndo?: () => void } | null)[] = [];
-  draw({ onToast: (toast) => toasts.push(toast) });
+  draw();
   const { dialog, del } = await openInitiatives();
   await del(SHAPE);
   await del(MEMORY);
   await act(async () => dialog.querySelector<HTMLElement>('[data-initiatives-done]')!.click());
   await settle();
   posts.length = 0;
-  await act(async () => toasts.at(-1)!.onUndo!());
-  await settle();
+  await undoToast();
   expect(restores()).toEqual([SHAPE, MEMORY]);
-  expect(toasts.at(-1)!.lead).toBe('That did not save. Try again.');
+  expect($('[data-inbox-toast]')!.textContent).toContain('That did not save. Try again.');
 
   answers[MEMORY] = undefined;
   posts.length = 0;
-  await act(async () => toasts.at(-1)!.onUndo!());
-  await settle();
+  await undoToast();
   expect(restores()).toEqual([MEMORY]);
-  expect(toasts.at(-1)).toBeNull();
+  expect($('[data-inbox-toast]')).toBeNull();
 });
 
 test.if(hasDom)('Done and Cancelled list only the filtered project', async () => {
@@ -769,7 +750,7 @@ test.if(hasDom)('Done and Cancelled list only the filtered project', async () =>
   drawn.rerender({ view: 'cancelled', project: API });
   await settle();
   expect(shownCards()).toEqual([]);
-  expect($$('[data-dropped-row]')).toEqual([]);
+  expect($$('[data-dropped-row]')).toHaveLength(0);
   // The empty line is the filtered one: it names the project.
   expect($('.ib-blist .ib-lane-empty')!.textContent).toContain('api');
 });

@@ -1,4 +1,5 @@
-import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { PointerEvent } from 'react';
+import { type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { AttachmentsCount } from '../components/AttachmentTiles';
 import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
 import { SessionEndedMark } from '../components/ReplyRoute';
@@ -11,6 +12,7 @@ import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
 import { ReactFace } from '../thread/ReactStrip';
+import { HeadActsGroup, ReplyToMessage } from './HeadActsGroup';
 import type { MessageActsRef } from './messageActs';
 import './quietTop.css';
 import './headRow.css';
@@ -19,6 +21,10 @@ export type MessageHeadData = {
   message: InboxMessageWire;
   coordinatorReply?: boolean;
   phone: boolean;
+  /** A phone's head, outside the coordinator's chat: no Reply arrow beside the name, it is ⋯'s first item. */
+  menuReply?: boolean;
+  /** The buttons are one group before the time (headActs.css): a computer, outside the coordinator's chat. */
+  groupedActs?: boolean;
   one: boolean;
   isNew: boolean;
   revealed: boolean;
@@ -44,6 +50,8 @@ export type MessageHeadData = {
   fileCount: number;
   filesOpen: boolean;
   changed: number;
+  /** The count above the files stands close under the head (parts/filesNear.ts): a narrow head leaves its own out when nothing else is on that line. */
+  filesNear?: boolean;
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
@@ -61,14 +69,14 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: boolean }) {
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
-  if (own) return <OwnStartTile name={own} />;
+  if (own) return <OwnStartTile name={own} session={message.author.kind === 'agent' ? message.author.session : null} />;
   if (message.author.kind === 'agent') {
-    const mark = <AuthorMark author={message.author} big noStatus />;
+    const mark = <AuthorMark author={message.author} big />;
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
     return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
   }
   // The person's assistant passing their words on, or the agent that made this coordinator for them: its own mark, as its own messages show it.
-  if (message.coordinator_note?.kind === 'assistant' || message.coordinator_note?.kind === 'made') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
+  if (message.coordinator_note?.kind === 'assistant' || message.coordinator_note?.kind === 'made') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   if (bare) return <span className="ib-mk ib-big" data-mark-bare="" aria-hidden="true" />;
   return (
@@ -83,8 +91,14 @@ export function drawMessageHead(d: MessageHeadData) {
   const isAgent = message.author.kind === 'agent';
   const hide = one ? undefined : true;
   const quietIn = d.folder === d.home;
-  const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.nudge && message.board_request !== true;
+  const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.started && !message.nudge && message.board_request !== true;
+  const countLeads = quietIn && quietTo;
+  const countRepeats = countLeads && d.filesNear === true && !d.filesOpen && d.changed === 0;
   const toggle = () => acts.current.toggleMessage(message.id);
+  // Reply is in ⋯: words selected in the message are read at the press, before the tap clears them.
+  const quoteAtMore = (event: PointerEvent) => {
+    if ((event.target as Element).closest('[data-message-more]')) acts.current.quoteAtPress(message.id);
+  };
   const count =
     d.fileCount > 0 ? (
       <AttachmentsCount
@@ -105,13 +119,13 @@ export function drawMessageHead(d: MessageHeadData) {
       takeBackOf={() => acts.current.takeBackOf(message)}
       live={d.live}
       head={(more) => (
-        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
+        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined} onPointerDown={d.menuReply ? quoteAtMore : undefined}>
           {!d.coordinatorReply && (
             <>
               {!one && (
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
-              {/* The icon takes no pointer: a press on it is the fold button's under the row. */}
+              {/* The icon takes a mouse for its agent's tooltip alone: a press on it folds (thread/MessageReactHost.tsx). */}
               <span className="ib-a11y-skip">
                 <HeadMark message={message} bare={d.bare} />
               </span>
@@ -142,6 +156,7 @@ export function drawMessageHead(d: MessageHeadData) {
                         {d.tagNames}
                       </span>
                     )}
+                    {message.started && <span data-started-names="">{` · started ${message.started.map((s) => s.label.replace(/^New /, '')).join(', ')}`}</span>}
                     {!isAgent && message.nudge && (
                       // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
                       <span className="ib-m-nudge" data-grid-nudge-mark="">
@@ -158,31 +173,23 @@ export function drawMessageHead(d: MessageHeadData) {
                     )}
                   </span>
                 </span>
-                {count && <span className="ib-fl-files">{count}</span>}
+                {count && <span className="ib-fl-files" data-count-leads={countLeads ? '' : undefined} data-count-repeats={countRepeats ? '' : undefined}>{count}</span>}
               </span>
               <span className="ib-fl-chips" />
             </>
           )}
           <span className="ib-fl-tm">
+            {d.groupedActs && <HeadActsGroup message={message} live={d.live} face={d.face} acts={acts} more={more} />}
             <Tip content={d.fullWhen}>
               <span data-full-when="">{time}</span>
             </Tip>
-            {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
-              <Tip content="Reply">
-                <button
-                  type="button"
-                  className="ib-mut"
-                  onPointerDown={() => acts.current.quoteAtPress(message.id)}
-                  onClick={() => acts.current.replyToMessage(message)}
-                  aria-label="Reply"
-                  data-message-reply={message.id}
-                >
-                  <Icon name="reply" size={15} />
-                </button>
-              </Tip>
+            {!d.groupedActs && (
+              <>
+                {!d.menuReply && <ReplyToMessage message={message} live={d.live} acts={acts} />}
+                {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
+                {more}
+              </>
             )}
-            {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
-            {more}
           </span>
         </div>
       )}

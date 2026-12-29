@@ -107,8 +107,8 @@ async function longPress(target: Locator): Promise<void> {
 async function pickerPictures(page: Page, picker: Locator, device: string) {
   await expect(picker.getByRole('group', { name: 'Agents' }).getByRole('radio')).toHaveCount(23);
   await expect(picker.getByRole('group', { name: 'Originals' }).getByRole('radio')).toHaveCount(12);
-  await expect(picker.locator('img')).toHaveCount(35);
-  await picker.locator('img').evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
+  await expect(picker.locator('[data-tot] img')).toHaveCount(35);
+  await picker.locator('[data-tot] img').evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     // On a phone, WebKit can paint the previous theme for another frame after the media change.
@@ -135,7 +135,7 @@ test('phone: a finger held on the chat header opens the Tot picker on its face; 
     const picker = page.locator(`[data-tot-picker="${id}"]`);
     await expect(picker).toBeVisible();
     // The crew, the one shown checked; the hold's click opened no recap.
-    await expect(picker.getByRole('radio')).toHaveCount(35);
+    await expect(picker.locator('[data-tot]')).toHaveCount(35);
     await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', automatic!);
     await expect(page.locator('[role="dialog"]:not([data-tot-picker])')).toHaveCount(0);
     mkdirSync(shots, { recursive: true });
@@ -186,7 +186,7 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     mkdirSync(shots, { recursive: true });
     await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
     await pickerPictures(page, picker, 'desktop');
-    const urls = await picker.locator('img').evaluateAll((imgs) => imgs.map((el) => (el as HTMLImageElement).src));
+    const urls = await picker.locator('[data-tot] img').evaluateAll((imgs) => imgs.map((el) => (el as HTMLImageElement).src));
     expect(new Set(urls).size).toBe(35);
     expect(new Set(urls.filter((url) => before.has(url)))).toEqual(new Set(shown));
     expect(urls.every((url) => requested.has(url))).toBe(true);
@@ -229,7 +229,8 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     await page.keyboard.press('End');
     await expect(picker.getByRole('radio', { name: 'Photographer' })).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(picker.getByRole('radio', { name: 'Claude Code' })).toBeFocused();
+    await expect(picker.getByRole('radio').first()).toBeFocused();
+    await picker.locator('[data-tot="claude-code"]').focus();
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await expect(picker.getByRole('radio', { name: 'Classic Tot' })).toBeFocused();
     await page.keyboard.press('ArrowRight');

@@ -39,6 +39,7 @@ import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:pat
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
+import { launchCliArgv } from "./inbox-launch-windows-cli";
 import {
   CLAUDE_CODE_MOD_MIN_VERSION,
   claudeCodeTooOldForMod,
@@ -161,9 +162,9 @@ export function createAgentEnvironmentFor(input: {
     which,
     run: (argv, options) => {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
-      const shim = windowsShimOf(argv, platform, which);
-      if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
+      const plan = windowsRunOf(argv, platform, which);
+      if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+      return spawnRun(plan.argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, plan.script, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
     },
   };
 }
@@ -184,6 +185,21 @@ export function windowsShimOf(
   const plan = planAgentJobSpawn([...argv], { which: find, platform, ...(exists ? { exists } : {}) });
   if (plan.unsafeScript) return { refused: plan.unsafeScript };
   return plan.verbatim ? { argv: plan.command } : null;
+}
+
+type WindowsScriptRun = "cmd" | "program" | null;
+
+export function windowsRunOf(argv: readonly string[], platform: NodeJS.Platform, which: (command: string) => string | null): { argv: readonly string[]; script: WindowsScriptRun } | { refused: string } {
+  const shim = windowsShimOf(argv, platform, which);
+  if (!shim) return { argv, script: null };
+  if ("argv" in shim) return { argv: shim.argv, script: "cmd" };
+  const [name, ...args] = argv;
+  const path = win32.isAbsolute(name!) && existsSync(name!) ? name! : which(name!);
+  try {
+    return path ? { argv: launchCliArgv([path, ...args], platform, which), script: "program" } : shim;
+  } catch {
+    return shim;
+  }
 }
 
 /**
@@ -240,9 +256,9 @@ export function runUntilExit(
   /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
   options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
 ): Promise<AgentRunResult> {
-  const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
-  if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
+  const plan = options.platform && options.which ? windowsRunOf(argv, options.platform, options.which) : { argv, script: null };
+  if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+  return spawnRun(plan.argv, env, hardLimitMs, undefined, options.cwd, true, true, plan.script, options.stdin, options.outputCap);
 }
 
 /**
@@ -262,8 +278,7 @@ function spawnRun(
   cwd: string | undefined,
   outlivesThisProcess: boolean,
   killGroup = true,
-  /** Windows: `argv` is a cmd.exe line already quoted (`windowsShimOf`); a kill ends its tree when `killGroup`. */
-  viaCmd = false,
+  windowsScript: WindowsScriptRun = null,
   stdin?: string,
   outputCap = 64 * 1024,
   stdoutFile?: string,
@@ -303,7 +318,7 @@ function spawnRun(
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
         windowsHide: true,
-        ...(viaCmd ? { windowsVerbatimArguments: true } : {}),
+        ...(windowsScript === "cmd" ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
       if (outFd !== null) closeSync(outFd);
@@ -336,8 +351,7 @@ function spawnRun(
       if (exited) return;
       try {
         if (killGroup && process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
-        // Through cmd.exe the CLI is cmd.exe's child: its tree ends, not cmd.exe alone.
-        else if (!(viaCmd && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
+        else if (!(windowsScript && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
       } catch {
         try {
           child.kill("SIGKILL");
@@ -818,7 +832,7 @@ export function piExtensionInstalled(e: AgentEnvironment): boolean {
     if (!Array.isArray(packages)) return false;
     return packages.some((entry) => {
       const source = typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { source?: unknown }).source : null;
-      return typeof source === "string" && /@plannotator\/pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
+      return typeof source === "string" && /@plannotator[\\/]+pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
     });
   } catch {
     return false;
@@ -1159,6 +1173,18 @@ export function openclawPluginInstalled(e: AgentEnvironment): boolean {
   if (listDir(projects).some((project) => namesOpenClawPlugin(join(projects, project, "node_modules", "@plannotator", "openclaw", "package.json")))) return true;
   const extensions = join(state, "extensions");
   return listDir(extensions).some((id) => namesOpenClawPlugin(join(extensions, id, "package.json")));
+}
+
+/** What Plannotator's Amp plugin file carries once it holds the Inbox connection (apps/amp-plugin/plannotator.ts); an older copy has no tool. */
+export const AMP_PLUGIN_INBOX_MARK = '"inbox", "connection", "--host", "amp"';
+
+/**
+ * Plannotator's Amp plugin with the Inbox connection, in Amp's own plugins folder. Read only. Never a project's
+ * `.amp/plugins`: the Inbox's working folder is wherever it was started, and the way must not change with it.
+ */
+export function ampPluginInstalled(e: AgentEnvironment): boolean {
+  const read = readAgentFile(join(xdgConfigHome(e), "amp", "plugins", "plannotator.ts"), 4 * 1024 * 1024);
+  return read.kind === "file" && read.text.includes(AMP_PLUGIN_INBOX_MARK);
 }
 
 const CLAUDE_PLUGIN_ID = /^plannotator@/;
@@ -1563,8 +1589,11 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
   },
   {
     id: "amp",
-    detect: (e) => !!e.which("amp"),
-    way: (e, probe) => cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
+    detect: (e) => ampPluginInstalled(e) || !!e.which("amp"),
+    way: (e, probe) =>
+      ampPluginInstalled(e)
+        ? Promise.resolve({ kind: "tool", host: "amp" } as ConnectWay)
+        : cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
     file: (e) => join(xdgConfigHome(e), "amp", "settings.json"),
     raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "amp", "settings.json"), ["amp.mcpServers"], true, read),
     remove: { bin: "amp", args: ["mcp", "remove", NAME] },
@@ -2694,7 +2723,8 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   const e = options.environment;
   const spec = agentSpec(id);
   const way: ConnectWay = id === "claude-code" ? claudeCodeWay(e) : await spec.way(e);
-  const record = readInboxAgents(options.dataDir).agents[id];
+  const file = readInboxAgents(options.dataDir);
+  const record = file.agents[id];
   // Where its recorded entry is (`QWEN_HOME` may name another file now): that is what Settings shows and switches.
   const path = displayPath(recordedFile(spec, e, record), e);
   // Claude Code too old to load the plugin's mod (asked only where the plugin would otherwise give it the tool).
@@ -2741,7 +2771,7 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   }
   if (record?.state === "off") return { kind: "mcp", on: false, state: "off", path, locked: false, reason: null };
   if (record && (record.state === "added" || record.state === "found")) return { kind: "mcp", on: false, state: "removed", path, locked: false, reason: null };
-  return { kind: "mcp", on: false, state: "not_connected", path, locked: false, reason: null };
+  return { kind: "mcp", on: false, state: "not_connected", path, locked: false, reason: file.failures?.[id] ?? null };
 }
 
 /** Take a host's `inboxTool` key out of config.json, so its default decides again. Returns an error reason, or null. */

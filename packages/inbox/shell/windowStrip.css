@@ -1,0 +1,69 @@
+/* ─────────────── The window strip (shell/WindowStrip.tsx; inbox-window.md "The window strip") ───────────────
+   At the window's top-left on a computer, on the heads' line: the sidebar button, then Back and Forward at the
+   sidebar's right edge while it is open; closed or peeking, the three together. A browser draws it on a computer only
+   (a phone keeps the headers' own button); Plannotator Desktop draws it beside its window's buttons (`data-desktop` on
+   the root; the person, 2026-12-14, "the Codex way"). */
+.ib-drail {
+  position: fixed; z-index: 11; top: 0; left: 0; display: none; align-items: center; gap: 2px; box-sizing: border-box;
+  width: var(--ib-drail-w, 0px); min-width: max-content; height: var(--ib-host-head-h, 46px);
+  padding: 0 10px 0 max(10px, var(--pn-window-controls-width, 0px));
+}
+.ib-drail-sp { flex: 1 1 0; min-width: 0; }
+/* The heading hidden in Customize: its Search and New message, before Back and Forward (SidebarHeading.tsx). */
+.ib-drail-acts { display: flex; flex: none; gap: 2px; margin-right: 6px; }
+/* The header buttons' own look (the sidebar button's), a size down. */
+:root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger) {
+  position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;
+}
+:root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+:root .ib-drail .ib-drail-btn:disabled { opacity: 0.4; cursor: default; }
+:root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  html:not([data-desktop]) .ib-drail { display: flex; z-index: 21; }
+  /* Closed, the column against the window's edge clears the strip: 10 px, three buttons and their gaps, 8 px (past a
+     host's window buttons, `--pn-window-controls-width`). Every head's lead then starts 4 px after it (112), and 26 px
+     into the pane while the sidebar is open. */
+  html:not([data-desktop]) .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 108px); }
+  /* Open, the sidebar's heading sits under the strip, the sprite at Desktop's size. */
+  html:not([data-desktop]) .ib-side { padding-top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
+  html:not([data-desktop]) .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
+  html:not([data-desktop]) .ib-brand { min-height: 30px; padding-bottom: 8px; gap: 8px; }
+  html:not([data-desktop]) .ib-brand .ib-tater { zoom: 0.6; }
+  /* Peeking, the panel's edge starts under the strip, and the strip stays put over the panel's empty top row. */
+  html:not([data-desktop]) .ib-peek-strip { top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
+  /* A layer over the column (a review) starts at the window's top too: its bar clears the strip like a head. */
+  html:not([data-desktop]) .ib-wlayer { --ib-controls-left: inherit; }
+  html:not([data-desktop]) .ib-wlayer > .ib-vhead { padding-left: max(16px, var(--ib-controls-left, 0px)); }
+  /* Settings' centred column, once the window is too narrow to centre it clear of the strip: its "‹ Inbox" on the edge. */
+  html:not([data-desktop]) .ib-sframe-in { padding-left: max(40px, calc(var(--ib-controls-left, 0px) + 10px - max(0px, (100% - 1000px) / 2))); }
+}
+
+/* Desktop is the window-controls host (inbox-window.md "Window controls"), set here so the first paint is right: on a Mac
+   the traffic lights at 16,16 take 84 px; elsewhere the system's frame is above the page. Full screen hides the lights
+   (Desktop sets `data-fullscreen`). */
+html[data-desktop] { --pn-window-controls-width: 0px; --pn-window-controls-height: var(--ib-host-head-h, 46px); }
+html[data-desktop="mac"]:not([data-fullscreen]) { --pn-window-controls-width: 84px; }
+html[data-desktop] .ib-drail { display: flex; padding: 0 8px 0 max(8px, var(--pn-window-controls-width, 0px)); }
+/* At a phone's width Desktop keeps its strip: the headers' own copies go. */
+html[data-desktop] .ib-sb-trigger:not(.ib-drail > *) { display: none; }
+/* Closed, the column against the window's edge clears the strip too (its three buttons and their gaps). */
+html[data-desktop] .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 96px); }
+/* The heading: the sprite at the line's height, "Plannotator Desktop" on one line, easing down to the narrowest sidebar. */
+html[data-desktop] .ib-brand { min-height: 40px; padding-bottom: 6px; gap: 8px; container-type: inline-size; }
+html[data-desktop] .ib-brand .ib-tater { zoom: 0.6; }
+html[data-desktop] .ib-brand .ib-brand-desk {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: clamp(12px, calc((100cqi - 31px) / 9.85), var(--ib-fs-15, 15px));
+}
+
+/* Stacking, bottom to top:
+     the page, a review layer (20) | the strip (21; Desktop's 11) | the sidebar's edge (30)
+     | a full-screen file (40): the strip goes (`data-ib-strip-covered`), so a host's drag band over it drags
+     | a guided review (`.ib-viewer.ib-wlayer`): its own back and close; the strip goes (`data-ib-strip-covered`)
+     | a code review (`.ib-review`): the same, so no strip button sits dead under it (a pull request's page keeps the strip)
+     | the peek (50) | the strip while peeking (51, `data-sidebar-peeking`): over the panel's empty top row
+     | sheets, menus and tooltips (60 and up) and dialogs (the top layer).
+   Last in the file: these win over the rules above that place the strip. */
+html[data-sidebar-peeking] .ib-drail { z-index: 51; }
+html[data-ib-strip-covered] .ib-drail { visibility: hidden; }

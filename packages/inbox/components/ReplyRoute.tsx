@@ -1,3 +1,4 @@
+import { isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
@@ -7,7 +8,7 @@ import { hostName, sessionWords } from './NewMessage';
 import { addressedHostName } from '../thread/lineNames';
 import { ShortcutHint, useShortcutHintShown } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /**
  * Replying when the session that asked has ended (design record "replying
@@ -129,15 +130,15 @@ export function useEndedSessions(threadId: string, sessions: readonly string[], 
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const load = async () => {
-      const list = key.split('\u0000');
-      const read = await Promise.all(list.map(async (session) => [session, await sessionEnded(threadId, session)] as const));
+    const ask = () => Promise.all(key.split('\u0000').map(async (session) => [session, await sessionEnded(threadId, session)] as const));
+    const take = async (answer: ReturnType<typeof ask>) => {
+      const read = await answer;
       // A read that changes nothing drawn sets nothing (even an updater that keeps the state draws once).
       const drawn = latest.current.known;
       if (current && withRead(drawn, threadId, read) !== drawn) setKnown((was) => withRead(was, threadId, read));
     };
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
-    const stop = parked ? null : pollWhileShown(() => void load(), 10_000);
+    const stop = parked ? null : pollThread(threadId, `ended of ${key}`, ask, take, 10_000);
     return () => {
       current = false;
       stop?.();
@@ -403,13 +404,13 @@ export function raceWhat(host: string | null, sent: { went: number; total: numbe
  */
 export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined, messages: readonly InboxMessageWire[] = []): string {
   const name = addressedHostName(to.host, to.session, messages);
-  if (!asked || asked.author.kind !== 'agent') return name;
+  if (!asked || !isAgentAuthor(asked.author)) return name;
   const sameHost = asked.author.host !== null && addressedHostName(asked.author.host, asked.author.session, [asked, ...messages]) === name;
   return sameHost && asked.author.session !== to.session ? `${name} (another session)` : name;
 }
 
 /** Whether the person's reply went to another session than the one that asked. */
-export const isRedirected = (message: InboxMessageWire): boolean => message.author.kind === 'person' && !!message.to && !!message.reply_to;
+export const isRedirected = (message: InboxMessageWire): boolean => isPersonAuthor(message.author) && !!message.to && !!message.reply_to;
 
 
 /** "Esc goes back": guidance, not a button's keycap, so it shows with Show keys on buttons off (not on a phone). */

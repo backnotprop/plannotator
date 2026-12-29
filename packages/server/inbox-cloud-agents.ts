@@ -10,6 +10,7 @@ import {
   inboxCloudSetup,
   inboxCloudStatusWords,
   inboxCloudTestBody,
+  inboxCloudWakeAddress,
   INBOX_CLOUD_PLACES_DIR,
   isInboxCloudPreset,
   isInboxCloudSession,
@@ -93,6 +94,12 @@ function writeCloudAgents(dataDir: string, agents: InboxCloudAgent[]): void {
   const file: CloudAgentsFile = { v: 1, agents };
   writeAgentFileAtomic(cloudAgentsPath(dataDir), `${JSON.stringify(file, null, 2)}\n`, 0o600);
 }
+
+// The key goes only to the maker's own API; plain http is this computer's loopback (cloudWebhookUrl), as for every kind.
+const MAKER_ADDRESS = {
+  capy: /^https:\/\/api\.capy\.ai\/api\/v1\/threads\/[A-Za-z0-9_-]{1,128}\/message$/,
+  manus: /^https:\/\/api\.manus\.ai\/v2\/task\.sendMessage\?task_id=[A-Za-z0-9_-]{1,128}$/,
+};
 
 export function cloudWebhookUrl(value: unknown): URL | null {
   if (typeof value !== "string") return null;
@@ -203,10 +210,12 @@ export function createInboxCloudAgents(options: {
     throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} has no wake address: it checks for your messages itself.`, "url");
   };
 
-  const webhookOf = (body: Record<string, unknown>, required: boolean): { url: string; key: string } | null => {
+  const webhookOf = (preset: InboxCloudPreset, body: Record<string, unknown>, required: boolean): { url: string; key: string } | null => {
     const given = (typeof body.url === "string" && body.url.trim() !== "") || (typeof body.key === "string" && body.key.trim() !== "");
     if (!given && !required) return null;
-    const url = cloudWebhookUrl(body.url);
+    const url = cloudWebhookUrl(typeof body.url === "string" ? inboxCloudWakeAddress(preset, body.url) : body.url);
+    if (preset === "capy" && !(url && (MAKER_ADDRESS.capy.test(url.href) || url.protocol === "http:"))) throw new CloudAgentError("validation_error", "Paste the thread id.", "url");
+    if (preset === "manus" && !(url && (MAKER_ADDRESS.manus.test(url.href) || (url.protocol === "http:" && url.searchParams.get("task_id"))))) throw new CloudAgentError("validation_error", "Paste the task id.", "url");
     if (!url) throw new CloudAgentError("validation_error", "Paste the routine's webhook address (it starts with https://).", "url");
     const key = cloudKey(body.key);
     if (!key) throw new CloudAgentError("validation_error", "Paste the routine's key.", "key");
@@ -228,7 +237,7 @@ export function createInboxCloudAgents(options: {
     if (!isInboxCloudPreset(body.preset)) throw new CloudAgentError("validation_error", "Pick what kind of agent it is.", "preset");
     const preset = body.preset;
     if (!inboxCloudPresetWakes(preset) && (body.url != null || body.key != null)) refuseWake(preset);
-    const webhook = webhookOf(body, false);
+    const webhook = webhookOf(preset, body, false);
     const at = now().toISOString();
     const minted = await mintPairing(name, preset);
     const agent: InboxCloudAgent = {
@@ -292,7 +301,7 @@ export function createInboxCloudAgents(options: {
   const setWake = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
     const agent = find(session);
     if (!inboxCloudPresetWakes(agent.preset)) refuseWake(agent.preset);
-    const webhook = webhookOf(body, true)!;
+    const webhook = webhookOf(agent.preset, body, true)!;
     const next = { ...agent, url: webhook.url, key: webhook.key, key_set_at: now().toISOString(), key_rejected_at: null };
     save(agents.map((candidate) => (candidate.session === session ? next : candidate)));
     return next;
@@ -348,7 +357,7 @@ export function createInboxCloudAgents(options: {
       case "rate_limited":
         return { started: false, words: `The routine is at its hourly limit. Try again in ${Math.max(1, Math.round(answer.wait_ms / 60_000))} min.` };
       default:
-        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status)}.` };
+        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status, agent.preset)}.` };
     }
   };
 

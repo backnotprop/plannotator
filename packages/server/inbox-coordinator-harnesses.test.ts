@@ -7,18 +7,23 @@
  * a model is refused in words that name the cause, with no thread left behind.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { installFakeClaude } from "../../tests/helpers/fake-claude";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
+import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
+import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeOpenCodeLaunch } from "../../tests/helpers/fake-opencode-launch";
 import { installFakePi } from "../../tests/helpers/fake-pi";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
+import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -46,13 +51,15 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 }
 const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
 
-const AGENTS = ["claude-code", "codex", "opencode", "pi", "antigravity"] as const;
-type Agent = (typeof AGENTS)[number];
+const SHELL_STAND_INS = ["claude-code", "codex", "opencode", "pi"] as const;
+const ACP_AGENTS = ["antigravity", "grok", "muse", "mistral-vibe", "kiro", "copilot", "devin", "droid"] as const;
+type Agent = (typeof SHELL_STAND_INS)[number] | (typeof ACP_AGENTS)[number];
+const AGENTS: Agent[] = [...(process.platform === "win32" ? [] : SHELL_STAND_INS), ...ACP_AGENTS];
 const COORDINATOR = "ses-coordinator";
 
 async function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinator-harnesses-")));
-  restore.push(() => rmSync(root, { recursive: true, force: true }));
+  restore.push(() => removeOnceFree(root));
   const dataDir = join(root, "data");
   const home = join(dataDir, "agents-home");
   const folder = join(root, "ledger");
@@ -66,15 +73,25 @@ async function world() {
   const codex = installFakeCodexLaunch(join(root, "codex"));
   const opencode = installFakeOpenCodeLaunch(join(root, "opencode"));
   const agy = installFakeAgyLaunch(join(root, "agy"));
+  const acp = {
+    antigravity: agy,
+    grok: installFakeGrokLaunch(join(root, "grok")),
+    muse: installFakeMuseLaunch(join(root, "muse")),
+    "mistral-vibe": installFakeVibeLaunch(join(root, "vibe")),
+    kiro: installFakeAcpCliLaunch(join(root, "kiro"), FAKE_ACP_CLIS.kiro),
+    copilot: installFakeAcpCliLaunch(join(root, "copilot"), FAKE_ACP_CLIS.copilot),
+    devin: installFakeAcpCliLaunch(join(root, "devin"), FAKE_ACP_CLIS.devin),
+    droid: installFakeAcpCliLaunch(join(root, "droid"), FAKE_ACP_CLIS.droid),
+  };
   const pi = installFakePi({ bin: join(root, "pi-bin"), state: join(root, "pi"), home, config: {} });
   restore.push(() => {
     void pi.stopAll();
     void claude.stopAll();
-    for (const fake of [codex, opencode, agy]) for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (a fake agent)
+    for (const fake of [codex, opencode, ...Object.values(acp)]) for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (a fake agent)
   });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", root);
-  setEnv("PLANNOTATOR_TEST_LAUNCH_PATH", [join(root, "claude-bin"), codex.bin, opencode.bin, agy.bin, join(root, "pi-bin"), "/usr/bin", "/bin"].join(":"));
+  setEnv("PLANNOTATOR_TEST_LAUNCH_PATH", fakeProgramPath(join(root, "claude-bin"), codex.bin, opencode.bin, join(root, "pi-bin"), ...Object.values(acp).map((fake) => fake.bin)));
   setEnv("PLANNOTATOR_EXPERIMENTAL", "coordinator");
   setEnv("HOME", home);
   setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
@@ -98,6 +115,13 @@ async function world() {
     opencode: () => opencode.turns().map((t) => t.text),
     pi: () => pi.delivered().map((id) => server.store.message(id)?.body ?? ""),
     antigravity: () => agy.promptTexts(),
+    grok: () => acp.grok.promptTexts(),
+    muse: () => acp.muse.promptTexts(),
+    "mistral-vibe": () => acp["mistral-vibe"].promptTexts(),
+    kiro: () => acp.kiro.promptTexts(),
+    copilot: () => acp.copilot.promptTexts(),
+    devin: () => acp.devin.promptTexts(),
+    droid: () => acp.droid.promptTexts(),
   };
   const runOf = async (thread: string) => ((await (await fetch(`${base()}/api/inbox/threads/${thread}`)).json()) as { run?: { state: string } | null }).run ?? null;
   const record = async () => ((await (await fetch(`${base()}/api/inbox/coordinators`, { headers: { Origin: base(), "Sec-Fetch-Site": "same-origin" } })).json()) as { coordinators: InboxCoordinator[] }).coordinators[0]!;
@@ -105,7 +129,7 @@ async function world() {
   const turnsTake = (ms: number) => {
     codex.set({ turnMs: ms });
     opencode.set({ turnMs: ms });
-    agy.set({ turnMs: ms });
+    for (const fake of Object.values(acp)) fake.set({ turnMs: ms });
     pi.configure({ workMs: ms });
     claude.configure({ workMs: ms });
   };
@@ -144,7 +168,7 @@ async function coordinator(w: World) {
   return { chat: chat.id, by: { host: "claude-code", session: COORDINATOR } };
 }
 
-describe.each([...AGENTS])("%s", (agent) => {
+describe.each(AGENTS)("%s", (agent) => {
   test("as a worker: start, tell, stop, restart", async () => {
     const w = await world();
     const { by } = await coordinator(w);

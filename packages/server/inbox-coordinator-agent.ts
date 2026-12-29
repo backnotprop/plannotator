@@ -25,11 +25,11 @@ import { permissionThreadForReader } from "@plannotator/shared/inbox/permission-
 import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
 import { lookUnchosen, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
-import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalQuestionFact, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { coordinatorHolding, isLiveCoordinator, isLiveEntry, notOnListWords } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -43,7 +43,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { createGoalWriter, type GoalGiven } from "./inbox-coordinator-goal";
 import { coordinatorNoteName, COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { checklistText, type CoordinatorChecklist, type CoordinatorSteps } from "./inbox-coordinator-steps";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
@@ -71,6 +71,10 @@ export interface CoordinatorAgentDeps {
   on: () => boolean;
   /** What the threads linked to its goals came to, for the goals to check (coordinator-goal-flags.ts). Absent: none is read, so only goals with no thread or the same name are named. */
   goalFacts?: (c: InboxCoordinator) => (threadId: string) => GoalThreadFact | null;
+  /** The question a goal waits on (`--waits-on`), in any thread here or on a linked computer. Absent: none is known. */
+  goalQuestion?: (c: InboxCoordinator, id: string) => GoalQuestionFact | null;
+  /** The same, asked on its computer now; rejects when that one cannot be read. */
+  readGoalQuestion?: (c: InboxCoordinator, id: string) => Promise<GoalQuestionFact | null>;
   coordinators: InboxCoordinatorStore;
   /** The session that owns a thread now (`store.threadOwner`). */
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
@@ -265,7 +269,7 @@ const STATUS: Record<string, number> = {
   correction_refused: 409,
 };
 
-const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "answer", "now", "quote", "links", "unlinks", "as", "keep", "into", "check", "unfold", "pause", "cancel", "starts_with", "instructions", "tot", "cloud_rule", "looks_after", "workers", "cloud", "lines"];
+const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "answer", "now", "quote", "links", "unlinks", "as", "keep", "waits_on", "into", "check", "unfold", "pause", "cancel", "starts_with", "instructions", "tot", "cloud_rule", "looks_after", "workers", "cloud", "lines"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -320,6 +324,8 @@ interface Ask {
   hold?: boolean;
   /** `ask <key> --keep "<why>"`: keeps the goal open through the flag named on it now. */
   keep?: string;
+  /** With `keep`: the question or action item of the person's it waits on. */
+  waits_on?: string;
   /** `ask <key> --pause "<why>"`: paused on purpose; any `--state` resumes it. */
   pause?: string;
   /** `ask <key> --into <other>`: folds the goal into the one it repeats. */
@@ -405,7 +411,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   }
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "answer", "now", "quote", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause", "starts_with", "instructions", "tot", "cloud_rule"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "answer", "now", "quote", "kind", "after", "until", "op", "every", "as", "keep", "waits_on", "into", "pause", "starts_with", "instructions", "tot", "cloud_rule"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -475,6 +481,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if ((ask.keep !== undefined || ask.into !== undefined) && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.answer, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove].some((v) => v !== undefined)) throw bad(ask.keep !== undefined ? "keep" : "into", "goes alone with the goal's key.");
     if (ask.keep !== undefined && ask.into !== undefined) throw bad("keep", "keep or into, not both.");
     if (ask.keep !== undefined && !cleanLine(ask.keep, COORDINATOR_CAPS.status_line)) throw bad("keep", "why you keep it open, one sentence.");
+    if (ask.waits_on !== undefined && !QUESTION_RE.test(ask.waits_on)) throw bad("waits_on", "a question's or an action item's id, <message id>/<key>.");
     if (ask.into !== undefined && !isAskKey(ask.into)) throw bad("into", ASK_KEY_ERROR);
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined || ask.now !== undefined || ask.quote !== undefined || ask.answer !== undefined || ask.links !== undefined || ask.unlinks !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
@@ -490,6 +497,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.answer !== undefined && ask.verb !== "ask") throw bad("answer", ASK_USAGE);
   if (ask.result !== undefined && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
+  if (ask.waits_on !== undefined && ask.keep === undefined) throw bad("waits_on", "goes with keep.");
   for (const field of ["keep", "into", "unfold", "pause"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
   if (ask.check !== undefined && (ask.verb !== "asks" || ask.key !== undefined || ask.state !== undefined || ask.after !== undefined)) throw bad("check", "only coordinator asks takes it, alone.");
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { steps: ["thread"], show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], correct: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], write: ["text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
@@ -692,7 +700,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const key = JSON.stringify(asks);
         if (flagsRead?.asks !== key) {
           facts ??= deps.goalFacts?.(c) ?? (() => null);
-          flagsRead = { asks: key, flags: coordinatorGoalFlags({ asks, fact: facts, askedAt: (id) => Date.parse(chat.thread?.messages.find((m) => m.id === id)?.created_at ?? "") || null, at: t }) };
+          flagsRead = { asks: key, flags: coordinatorGoalFlags({ asks, fact: facts, askedAt: (id) => Date.parse(chat.thread?.messages.find((m) => m.id === id)?.created_at ?? "") || null, question: (id) => deps.goalQuestion?.(c, id) ?? null, at: t }) };
         }
         return flagsRead.flags;
       };
@@ -717,12 +725,26 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       }
       if (ask.keep !== undefined) {
         if (!c.asks?.some((one) => one.key === ask.key)) throw noAsk();
-        const flag = flagOf(ask.key!);
-        if (!flag) throw new InboxError("nothing_to_keep", `Nothing is named on ${ask.key} now, so there is nothing to keep. Nothing changed.`);
+        const waitsOn = ask.waits_on;
+        if (waitsOn !== undefined) {
+          const question = await (deps.readGoalQuestion?.(c, waitsOn) ?? Promise.resolve(null)).catch((error) => {
+            throw error instanceof InboxError ? new InboxError("question_not_found", `${waitsOn} could not be read. ${error.message} Nothing changed.`) : error;
+          });
+          if (!question) throw new InboxError("question_not_found", `No question or action item ${waitsOn} is known here. Nothing changed.`);
+          if (!question.open) throw new InboxError("question_not_open", `${waitsOn} does not wait for the person any more. Nothing changed.`);
+        }
+        // Naming what it waits on is a keep of its own, also when nothing is named on the goal now.
+        const fact = flagOf(ask.key!)?.fact ?? (waitsOn && `waits:${waitsOn}`);
+        if (!fact) throw new InboxError("nothing_to_keep", `Nothing is named on ${ask.key} now, so there is nothing to keep. Nothing changed.`);
         const why = cleanLine(ask.keep, COORDINATOR_CAPS.status_line)!;
-        const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact: flag.fact, why, at: new Date(t).toISOString() })!;
+        const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact, why, at: new Date(t).toISOString(), ...(waitsOn ? { waits_on: waitsOn } : {}) });
+        if (!item) throw noAsk();
         deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Kept "${item.name}" open: ${why}` }, new Date(t));
-        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} It is named again when something new happens.`, json: goalOf(item, nameIn(rows())) };
+        const noNow = item.now ? "" : `\n--keep is not shown on the Goal page. To set what the person sees: plannotator inbox coordinator ask ${item.key} --now "…"`;
+        const again = waitsOn
+          ? `It is named again when something new happens, or a day after ${waitsOn} is answered or closed.`
+          : "It is named again when something new happens, or after a day with nothing new. If it waits on the person, add --waits-on <message>/<question>: it then stays quiet until they answer.";
+        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} ${again}${noNow}`, json: goalOf(item, nameIn(rows())) };
       }
       if (ask.pause !== undefined) {
         const goal = c.asks?.find((one) => one.key === ask.key);
@@ -793,7 +815,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       // Permission answers live only on the permission card. They have no message of their own to jump to.
       const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
         m.questions?.some((question) => question.sent_reply_id === messageId));
-      if (!source || source.author.kind !== "person" || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+      if (!source || !isPersonAuthor(source.author) || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       const state = ask.state ?? existing?.state;
@@ -811,7 +833,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details, new Date(t), from);
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
-      if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item)].join("\n"), json: goalOf(item, nameIn(rows())) };
+      if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item, existing?.state !== "complete" && ask.answer === undefined)].join("\n"), json: goalOf(item, nameIn(rows())) };
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };
     }
     /** The linked computer its agent is on; nothing for this one. */
@@ -1223,7 +1245,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "coordinators" && named.machine) return { text: `On ${named.machine.name}: ${typeof result.text === "string" ? result.text : ""}`, json: { ...(result.json as object), computer: named.machine.name } };
     if (mine || there || ask.verb === "coordinators") return result;
-    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
+    const head = `Coordinator ${shellQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
     // A page names the command for the next one; what it names must be one this reader can run.
     const words = (typeof result.text === "string" ? result.text : "").replace(acts ? /(plannotator inbox coordinator )(?!--of )/g : /( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
     return { ...result, text: `${head}\n${words}` };
@@ -1233,7 +1255,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const callerName = (ask: Ask): string => {
     const agent = deps.list().agents.find((one) => one.session === ask.session || one.continues?.includes(ask.session));
     const title = cleanLine(agent?.label ?? agent?.title ?? agent?.first_thread?.name, 48);
-    return `${ask.caller}${title ? `, ${ghostQuoted(title)}` : ""}`;
+    return `${ask.caller}${title ? `, ${shellQuoted(title)}` : ""}`;
   };
   /** Whether another agent may run this on a coordinator that is not it. */
   const mayAct = (ask: Ask) => {
@@ -1286,7 +1308,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const machines = deps.machines?.() ?? [];
     const wanted = computer?.trim().toLowerCase();
     const found = wanted !== undefined ? machines.filter((m) => m.id === computer!.trim() || m.name.toLowerCase() === wanted) : at ? machines.filter((m) => m.id === at) : [];
-    if (wanted !== undefined && found.length !== 1) throw new InboxError("computer_not_found", `${found.length ? "More than one linked computer is" : "No linked computer is"} named ${ghostQuoted(computer!)}. Linked: ${machines.map((m) => `${m.name} (${m.id})`).join(", ") || "none"}.`);
+    if (wanted !== undefined && found.length !== 1) throw new InboxError("computer_not_found", `${found.length ? "More than one linked computer is" : "No linked computer is"} named ${shellQuoted(computer!)}. Linked: ${machines.map((m) => `${m.name} (${m.id})`).join(", ") || "none"}.`);
     if (found[0]) {
       if (there) throw bad("computer", "ask that computer itself.");
       const result = await deps.far!.ask(found[0].id, { op: "command", ask: rest, acts: true, by: { session, name: caller, host: caller_host } });
@@ -1413,7 +1435,7 @@ function personText(p: ReturnType<typeof personOf> & { passed_up: readonly Passe
 const runsWords = (a: { runs_in: string | null; machine: string | null }) => `${a.runs_in ? `in ${a.runs_in}` : "where it runs not known"}${a.machine ? ` on ${a.machine}` : ""}`;
 
 const cloudText = (cloud: ReturnType<typeof showOf>["cloud"], now = Date.now()): string[] =>
-  cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${ghostQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
+  cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${shellQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
 
 /** A thread's state in `list` and `show`: "waiting (corrected by you: why)" while a correction of the coordinator's places it. */
 const stateWords = (t: { state: string; corrected?: { as: string; why: string | null } }): string => (t.corrected && t.state === "working" ? correctedWords({ as: t.corrected.as as CoordinatorCorrectionAs, why: t.corrected.why ?? undefined }) : t.state);
@@ -1421,9 +1443,9 @@ const stateWords = (t: { state: string; corrected?: { as: string; why: string | 
 function showText(s: ReturnType<typeof showOf> & { checklists?: CoordinatorChecklist[]; steps_unavailable?: boolean; agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
   return [
     `${s.id} · ${s.name} · ${stateWords(s)}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
-    `agent: ${s.agent.name ? `${ghostQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
+    `agent: ${s.agent.name ? `${shellQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
     ...cloudText(s.cloud),
-    s.others.length ? `also in it: ${s.others.map(ghostQuoted).join(", ")} (tell --to)` : null,
+    s.others.length ? `also in it: ${s.others.map(shellQuoted).join(", ")} (tell --to)` : null,
     s.project ? `project: ${s.project}` : null,
     s.checklists?.length ? checklistText(s.checklists) : s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : s.steps_unavailable ? "steps: unavailable" : "steps: none",
     ...s.prs.map((p) => `pr ${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}${p.review ? `, review ${p.review}` : ""}${p.merged_at ? `, merged ${p.merged_at}` : ""}, release: none known`),

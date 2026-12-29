@@ -264,6 +264,18 @@ test.skipIf(!hasDom)('a Send again the Inbox refuses keeps the first one watched
   expect(stored.size).toBe(1);
 });
 
+test.skipIf(!hasDom)('a fault inside Send (a live read in another shape, two sessions) says the reply was not sent and keeps it; nothing goes', async () => {
+  inbox.twoSessions = true;
+  inbox.sessionsBroken = true;
+  const el = await open();
+  await pressSend(el);
+  await until(() => state(el).line !== null, LIMIT * 6);
+  expect(state(el).line).toBe(NOT_SENT);
+  expect(state(el).words).toBe(WORDS);
+  expect(busy(el)).toBe(false);
+  expect(replyPosts.length).toBe(0);
+});
+
 test.skipIf(!hasDom)('a two-session Send again that stops before its words go (the first reply gets no answer) keeps the first one watched: after leaving and coming back, one reply of the words', async () => {
   inbox.twoSessions = true;
   // First Send: B's answers go, the words to A get no answer.

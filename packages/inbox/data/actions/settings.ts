@@ -9,6 +9,7 @@ import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
 import type { ExperimentalSwitch } from '../../capabilities';
 import { setStraightInAdopter } from './straightIn';
+import { because } from '../../readCauses';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -143,7 +144,7 @@ export function useSettingsSaves(
       setSettingsError(cause instanceof Error ? cause.message : 'The thread was not deleted.');
       readStore();
     }
-    await refreshList(true);
+    because('own-act'); await refreshList(true);
   };
   const deleteProject = async (projectId: string) => {
     setSettingsError(null);
@@ -154,7 +155,7 @@ export function useSettingsSaves(
       setSettingsError(cause instanceof Error ? cause.message : 'The project was not deleted.');
       readStore();
     }
-    await refreshList(true);
+    because('own-act'); await refreshList(true);
   };
   return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
@@ -188,7 +189,7 @@ export async function deleteOldArchived(days: number, threadIds: readonly string
     host?.setError(cause instanceof Error ? cause.message : String(cause));
     host?.readStore();
   }
-  await host?.refreshList(true);
+  because('own-act'); await host?.refreshList(true);
 }
 
 /**

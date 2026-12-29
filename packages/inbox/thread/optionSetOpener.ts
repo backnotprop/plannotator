@@ -1,13 +1,13 @@
 import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
-import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { pressedAnswer, type QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import { optionOf, optionSetAddress, optionSetId, optionSetOf, type OptionSet } from '../optionSets';
 import type { AttachmentStep } from '../stepping';
 
 /**
- * A picture choice's zoom, in every thread and in a coordinator's chat and its agents' tabs: the full screen viewer
- * over its question's choices, on the choice zoomed, with its comments and pen (one picture alone is no set: the
- * thread's files).
+ * A picture choice's Open in viewer (a phone: its zoom), in every thread, a coordinator's chat and its agents' tabs: the
+ * full screen viewer over its question's choices, on that choice, with its comments and pen (one picture alone is no
+ * set: the thread's files).
  */
 export function optionSetOpener(messages: readonly InboxMessageWire[], steps: readonly AttachmentStep[], open: (image: InboxInlineImage, set: string | null) => void) {
   return (messageId: string, key: string, image: InboxInlineImage, choice: number) => {
@@ -44,7 +44,7 @@ export function optionPick(
       if (q.kind !== 'multi') return void (rest.selected.includes(label) || save(set.messageId, q.key, { ...rest, selected: [label] }, 'card'));
       const order = q.choices.map((c) => c.label);
       const next = rest.selected.includes(label) ? rest.selected.filter((l) => l !== label) : [...rest.selected, label];
-      save(set.messageId, q.key, { ...rest, selected: next.sort((a, b) => order.indexOf(a) - order.indexOf(b)) }, 'card');
+      save(set.messageId, q.key, pressedAnswer({ ...rest, selected: next.sort((a, b) => order.indexOf(a) - order.indexOf(b)) }), 'card');
     },
   };
 }

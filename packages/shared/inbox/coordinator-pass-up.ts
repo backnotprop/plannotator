@@ -1,6 +1,6 @@
 // What became of a passed-up item is read from the thread, never stored: the thread is its one source of truth.
 import { inboxPlanStates, type InboxPlanMessageLike } from "@plannotator/core/inbox-plan-block";
-import { isInboxCoordinatorPick, isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorPick, isInboxNote, type InboxQuestion, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorPassedUp } from "./coordinator-types";
 
 export interface PassedUpThread {
@@ -39,7 +39,7 @@ export function passedUpNow(item: InboxCoordinatorPassedUp, thread: PassedUpThre
   if (plan.state === "open") return answered("person");
   if (plan.state === "superseded") return out("replaced");
   const index = messages.findIndex((m) => m.id === item.id);
-  const reply = messages.slice(index + 1).find((m) => m.author.kind === "person" && m.plan_result?.message_id === item.id);
+  const reply = messages.slice(index + 1).find((m) => isPersonAuthor(m.author) && m.plan_result?.message_id === item.id);
   return answered(reply?.coordinator_note?.kind === "plan" ? "coordinator" : "person");
 }
 

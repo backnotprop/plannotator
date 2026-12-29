@@ -7,7 +7,7 @@
  *    cut, the whole sentence is the tooltip.
  *  - In a project or filter view, news elsewhere is a second line whose Show all is its own press.
  *  - The bar's arrival while the list is scrolled down moves no row: the rows on screen are where they were
- *    (holdView.ts, `HoldViewOnBar`); at the very top it takes its place above the rows.
+ *    (listWindow.tsx `settle`); at the very top it takes its place above the rows.
  *
  * The page's real `.ib-notice` rules are loaded. happy-dom has no layout: a test gives the parts the sizes and
  * places that make them cut, and the list's rows the places a browser would give them.
@@ -237,15 +237,19 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
   const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => void (top = v) });
   body.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 380, width: 380, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 400 });
+  Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 960 + 96 });
   const rect = Element.prototype.getBoundingClientRect;
   const rects = Element.prototype.getClientRects;
-  // A row and its box (`.ib-rw`, the box the list measures it by: holdView.ts `rowBox`) are in the same place.
+  // A row and its box (`.ib-rw`, the box the list measures it by) are in the same place.
   Element.prototype.getBoundingClientRect = function (this: Element) {
-    const id = this.getAttribute('data-thread-id') ?? this.getAttribute('data-row');
-    if (id === null || !body.contains(this)) return rect.call(this);
+    const id = this.getAttribute('data-thread-id') ?? this.getAttribute('data-row') ?? this.getAttribute('data-item');
+    const group = this.matches('.ib-group, [role="list"]');
+    if ((id === null && !group) || !body.contains(this)) return rect.call(this);
     const bar = body.querySelector('[data-held-bar]');
-    const y = (bar ? (bar.getAttribute('data-lines') === '2' ? 96 : 50) : 0) + Number(id.slice(1)) * 80 - top;
-    return { top: y, bottom: y + 80, left: 0, right: 380, width: 380, height: 80, x: 0, y, toJSON() {} } as DOMRect;
+    const y = (bar ? (bar.getAttribute('data-lines') === '2' ? 96 : 50) : 0) + (group ? 0 : Number(id!.slice(1)) * 80) - top;
+    const height = group ? 960 : 80;
+    return { top: y, bottom: y + height, left: 0, right: 380, width: 380, height, x: 0, y, toJSON() {} } as DOMRect;
   };
   Element.prototype.getClientRects = function (this: Element) {
     return (this.hasAttribute('data-thread-id') || this.hasAttribute('data-row') ? [this.getBoundingClientRect()] : rects.call(this)) as unknown as DOMRectList;
@@ -260,11 +264,20 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
 
 const placeOf = (el: HTMLElement, id: string) => el.querySelector(`[data-thread-id="${id}"]`)!.getBoundingClientRect().top;
 
-test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no row; a second line neither; at the top it takes its place above the rows', () => {
+/** The person's scroll is over: until then a held shift is not written to the scroll position. */
+async function still(body: HTMLElement) {
+  body.dispatchEvent(new Event('scroll'));
+  await act(async () => void (await new Promise((done) => setTimeout(done, 200))));
+}
+
+test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no row; a second line neither; at the top it takes its place above the rows', async () => {
   const el = render({ sections: ROWS });
   const body = el.querySelector<HTMLElement>('.ib-lbody')!;
   const box = layOut(body);
+  // Drawn once more now that the page has sizes, as a browser's first draw does.
+  act(() => draw({ sections: ROWS.map((s) => ({ ...s, threads: [...s.threads] })) }));
   body.scrollTop = 300;
+  await still(body);
   const before = placeOf(el, 't5');
   act(() => draw({ sections: ROWS, here: REPLY, onShowAll: () => {} }));
   expect(el.querySelector('[data-held-bar]')).not.toBeNull();
@@ -280,7 +293,21 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no 
 
   // At the very top the bar is drawn above the rows, covering none: the rows move down by its height.
   body.scrollTop = 0;
+  await still(body);
   act(() => draw({ sections: ROWS, here: REPLY }));
   expect(box.scrollTop()).toBe(0);
   expect(placeOf(el, 't0')).toBe(50);
+});
+
+test.skipIf(!hasDom)('the list and its column say the bar is there (the marks the window\'s sheet keys on) exactly while it is, one line or two', () => {
+  const marks = (host: HTMLElement) => ['.ib-listcol', '.ib-lbody'].map((s) => host.querySelector(s)!.getAttributeNames().filter((name) => name.startsWith('data-ib-held')).sort());
+  const none = [[], []];
+  const one = [['data-ib-held-bar'], ['data-ib-held-bar']];
+  const two = [['data-ib-held-bar', 'data-ib-held-two'], ['data-ib-held-bar']];
+  const el = render({ onShowAll: () => {} });
+  expect(marks(el)).toEqual(none);
+  for (const [props, want] of [[{ here: REPLY }, one], [{ here: MIXED }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{ elsewhere: AWAY }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{}, none]] as const) {
+    act(() => draw({ onShowAll: () => {}, ...props }));
+    expect(marks(el)).toEqual(want.map((names) => [...names]));
+  }
 });

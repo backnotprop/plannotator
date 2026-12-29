@@ -568,7 +568,7 @@ test.describe('desktop', () => {
   test('links and no artifacts: the shapes, opening on Links', async () => {
     await open(page, world.linksOnly);
     await expect(artifactsButton(page)).toBeVisible();
-    await expect(artifactsButton(page)).toContainText('4');
+    await expect(artifactsButton(page)).toHaveAttribute('aria-label', 'Links, 4');
     expect((await barButtons(page)).filter((name) => /artifacts, 0/i.test(name))).toEqual([]);
     await shot(page, '05-links-only-header');
     await artifactsButton(page).click();

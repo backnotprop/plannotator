@@ -2,8 +2,8 @@
  * The Inbox's facts for one past UTC day, for the anonymous usage report
  * (packages/shared/usage-report.ts; the list is @plannotator/core/usage-metrics).
  *
- * Worked out from what the store already holds in memory and from config.json:
- * no disk read beyond config, no new state. Only counts and switches come out;
+ * Worked out from what the store already holds in memory (its per-day counts,
+ * `usage-days.ts`, and the questions) and from config.json: no message read. Only counts and switches come out;
  * a name, title, tag, path, message or session id is read at most to tell two
  * things apart and never leaves this function (the result is a map of listed
  * fact paths to numbers, and usageReportBody refuses anything else).
@@ -12,8 +12,7 @@
  * USAGE_FACTS_BUDGET_MS it throws, and that day's Inbox group waits for the
  * next day's check (the counts are kept up to USAGE_MAX_DAYS_BACK days).
  */
-import { inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxMessage } from "@plannotator/core/inbox-types";
-import { decisionRowOf } from "@plannotator/shared/inbox/decision-data";
+import { inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3 } from "@plannotator/core/inbox-types";
 import { USAGE_AGENT_KINDS, type UsageAgentKind, type UsageArtifactKind, type UsageInboxCap } from "@plannotator/core/usage-metrics";
 import {
   inboxCanvasOn,
@@ -24,7 +23,7 @@ import {
   resolveInboxLaunch,
   resolveInboxPhones,
 } from "@plannotator/shared/config";
-import type { DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
+import { USAGE_NO_HOST, type UsageDayInput } from "@plannotator/shared/inbox/usage-days";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
 import { inboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
@@ -34,8 +33,7 @@ export const USAGE_FACTS_BUDGET_MS = 250;
 
 /** The part of InboxStore read here (all in memory). */
 export interface UsageFactsStore {
-  decisionDataInput(): DecisionDataInput;
-  launchedRoots(): InboxMessage[];
+  usageDayInput(): UsageDayInput;
   initiatives(): readonly { deleted_at?: string | null }[];
   threadTagMarkList(): readonly { thread_id: string; at: string }[];
   scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
@@ -83,20 +81,17 @@ export function usageAgentKind(host: unknown): UsageAgentKind {
 
 const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
 
-/** The UTC day of a time in ms, or null when it is not a time a Date can hold. */
-function dayOfMs(at: unknown): string | null {
-  if (typeof at !== "number" || !Number.isFinite(at)) return null;
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
-}
+const DAY_MS = 86_400_000;
+/** A time a Date can hold (ECMAScript's TimeClip). */
+const dateTime = (at: unknown): at is number => typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15;
 
 /** The Inbox switches, resolved as the Inbox resolves them (env first where it applies). */
 export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Record<UsageInboxCap, boolean> {
-  const launch = resolveInboxLaunch(config, platform);
+  const launch = resolveInboxLaunch(config);
   return {
     board: config.inboxBoard === true,
     checklist: config.inboxSteps !== false,
-    routines: config.inboxScheduledThreads === true && platform !== "win32",
+    routines: config.inboxScheduledThreads === true,
     code_review: config.inboxCodeReview === true || config.inboxReviewOnly === true,
     review_only: config.inboxReviewOnly === true,
     grid: resolveExperimental(config, "grid", env),
@@ -138,46 +133,38 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   const caps = usageInboxCaps(deps.config(), env, deps.platform ?? process.platform);
   for (const [cap, on] of Object.entries(caps)) out[`inbox.caps.${cap}`] = on ? 1 : 0;
 
-  const input = deps.store.decisionDataInput();
-  const sessions = new Set<string>();
-  const active = new Set<string>();
-  for (const m of input.messages) {
-    tick();
-    if (m.reply_to === null && dayOf(m.resolved_at) === day) inc("inbox.threads.archived");
-    if (dayOf(m.created_at) !== day || m.taken_back_at) continue;
-    active.add(m.thread_id);
-    if (m.reply_to === null) inc("inbox.threads.new");
-    if (m.author.kind === "agent") {
-      out[`inbox.agents.${usageAgentKind(m.author.host)}`] = 1;
-      sessions.add(`${m.author.host}\u0000${m.author.session}`);
-    }
-    for (const a of m.attachments ?? []) inc(`inbox.artifacts.made_${artifactKind(a.kind)}`);
-    if (m.nudge && !m.nudge.from) inc("inbox.grid.nudges");
-    if (m.scheduled_run) {
-      inc("inbox.routines.runs");
-      if (m.scheduled_run.failed || m.scheduled_run.skipped) inc("inbox.routines.failed");
-    }
-  }
-  out["inbox.sessions"] = sessions.size;
-  out["inbox.threads.active"] = active.size;
+  const input = deps.store.usageDayInput();
+  const days = input.days;
+  const incSome = (path: string, n: number) => {
+    if (n > 0) inc(path, n);
+  };
+  incSome("inbox.threads.archived", days.archivedOn(day));
+  incSome("inbox.threads.new", days.rootsOn(day));
+  for (const host of days.hostsOn(day)) out[`inbox.agents.${usageAgentKind(host === USAGE_NO_HOST ? null : host)}`] = 1;
+  for (const [kind, n] of days.attachmentsOn(day)) inc(`inbox.artifacts.made_${artifactKind(kind)}`, n);
+  incSome("inbox.grid.nudges", days.nudgesOn(day));
+  incSome("inbox.routines.runs", days.runsOn(day));
+  incSome("inbox.routines.failed", days.failedOn(day));
+  out["inbox.sessions"] = days.sessionsOn(day);
+  out["inbox.threads.active"] = days.activeOn(day);
 
+  const dayStart = Date.parse(`${day}T00:00:00Z`);
+  const onDay = (at: number) => at >= dayStart && at < dayStart + DAY_MS;
   for (const q of input.questions) {
     tick();
-    const row = decisionRowOf(q, input.byId, input.headOf, input.closedByArchive);
-    if (!row) continue;
+    if (q.unreadable) throw new Error("usage facts: a question that can't be read");
+    if (q.fate === null) continue;
     // A time that is not a date skips this question only, never the day's whole report.
-    const asked = dayOfMs(row.asked_at);
-    if (asked === null) continue;
-    if (asked === day) inc("inbox.questions.asked");
-    if (row.answered_at !== null && dayOfMs(row.answered_at) === day) {
-      if (row.fate === "answered") inc("inbox.questions.answered");
-      else if (row.fate === "skipped") inc("inbox.questions.skipped");
+    if (!dateTime(q.rowAsked)) continue;
+    if (onDay(q.rowAsked)) inc("inbox.questions.asked");
+    if (q.answered !== null && onDay(q.answered)) {
+      if (q.fate === "answered") inc("inbox.questions.answered");
+      else if (q.fate === "skipped") inc("inbox.questions.skipped");
     }
   }
 
-  for (const root of deps.store.launchedRoots()) {
+  for (const launch of input.launches()) {
     tick();
-    const launch = root.launch;
     if (!launch || dayOf(launch.started_at) !== day) continue;
     inc("inbox.started.total");
     if (launch.error) inc("inbox.started.failed");

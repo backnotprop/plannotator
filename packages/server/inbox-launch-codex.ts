@@ -36,27 +36,46 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
-import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
-import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
+import { powerShellInFolder, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codexInboxToolsConfig, CODEX_ELICITATION_ACCEPT } from "./inbox-launch-codex-full";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
-import type { BoatSeat } from "./inbox-launch-boat";
+import { boatStartLasts, boatStartWords, type BoatSeat } from "./inbox-launch-boat";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { postTurnWords } from "./inbox-turn-words";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { codexContextOf } from "./inbox-host-facts";
+import { mayHold, sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
 /** The run line's cause when Codex has no login (Codex's own `account/read`, or `codex login status`). */
 export const CODEX_SIGNED_OUT = "Codex isn't signed in. Run codex login in Terminal, then try again.";
+/** On boat the sign-in is the person's boat account's, which boat puts on each of their machines. */
+export const CODEX_SIGNED_OUT_ON_BOAT = "Codex isn't signed in on boat. Sign in to ChatGPT under Agents & Proxying on boat.dev, then try again.";
+/** Codex's refusal to resume a thread whose rollout it does not have. */
+type StartCode = "failed" | "lasting" | "lost" | "gone";
+const NO_THREAD = /no rollout found|thread not found/i;
+/** Whether a file of `thread` may be in this Codex home, archived too (`sessions/<year>/<month>/<day>/`). */
+function codexRolloutIn(home: string, thread: string): boolean {
+  const has = (folder: string) => mayHold(join(home, folder), (name) => name.includes(thread), 4);
+  if (has("sessions")) return true;
+  try {
+    lstatSync(join(home, "archived_sessions"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+  }
+  return has("archived_sessions");
+}
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
 export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex. Quit it there, then try again.";
 /** The stopped line's words (`stoppedNote`) when this Inbox never ran the thread's app-server (it was restarted). */
@@ -99,7 +118,8 @@ export function codexSpawnEnv(login: Readonly<LaunchEnv>, dataDir: string | null
 }
 
 /** What Copy attach command copies: the thread, opened in Codex's own terminal UI in its folder. */
-export function codexAttachCommand(folder: string, thread: string): string {
+export function codexAttachCommand(folder: string, thread: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellInFolder(folder, `codex resume ${powerShellQuote(thread)}`);
   return `cd ${shellQuote(folder)} && codex resume ${shellQuote(thread)}`;
 }
 
@@ -477,17 +497,18 @@ export function codexInboxMcpConfigured(
   return folders.some((folder) => codexFolderHasInboxTool(config, folder, platform, codexHomeReal));
 }
 
-export async function listCodexModels(codex: string, env: Readonly<Record<string, string>>, cwd: string, ms: number): Promise<LaunchChoiceLists | null> {
+async function listCodexModels(argv: string[], env: Readonly<Record<string, string>>, cwd: string, ms: number, platform: NodeJS.Platform): Promise<LaunchChoiceLists | null> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([codex, "app-server"], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    proc = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
   } catch {
     return null;
   }
   const stdin = proc.stdin as ChildInput;
   // A Codex gone before it answers ends its stdout, and the listing answers null.
   const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify(message)}\n`);
-  const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
+  const kill = () => { if (proc.exitCode === null && proc.signalCode === null) killLaunchChild(proc, platform, "SIGKILL"); };
+  const timer = setTimeout(kill, ms);
   const data: unknown[] = [];
   try {
     send({ id: 1, method: "initialize", params: { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } } });
@@ -521,7 +542,7 @@ export async function listCodexModels(codex: string, env: Readonly<Record<string
   } finally {
     clearTimeout(timer);
     closeChildInput(stdin);
-    setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
+    setTimeout(kill, 2_000).unref?.();
   }
 }
 
@@ -543,6 +564,8 @@ interface CodexProcess {
   ending: CodexEnding | null;
   /** The thread is loaded on this process (started or resumed): turns may go in. */
   ready: boolean;
+  /** Where this computer's Codex keeps its thread (`sawConversation`). */
+  store?: string;
   /** The turn running now, and since when (ms). */
   turn: { id: string; since: number } | null;
   /** A turn has ended on it (`LaunchLive.turned`). */
@@ -629,6 +652,13 @@ export function codexUserWords(turns: unknown): string[] {
   return words;
 }
 
+const WAKE_HEAD = /^Plannotator Inbox: .*\((msg_[0-9A-HJKMNP-TV-Z]{26})\)$/;
+/** Whether `words` are the item `head` starts: the same message id on their own first line (the thread may have been renamed since), else `head` as it is. */
+const sameItem = (words: string, head: string): boolean => {
+  const id = WAKE_HEAD.exec(head)?.[1];
+  return id ? WAKE_HEAD.exec(words.split("\n")[0]!)?.[1] === id : words.includes(head);
+};
+
 /** `codexUserWords` per turn of `thread/resume`'s turns, in order. */
 export function codexTurnWords(turns: unknown): CodexTurnWords[] {
   return Array.isArray(turns) ? turns.flatMap((turn: Rpc) => (turn && typeof turn.id === "string" ? [{ id: turn.id, words: codexUserWords(turn) }] : [])) : [];
@@ -662,7 +692,7 @@ export function createCodexLaunchHost(
     }
   };
   /** This Inbox's data dir for an app-server it starts; null when it is the default (the MCP entry finds it alone). */
-  const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
+  const dataDirArg = launchDataDirArg(ctx);
 
   /** The running (or last) process of each thread, by thread id. */
   const procs = new Map<string, CodexProcess>();
@@ -670,6 +700,10 @@ export function createCodexLaunchHost(
   const spawning = new Map<string, CodexSpawning>();
   /** Threads whose turn an earlier Inbox's exit cut short (`turnCut`), as inbox-launch-acp.ts keeps them. */
   const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
+  /** `codex login status` runs under way, by CLI and home: checks at the same time (many Sends at once) share one. */
+  const loginChecks = new Map<string, ReturnType<AgentEnvironment["run"]>>();
+  /** Threads whose last turn was cut and is not picked up: Codex ended on its own during it, or a restart cut its pickup too. */
+  const lost = new Set<string>();
   /** Threads moving to a new app-server because Codex was upgraded (`deliver`): busy meanwhile, never read as stopped. */
   const upgrading = new Set<string>();
   /** Every message a thread's app-servers wrote, counted across its processes (`live.polls` never goes back). */
@@ -689,6 +723,7 @@ export function createCodexLaunchHost(
     const changed = !p.turn !== !turn;
     if (changed) ctx.boat?.turn(p.launchId, turn !== null);
     if (turn && !p.turn) p.turnLine = p.lines;
+    if (turn) lost.delete(p.thread);
     // Not on boat: a turn there outlives this Inbox (`takeUp`).
     if (turn && !p.turn && !p.proc.detach) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.thread, pid: p.proc.pid, startedAt: p.startedAt, ...(p.pickup ? { goOn: true } : {}) });
     if (turn && !p.turn) delete p.pickup;
@@ -845,7 +880,14 @@ export function createCodexLaunchHost(
     switch (message.method) {
       case "thread/tokenUsage/updated": {
         const { last, modelContextWindow } = params.tokenUsage ?? {};
+        const context = codexContextOf(last?.totalTokens, modelContextWindow);
+        if (context !== undefined && p.thread) ctx.hostFacts?.(p.thread, { context });
         if (typeof last?.totalTokens === "number") ctx.facts?.conversation(p.launchId, { tokens: last.totalTokens, window: typeof modelContextWindow === "number" ? modelContextWindow : null }, false);
+        return;
+      }
+      case "thread/settings/updated": {
+        const settings = params.threadSettings;
+        if (p.thread && settings) ctx.hostFacts?.(p.thread, { model: settings.model, effort: settings.effort });
         return;
       }
       case "turn/started": {
@@ -866,6 +908,7 @@ export function createCodexLaunchHost(
         const turn = params.turn ?? {};
         const since = p.turn?.since ?? 0;
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
+        if (p.store) sawConversation(ctx.launchDir(p.launchId), p.thread, p.store);
         if (p.ending !== "close" || turn.status !== "interrupted") clearAcpTurn(ctx.launchDir(p.launchId));
         if (typeof turn.id === "string") turnOver(p, turn.id);
         permissions?.turnEnded(p.thread);
@@ -892,6 +935,7 @@ export function createCodexLaunchHost(
         p.words = "";
         p.turnError = null;
         threads?.onChange();
+        if (!p.ending) threads?.turnOver?.();
         return;
       }
       case "error": {
@@ -936,7 +980,7 @@ export function createCodexLaunchHost(
   const follow = (p: CodexProcess) => {
     void p.proc.slept?.then(() => {
       // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn || !p.ready) return p.proc.kill();
+      if (p.turn || !p.ready) return kill(p);
       p.asleep = true;
       // A turn it has not answered for goes again to the next one (`deliver`).
       for (const waiter of p.waiters.values()) waiter.reject(new RpcError("it did not last on its machine"));
@@ -945,7 +989,12 @@ export function createCodexLaunchHost(
     p.ended = p.proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
-      if (p.ending !== "close" && !p.proc.detach) clearAcpTurn(ctx.launchDir(p.launchId));
+      const died = p.turn !== null && p.ending === null;
+      if (died) lost.add(p.thread);
+      if (!p.proc.detach) {
+        if (died) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.thread, goOn: true });
+        else if (p.ending !== "close") clearAcpTurn(ctx.launchDir(p.launchId));
+      }
       turnTo(p, null);
       for (const held of p.held ?? []) held.settle?.(false);
       ctx.steps?.turnEnd(p.launchId);
@@ -979,7 +1028,7 @@ export function createCodexLaunchHost(
           }
           if (buffer.length > LINE_MAX) {
             buffer = "";
-            p.proc.kill("SIGTERM");
+            kill(p, "SIGTERM");
           }
         }
       } catch {
@@ -1014,7 +1063,7 @@ export function createCodexLaunchHost(
   /** What of the Inbox's own a thread opens with: full permissions (`full`), its tools needing no approval (`tools`). */
   type CodexAdditions = { full: boolean; tools: boolean };
   /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
-  type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
+  type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; /** Absent: it may well pass. */ code?: StartCode };
   /**
    * One app-server for a launch's thread (`thread`: resume it; null: start a new one), in the launch's folder;
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
@@ -1031,33 +1080,39 @@ export function createCodexLaunchHost(
         if (!ctx.boat) throw new Error("boat is not linked. Link it in Settings → Cloud agents, then try again.");
         seat = await ctx.boat.open(launch);
         proc = await seat.spawn(argv);
-      } else proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true }) as LaunchChild;
+      } else {
+        const cli = launchCliArgv(argv, ctx.platform, createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which);
+        proc = Bun.spawn(cli, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true }) as LaunchChild;
+      }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
+      return { ok: false, cancelled: false, missing: false, text: codexCause(boatStartWords(error)), output: text, ...(boatStartLasts(error) ? { code: "lasting" as const } : {}) };
     }
     const key = thread ?? `pending-${launch.id}`;
     const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, startedAt: Date.now(), ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
     if (thread) procs.set(thread, p);
     follow(p);
 
-    const fail = async (why: string): Promise<SpawnResult> => {
+    const fail = async (why: string, code: StartCode = "failed"): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
         closeChildInput(p.proc.stdin);
-        p.proc.kill("SIGTERM");
+        kill(p, "SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
       if (thread && procs.get(thread) === p) procs.delete(thread);
       const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
-      return { ok: false, cancelled: false, missing: false, text: codexCause(said && !why ? said : why || said || "It exited before it answered"), output: `codex app-server\n${p.stderr.trim().slice(-2000)}` };
+      return { ok: false, cancelled: false, missing: false, text: codexCause(said && !why ? said : why || said || "It exited before it answered"), output: `codex app-server\n${p.stderr.trim().slice(-2000)}`, code };
     };
+    /** The home Codex says it uses: its threads are kept there. An older Codex says none. */
+    let home: string | null = null;
     try {
-      await request(p, "initialize", { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } }, readyMs);
+      const hello: Rpc = await request(p, "initialize", { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } }, readyMs);
+      home = typeof hello.codexHome === "string" && hello.codexHome ? hello.codexHome : null;
       write(p, { method: "initialized" });
       // No login: say how to sign in now, before a thread exists (Codex itself would only fail the first turn).
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
-      if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT);
+      if (account && codexSignedOut(account)) return await fail(launch.boat ? CODEX_SIGNED_OUT_ON_BOAT : CODEX_SIGNED_OUT, "lasting");
       const model = codexThreadChoice(launch).model;
       // The Inbox's additions: full permissions when the launch has them, and its own tools needing no approval. A
       // Codex that refuses them gets the thread again with less: the tools' approval dropped first (an older Codex may
@@ -1108,6 +1163,11 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
+      ctx.hostFacts?.(id, { model: opened?.model, effort: opened?.reasoningEffort });
+      if (!launch.boat && home) {
+        p.store = join(home, "sessions");
+        if (thread) sawConversation(ctx.launchDir(launch.id), id, p.store);
+      }
       if (launch.boat && !p.turn) ctx.boat?.turn(launch.id, false);
       ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
       // Said once per launch: a refused resume records the launch not full (`resume`), so later ones never ask again.
@@ -1119,7 +1179,10 @@ export function createCodexLaunchHost(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
-      return await fail(p.exited ? "" : message);
+      if (!NO_THREAD.test(message)) return await fail(p.exited ? "" : message);
+      if (seat) return await fail(p.exited ? "" : message, seat.filled ? "gone" : "lost");
+      const gone = !!thread && !!home && !launch.adopted_session && sameConversationStore(ctx.launchDir(launch.id), thread, join(home, "sessions")) && !codexRolloutIn(home, thread);
+      return await fail(p.exited ? "" : message, gone ? "gone" : "failed");
     }
   };
 
@@ -1141,11 +1204,18 @@ export function createCodexLaunchHost(
     const replaced = !!file && !!p.ran.file && file !== p.ran.file;
     if (!replaced && !p.ran.version) return false;
     // Asked now, never the answer kept for a minute: behind a shim, only the version says it was upgraded.
-    const version = parseCodexCliVersion((await (await ctx.environment()).run([path, "--version"], { timeoutMs: 10_000 })).stdout)?.join(".") ?? null;
+    const e = await ctx.environment();
+    const version = parseCodexCliVersion((await e.run(launchCliArgv([path, "--version"], ctx.platform, e.which), { timeoutMs: 10_000 })).stdout)?.join(".") ?? null;
     if (!replaced && (version === null || version === p.ran.version)) return false;
     // What the new process records as its own.
     checked = { path, version };
     return true;
+  };
+
+  const kill = (p: CodexProcess, signal?: NodeJS.Signals) => {
+    if (p.exited) return;
+    if (p.proc.detach) p.proc.kill(signal); // An owned child on boat has no Windows process id here.
+    else killLaunchChild(p.proc, ctx.platform, signal);
   };
 
   /** End a process: interrupt its turn (only while one runs), close its stdin, and signal it only if it lingers. */
@@ -1160,11 +1230,11 @@ export function createCodexLaunchHost(
     closeChildInput(p.proc.stdin);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
-    p.proc.kill("SIGTERM");
+    kill(p, "SIGTERM");
     return Promise.race([
       p.ended,
       Bun.sleep(2_000).then(() => {
-        p.proc.kill("SIGKILL");
+        kill(p, "SIGKILL");
         return null;
       }),
     ]);
@@ -1185,11 +1255,12 @@ export function createCodexLaunchHost(
     const path = e.which("codex");
     if (!path) return null;
     const home = homeEnv();
-    return listCodexModels(path, { ...codexSpawnEnv(e.env as LaunchEnv, dataDirArg()), ...(home ? { CODEX_HOME: home } : {}) }, ctx.homeDir, LAUNCH_CHOICES_RUN_MS);
+    const argv = launchCliArgv([path, "app-server"], ctx.platform, e.which);
+    return listCodexModels(argv, { ...codexSpawnEnv(e.env as LaunchEnv, dataDirArg()), ...(home ? { CODEX_HOME: home } : {}) }, ctx.homeDir, LAUNCH_CHOICES_RUN_MS, ctx.platform);
   });
 
   /** `notFull`: Codex refused full permissions on this resume and runs without them; the record says so from now on. */
-  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
+  type ResumeResult = LaunchHostResult & { failure: { code: StartCode; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   /**
@@ -1219,7 +1290,7 @@ export function createCodexLaunchHost(
         if (p) await end(p, mark.cancel);
         return calledOff(p ? "ended as it came up" : "nothing started");
       }
-      if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+      if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: result.code ?? "failed", text: result.text } };
       const done = { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
       // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
       const p = running(thread);
@@ -1267,13 +1338,23 @@ export function createCodexLaunchHost(
       if (!codexInboxMcpConfigured(config, folders, ctx.platform, codexDir)) {
         return { ok: false, missing: false, reason: "Plannotator's Inbox is not connected to Codex (Settings → Agents)", code: "tool_off" };
       }
-      const version = parseCodexCliVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
+      const argv = (...args: string[]) => launchCliArgv([path, ...args], ctx.platform, e.which);
+      let reported: string;
+      try {
+        reported = (await (ctx.platform === "win32" ? e.run(argv("--version"), { timeoutMs: 10_000 }) : agentVersionRun(e, path, { timeoutMs: 10_000 }))).stdout;
+      } catch (error) {
+        return { ok: false, missing: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+      const version = parseCodexCliVersion(reported);
       const shown = version?.join(".") ?? null;
       if (!shown || !versionAtLeast(shown, CODEX_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Codex ${shown ?? "?"} is older than ${CODEX_LAUNCH_MIN_VERSION}`, code: "too_old" };
       choiceKey = `${path}@${shown}`;
       checked = { path, version: shown };
       const home = homeEnv();
-      const status = await e.run([path, "login", "status"], { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) });
+      const loginKey = `${path}\n${home ?? ""}`;
+      const check = loginChecks.get(loginKey) ?? e.run(argv("login", "status"), { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) }).finally(() => loginChecks.delete(loginKey));
+      loginChecks.set(loginKey, check);
+      const status = await check;
       if (codexLoginStatusSignedOut(status)) {
         // Codex's own account answer, for a provider that needs no OpenAI account: the same `codex` and home as the
         // checks above. It starts an app-server each time this check runs (the engine's 30 s answer, again each time
@@ -1282,6 +1363,7 @@ export function createCodexLaunchHost(
           environment: () => ({ ...e, env: { ...e.env, ...(home ? { CODEX_HOME: home } : {}) }, which: (command) => (command === "codex" ? path : e.which(command)) }),
           dataDir: ctx.dataDir,
           extraClis: [],
+          ...(ctx.platform === "win32" ? { launchArgv: (path: string, args: string[]) => launchCliArgv([path, ...args], ctx.platform, e.which) } : {}),
         });
         try {
           if ((await account.read()).state !== "signed_in") return { ok: false, missing: false, reason: "Codex isn't signed in", code: "signed_out" };
@@ -1348,7 +1430,7 @@ export function createCodexLaunchHost(
       const before = running(thread);
       if (before?.ready && !before.turn && !before.asleep && (await Promise.race([before.proc.up?.(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])) === "over") await Bun.sleep(0);
       let opened = false;
-      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before).catch(() => false)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
@@ -1370,7 +1452,7 @@ export function createCodexLaunchHost(
       const { item } = turn;
       /** Each start costs the person, so it is not tried without end: it has stopped, and their next reply starts it again. */
       const gaveUp = async (): Promise<"hold"> => {
-        p.proc.kill();
+        kill(p);
         await Promise.race([p.ended, Bun.sleep(STOP_MS)]);
         return "hold";
       };
@@ -1382,7 +1464,7 @@ export function createCodexLaunchHost(
       // Its first line names the item: in the turn an earlier app-server held it for, or a later one, it went in.
       const head = turn.text.split("\n")[0]!;
       const from = how?.again ? (p.history?.findIndex((one) => one.id === how.again) ?? -1) : -1;
-      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => words.includes(head)))) {
+      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => sameItem(words, head)))) {
         ctx.startLog(launch.id, `deliver: already in the thread, not sent again: ${head.slice(0, 200)}`);
         return "delivered";
       }
@@ -1483,7 +1565,7 @@ export function createCodexLaunchHost(
     attach(launch: InboxLaunchRecord): string | null {
       const thread = launch.session_ref;
       if (!thread || launch.boat || running(thread) || spawning.has(thread)) return null;
-      return codexAttachCommand(launch.folder, thread);
+      return codexAttachCommand(launch.folder, thread, ctx.platform);
     },
     /**
      * Open in Terminal: `codex resume` on the thread. With the Inbox's app-server running, it ends first (its turn
@@ -1495,12 +1577,14 @@ export function createCodexLaunchHost(
       // The thread is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
       if (thread) goOn.delete(thread);
-      if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
+      if (!thread) return ctx.platform === "win32" ? powerShellInFolder(launch.folder, "codex") : `cd ${shellQuote(launch.folder)} && codex`;
       const mark = spawning.get(thread);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const p = running(thread);
-      if (!p) return codexAttachCommand(launch.folder, thread);
+      const attach = codexAttachCommand(launch.folder, thread, ctx.platform);
+      if (!p) return attach;
       void end(p, "handoff");
+      if (ctx.platform === "win32") return powerShellOnceEnded(p.proc.pid!, attach);
       return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
     },
 
@@ -1509,10 +1593,18 @@ export function createCodexLaunchHost(
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record) return false;
+      if (record.goOn) {
+        // Kept, so a later start still knows; the next turn writes over it, a Stop removes it.
+        markAcpTurn(dir, record);
+        lost.add(ref);
+        return false;
+      }
       goOn.set(ref, { ...record, dir });
       return true;
     },
+
+    turnLost: (launch: InboxLaunchRecord): boolean => !!launch.session_ref && lost.has(launch.session_ref),
 
     /** No app-server of this Inbox runs the thread (it ended, or never ran here), and no restart is under way. */
     processEnded(ref: string): boolean {
@@ -1564,7 +1656,7 @@ export function createCodexLaunchHost(
         p.ending ??= "close";
         closeChildInput(p.proc.stdin);
         const timer = setTimeout(() => {
-          if (!p.exited) p.proc.kill("SIGTERM");
+          kill(p, "SIGTERM");
         }, 2_000);
         (timer as { unref?: () => void }).unref?.();
       }

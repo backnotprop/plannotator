@@ -1,7 +1,7 @@
 /**
  * The Done pile's rule (inbox-done.ts): a thread is done when every PR on it is merged or closed, or every step of
- * its checklist is done or dropped; never by age; a message after the end brings it back (an agent's wrap-up just
- * after aside); and the list's own claims (a question, news, Priority, a snooze, the archive) always win.
+ * its checklist is done; never by age; a message after the end brings it back (an agent's wrap-up just
+ * after aside); and the list's own claims (a question, news, a snooze, the archive) always win.
  */
 import { describe, expect, test } from "bun:test";
 import { INBOX_DONE_WRAP_UP_MS, inboxDoneBackAt, inboxDoneCounts, inboxDoneOf, inboxDoneOrder, inboxRowBackFromDone, inboxRowInDone, type InboxDonePull, type InboxRowDone } from "./inbox-done";
@@ -27,18 +27,8 @@ describe("inboxDoneOf: how and when the work ended", () => {
     expect(inboxDoneOf([], [], NOBODY)).toBeNull();
   });
 
-  test("every step done or dropped ends it; dropped steps are not counted", () => {
-    const steps = [
-      { status: "done", at: at(-20) },
-      { status: "dropped", at: at(-10) },
-      { status: "done", at: T },
-    ];
-    expect(inboxDoneOf([], steps, NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
-  });
-
-  test("a step to do, in progress or waiting: not done; every step dropped: not done", () => {
-    for (const status of ["todo", "doing", "waiting"]) expect(inboxDoneOf([], [{ status: "done", at: T }, { status, at: T }], NOBODY)).toBeNull();
-    expect(inboxDoneOf([], [{ status: "dropped", at: T }], NOBODY)).toBeNull();
+  test("a finished checklist alone never ends it: a thread the person is still in stays in the list", () => {
+    expect(inboxDoneOf([], [{ status: "done", at: at(-20) }, { status: "done", at: T }], NOBODY)).toBeNull();
   });
 
   test("a thread with both PRs and a checklist: a checklist done while a PR is still open is not done", () => {
@@ -115,8 +105,7 @@ describe("inboxRowInDone: the list's own claims win", () => {
     expect(inboxRowInDone(row({ section: "new" }))).toBe(false);
   });
 
-  test("Priority, a snooze and the archive keep it out", () => {
-    expect(inboxRowInDone(row({ priority: { person: true, at: T, ask: null } }))).toBe(false);
+  test("a snooze and the archive keep it out", () => {
     expect(inboxRowInDone(row({ snoozed: { until: at(600), at: T } }))).toBe(false);
     expect(inboxRowInDone(row({ resolved_at: T }))).toBe(false);
   });
@@ -175,8 +164,7 @@ describe("the return from Done: the mark shows for the message that brought it b
     expect(inboxRowBackFromDone(back({ done: DONE }))).toBe(false);
   });
 
-  test("never on a thread that was not in Done: Priority, the archive, a question asked before the return", () => {
-    expect(inboxRowBackFromDone(back({ priority: { person: true, at: T, ask: null } }))).toBe(false);
+  test("never on a thread that was not in Done: the archive, a question asked before the return", () => {
     expect(inboxRowBackFromDone(back({ resolved_at: at(-5), back_from_archive: true }))).toBe(false);
     expect(inboxRowBackFromDone(back({ waiting_since: at(-120) }))).toBe(false);
     // A question the return itself asks does not hide its mark.

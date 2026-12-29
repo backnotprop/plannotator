@@ -41,21 +41,12 @@ export function sidebarCustomizedByPerson(config: Pick<PlannotatorConfig, "inbox
   return rev > 0 || config.inboxSidebar !== undefined;
 }
 
-/** The oldest agent message in the store (each thread's first agent message; a thread's ids are in seq order). */
-export function firstAgentMessageAt(store: {
-  threadIds(): readonly string[];
-  threadMessageIds(threadId: string): readonly string[];
-  message(id: string): { author: { kind: string }; created_at: string } | null;
-}): string | null {
+/** The oldest agent message in the store (each thread's first agent message, in seq order). */
+export function firstAgentMessageAt(store: { threadIds(): readonly string[]; threadFirstAgentAt(threadId: string): number | null }): string | null {
   let oldest = Number.POSITIVE_INFINITY;
   for (const threadId of store.threadIds()) {
-    for (const id of store.threadMessageIds(threadId)) {
-      const message = store.message(id);
-      if (message?.author.kind !== "agent") continue;
-      const at = Date.parse(message.created_at);
-      if (Number.isFinite(at) && at < oldest) oldest = at;
-      break;
-    }
+    const at = store.threadFirstAgentAt(threadId);
+    if (at !== null && Number.isFinite(at) && at < oldest) oldest = at;
   }
   return Number.isFinite(oldest) ? new Date(oldest).toISOString() : null;
 }

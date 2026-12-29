@@ -160,6 +160,11 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
       window.removeEventListener('pagehide', onHide);
       document.removeEventListener('visibilitychange', onVisibility);
       stopTimer();
+      // Closed emptied before the pause ran out: the draft it made (or a save still on its way makes) goes all the same.
+      const now = latest.current;
+      if (now.keeps && now.empty && now.fresh && !refused.current) queue(async () => {
+        if (made.current) await inboxApi.deleteDraft(now.id).catch(() => {});
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

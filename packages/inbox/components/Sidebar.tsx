@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
 import { drawnSidebarItems } from '../sidebarItems';
@@ -8,10 +8,11 @@ import { inboxRowSnoozed } from '@plannotator/core/inbox-snooze';
 import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '../restartAgents';
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
+import { SidebarHeading } from '../parts/SidebarHeading';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
-import { useSidebarItemLabel } from '../coordinator/foldersLabel';
+import { useSidebarItemLabel } from '../coordinator/sidebarItemLabel';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
@@ -38,8 +39,8 @@ import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
-import { TaterMark } from './TaterMark';
-import { IN_DESKTOP } from '../shell/DesktopRail';
+import { IN_DESKTOP } from '../shell/WindowStrip';
+import { ProjectName } from './ProjectName';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
@@ -53,6 +54,7 @@ import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { SpacesNav } from '../spaces/SpacesNav';
+import { GridNav } from '../grid/GridNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
@@ -98,9 +100,9 @@ export interface SidebarProps {
   /**
    * The Agents section (approval "inbox-agents-section", agents/AgentsSection.tsx): shown while the list names agents
    * (`agents`, agentsList.ts) or a machine is linked. `agentRows`: the window's rows, where an agent's threads are
-   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New message to a
+   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New thread to a
    * live agent with no thread here.
-   * `onAddAgent`: New message with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
+   * `onAddAgent`: New thread with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
    * (absent on an Inbox that cannot link).
    */
   agentRows?: readonly InboxListRow[];
@@ -111,8 +113,8 @@ export interface SidebarProps {
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
   onAgentFilter?: (agentId: string | null) => void;
   onMessageAgent?: (session: string, opener: HTMLElement) => void;
-  /** An agent's menu offers New message… (AgentsSection `newMessage`). Absent: not offered. */
-  agentNewMessage?: { linked: boolean };
+  /** An agent's menu offers New thread… (AgentsSection `newMessage`). Absent: not offered. */
+  agentNewMessage?: boolean;
   onAddAgent?: (opener: HTMLElement) => void;
   onAddMachine?: () => void;
   /** Rows waiting on the person, all projects. */
@@ -148,7 +150,7 @@ export interface SidebarProps {
   onProjectPicture?: (projectId: string, pick: ProjectIconPick) => Promise<boolean>;
   /** One step of combining: `from` into `into`. Resolves true once the list shows it. */
   onProjectCombine?: (pair: { from: string; into: string; intoName: string }) => Promise<boolean>;
-  /** "+" on a project row (approval "launch-create-clone", F1-F7): New message with a new session there. Absent: no "+". */
+  /** "+" on a project row (approval "launch-create-clone", F1-F7): New thread with a new session there. Absent: no "+". */
   onProjectNewSession?: (projectId: string, machine: string | null) => void;
   /** Whether a project's "+" can start anything there (its machine's agents, its folder, launch on there; `asleep`, that machine is). Absent: every row's can. */
   projectCanStart?: (project: ProjectFolder, machine: string | null, machineLaunch: boolean | null | undefined, asleep: boolean) => boolean;
@@ -363,11 +365,32 @@ export function Sidebar(props: SidebarProps) {
       inboxRef.current;
     next?.focus({ preventScroll: true });
   });
+  const pinActs = useRef<{ open: (row: InboxListRow) => void; act: (row: InboxListRow, action: PinnedAction) => void } | null>(null);
+  useLayoutEffect(() => {
+    pinActs.current = {
+      open: (row) => {
+        setOpenMobile(false);
+        props.onOpenPin?.(row);
+      },
+      act: (row, action) => {
+        if (action === 'up' || action === 'down' || action === 'unpin') {
+          const index = pins.findIndex((p) => p.thread_id === row.thread_id);
+          const rest = pins.map((p) => p.thread_id).filter((id) => id !== row.thread_id);
+          pinFocus.current = { id: row.thread_id, index, fallback: [...rest.slice(index), ...rest.slice(0, index).reverse()], until: Date.now() + 5000 };
+        }
+        // On a phone the sheet closes for Unpin and Copy link, so their toast is in view; a move keeps it open.
+        if (phone && (action === 'unpin' || action === 'copy-link')) setOpenMobile(false);
+        props.onPinAction?.(row, action);
+      },
+    };
+  });
+  const openPin = useCallback((row: InboxListRow) => pinActs.current?.open(row), []);
+  const actOnPin = useCallback((row: InboxListRow, action: PinnedAction) => pinActs.current?.act(row, action), []);
   const inboxRef = useRef<HTMLButtonElement>(null);
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
   const coordinators = useCoordinators();
   const coordinatorChatOpen = coordinatorOfChat(coordinators, props.openThreadId) !== null;
-  const foldersLabel = useSidebarItemLabel()('projects');
+  const projectsLabel = useSidebarItemLabel()('projects');
   const coordinatorsClosed = sections.closed('coordinators');
   const coordinatorsLabelId = useId();
   const coordinatorsBodyId = useId();
@@ -522,17 +545,20 @@ export function Sidebar(props: SidebarProps) {
     props.onCompose?.(opener);
   };
   const composeButton = (
-    <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-      <button type="button" className="ib-compose-btn" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
+    <Tip content={withShortcut('New thread', { scope: inboxAppShortcuts, action: 'compose' })}>
+      <button type="button" className="ib-compose-btn" data-open-compose="" aria-label="New thread" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
         <Icon name="compose" />
       </button>
     </Tip>
   );
+  // A computer's browser draws Search and New thread as icons (SidebarHeading), never as rows; Desktop keeps the rows.
+  const headActs = !phone && !IN_DESKTOP;
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
-  /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
+  /** One item's row. `list` is its stack as drawn: Search and New thread share a row while side by side, as by default. */
   const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
+    if (headActs && (item === 'search' || item === 'new-message')) return null;
     switch (item) {
       case 'search':
         return (
@@ -547,7 +573,7 @@ export function Sidebar(props: SidebarProps) {
         return (
           <button type="button" className="ib-nav" data-open-compose="" aria-haspopup="dialog" aria-keyshortcuts={composeKeys} onClick={compose}>
             <Icon name="compose" />
-            New message
+            New thread
           </button>
         );
       case 'inbox':
@@ -602,12 +628,7 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'grid':
-        return (
-        <button type="button" className={`ib-nav${props.page === 'grid' ? ' ib-on' : ''}`} onClick={pick(() => props.onGrid?.())} aria-current={props.page === 'grid' ? 'page' : undefined} data-grid-nav="">
-          <Icon name="grid" />
-          Grid
-        </button>
-        );
+        return <GridNav on={props.page === 'grid'} onClick={pick(() => props.onGrid?.())} />;
       case 'scheduled':
         // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
         if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;
@@ -671,15 +692,18 @@ export function Sidebar(props: SidebarProps) {
         // dark. A phone's sheet draws the same row with 44 px targets.
         return (
           <div className="ib-setrow" data-bar="" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
-            <button
-              type="button"
-              className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
-              onClick={pick(props.onSettings)}
-              aria-current={props.page === 'settings' ? 'page' : undefined}
-            >
-              <Icon name="settings" />
-              Settings
-            </button>
+            <Tip content="Settings" when={(el) => !el.querySelector('.ib-setrow-l')?.getClientRects().length}>
+              <button
+                type="button"
+                className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
+                aria-label="Settings"
+                onClick={pick(props.onSettings)}
+                aria-current={props.page === 'settings' ? 'page' : undefined}
+              >
+                <Icon name="settings" />
+                <span className="ib-setrow-l">Settings</span>
+              </button>
+            </Tip>
             {usageShown && <UsageRing threads={props.agentRows} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />}
             {helpShown && (
               <HelpMenu
@@ -728,19 +752,7 @@ export function Sidebar(props: SidebarProps) {
     return rows;
   };
   const bottom = layout.bottom.filter(shows);
-  const brand = shows('logo') && (
-    <div className="ib-brand" data-sidebar-item="logo">
-      <TaterMark />
-      {IN_DESKTOP ? (
-        <b className="ib-brand-desk">Plannotator Desktop</b>
-      ) : (
-        <>
-          <b>Plannotator</b>
-          <span>Inbox</span>
-        </>
-      )}
-    </div>
-  );
+  const brand = <SidebarHeading logo={shows('logo')} acts={headActs} onSearch={shows('search') ? props.onSearch : undefined} onCompose={shows('new-message') ? props.onCompose : undefined} />;
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // With coordinators enabled the two lists share a divider below the places. Otherwise keep Agents above Tags.
@@ -866,16 +878,8 @@ export function Sidebar(props: SidebarProps) {
                   first={pinEnds(pins, index).first}
                   last={pinEnds(pins, index).last}
                   phone={phone}
-                  onOpen={pick(() => props.onOpenPin?.(row))}
-                  onAction={(action) => {
-                    if (action === 'up' || action === 'down' || action === 'unpin') {
-                      const rest = pins.map((p) => p.thread_id).filter((id) => id !== row.thread_id);
-                      pinFocus.current = { id: row.thread_id, index, fallback: [...rest.slice(index), ...rest.slice(0, index).reverse()], until: Date.now() + 5000 };
-                    }
-                    // On a phone the sheet closes for Unpin and Copy link, so their toast is in view; a move keeps it open.
-                    if (phone && (action === 'unpin' || action === 'copy-link')) setOpenMobile(false);
-                    props.onPinAction?.(row, action);
-                  }}
+                  onOpen={openPin}
+                  onAction={actOnPin}
                 />
               )))}
             </section>
@@ -923,14 +927,14 @@ export function Sidebar(props: SidebarProps) {
             section="projects"
             id={projectsLabelId}
             controls={projectsBodyId}
-            label={foldersLabel}
+            label={projectsLabel}
             icon={projectsClosed ? 'folder' : 'folderOpen'}
             open={!projectsClosed}
             count={0}
             total={phone && shown.length > 0 ? shown.length : undefined}
             onToggle={() => fold('projects')}
           />
-          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={foldersLabel} announce={props.announce} />}
+          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={projectsLabel} announce={props.announce} />}
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}
@@ -955,7 +959,7 @@ export function Sidebar(props: SidebarProps) {
                       onClick={pick(() => props.onProject(project.id))}
                       aria-current={on ? 'page' : undefined}
                     >
-                      <span className="ib-name" dir="auto">{project.name}</span>
+                      <span className="ib-name" dir="auto"><ProjectName name={project.name} /></span>
                       {n > 0 && <span className="ib-n">{formatCount(n)}</span>}
                     </button>
                   </ProjectTip>

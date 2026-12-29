@@ -193,8 +193,8 @@ describe("start", () => {
     expect(on.started[0]!.body.to).toEqual({ launch: { agent: "antigravity", project_id: "prj_l" } });
     expect(on.started[0]!.note).toEqual({ coordinator: on.me().id, name: "Release week", host: "claude-code", kind: "start" });
     // Each offered-only kind (COORDINATOR_WHEN_OFFERED) is asked once, Muse Code's and Conductor's too.
-    expect(asked).toEqual(["antigravity", "muse", "conductor"]);
-    expect((await on.start({ agent: "grok" })).json.error).toBe("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
+    expect(asked).toEqual(["antigravity", "muse", "grok", "kiro", "copilot", "devin", "droid", "conductor"]);
+    expect((await on.start({ agent: "nobody" })).json.error).toBe("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
     on.owners.msg_chat!.host = "t3";
     expect((await on.start({ agent: undefined })).json.error).toBe("agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
     expect((await on.start({ agent: "codex", name: "Codex too" })).status).toBe(200);

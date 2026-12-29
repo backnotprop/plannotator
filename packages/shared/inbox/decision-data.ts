@@ -21,9 +21,10 @@ export interface DecisionDataInput {
   headOf: (projectId: string) => string;
   /** A project's id -> the name the person sees, or null for a project no longer stored. */
   labelOf: (projectId: string) => string | null;
-  messages: readonly InboxMessage[];
-  /** The store's own map, read only, so a calculation adds no copy of it. */
-  byId: ReadonlyMap<string, InboxMessage>;
+  /** Every message, read thread by thread as it is walked (`InboxStore.streamMessages`), in no promised order. */
+  messages: Iterable<InboxMessage>;
+  /** The store's own lookup, read only, so a calculation adds no copy of it. */
+  byId: Pick<ReadonlyMap<string, InboxMessage>, "get">;
   /** The Inbox's own rule: the archive closed this message's questions. One an agent sent after the archive line stays live. */
   closedByArchive: (message: InboxMessage) => boolean;
   /** The Inbox's own rule: the questions (`<message id>/<key>`) of a thread that a still-waiting Re-ask note lists, about to be asked again. */
@@ -69,7 +70,7 @@ function isReadableRow(row: Partial<Record<keyof DecisionRow, unknown>> | null |
 }
 
 /** A stored record's row, or null for one that can't be read: it costs its own number, never the count, the CSV or a delete. */
-function readableRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
+function readableRowOf(question: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
   try {
     const row = decisionRowOf(question, byId, headOf, closedByArchive);
     return isReadableRow(row) ? row : null;
@@ -87,7 +88,7 @@ export const DECISION_LINES_FILE = "decision-lines.jsonl";
  * The lines a deletion keeps: no prompt, choice, answer or note. A question nobody answered no longer waits on anyone
  * once its thread is gone, so it stays in the totals as closed, not as waiting forever.
  */
-export function decisionLinesOf(questions: Iterable<InboxQuestionRecord>, byId: ReadonlyMap<string, InboxMessage>, labelOf: (projectId: string) => string | null, closedByArchive: (message: InboxMessage) => boolean): string {
+export function decisionLinesOf(questions: Iterable<InboxQuestionRecord>, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">, labelOf: (projectId: string) => string | null, closedByArchive: (message: InboxMessage) => boolean): string {
   let out = "";
   for (const question of questions) {
     const row = readableRowOf(question, byId, (id) => id, closedByArchive);

@@ -43,6 +43,7 @@
  * per folder, cached).
  */
 
+import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { createHash } from "node:crypto";
 import type { PatchBlobIds } from "@plannotator/core/diff-files";
 import { gitlabCompareEndpoint, gitlabForkProjects, textsFitPatch, type GitlabForkProjects } from "./inbox-gitlab-stack";
@@ -3058,8 +3059,8 @@ function threadFacts(store: InboxPullLinkStore, threadId: string, pictureItSince
     const message = store.message(ids[i]!);
     if (!message) continue;
     if (looking && message.created_at < pictureItSince!) looking = false;
-    if (looking && message.author.kind === "person") replied = true;
-    if (message.author.kind !== "agent") continue;
+    if (looking && isPersonAuthor(message.author)) replied = true;
+    if (!isAgentAuthor(message.author)) continue;
     if (!last) last = message;
     if (!guide && message.guide) guide = message;
     if (looking && message.picture_it) {
@@ -3124,7 +3125,7 @@ export function linkInboxPulls(
   for (const projectId of new Set([...projectsByRepo.values()].flat())) {
     for (const summary of store.threadsOf(projectId)) {
       const root = store.message(summary.thread_id);
-      const details = root && root.author.kind === "person" && !root.taken_back_at ? splitPullThreadDetails(root.body)?.details : undefined;
+      const details = root && isPersonAuthor(root.author) && !root.taken_back_at ? splitPullThreadDetails(root.body)?.details : undefined;
       const key = details ? startedThreadPullKey(details, byKey) : null;
       if (key && projectsOf(byKey.get(key)!).includes(projectId) && ownable(summary.thread_id)) {
         const seen = startedThread.get(key);
@@ -3132,7 +3133,7 @@ export function linkInboxPulls(
       }
       for (const id of store.threadMessageIds(summary.thread_id)) {
         const message = store.message(id);
-        if (!message || message.author.kind !== "agent") continue;
+        if (!message || !isAgentAuthor(message.author)) continue;
         for (const url of inboxPullUrlsIn(message.body)) {
           const key = keyOfUrl(url);
           if (!key || !wanted.has(key)) continue;

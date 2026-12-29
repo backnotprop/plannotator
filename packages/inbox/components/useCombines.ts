@@ -6,7 +6,7 @@
  * was archived, and the machine is read each minute for a day in case the thread still comes (then it is done after
  * all, and told so). Each ending is told once (`TOLD_KEY`), on the next load when no window was open.
  * Its toasts name the agent as the dialog did (`label`). An Undo that waits for a computer asleep (held, or `waiting_on`)
- * says so, gives back snooze and Priority only to the rows that are back, and is followed until it lands everywhere: only
+ * says so, gives back the snooze only to the rows that are back, and is followed until it lands everywhere: only
  * then does it say "Combine undone.".
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -32,11 +32,11 @@ const TOLD_KEPT = 40;
 interface Tracked {
   record: InboxCombineRecord;
   machine: string | null;
-  /** The picked rows as they were, for Undo's snooze and Priority (a Combine started in this window). */
+  /** The picked rows as they were, for Undo's snooze (a Combine started in this window). */
   rows?: readonly InboxListRow[];
   /** The chosen agent as the dialog named it; else the record's own name. */
   label?: string;
-  /** Undo pressed and still on its way somewhere: the rows whose snooze and Priority are back already. */
+  /** Undo pressed and still on its way somewhere: the rows whose snooze is back already. */
   undoing?: Set<string>;
   /** Its Undo landed everywhere and was said: a later answer or read of it says nothing more. */
   landed?: true;
@@ -112,7 +112,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
 
   /**
    * Undo's answer, or a later read of it: the rows on a computer it still waits for keep what they have; the others get
-   * their snooze and Priority back. True once it landed everywhere (said, and no longer followed).
+   * their snooze back. True once it landed everywhere (said, and no longer followed).
    */
   const landUndo = useCallback(async (t: Tracked, record: InboxCombineRecord): Promise<boolean> => {
     const host = bulkRef.current?.host;
@@ -129,7 +129,6 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       if (restored.has(row.thread_id) || (on !== null && waits.has(on))) continue;
       restored.add(row.thread_id);
       await host?.restoreSnooze(row.thread_id, row.snoozed);
-      await host?.restorePriority(row.thread_id, row.priority);
     }
     // Still waiting somewhere; or another read of it told it already.
     if (waits.size > 0 || t.undoing !== restored) return false;
@@ -144,7 +143,6 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
     async (t: Tracked) => {
       const host = bulkRef.current?.host;
       if (!host) return;
-      host.dismissToast();
       t.undoing ??= new Set();
       const ids = t.record.threads.map((thread) => thread.id);
       try {
@@ -159,10 +157,11 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
         }
         if (await landUndo(t, combine)) return void host.afterWrite(ids);
       } catch (cause) {
-        host.showToast(errorToast(cause, 'The threads did not come back.'));
+        const told = host.showToast(errorToast(cause, 'The threads did not come back.'));
         if (!(cause instanceof InboxHeldError)) {
           t.undoing = undefined;
-          return void host.afterWrite(ids);
+          void host.afterWrite(ids);
+          return told;
         }
       }
       // Still on its way: followed until it lands, after a reload too.
@@ -197,7 +196,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       if (next.state === 'done' && next.thread) {
         const opened = next.thread.id;
         if (t.machine) rememberMachine([opened], t.machine);
-        host.showToast({ icon: 'check', lead: `Combined ${n}`, phoneLead: 'Combined', detail: `into “${next.thread.subject}”`, onUndo: () => void undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
+        host.showToast({ icon: 'check', lead: `Combined ${n} into`, phoneLead: 'Combined into', name: next.thread.subject, onUndo: () => undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
         void host.afterWrite(next.threads.map((thread) => thread.id));
       } else if (next.state === 'failed') {
         host.showToast({ icon: 'warn', lead: `${t.label ?? next.name} did not combine the ${n}`, detail: FAILED[next.reason ?? 'timeout'], wrap: true });
@@ -261,21 +260,20 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
     watch(watchOf(t));
     setFollowing(true);
     sync();
-    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', onUndo: () => void stop(record.id) });
+    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', onUndo: () => stop(record.id) });
   };
   /** Stop one still waiting (its toast's Undo, or a row's Stop combining). */
   const stop = async (id: string) => {
     const t = tracked.current.get(id);
     const host = bulkRef.current?.host;
     if (!t || !host) return;
-    host.dismissToast();
     try {
       const { combine } = await combineApi.change(id, 'cancel', t.machine);
       settle(t, combine);
       sync();
       host.say('Combine stopped.');
     } catch (cause) {
-      host.showToast(errorToast(cause, 'The Combine did not stop.'));
+      return host.showToast(errorToast(cause, 'The Combine did not stop.'));
     }
   };
   return { waiting, begin, stop };

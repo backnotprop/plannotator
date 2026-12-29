@@ -279,7 +279,6 @@ test('the agents join, say what they do and talk; the thread shows the summary r
   await expect(summary).toBeVisible({ timeout: 20_000 });
   await expect(summary.locator('.ib-swarm-sum')).toHaveText('2 agents · 1 working');
   const ghost = page.locator('[data-ghost-button]');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('2');
   await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 2 new');
   // First in the bar: no other button sits between the title and it.
   const first = await page.evaluate(() => {
@@ -322,7 +321,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   const pane = page.locator('[data-ghost-pane]');
   await expect(pane).toBeVisible();
   await expect(ghost).toHaveAttribute('aria-pressed', 'true');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   // Beside the thread, not over it.
   await expect(pane).not.toHaveClass(/ib-full/);
   const beside = await page.evaluate(() => {
@@ -357,7 +356,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   await pane.locator('[data-ghost-close]').click();
   await expect(pane).toHaveCount(0);
   await swarmAsk(CODEX, { action: 'say', thread: threadId, text: 'All 14 are listed in refunds-short.csv.', to: 'Claude Code' });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('1', { timeout: 20_000 });
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 1 new', { timeout: 20_000 });
 });
 
 test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) => {
@@ -366,7 +365,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   await page.goto(`${world.url}#thread=${quietId}`);
   const ghost = page.locator('[data-ghost-button]');
   await expect(ghost).toBeVisible({ timeout: 20_000 });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   await ghost.click();
   const empty = page.locator('[data-ghost-pane] [data-ghost-empty]');
   await expect(empty).toBeVisible();
@@ -375,7 +374,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   // The Ghost button's, the pane's header's and the empty state's.
   await expectGhostsUnstretched(page, 3);
   // The shot once New message's "Sent to" toast has gone by itself (it sits over the pane's Send while it is up).
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await shot(page, '05-ghost-pane-empty');
 });
 
@@ -464,7 +463,7 @@ test("the plan: Claude Code's proposal is its first reply in the thread, drawn a
   const [light, dark] = [await bandIn('light'), await bandIn('dark')];
   expect(dark).not.toBe(light);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await cardShot(page, '08-plan-card-first-reply');
 });
 
@@ -665,7 +664,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 600]] as const) 
       byBadge: Math.max(p.note.left - p.badge.right, p.badge.left - p.note.right, p.note.top - p.badge.bottom, p.badge.top - p.note.bottom) <= 12,
     });
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });
-    // The draft saves while it is open: "Draft · saved" comes into the To row and the badge moves; still off the message.
+    // The draft saves while it is open: still off the message.
     await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 20_000 });
     await expect(note).toBeVisible();
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });

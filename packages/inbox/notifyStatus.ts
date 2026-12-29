@@ -39,6 +39,10 @@ export function isMac(platform: string = typeof navigator !== 'undefined' ? navi
   return /Mac/i.test(platform);
 }
 
+export function isWindows(platform: string = typeof navigator !== 'undefined' ? navigator.platform || navigator.userAgent : ''): boolean {
+  return /^Win|Windows/i.test(platform);
+}
+
 /** `localhost:59812`: an origin as a person reads it. */
 export function addressOf(origin: string): string {
   try {

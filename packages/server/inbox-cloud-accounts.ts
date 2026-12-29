@@ -57,6 +57,8 @@ export function createCloudAccounts(options: {
   now?: () => Date;
   /** A key was linked: what waited for one can go on. */
   onLinked?: (provider: InboxCloudProvider) => void;
+  /** The person unlinked it: its key is used for nothing from now on. */
+  onUnlinked?: (provider: InboxCloudProvider) => void;
 }): CloudAccounts {
   const { json, vault } = options;
   const on = () => options.on?.() !== false;
@@ -162,6 +164,7 @@ export function createCloudAccounts(options: {
   const unlink = async (provider: InboxCloudProvider) => {
     const { [provider]: _gone, ...rest } = readMeta();
     writeMeta(rest);
+    options.onUnlinked?.(provider);
     await vault.remove(vaultAccount(provider));
   };
 

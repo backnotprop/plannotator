@@ -16,29 +16,26 @@ import type { FarRoutines } from "./inbox-scheduled-machines";
 /** Each Inbox's window creates under way, by `idempotency_key` (inbox-scheduled-once.ts). */
 const creating = new WeakMap<InboxScheduled, Map<string, Promise<unknown>>>();
 
-/** The switch: three readings like the Board's (unset, true, false). Not offered where launch is not (Windows). */
+/** The switch: three readings like the Board's (unset, true, false). */
 export function scheduledSwitch(deps: {
-  platform: NodeJS.Platform;
   saved: () => boolean | undefined;
   save: (on: boolean) => void;
   /** The clock and every window follow (the capabilities frame). Nothing is added at login (inbox-scheduled-login.ts). */
   changed: (on: boolean) => void;
 }) {
-  const supported = deps.platform !== "win32";
-  const on = () => supported && deps.saved() === true;
+  const on = () => deps.saved() === true;
   const parse = (input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "scheduled_threads: { on: boolean }.", { field: "scheduled_threads" });
     }
     return (input as { on: boolean }).on;
   };
-  const wire = (): { scheduled_threads?: { on: boolean } } => (supported ? { scheduled_threads: { on: on() } } : {});
+  const wire = (): { scheduled_threads: { on: boolean } } => ({ scheduled_threads: { on: on() } });
   return {
     on,
     wire,
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
-      if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });
       parse(body.scheduled_threads);
     },
     async answer(body: { scheduled_threads?: unknown }): Promise<ReturnType<typeof wire>> {

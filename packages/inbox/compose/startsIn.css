@@ -2,15 +2,13 @@
    approval "new-message-starts-in"). Quiet words like the model button: muted, the runtime's name in the text colour. */
 .pn-inbox .ib-cp-sinfoot { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; height: 34px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: pointer; }
 .pn-inbox .ib-cp-sinfoot:hover { color: var(--foreground); }
-.pn-inbox .ib-cp-sinfoot[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
+.pn-inbox .ib-cp-sinfoot[aria-expanded="true"] { background: color-mix(in oklab, var(--muted) 80%, transparent); color: var(--foreground); }
 :root.light .pn-inbox .ib-cp-sinfoot[aria-expanded="true"] { background: var(--muted); }
 .pn-inbox .ib-cp-sinfoot:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-cp-sinbtn > svg { flex: none; }
 .ib-cp-sinbtn > .ib-cp-sinq { flex: none; }
 .ib-cp-sinbtn > .ib-cp-sinn { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--foreground); }
 .ib-cp-sinbtn > .ib-cp-sinlogo { width: 15px; height: 15px; color: var(--foreground); }
-/* Room beside Send: Delete draft gives way first (the foot never wraps). */
-.ib-cp-foot:has(> .ib-cp-sinbtn, > .ib-cp-runsin) > .ib-cp-del { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A running session's place, where the button would be: plain words, no control. */
 .ib-cp-runsin { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 /* While the mic's line is up, the foot is the mic's. */

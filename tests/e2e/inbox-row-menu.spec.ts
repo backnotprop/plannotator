@@ -187,18 +187,15 @@ test('focus held elsewhere (Search): Escape and Copy put it on the row, not back
   await expect(rowButton(page, threads.search)).toHaveAttribute('aria-keyshortcuts', 'Shift+F10');
 });
 
-test('Mark read from the menu reads the row in place with its toast; the list’s next tidy moves it to Quiet', async () => {
+test('Mark read from the menu reads the row in place with its toast', async () => {
   const { page, threads } = world;
   await rowButton(page, threads.news).click({ button: 'right' });
   await page.locator('[data-row-action="read"]').click();
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Marked read');
   await expect(toast).toContainText('Nightly is green');
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, not bold; no Quiet yet.
+  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, not bold.
   await expect(rowButton(page, threads.news)).not.toHaveClass(/\bib-u\b/);
-  await expect(page.locator('[data-section-id="quiet"]')).toHaveCount(0);
-  await page.locator('[data-list-refresh]').click();
-  await expect(page.locator('[data-section-id="quiet"]')).toBeVisible();
 });
 
 test('Archive from the menu takes the row out of the list at once with the Archived toast, and Undo puts it back in its slot; dark look', async () => {

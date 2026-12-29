@@ -3,5 +3,5 @@
 
 @media (prefers-reduced-motion: no-preference) {
   /* A line on its way to another group slides over the others, on the card's own colour. */
-  .ib-grid-ln[data-far] { z-index: 4; background: var(--card); box-shadow: 0 8px 18px -12px color-mix(in oklch, var(--foreground) 45%, transparent); }
+  .ib-grid-ln[data-far] { z-index: 4; background: var(--card); box-shadow: 0 8px 18px -12px color-mix(in oklab, var(--foreground) 45%, transparent); }
 }

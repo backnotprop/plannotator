@@ -1,3 +1,4 @@
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import { draftAnswerWords, type DraftAnswer } from '../components/ReplyAnswers';
@@ -12,13 +13,14 @@ import { fileGroupName } from '../sentReply';
  */
 export function draftAnswersOf(messages: readonly InboxMessageWire[], pending: ReadonlyMap<string, QuestionAnswer | null>, nameOf: (message: InboxMessageWire) => string): DraftAnswer[] {
   return messages.flatMap((m) =>
-    m.author.kind !== 'agent'
+    !isAgentAuthor(m.author)
       ? []
       : (m.questions ?? []).flatMap((q) => {
           if (q.state !== 'open' && q.state !== 'picked') return [];
           const id = `${m.id}/${q.key}`;
           const answer = pending.has(id) ? pending.get(id)! : q.answer;
-          if (!answer || isQuestionAnswerEmpty(answer)) return [];
+          // Of an open question whose record did not read, nothing says it was answered.
+          if (!answer || isQuestionAnswerEmpty(answer) || (q.state === 'open' && answer.unread && answer === q.answer)) return [];
           const messageName = `${nameOf(m)}'s message, ${whenTime(m.created_at)}`;
           // A question inside an attached file (issue #2828): its own group, named by the file.
           return [{ id, messageId: m.id, key: q.key, number: q.position + 1, prompt: q.prompt, answer: draftAnswerWords(answer), messageName: q.attachment ? fileGroupName(q.attachment.name, messageName) : messageName, ...(q.attachment ? { fileId: q.attachment.id } : {}) }];

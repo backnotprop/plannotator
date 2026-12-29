@@ -168,7 +168,7 @@ function questionsWith(records: InboxQuestion[], picks: { key: string; answer: Q
     answers: new Map(records.flatMap((r) => (r.answer ? [[r.key, r.answer] as const] : []))),
     locked,
     onPick: (key, answer) => picks.push({ key, answer }),
-    footerFor: (key) => (records.find((r) => r.key === key)?.state === 'picked' ? 'Picked 10:05 AM · in your draft' : null),
+    footerFor: (key) => (records.find((r) => r.key === key)?.state === 'picked' ? 'Picked 10:05 AM' : null),
   };
 }
 
@@ -211,7 +211,7 @@ test.skipIf(!hasDom)('a pick not sent reads Draft with its footer; a locked mess
   const records = [record(dbKey, dbKey, 0, 'Which database should invoices live in?', ['Postgres', 'SQLite'], 'picked'), record(flagKey, flagKey, 1, 'Ship the retry behind a flag?', ['Yes', 'No'])];
   const [db] = await mount(questionsWith(records, []));
   expect(db!.textContent).toContain('Draft');
-  expect(db!.textContent).toContain('Picked 10:05 AM · in your draft');
+  expect(db!.textContent).toContain('Picked 10:05 AM');
   expect(db!.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.closest('label')?.textContent).toContain('SQLite');
   act(() => root?.unmount());
   host?.remove();

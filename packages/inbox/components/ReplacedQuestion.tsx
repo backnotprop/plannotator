@@ -13,15 +13,17 @@
  * Pure presentation: the thread decides what to draw (Thread.tsx).
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { QuestionContext } from '@plannotator/ui/components/blocks/QuestionContext';
-import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { PlanIcon } from '@plannotator/ui/components/inbox-thread/planIcons';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, whenTime } from '../format';
 import { plainLabel } from '../folding';
+import { closedByLine } from '../parts/endedElsewhere';
 import { Icon } from '../icons';
+import { useClosedOnScreen } from './useClosedOnScreen';
 
 /** What replaced a question, read from its thread. */
 export interface Replacement {
@@ -121,29 +123,15 @@ function JumpLink({ children, arrow, onJump, label }: { children: React.ReactNod
   );
 }
 
-/** "Replaced" or "No longer applies": one neutral tag, never a warning or success colour. */
-export function ReplacedTag({ replaced }: { replaced: boolean }) {
-  return (
-    <span className="ib-tag ib-t-repl" data-replaced-tag="">
-      <Icon name="turnDown" size={10} />
-      {replaced ? 'Replaced' : 'No longer applies'}
-    </span>
-  );
-}
-
 /** The old card, direction A "Quiet". */
 export function ReplacedQuestionCard({
   question,
-  number,
-  total,
   replacement,
   answer,
   onJump,
   refRepo,
 }: {
   question: InboxQuestion;
-  number: number;
-  total: number;
   replacement: Replacement;
   /** The pick saved on it (never sent), or null. */
   answer: QuestionAnswer | null;
@@ -153,61 +141,61 @@ export function ReplacedQuestionCard({
 }) {
   const id = useId();
   const repo = { githubRepo: refRepo?.display, repoHost: refRepo?.host };
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, held } = useClosedOnScreen(question);
   const promptId = `${id}-p`;
   const newsId = `${id}-news`;
   const panelId = `${id}-old`;
   const at = whenTime(replacement.message.created_at);
+  // The agent's few words on why it took the question back or replaced it (an older Inbox keeps none).
+  const why = question.superseded_by?.reason ? closedByLine(agentName(replacement.message.author), question.superseded_by.reason) : null;
   const picked = answer && !answer.skipped ? new Set(answer.selected) : new Set<string>();
   return (
     <fieldset
       className="ib-q ib-q-sup"
+      style={held}
       tabIndex={-1}
       aria-labelledby={promptId}
       aria-describedby={newsId}
       data-question-state="superseded"
+      data-question-folded={open ? undefined : ''}
       data-question-key={question.key}
       data-message-id={question.message_id}
+      data-replaced-by={replacement.by ? `${replacement.by.message_id}/${replacement.by.key}` : undefined}
     >
-      <div className="ib-q-top">
-        <span className="ib-q-eye">
-          Question {number} of {total}
-        </span>
-        <span className="ib-q-tags">
-          <ReplacedTag replaced={replacement.by !== null} />
-        </span>
+      <div data-question-status-line="" data-replaced-tag="">
+        <span data-question-status-word="">{replacement.by ? 'Replaced' : 'No longer applies'}</span>
+        <span data-question-status-time="">{at}</span>
       </div>
+      <button type="button" aria-expanded={open} aria-controls={panelId} aria-label={open ? 'Hide the old options' : 'Show the old options'} onClick={() => setOpen((v) => !v)} data-question-fold="">
+        <PlanIcon name="chevR" />
+      </button>
       <p className="ib-q-prompt" id={promptId}>
         <InlineMarkdown text={question.prompt} {...repo} />
       </p>
-      <div className="ib-q-repl" id={newsId} data-replaced-row="">
-        <Icon name="turnDown" size={14} />
+      <p className="ib-q-repl" id={newsId} data-replaced-row="" data-question-said="">
         {replacement.by ? (
-          <span>
-            Replaced at {at} by{' '}
+          <>
+            By{' '}
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'question', messageId: replacement.by!.message_id, key: replacement.by!.key })}>
               {replacement.by.prompt}
             </JumpLink>
-          </span>
+            {why && <span className="ib-q-repl-why" data-replaced-reason="">{why}</span>}
+          </>
         ) : (
-          <span>
-            {agentName(replacement.message.author)} said at {at} that this no longer applies.{' '}
+          <>
+            {why ?? `${agentName(replacement.message.author)} said so`}{' · '}
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'message', messageId: replacement.message.id })}>
               Read why
             </JumpLink>
-          </span>
+          </>
         )}
-      </div>
+      </p>
       {answer && (
-        <p className="ib-q-unsent" data-unsent-pick="">
+        <p className="ib-q-unsent" data-unsent-pick="" data-question-said="">
           Your pick: <b>{pickWords(answer)}</b>
           <span className="ib-tag ib-t-notsent">Not sent</span>
         </p>
       )}
-      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)} data-fold-row="">
-        {open ? 'Hide the old options' : 'Show the old options'}
-        <FoldChev open={open} />
-      </button>
       <div id={panelId} hidden={!open} data-old-options="">
         {question.context && <QuestionContext id={`${id}-ctx`} markdown={question.context} />}
         {question.choices.length > 0 ? (

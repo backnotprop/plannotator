@@ -119,8 +119,11 @@ export function replyDraftLandings(changed: () => void) {
    * thread now open. They wait for a Send of that thread on its way, so they are never added to the words it carries. A
    * discard after this starts stops it (one before it threw away other words, not these). Words that could not be saved
    * stay for the thread to offer again (lateVoice.ts).
+   *
+   * `typed`: words typed elsewhere in the thread (typedBack.ts): a paragraph of their own, once, and not saved they wait
+   * in this page for the box.
    */
-  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void): Promise<void> {
+  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void, typed = false): Promise<void> {
     if (!canPersist(threadId)) {
       heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
       changed();
@@ -141,10 +144,11 @@ export function replyDraftLandings(changed: () => void) {
         if (discardsOf(threadId) !== discarded) return landed?.();
         if (latest === undefined) break;
         const body = latest?.body ?? '';
+        if (typed && `\n\n${body.trim()}\n\n`.includes(`\n\n${words}\n\n`)) return landed?.();
         try {
           await store.save(
             threadId,
-            { body: `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
+            { body: typed ? [body.trimEnd(), words].filter(Boolean).join('\n\n') : `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
             { keepalive: false },
           );
           landed?.();
@@ -153,7 +157,8 @@ export function replyDraftLandings(changed: () => void) {
           if (codeOf(cause) !== 'draft_conflict') break;
         }
       }
-      noteLateVoiceMiss(threadId, retry, landed);
+      if (typed) heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
+      else noteLateVoiceMiss(threadId, retry, landed);
     })().finally(() => {
       landing -= 1;
       changed();

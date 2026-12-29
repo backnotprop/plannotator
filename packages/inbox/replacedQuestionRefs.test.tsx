@@ -37,8 +37,6 @@ const render = (refRepo: { display: string; host?: string } | null) =>
   renderToStaticMarkup(
     createElement(ReplacedQuestionCard, {
       question,
-      number: 1,
-      total: 1,
       replacement: { by: null, message: { id: 'msg_2', created_at: '2026-10-10T10:00:00.000Z', author: { kind: 'agent', name: 'Claude Code' } as never } },
       answer: null,
       onJump: () => {},

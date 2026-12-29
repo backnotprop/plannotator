@@ -1,7 +1,7 @@
 /** Checklist reads and corrections run on the computer that keeps the thread, including for a cloud session. */
 import { inboxAgentName, inboxStepsProgress, INBOX_STEP_STATUSES, type InboxSteps } from "@plannotator/core/inbox-types";
 import { cleanLine, COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
-import { threadAgents } from "@plannotator/shared/inbox/ghost-thread";
+import { threadAgents } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -67,12 +67,12 @@ export function createCoordinatorSteps(store: InboxStore, enabled: () => boolean
         targets.set(list, labels);
       }
       for (const [list, labels] of targets) {
-        const next = list.steps.map(({ step, status, note }) => {
+        const next = list.steps.map(({ step, status, note, question }) => {
           if (labels.has(step) && status !== target) {
             status = target;
             changed++;
           }
-          return { step, status, note };
+          return { step, status, note, question };
         });
         store.setThreadSteps({ thread_id: thread, agent: list.agent, steps: next, correction: { by, why } });
       }

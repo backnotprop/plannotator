@@ -50,3 +50,14 @@ test('same-cursor reads already in flight cannot undo a deletion or a newer draf
   expect(heldReplyDrafts(client).map((r) => [r.thread_id, r.reply_preview])).toEqual([['c', '05'], ['b', null]]);
   client.clear();
 });
+
+test('a row a sent draft moves to Sent never waits for its delivery, and a live draft keeps the delivery the list read', () => {
+  const asked = { ...row('a', '02', '08'), sent: null, delivery: null };
+  const list = { sections: inboxListSections([asked]), cursor: 9 } as unknown as ListModel;
+  const heard = { ...row('a', '02', null), section: 'sent', sent: { at: '09', checked_at: null, wakes: true }, delivery: { kind: 'reply', state: 'sending' } } as unknown as InboxReplyDraftRow;
+  const sentRow = (held: ListModel) => held.sections.find((s) => s.id === 'sent')!.threads[0]!;
+  const sent = applyDraftList(list, heard);
+  expect(sentRow(sent)).toMatchObject({ sent: heard.sent, delivery: heard.delivery });
+  const read = { ...sent, sections: sent.sections.map((s) => ({ ...s, threads: s.threads.map((r) => ({ ...r, delivery: { ...r.delivery, state: 'delivered' } })) })) } as ListModel;
+  expect(sentRow(applyDraftList(read, heard)).delivery).toMatchObject({ state: 'delivered' });
+});

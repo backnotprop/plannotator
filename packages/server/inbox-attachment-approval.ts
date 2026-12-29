@@ -11,11 +11,12 @@
  *   stands (`approval`).
  * - `approvalSendLine` / `approvalReadLines`: what the agent reads about it.
  */
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { InboxAttachment, InboxAttachmentState } from "@plannotator/core/inbox-types";
-import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalEarlierSendLine, inboxApprovalReadLine, inboxApprovalWaits, inboxAttachmentApprovalOf } from "@plannotator/core/inbox-review";
+import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalEarlierSendLine, inboxApprovalReadLine, inboxApprovalWaits, inboxApprovalWithdrawnLine, inboxAttachmentApprovalOf } from "@plannotator/core/inbox-review";
 import { inboxAttachmentCurrentInfo } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -80,8 +81,8 @@ export function withApprovalStates(store: InboxStore, threadId: string, states: 
       const approval = inboxAttachmentApprovalOf(fact, state.current?.sha256 ?? null);
       return approval ? { ...state, approval } : state;
     }
-    // Closed by the archive: it no longer reads as waiting.
-    if (!store.messageAnswerable(fact.message_id)) return state;
+    // Closed by the archive, or in the trash: it no longer reads as waiting.
+    if (!store.messageAnswerable(fact.message_id) || store.approvalTrashed(fact)) return state;
     // Set aside by a Mark read: the tile reads as any file's, the header still takes a verdict (store `approvalOpen`).
     return store.approvalOpen(fact) ? { ...state, approval: "waiting" } : { ...state, approval: "waiting", approval_set_aside: true };
   });
@@ -95,17 +96,21 @@ export function listingHash(attachment: InboxAttachment): "always" | "small" {
   return attachment.needs_approval ? "always" : "small";
 }
 
-/** The send result's line: the agent sent a newer version of a file the person approved an earlier version of. */
+/** The send result's lines: the approvals this message took back, and a newer version of a file the person approved an earlier version of. */
 export function approvalSendLine(store: InboxStore, messageId: string): string {
   const message = store.message(messageId);
-  const file = message?.attachments?.find((attachment) => attachment.needs_approval === true);
-  if (!message || !file) return "";
-  const approvedBefore = store.approvalFacts(message.thread_id).some((fact) => fact.message_id !== messageId && fact.path === file.path && fact.verdict?.verdict === "approved");
-  return approvedBefore ? `\n${inboxApprovalEarlierSendLine(file.name)}` : "";
+  if (!message) return "";
+  const facts = store.approvalFacts(message.thread_id);
+  const withdrawn = facts.filter((fact) => fact.withdrawn_by === messageId && fact.verdict === null && !fact.newer).map((fact) => `\n${inboxApprovalWithdrawnLine(fact.name)}`).join("");
+  const file = message.attachments?.find((attachment) => attachment.needs_approval === true);
+  if (!file) return withdrawn;
+  const approvedBefore = facts.some((fact) => fact.message_id !== messageId && fact.path === file.path && fact.verdict?.verdict === "approved");
+  return approvedBefore ? `${withdrawn}\n${inboxApprovalEarlierSendLine(file.name)}` : withdrawn;
 }
 
 /** The approved bytes are not the file's now (a file over 8 MB, or one that cannot be read, is not judged). Synchronous: read_thread's far door answers at once. */
 function changedSinceApproved(file: InboxAttachment, sha256: string): boolean {
+  if (folderHeld(file.path)) return false;
   try {
     if (statSync(file.path).size > APPROVED_HASH_MAX_BYTES) return false;
     return createHash("sha256").update(readFileSync(file.path)).digest("hex") !== sha256;

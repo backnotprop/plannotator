@@ -9,7 +9,7 @@
 
 import { AutoReload } from './auto-reload'
 import { BRIDGE_HOST, BRIDGE_MODES, bridgeBaseUrl, createBridge, type BridgeEnd, type BridgeHandle } from './bridge'
-import { deliveryFor, legacyResult, parseHostResult, type HostResultRecord, type SessionKind } from './delivery'
+import { deliveryFor, feedbackAgainText, feedbackMidTurnText, goesInAtOnce, legacyResult, parseHostResult, takesFeedbackMidTurn, type HostResultRecord, type SessionKind } from './delivery'
 import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
@@ -72,6 +72,7 @@ import {
   isOlderCliBundleRefusal,
   isOlderCliTailscaleRefusal,
   parsePlannotatorToolInput,
+  preparePlannotatorToolPatchFile,
   plannotatorDecisionSubject,
   plannotatorDistinctSubjects,
   plannotatorSameTarget,
@@ -393,6 +394,13 @@ export class PlannotatorMod {
   private classicPlanReview = false
   private timer: { cancel: () => void } | null = null
   private delivering: Promise<void> = Promise.resolve()
+  private deliveringAtOnce: Promise<void> = Promise.resolve()
+  /** The words the running main turn started with. */
+  private turnWords = ''
+  /** Feedback that joined a turn, until it came again at a turn's end (`plan`: the plan's title it was about). */
+  private joined: { turn: string; review: string; text: string; plan?: string; cameAgain: () => void }[] = []
+  /** Titles of the plan versions this instance opened: a newer version of the same plan took its feedback in. */
+  private planTitles = new Map<number, string>()
   /** Decisions Claude Code dropped (`PromptDropped`), waiting for the next prompt, turn start or dispose to try again. */
   private inputWaiters: (() => void)[] = []
   private sequence = 0
@@ -476,10 +484,7 @@ export class PlannotatorMod {
       blocked: (now) => this.prompts.kind(now),
       // Send now goes into a running main turn, never into this session's own Ask question, and
       // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
-      steerableTurn: () => {
-        const turn = this.turns.runningTurn
-        return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
-      },
+      steerableTurn: () => this.steerableTurn(),
       ...(session.cwd ? { cwd: session.cwd } : {}),
       ...(session.root ? { root: session.root } : {}),
       ...(session.label ? { label: session.label } : {}),
@@ -495,15 +500,26 @@ export class PlannotatorMod {
       ...(session.place ? { place: session.place } : {}),
       ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
       instanceId: this.instanceId,
+      hostPid: async () => {
+        await this.knowHostPid()
+        return this.hostPid ?? null
+      },
       ...(session.inboxAs ? { agent: session.inboxAs } : {}),
       ...(session.inboxWake === false ? { wake: false } : {}),
       ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
       turns: this.turns,
+      // onTurnStart tells every main turn's words and whether it is the mod's own: a wake is delivered once its turn starts.
+      turnStarts: true,
       ...(this.autoReload ? { reload: this.autoReload } : {}),
       ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
       ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
     })
     this.inbox.start(options)
+  }
+
+  private steerableTurn(): string | null {
+    const turn = this.turns.runningTurn
+    return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
   }
 
   /**
@@ -1152,6 +1168,14 @@ export class PlannotatorMod {
     const parsed = parsePlannotatorToolInput(input, { tailscale: true })
     if (!parsed.ok) return { deny: parsed.error }
     const call = parsed.input
+    if (call.options?.patchFile) {
+      const error = await preparePlannotatorToolPatchFile(call, async (path) => {
+        const cwd = isAbsolutePath(path) ? undefined : await this.session.cwd?.()
+        const file = cwd ? `${cwd.replace(/[\\/]$/, '')}/${path}` : path
+        return isAbsolutePath(file) && await this.host.fileSize(file) !== null ? file : null
+      })
+      if (error) return { deny: error }
+    }
     switch (call.action) {
       case 'list':
         return { text: await this.listText() }
@@ -1167,7 +1191,9 @@ export class PlannotatorMod {
     const targets = plannotatorToolTargets(call)
     // A list of files is one review of all of them (a bundle), named as such.
     const bundle = Array.isArray(call.target)
-    const subject = bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
+    const subject = call.options?.patchFile
+      ? `patch ${call.options.patchFile.split(/[\\/]/).at(-1)}`
+      : bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
     const tailscale = call.tailscale === true || call.cloudflareAccess === true
     const unavailable = call.cloudflareAccess === true ? PLANNOTATOR_TOOL_CLOUDFLARE_ACCESS_UNAVAILABLE_TEXT : PLANNOTATOR_TOOL_TAILSCALE_UNAVAILABLE_TEXT
     const opened = await this.open(action, plannotatorToolArgs(call), subject, {
@@ -1409,7 +1435,7 @@ export class PlannotatorMod {
     let extra: string | undefined
     const side: { messages?: string } = {}
     if (kind === 'last') {
-      const texts = recentAssistantTexts(await this.host.messages())
+      const texts = recentAssistantTexts(await this.host.messages().catch(() => []))
       const text = texts[0]
       if (!text) return { state: 'error', text: 'There is no assistant message to annotate yet.' }
       // stdin always carries the newest text: all an older CLI reads.
@@ -1540,8 +1566,19 @@ export class PlannotatorMod {
       this.host.log(await this.startupFailure(started))
       return { pass: true }
     }
+    this.planOpened(version, plan)
     this.host.toast(planWaitingStatus(version))
     return { deny: waitingDenyText(version, started.url) }
+  }
+
+  /** A plan's new version is up: feedback on an earlier one was taken in, so it does not come again. */
+  private planOpened(version: number, plan: string): void {
+    const title = /^# +(.+)$/m.exec(plan)?.[1]?.trim()
+    if (!title) return
+    this.planTitles.set(version, title)
+    const takenIn = this.joined.filter((one) => one.plan === title)
+    this.joined = this.joined.filter((one) => one.plan !== title)
+    for (const one of takenIn) one.cameAgain()
   }
 
   /**
@@ -1575,6 +1612,7 @@ export class PlannotatorMod {
             if (ack.unchanged) return { deny: unchangedDenyText(open.version) }
             const version = this.planVersion + 1
             this.planVersion = version
+            this.planOpened(version, plan)
             open.version = version
             open.subject = subjectFor('plan', '', version)
             open.baseSubject = open.subject
@@ -1913,9 +1951,15 @@ export class PlannotatorMod {
       deliverApproval: launch.deliverApproval === true,
       ...(launch.target !== undefined ? { target: launch.target } : {}),
     })
-    // Several decisions are delivered one by one, in the order they arrived.
+    // One by one, in the order they arrived; feedback never queues behind an approval that waits for idle.
     let delivered = true
-    this.delivering = this.delivering.then(async () => {
+    let again: Promise<void> | null = null
+    const review = `${launch.subject} (${sessionIdOf(launch)})`
+    const plan = launch.kind === 'plan' && launch.version !== undefined ? this.planTitles.get(launch.version) : undefined
+    const atOnce = goesInAtOnce(record)
+      ? { review, joined: (turn: string) => void (again = new Promise((cameAgain) => this.joined.push({ turn, review, text: delivery.text, plan, cameAgain }))) }
+      : undefined
+    const deliver = async (): Promise<void> => {
       if (delivery.action === 'log') {
         this.host.log(delivery.text)
         if (delivery.suggest) await this.host.suggest(delivery.suggest).catch(() => undefined)
@@ -1923,11 +1967,15 @@ export class PlannotatorMod {
       }
       if (delivery.overflow) await this.host.writeFile(delivery.overflow.path, delivery.overflow.text)
       this.host.toast(`${launch.subject} — feedback received`)
-      delivered = await this.submitDecision(launch.subject, delivery.text)
-    }).catch(() => undefined)
-    // `$.prompt.submit` resolves once Claude was idle and took the turn: a long
-    // turn means a long wait, which this process may not survive (quit, crash).
-    await this.delivering
+      delivered = await this.submitDecision(launch.subject, delivery.text, { atOnce })
+    }
+    const queue = atOnce ? 'deliveringAtOnce' : 'delivering'
+    this[queue] = this[queue].then(deliver).catch(() => undefined)
+    // `$.prompt.submit` resolves once Claude took it. An approval waits for
+    // idle: a long turn means a long wait, which this process may not survive (quit, crash).
+    await this[queue]
+    // Feedback that joined a turn is delivered once it came again: a quit before that still says where it is saved.
+    if (again) await again
     // Ended while a dropped decision waited for input: the claim stays undelivered, and a restore reports it.
     if (!delivered) return
     await this.markDelivered(launch.dir)
@@ -1945,11 +1993,23 @@ export class PlannotatorMod {
    * next prompt or turn start, so it goes in at the idle after the person's
    * input. False: the instance was disposed while it waited, nothing went in.
    * `quiet`: a failure is not logged (the classic-plan retry never logged one).
+   * `atOnce`: into the running turn, unless it is this session's own Ask question or another
+   * plugin's, or the model is not one that acts on it there.
    */
-  private async submitDecision(subject: string, text: string, options: { quiet?: boolean } = {}): Promise<boolean> {
+  private async submitDecision(subject: string, text: string, options: { quiet?: boolean; atOnce?: { review: string; joined: (turn: string) => void } } = {}): Promise<boolean> {
+    let dropped = false
     for (;;) {
       try {
-        await this.host.submit(text)
+        const joins = options.atOnce !== undefined && (await this.joinsTurn())
+        const turn = this.steerableTurn()
+        if (joins && (!this.turns.busy || turn !== null)) {
+          // After a drop, what they typed is a turn about to start: the retry comes just before its turn.start.
+          const sent = turn !== null || dropped ? feedbackMidTurnText(options.atOnce!.review, text) : text
+          await this.host.submitIntoTurn!(sent)
+          // Judged by the turn that runs now, not the one seen before: the feedback joined it unless it started it.
+          const now = this.turns.runningTurn
+          if (now !== null && !this.turnWords.includes(sent.trim().slice(0, 200))) options.atOnce!.joined(now)
+        } else await this.host.submit(text)
         return true
       } catch (error) {
         if (!(error instanceof PromptDropped)) {
@@ -1957,11 +2017,37 @@ export class PlannotatorMod {
           return true
         }
         if (this.disposed) return false
+        dropped = true
         this.host.debug(`decision for ${subject} was not taken (${error.reason}); it waits for the next input`)
         await new Promise<void>((resolve) => this.inputWaiters.push(resolve))
         if (this.disposed) return false
       }
     }
+  }
+
+  private async joinsTurn(): Promise<boolean> {
+    if (!this.host.submitIntoTurn || !(await this.host.joinsTurnAvailable?.().catch(() => false))) return false
+    return takesFeedbackMidTurn((await this.session.model?.().catch(() => null)) ?? null)
+  }
+
+  /**
+   * A turn ended: what joined it, or an earlier turn whose end never came, comes again, whole and once, for whatever
+   * Claude left of it. Dropped (the person pressed Esc), it waits for the next turn's end.
+   */
+  private sendJoinedAgain(): void {
+    if (this.joined.length === 0) return
+    this.delivering = this.delivering.then(async () => {
+      const due = this.joined.filter((one) => one.turn !== this.turns.runningTurn)
+      if (due.length === 0 || this.disposed) return
+      this.joined = this.joined.filter((one) => !due.includes(one))
+      try {
+        await this.host.submit(feedbackAgainText(due))
+      } catch (error) {
+        if (error instanceof PromptDropped) return void this.joined.push(...due)
+        this.host.log(`Could not send the feedback to Claude again (${error instanceof Error ? error.message : String(error)}).`)
+      }
+      for (const one of due) one.cameAgain()
+    })
   }
 
   /** Input moved (a prompt entered, a turn started) or the instance ended: dropped decisions try again. */
@@ -2101,10 +2187,12 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
-    this.inbox?.onMainTurnStart()
+    this.turnWords = text
+    const drop = this.turns.onTurnStart(turnId, text)
+    // A taken Inbox wake is delivered by its turn: one of the mod's own (inbox-taken-wake.ts).
+    this.inbox?.onMainTurnStart({ text, ours: this.turns.isOwnPlainTurn(turnId) })
     this.autoReload?.onInputMoved()
     this.inputMoved()
-    const drop = this.turns.onTurnStart(turnId, text)
     if (drop) await this.host.abortTurn(drop).catch(() => undefined)
     this.pushBridgeStatus()
   }
@@ -2115,6 +2203,7 @@ export class PlannotatorMod {
     const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
+    this.sendJoinedAgain()
     this.inbox?.onMainTurnComplete(turnId)
     if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()

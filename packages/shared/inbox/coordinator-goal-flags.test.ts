@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
-import { coordinatorGoalFlags, coordinatorGoalLine, coordinatorGoalsPart, GOAL_QUIET_MS, GOAL_RELEASE_WAIT_MS, GOAL_RENAME_MS, GOAL_UNSTARTED_MS, goalsOwe, type GoalThreadFact } from "./coordinator-goal-flags";
+import { coordinatorGoalFlags, coordinatorGoalLine, coordinatorGoalsPart, GOAL_QUIET_MS, GOAL_RELEASE_WAIT_MS, GOAL_RENAME_MS, GOAL_UNSTARTED_MS, goalKeptWith, goalsOwe, type GoalQuestionFact, type GoalThreadFact } from "./coordinator-goal-flags";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -93,6 +93,91 @@ describe("coordinatorGoalFlags", () => {
     expect(later[0]!.kind).toBe("quiet");
   });
 
+  test("a kept landed or stopped goal comes back as quiet after a day, and repeats daily until settled or paused", () => {
+    for (const end of ["done", "let_go"] as const) {
+      const fact = work("msg_A", { end });
+      const first = flags([ask("x", { threads: ["msg_A"] })], [fact])[0]!;
+      expect(first.kind).toBe(end === "done" ? "landed" : "stopped");
+      const keptAt = AT;
+      const kept = ask("x", { threads: ["msg_A"], kept: [{ fact: first.fact, why: "waiting on follow-up", at: new Date(keptAt).toISOString() }] });
+      // Quiet before a day has passed.
+      expect(coordinatorGoalFlags({ asks: [kept], fact: () => fact, askedAt: () => AT - H, at: keptAt + GOAL_QUIET_MS - 60_000 })).toEqual([]);
+      // Flagged as quiet once GOAL_QUIET_MS elapses.
+      const dayOne = coordinatorGoalFlags({ asks: [kept], fact: () => fact, askedAt: () => AT - H, at: keptAt + GOAL_QUIET_MS });
+      expect(dayOne).toHaveLength(1);
+      expect(dayOne[0]!.kind).toBe("quiet");
+      expect(dayOne[0]!.fact).toBe(`quiet:${keptAt}`);
+      // Keeping the quiet flag silences it for another day, then flags it again.
+      const keptAgainAt = keptAt + GOAL_QUIET_MS + H;
+      const keptAgain = ask("x", {
+        threads: ["msg_A"],
+        kept: [
+          ...kept.kept!,
+          { fact: dayOne[0]!.fact, why: "still waiting", at: new Date(keptAgainAt).toISOString() },
+        ],
+      });
+      expect(coordinatorGoalFlags({ asks: [keptAgain], fact: () => fact, askedAt: () => AT - H, at: keptAgainAt + GOAL_QUIET_MS - 1 })).toEqual([]);
+      const dayTwo = coordinatorGoalFlags({ asks: [keptAgain], fact: () => fact, askedAt: () => AT - H, at: keptAgainAt + GOAL_QUIET_MS });
+      expect(dayTwo[0]!.kind).toBe("quiet");
+      expect(dayTwo[0]!.fact).toBe(`quiet:${keptAgainAt}`);
+      // Pausing suppresses the quiet check.
+      const paused = { ...kept, paused: { why: "parked", at: new Date(keptAt).toISOString() } };
+      expect(coordinatorGoalFlags({ asks: [paused], fact: () => fact, askedAt: () => AT - H, at: keptAt + 2 * GOAL_QUIET_MS })).toEqual([]);
+    }
+  });
+
+  describe("a kept goal that waits on the person", () => {
+    const keptAt = AT - 5 * D;
+    const answeredAt = AT - 2 * D;
+    const goal = (waits_on?: string, threads?: string[]) => ask("x", { ...(threads ? { threads } : {}), kept: [{ fact: "quiet:1", why: "asked", at: new Date(keptAt).toISOString(), ...(waits_on ? { waits_on } : {}) }] });
+    const look = (one: InboxCoordinatorAsk, at: number, question: (id: string) => GoalQuestionFact | null, fact: GoalThreadFact | null = null) =>
+      coordinatorGoalFlags({ asks: [one], fact: () => fact, askedAt: () => AT - 10 * D, question, at }).map((f) => f.fact);
+    const open = (id: string): GoalQuestionFact | null => (id === "msg_q/q-1" ? { open: true } : null);
+
+    test("the question its keep names: not quiet while it is open, a day after it ended, and not a moment before", () => {
+      expect(look(goal("msg_q/q-1"), AT, open)).toEqual([]);
+      const ended = () => ({ open: false as const, ended: answeredAt });
+      expect(look(goal("msg_q/q-1"), answeredAt + GOAL_QUIET_MS - 1, ended)).toEqual([]);
+      expect(look(goal("msg_q/q-1"), answeredAt + GOAL_QUIET_MS, ended)).toEqual([`quiet:${answeredAt}`]);
+    });
+
+    test("another open question does not silence it, and one that cannot be known leaves the daily look", () => {
+      expect(look(goal(), AT, open)).toEqual([`quiet:${keptAt}`]);
+      expect(look(goal("msg_other/q-1"), AT, open)).toEqual([`quiet:${keptAt}`]);
+      expect(look(goal("msg_q/q-1"), AT, () => ({ open: false, ended: null }))).toEqual([`quiet:${keptAt}`]);
+    });
+
+    test("a newer keep replaces the wait", () => {
+      const one = goal("msg_q/q-1");
+      const again = { ...one, kept: goalKeptWith(one.kept, { fact: "quiet:2", why: "a vendor", at: new Date(keptAt + D).toISOString() }) };
+      expect(look(again, AT, open)).toEqual([`quiet:${keptAt + D}`]);
+    });
+
+    test("a question open in one of its threads: the same, also when the thread is finished; the answer starts the clock", () => {
+      for (const end of [null, "done"] as const) {
+        const thread = work("msg_A", { end, moved: end ? null : AT - 9 * D });
+        const settled = { ...goal(undefined, ["msg_A"]), kept: [{ fact: "landed:msg_A", why: "asked", at: new Date(keptAt).toISOString() }] };
+        expect(look(settled, AT, open, { ...thread, asks: true })).toEqual([]);
+        expect(look(settled, AT, open, { ...thread, answered: answeredAt })).toEqual([`quiet:${answeredAt}`]);
+        expect(look(settled, AT, open, thread)).toEqual([`quiet:${keptAt}`]);
+      }
+    });
+
+    test("one never kept is still named, and a wait hides no other flag", () => {
+      expect(look(ask("x", { threads: ["msg_A"] }), AT, open, work("msg_A", { moved: AT - 3 * D, asks: true }))).toEqual([`quiet:${AT - 3 * D}`]);
+      expect(look(goal("msg_q/q-1", ["msg_A"]), AT, open, work("msg_A", { end: "merged", asks: true }))).toEqual(["landed:msg_A"]);
+    });
+  });
+
+  test("a goal waiting on a release stays unflagged even if it has an older keep", () => {
+    const fact = work("msg_A", { end: "merged", shipped: null, since: AT - 2 * D });
+    const goal = ask("x", {
+      threads: ["msg_A"],
+      kept: [{ fact: "quiet:0", why: "earlier keep", at: new Date(AT - 3 * D).toISOString() }],
+    });
+    expect(flags([goal], [fact])).toEqual([]);
+  });
+
   test("a goal kept for one flag is still named for another", () => {
     const pair = [ask("old", { name: "Fix Back", threads: ["msg_A"] }), ask("new", { name: "Fix Back", threads: ["msg_A"] })];
     const twice = flags(pair, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H }).find((f) => f.key === "new")!;
@@ -151,7 +236,7 @@ describe("the batch's goals part", () => {
 
   test("names five, counts the rest with the command that lists them, and nothing with no flag", () => {
     const part = coordinatorGoalsPart(flags(many, done))!;
-    expect(part.split("\n")[0]).toBe('Goals to check: 7 look settled. Settle each now: `ask <key> --state complete --result "…"`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.');
+    expect(part.split("\n")[0]).toBe('Goals to check: 7 look settled. Settle each now: `ask <key> --state complete --result "…" --answer <message>`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.');
     expect(part.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(5);
     expect(part).toContain("And 2 more: plannotator inbox coordinator asks --check");
     expect(coordinatorGoalsPart([])).toBeNull();

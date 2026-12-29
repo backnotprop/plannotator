@@ -58,7 +58,7 @@ A thread's state is one of needs_person (a question or plan waits for the person
 
 \`--json\` prints one JSON value. A thread has the same fields in every answer (\`id, name, state, project, agent, steps, prs, questions, last_activity, line\`), and so does a goal (\`key, name, state, result, details, threads, message\`). \`computer\` is the linked computer a coordinator or thread is on; null or left out, it is this one. Long lists come a page at a time, with the command for the next page; their \`--json\` is whole.
 
-A thread's whole conversation: \`plannotator inbox call read_thread '{"thread_id":"<thread>"}'\`, on a linked computer too.
+A thread's whole conversation: ${process.platform === "win32" ? "your Inbox tool's \`read_thread\`, or \`plannotator inbox call read_thread --file args.json\` with \`{\"thread_id\":\"<thread>\"}\` in the file" : "\`plannotator inbox call read_thread '{\"thread_id\":\"<thread>\"}'\`"}, on a linked computer too.
 
 ## Acting on one
 
@@ -93,7 +93,7 @@ plannotator inbox coordinator --of "<name>" end
 \`\`\`
 
 - \`create\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
-- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face.
+- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face, \`--tot agent\` its agent's own icon.
 - \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
 - \`clear\`: hides lines of the summary the person sees, as their own Clear does. Give each exactly as \`coordinators "<name>"\` prints it. \`summary --clear\` is another thing: the coordinator's own, and it empties its summary.
 - \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.

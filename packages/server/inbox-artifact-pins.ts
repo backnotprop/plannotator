@@ -32,7 +32,7 @@ import {
 } from "@plannotator/core/inbox-artifact-pins";
 import { INBOX_ARTIFACTS_VIEWS, inboxRowMark, type InboxArtifactMark, type InboxArtifactsView } from "@plannotator/core/inbox-artifact-marks";
 import type { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
-import { displayInboxSubject, inboxRowArchived, isInboxId, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { displayInboxSubject, inboxNoteAuthor, inboxRowArchived, isInboxId, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxAttachmentState } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -88,6 +88,7 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean, ma
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
   for (const threadId of only ?? store.threadIds()) {
+    if (!store.threadMayHoldArtifacts(threadId)) continue;
     const row = store.listRow(threadId);
     if (!row) continue;
     const archived = inboxRowArchived(row);
@@ -161,7 +162,7 @@ async function wallRow({ ref, row, type, archived, pinnedAt, mark }: WallEntry, 
     project: { id: row.project.id, name: row.project.name },
     message_id: ref.message.id,
     at: ref.message.created_at,
-    author: ref.message.author,
+    author: inboxNoteAuthor(ref.message) ?? ref.message.author,
     type,
     // A changed large file is judged by its stat here, as the thread's attachments are.
     attachment: ref.attachment ? await inboxAttachmentState(ref.attachment, ref.message.id, { hash: "small" }) : null,

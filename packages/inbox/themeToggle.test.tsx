@@ -228,7 +228,7 @@ test.skipIf(!hasDom)('the toggle flips light and dark, keeps the choice across a
   await until(() => !landingInstantly(), 'the instant-switch hold to go');
   expect(toggle(el).getAttribute('aria-label')).toBe('Switch to dark mode');
   expect(window.location.hash).toBe('');
-  expect(el.querySelector('[aria-label="Settings"]')).toBeNull();
+  expect(el.querySelector('.ib-spage[aria-label="Settings"]')).toBeNull();
   // Kept where plan review reads it: the cookie at once, config.json after the store's write-back.
   expect(readThemePairCookies()?.mode).toBe('light');
   await until(() => themeOnDisk()?.mode === 'light', 'config.json to say light');
@@ -242,7 +242,7 @@ test.skipIf(!hasDom)('the toggle flips light and dark, keeps the choice across a
 
   act(() => settingsRow(again).click());
   await until(() => window.location.hash === '#settings', 'the Settings address');
-  await until(() => again.querySelector('[aria-label="Settings"]') !== null, 'the Settings page');
+  await until(() => again.querySelector('.ib-spage[aria-label="Settings"]') !== null, 'the Settings page');
 });
 
 test.skipIf(!hasDom)("Settings' Match system goes back to following this computer", async () => {

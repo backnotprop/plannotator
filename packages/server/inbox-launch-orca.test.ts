@@ -17,7 +17,7 @@ import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } fr
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { createOrcaLaunchHost, ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -564,4 +564,20 @@ describe("the orca command", () => {
     expect(orcaFor(env(ide.binDir), "linux")).toBe(ide.bin);
     expect(orcaFor(env(ide.binDir), "win32")).toBeNull();
   });
+});
+
+test("Orca open but too busy to answer in its first seconds is asked again on Windows, not read as closed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-busy-"));
+  const orca = join(dir, "orca.exe");
+  writeFileSync(orca, "");
+  const busy = JSON.stringify({ id: "local", ok: false, error: { code: "runtime_timeout", message: "Timed out waiting for the Orca runtime to respond." } });
+  const ready = JSON.stringify({ id: "local-status", ok: true, result: { runtime: { reachable: true, appVersion: "1.4.319" } } });
+  const answers = [busy, busy, ready];
+  const environment = async () => ({ ...createAgentEnvironmentFor({ platform: "win32", homeDir: dir, env: { HOME: dir, PATH: dir } }), which: () => orca, run: async () => ({ exitCode: 0, timedOut: false, stdout: answers.shift() ?? ready, stderr: "" }) });
+  const host = createOrcaLaunchHost({ platform: "win32", environment } as unknown as Parameters<typeof createOrcaLaunchHost>[0]);
+  try {
+    expect(await host.here(5_000)).toMatchObject({ installed: true, open: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

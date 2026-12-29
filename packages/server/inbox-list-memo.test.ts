@@ -84,7 +84,7 @@ test("a message, a reply and an archive each show in the very next list and tag 
 test("windows with different list versions share the read, get their own changes and see the next write", async () => {
   const { server, project } = await setup();
   const send = (body: string) => server.store.sendMessage({ project_id: project.id, author: agent("ses_a"), body, thread: body });
-  const read = async (version = "") => (await (await get(server, "/api/inbox/threads?same=1&apart=1&since=" + version)).json()) as {
+  const read = async (version = "") => (await (await get(server, "/api/inbox/threads?same=1&apart=2&since=" + version)).json()) as {
     list_version: string;
     delta: { since: string; rows: { thread_id: string }[] };
   };

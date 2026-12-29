@@ -17,7 +17,6 @@ import { rowTint, rowTintTitle, tintAttrs } from './tagColours';
 import type { ListTagColours, TagColourControls } from './useThreadTagsHost';
 import { LIST_LOOK_DEFAULT } from './listLook';
 import { expectFocusOn } from '../../tests/helpers/focus';
-import { listFilled } from './listFilled.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 const { act, useMemo } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -227,8 +226,8 @@ test.skipIf(!hasDom)('wide, three-line and phone rows: tinted whole with the tag
     expect(name.textContent).toBe('Release +1');
     expect(name.title).toBe('Highlighted: Release, Green. Also in Windows');
     expect(rowEl('c').querySelector('[data-row-tag]')).toBeNull();
-    if (shape === 'wide') expect(name.parentElement!.classList.contains('ib-cw')).toBe(true);
-    else expect(name.nextElementSibling?.classList.contains('ib-t')).toBe(true);
+    if (shape === 'wide') expect(name.parentElement!.classList.contains('ib-marks')).toBe(true);
+    else expect([...name.parentElement!.children].slice([...name.parentElement!.children].indexOf(name) + 1).map((c) => c.classList[0]).filter((c) => c === 'ib-t' || c === 'ib-title' || c === 'ib-m2')).toEqual(name.parentElement!.classList.contains('ib-marks') ? [] : ['ib-t']);
     // The selection is still the row's own state (its class), the tint drawn under it.
     if (shape !== 'phone') expect(rowEl('a').classList.contains('ib-sel')).toBe(true);
     act(() => root!.unmount());
@@ -252,8 +251,6 @@ test.skipIf(!hasDom)('an own colour on a row carries its code, and the sheet has
 test.skipIf(!hasDom)('220 rows: a list read with the same colours draws no row again; a tag’s new colour draws only its rows', async () => {
   const rows = Array.from({ length: 220 }, (_, i) => row(`r${i}`, i % 3 === 0 ? [RELEASE.id] : i % 3 === 1 ? [WINDOWS.id] : []));
   draw(<List rows={rows} colours={listColours(TAGS)} />);
-  // A computer's list draws its first rows, then the rest in the next tasks (phoneRowMount.tsx): every row first.
-  await listFilled();
   const same = await drawsDuring(() => act(() => root!.render(<List rows={rows.map((r) => ({ ...r }))} colours={listColours(TAGS.map((t) => ({ ...t })))} />)));
   expect(same.get('ListRow') ?? 0).toBe(0);
   const recoloured = [tag(RELEASE.id, 'Release', 'red'), DOCS, WINDOWS];
@@ -572,7 +569,6 @@ function HostHarness({ tags, colours }: { tags: readonly ListTag[]; colours: Inb
     rowOf: () => undefined,
     showError: () => {},
     showToast: () => {},
-    dismissToast: () => {},
     refreshList: async () => {},
     openTag: () => {},
     tagGone: () => {},

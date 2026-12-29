@@ -19,6 +19,7 @@ import type { SourceSaveCapability } from '@plannotator/core/source-save';
 import type { Annotation, CodeAnnotation, ImageAttachment } from '../types';
 import { fromShareable, parseShareableImages } from '../utils/sharing';
 import type { ShareableAnnotation } from '../utils/sharing';
+import { documentWithUnsaved, DraftRefusedError, keepingUnsaved, nextRetry, readUnsaved, RETRY_MS, unsavedDocumentName, type UnsavedDocument } from '../utils/unsavedDraft';
 
 const DEBOUNCE_MS = 500;
 
@@ -48,16 +49,20 @@ const DEBOUNCE_MS = 500;
  *    ahead by another session). The hook then raises its counter above that
  *    generation and saves again, once. Resolving nothing keeps the old
  *    behavior, so a host transport that never refuses needs no change.
+ *  - `save` rejects when the store could not be reached: the hook sends the same body again every few seconds while it
+ *    is still the latest. Reject with `DraftRefusedError` when sending it again cannot help.
  */
 export interface DraftTransport {
   /** GET the draft. `data` is the raw stored body (null if none). `generation`
       is the store's reported generation when there is no draft (null otherwise). */
-  load(): Promise<{ data: unknown | null; generation: number | null }>;
+  load(): Promise<{ data: unknown | null; generation: number | null; key?: string | null }>;
   /** Persist the draft body. `keepalive` requests best-effort delivery on close.
       Resolves `{ staleGeneration }` when the store refused the body as stale. */
   save(body: object, opts: { keepalive: boolean }): Promise<void | DraftSaveRefused>;
   /** Generation-gated tombstone delete. */
   remove(generation: number, opts: { keepalive: boolean }): Promise<void>;
+  /** The page moved onto another draft in place (`key`: DRAFT_KEY_HEADER's value for it, null when it has none). */
+  adopt?(key: string | null): void;
 }
 
 /** A save the store refused as stale: the highest generation it knows. */
@@ -68,23 +73,39 @@ export interface DraftSaveRefused {
 /**
  * Default transport — Plannotator's `/api/draft` fetches, moved verbatim.
  * `save` rejects on failure (the keepalive retry stays in the hook so its
- * generation-match gate is preserved); `remove` always resolves.
+ * generation-match gate is preserved), and so does `remove`. What neither
+ * could deliver stays in this browser (utils/unsavedDraft.ts).
  */
-const defaultDraftTransport: DraftTransport = {
+let draftKey: string | null = null;
+const draftUrl = (query: Record<string, string> = {}) => {
+  const params = new URLSearchParams({ ...(draftKey ? { key: draftKey.split('/')[0]! } : {}), ...query }).toString();
+  return params ? `/api/draft?${params}` : '/api/draft';
+};
+const refuseFailed = async (res: Response) => {
+  if (res.status >= 500) throw new Error('The draft was not saved');
+  if (res.status !== 409) return null;
+  const refusal = (await res.json().catch(() => null)) as (MissingDraftData & { decided?: boolean; code?: string }) | null;
+  if (refusal?.code === 'draft_target_changed') throw new DraftRefusedError('This address holds another review now');
+  return refusal;
+};
+const defaultDraftTransport: DraftTransport = keepingUnsaved({
+  adopt(key) {
+    draftKey = key;
+  },
   async load() {
     const res = await fetch('/api/draft');
-    if (res.status === 204) return { data: null, generation: missingDraftGeneration(res) };
+    const key = draftKeyOf(res);
+    if (res.status === 204) return { data: null, generation: missingDraftGeneration(res), key };
     const data = (await res.json().catch(() => null)) as unknown;
     if (!res.ok) return { data: null, generation: null };
-    return { data, generation: null };
+    return { data, generation: null, key };
   },
   save(body, { keepalive }) {
     const payload = JSON.stringify(body);
     const headers = { 'Content-Type': 'application/json' };
-    return fetch('/api/draft', { method: 'POST', headers, body: payload, keepalive }).then(
+    return fetch(draftUrl(), { method: 'POST', headers, body: payload, keepalive }).then(
       async (res): Promise<void | DraftSaveRefused> => {
-        if (res.status !== 409) return;
-        const data = (await res.json().catch(() => null)) as (MissingDraftData & { decided?: boolean }) | null;
+        const data = await refuseFailed(res);
         // The review was decided: saving again would put back comments that
         // were just sent, so a decided refusal is never retried.
         if (data?.decided === true) return;
@@ -93,13 +114,10 @@ const defaultDraftTransport: DraftTransport = {
       },
     );
   },
-  remove(generation, { keepalive }) {
-    return fetch(`/api/draft?generation=${generation}`, { method: 'DELETE', keepalive }).then(
-      () => {},
-      () => {},
-    );
+  async remove(generation, { keepalive }) {
+    await refuseFailed(await fetch(draftUrl({ generation: String(generation) }), { method: 'DELETE', keepalive }));
   },
-};
+});
 
 let draftTransport: DraftTransport = defaultDraftTransport;
 
@@ -116,6 +134,7 @@ export function setDraftTransport(t: DraftTransport): void {
 /** Reset to the default `/api/draft` transport. Mainly for tests. */
 export function resetDraftTransport(): void {
   draftTransport = defaultDraftTransport;
+  defaultDraftTransport.adopt?.(null);
 }
 
 type DraftSourceSaveCapability = Extract<SourceSaveCapability, { enabled: true }>;
@@ -278,7 +297,8 @@ function parseDraftDocuments(value: unknown): DraftDocumentCopy[] {
       ? doc.globalAttachments.filter((g): g is ImageAttachment => !!g && typeof g === 'object' && typeof (g as ImageAttachment).path === 'string')
       : [];
     if (annotations.length === 0 && globalAttachments.length === 0) continue;
-    documents.push({ path: doc.path, annotations, globalAttachments });
+    const unsaved = readUnsaved<UnsavedDocument>(unsavedDocumentName(doc.path));
+    documents.push({ path: doc.path, ...(unsaved ? documentWithUnsaved({ annotations, globalAttachments }, unsaved) : { annotations, globalAttachments }) });
   }
   return documents;
 }
@@ -287,6 +307,9 @@ const countDraftDocuments = (documents: DraftDocumentCopy[]): number =>
   documents.reduce((total, doc) => total + doc.annotations.length + doc.globalAttachments.length, 0);
 
 export const DRAFT_GENERATION_HEADER = 'Plannotator-Draft-Generation';
+
+export const DRAFT_KEY_HEADER = 'Plannotator-Draft-Key';
+export const draftKeyOf = (res: Response): string | null => res.headers?.get(DRAFT_KEY_HEADER) ?? null;
 
 export function missingDraftGeneration(res: Response): number | null {
   const header = res.headers.get(DRAFT_GENERATION_HEADER);
@@ -387,6 +410,7 @@ export function useAnnotationDraft({
   const [draftChecked, setDraftChecked] = useState(false);
   const draftDataRef = useRef<RestoredDraft | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasMountedRef = useRef(false);
   const draftGenerationRef = useRef(0);
 
@@ -543,14 +567,21 @@ export function useAnnotationDraft({
       persistNowRef.current(false, true);
     };
 
-    getDraftTransport().save(payload, { keepalive }).then(retryIfRefused, () => {
-      // Chromium caps keepalive bodies (~64KB); retry without it. Completes
-      // fine when the page was only backgrounded, best-effort on close.
-      if (keepalive && canPersistRef.current && draftGenerationRef.current === draftGeneration) {
-        getDraftTransport().save(payload, { keepalive: false }).then(retryIfRefused, () => {});
-      }
-      // Otherwise silent failure — draft is best-effort.
-    });
+    const isLatest = () => canPersistRef.current && draftGenerationRef.current === draftGeneration;
+    const send = (closing: boolean, wait: number) => {
+      getDraftTransport().save(payload, { keepalive: closing }).then(retryIfRefused, (error) => {
+        if (!isLatest() || error instanceof DraftRefusedError) return;
+        // Chromium caps keepalive bodies (~64KB); retry without it. Completes
+        // fine when the page was only backgrounded, best-effort on close.
+        if (closing) return send(false, wait);
+        // The server is away: the same body again, until it is back or a newer save takes its place.
+        clearTimeout(retryRef.current);
+        retryRef.current = setTimeout(() => {
+          if (isLatest()) send(false, nextRetry(wait));
+        }, wait);
+      });
+    };
+    send(keepalive, RETRY_MS);
   }, []);
   const persistNowRef = useRef(persistNow);
   persistNowRef.current = persistNow;
@@ -616,6 +647,7 @@ export function useAnnotationDraft({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      clearTimeout(retryRef.current);
     };
   }, []);
 

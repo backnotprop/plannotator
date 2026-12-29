@@ -59,6 +59,7 @@ export const ACCOUNT_NOT_SAVED = "Couldn't save the sign-in on this computer. Tr
  */
 export function accountOrigin(env: Readonly<Record<string, string | undefined>> = process.env, live: boolean = ACCOUNT_SIGN_IN_LIVE): string | null {
   const raw = env.PLANNOTATOR_ACCOUNT_URL?.trim();
+  if (raw?.toLowerCase() === "off") return null;
   if (raw) return normalizeSpacesUrl(raw);
   return live ? PLANNOTATOR_ACCOUNT_ORIGIN : null;
 }

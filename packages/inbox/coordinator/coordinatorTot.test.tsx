@@ -24,6 +24,7 @@ const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as type
 const faces = (hasDom ? await import('../agents/agentFaces') : {}) as typeof import('../agents/agentFaces');
 const store = (hasDom ? await import('./coordinatorStore') : {}) as typeof import('./coordinatorStore');
 const totPick = (hasDom ? await import('./totPick') : {}) as typeof import('./totPick');
+const { setSelfMachine } = await import('../inboxUrl');
 const { TOT_ART } = (hasDom ? await import('./totman') : {}) as typeof import('./totman');
 
 const at = new Date().toISOString();
@@ -83,6 +84,7 @@ function owner(kept: InboxCoordinator, answer?: (tot: CoordinatorTot | null) => 
   return asked;
 }
 const radios = () => [...document.querySelectorAll<HTMLButtonElement>('[data-tot-picker] [role="radio"]')];
+const faceChoices = () => radios().flatMap((r) => (r.dataset.faceChoice ? [r.dataset.faceChoice] : []));
 const src = (el: Element | null | undefined) => el?.querySelector('img')?.getAttribute('src');
 
 test.skipIf(!hasDom)("the automatic Tot chosen over a face picked for its agent shows, and is kept on the record", async () => {
@@ -95,8 +97,8 @@ test.skipIf(!hasDom)("the automatic Tot chosen over a face picked for its agent 
 
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  // The agent's face shows, so no Tot is said to be the one shown; the keys still have a way in.
-  expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true')).toEqual([]);
+  // The agent's face shows: it is the one marked, among its agent's icons, and no Tot is; the keys still have a way in.
+  expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.faceChoice)).toEqual(['glass-teal']);
   expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1);
 
   const automatic = 'claude-code';
@@ -105,6 +107,130 @@ test.skipIf(!hasDom)("the automatic Tot chosen over a face picked for its agent 
   expect(asked.map((a) => a.tot)).toEqual([automatic]);
   expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-tot')).toBe(automatic);
   expect(host.querySelector('[data-agent-face]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("an existing coordinator's face picker offers the agents' face picker's every choice, then the Tots", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { fanKinds } = await import('../agents/FaceFan');
+  const { GLASS_FACES } = await import('../agents/faceChoices');
+  store.setCoordinatorsForTest(true, [record({ tot: 'night-owl' })]);
+  await render(<CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={30} place="head" />);
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => radios().length);
+  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Icons', 'Agents', 'Originals']);
+  expect(faceChoices()).toEqual([...fanKinds(true, false), ...GLASS_FACES]);
+  expect(radios().filter((r) => r.dataset.tot)).toHaveLength(35);
+  // An existing coordinator's kept Tot still draws and is the one marked.
+  expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.tot)).toEqual(['night-owl']);
+});
+
+test.skipIf(!hasDom)("its agent's plain icon, picked, is kept on the record and shows in the sidebar and the header", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const asked = owner(record({ tot: 'night-owl' }));
+  store.setCoordinatorsForTest(true, [record({ tot: 'night-owl' })]);
+  const host = await render(
+    <>
+      <CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={20} place="nav" />
+      <CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={30} place="head" />
+    </>,
+  );
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => radios().length);
+  await act(async () => radios().find((r) => r.dataset.faceChoice === 'agent')!.click());
+  await settle();
+  expect(asked.map((a) => a.tot)).toEqual(['agent'] as unknown as CoordinatorTot[]);
+  const drawnFaces = [...host.querySelectorAll('.ib-co-face')];
+  expect(drawnFaces).toHaveLength(2);
+  for (const face of drawnFaces) {
+    expect(face.hasAttribute('data-co-tot')).toBe(false);
+    expect(face.querySelector('.ib-mk')).not.toBeNull();
+  }
+  // Open again: the plain icon is the one marked.
+  await act(async () => totPick.openTotPicker(CHAT, 'nav', null, false));
+  await until(() => radios().length);
+  expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.faceChoice)).toEqual(['agent']);
+});
+
+const SELF = `ibx_01K${'0'.repeat(22)}S`;
+const FAR = `ibx_01K${'0'.repeat(22)}M`;
+/** This window's computer and a linked one whose list carries no agent of the coordinator's (its agent is not running there). */
+function linkedOwner(keepsFaces = true) {
+  setSelfMachine(SELF);
+  setInboxAgents([
+    { machine: SELF, agents: [], total: 0, ended_today: 0 },
+    { machine: FAR, agents: [], total: 0, ended_today: 0, ...(keepsFaces ? { faces: {}, faces_rev: 0 } : {}) },
+  ]);
+}
+const farRecord = (over: Partial<InboxCoordinator> = {}) => record({ tot: 'codex', machine: FAR, chat_agent: { session: 'ses_far', host: 'codex' }, ...over });
+/** The linked computer's answers: `tot` as `answer` says, agent faces kept there; `local` counts faces saved on this computer. */
+function farOwner(answer: (tot: string | null) => Response) {
+  const asked: { path: string; tot: string | null }[] = [];
+  const faceSaves: { path: string; body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method !== 'POST') return new Response('{}', { status: 404 });
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    if (path.endsWith('/tot')) {
+      asked.push({ path, tot: body.tot as string | null });
+      return answer(body.tot as string | null);
+    }
+    if (path.includes('agent-faces')) {
+      faceSaves.push({ path, body });
+      return Response.json({ faces: { [String(body.agent)]: { face: body.face, sessions: [] } }, rev: faceSaves.length });
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
+  return { asked, faceSaves };
+}
+
+test.skipIf(!hasDom)("a linked computer's coordinator whose agent the list does not carry: its icons are offered, kept there, and drawn in the sidebar, header and its marks in other threads", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { HeadMark } = await import('../parts/MessageHead');
+  linkedOwner();
+  const { asked, faceSaves } = farOwner((tot) => Response.json({ serverSession: 's', ok: true, coordinator: { ...farRecord(), machine: undefined, tot: tot ?? undefined } }));
+  store.setCoordinatorsForTest(true, [farRecord()]);
+  const note = { id: 'msg_w', thread_id: 'msg_w', author: { kind: 'user' }, body: 'Start on the changelog.', created_at: at, coordinator_note: { coordinator: ID, name: 'Release desk', host: 'codex', kind: 'start' } } as unknown as InboxMessageWire;
+  const host = await render(
+    <>
+      <CoordinatorFace chat={CHAT} host="codex" name="Release desk" size={20} place="nav" />
+      <CoordinatorFace chat={CHAT} host="codex" name="Release desk" size={30} place="head" />
+      <HeadMark message={note} />
+    </>,
+  );
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => radios().length);
+  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Icons', 'Agents', 'Originals']);
+  // As the agents' picker offers a linked computer's agent: Sets, never a picture kept only here.
+  expect(faceChoices()).not.toContain('own');
+  expect(faceChoices()).toContain('sets');
+  await act(async () => radios().find((r) => r.dataset.faceChoice === 'glass-teal')!.click());
+  await settle();
+  expect(asked.map((a) => [a.tot, a.path.includes(`/m/${FAR}/`)])).toEqual([['agent', true]]);
+  expect(faceSaves.map((f) => [f.path.includes(`/m/${FAR}/`), f.body.agent, f.body.face])).toEqual([[true, 'ses_far', 'glass-teal']]);
+  await until(() => host.querySelectorAll('[data-agent-face="glass-teal"]').length === 3);
+  expect(host.querySelectorAll('[data-agent-face="glass-teal"]')).toHaveLength(3);
+  expect(host.querySelector('[data-co-tot]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a linked computer that keeps no agent faces offers no icons; one too old for `agent` refuses it and the Tot it kept shows again", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  linkedOwner(false);
+  const { asked } = farOwner(() => Response.json({ error: 'tot: one of the crew\'s names, or null for the automatic one.', code: 'validation_error' }, { status: 400 }));
+  store.setCoordinatorsForTest(true, [farRecord()]);
+  const host = await render(<CoordinatorFace chat={CHAT} host="codex" name="Release desk" size={30} place="head" />);
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => radios().length);
+  expect(faceChoices()).toEqual([]);
+  act(() => totPick.closeTotPicker());
+
+  linkedOwner(true);
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => faceChoices().length);
+  await act(async () => radios().find((r) => r.dataset.faceChoice === 'glass-teal')!.click());
+  await settle();
+  expect(asked.map((a) => a.tot)).toEqual(['agent']);
+  await until(() => host.querySelector('.ib-co-face')?.getAttribute('data-co-tot') === 'codex');
+  expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-tot')).toBe('codex');
 });
 
 test.skipIf(!hasDom)("the agent Tot on messages in other threads gives way to a linked computer's pick", async () => {
@@ -195,7 +321,7 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   await act(async () => void item().dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, pointerType: 'touch' })));
   await until(() => radios().length);
   await settle();
-  expect(radios()).toHaveLength(35);
+  expect(radios().filter((r) => r.dataset.tot)).toHaveLength(35);
   expect(radios().includes(document.activeElement as HTMLButtonElement)).toBe(false);
 });
 
@@ -253,7 +379,7 @@ test.skipIf(!hasDom)("leaving a chat while its picker is open does not consume t
   const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect(radios()).toHaveLength(35);
+  expect(radios().filter((r) => r.dataset.tot)).toHaveLength(35);
   let opened = false;
   await act(async () => root!.render(
     <QueryClientProvider client={client}>
@@ -343,7 +469,7 @@ test.skipIf(!hasDom)('a tap on the header closes the picker a hold on it opened;
   await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
   await until(() => radios().length);
   for (const type of ['pointerup', 'click']) await touch(type);
-  expect(radios()).toHaveLength(35);
+  expect(radios().filter((r) => r.dataset.tot)).toHaveLength(35);
   for (const type of ['pointerdown', 'pointerup', 'click']) await touch(type);
   expect(radios()).toHaveLength(0);
 });

@@ -19,6 +19,7 @@ import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { CoordinatorArtifacts } from './CoordinatorArtifacts';
 
 const hasDom = typeof document !== 'undefined';
 const NOW = Date.now();
@@ -76,13 +77,14 @@ const coordinator = (over: Partial<InboxCoordinator> = {}): InboxCoordinator => 
   managed: LINES.map((l) => l.entry), ...over,
 });
 
-/** The window's writes, answered as the route answers: the coordinator after the change. */
+/** The coordinator's writes, answered as the route answers: the coordinator after the change. An earlier test's window
+ *  traffic (a run line's steps watch) can land here, and is not a coordinator write. */
 function answerWrites(after: (body: Record<string, unknown>, path: string) => InboxCoordinator) {
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    if (init?.method === 'POST') sent.push({ path, body });
+    if (init?.method === 'POST' && path.startsWith('/api/inbox/coordinators/')) sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -92,8 +94,9 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const { CoordinatorList } = await import('./CoordinatorList');
   const jumped: string[] = [];
   const worker = line('msg_worker', 'Worker', {});
+  const askedAt = new Map([['msg_01KBZ0000000000000000000A1', iso(60 * MIN)], ['msg_01KC00000000000000000000A2', iso(5 * MIN)]]);
   const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
-    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
+    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} askedAt={askedAt} />;
   await render(show());
   expect(document.querySelector('[aria-label="Goals & asks"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
@@ -453,7 +456,7 @@ test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls 
 
 test("the list's steps: while a coordinator screen shows, the list reads ask for Grid's fields (where steps come), and stop once no screen shows", async () => {
   const { gridAskedByCoordinator } = await import('../grid/gridOn');
-  const { listGridAsked } = await import('../listRead');
+  const { listGridAsked } = await import('../listAsked');
   expect(listGridAsked()).toBe(false);
   gridAskedByCoordinator(true);
   expect(listGridAsked()).toBe(true);
@@ -495,21 +498,29 @@ for (const phone of [false, true]) {
     }
     try {
       setCoordinatorsForTest(true, [c]);
+      // The window warms the coordinator's Artifacts view once it settles (lazyParts.tsx `pressPart`).
+      await CoordinatorArtifacts.part.preload();
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else {
-        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
-        // A computer's header has no Threads button. Hide panel puts the panel away, and Show panel at the header's end
-        // brings it back (the person, 2026-12-18).
+        expect(host!.querySelector('[data-co-artifacts]')).not.toBeNull();
+        // A computer's header has no Threads button. One toggle puts the panel away and brings it back, as the sidebar's
+        // does (the person, 2026-12-20); the panel's content leaves once the close settles.
         expect(host!.querySelector('.ib-co-show')).toBeNull();
-        const dock = () => host!.querySelector('.ib-co-dock')!;
-        expect(dock().hasAttribute('hidden')).toBe(false);
-        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
-        await act(async () => dock().querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!.click());
-        expect(dock().hasAttribute('hidden')).toBe(true);
-        await act(async () => host!.querySelector<HTMLButtonElement>('.ib-phead [data-co-panel-toggle]')!.click());
-        expect(dock().hasAttribute('hidden')).toBe(false);
-        expect(host!.querySelector('.ib-phead [data-co-panel-toggle]')).toBeNull();
+        const content = () => host!.querySelector<HTMLElement>('.ib-co-dockin')!;
+        const toggle = () => host!.querySelector<HTMLButtonElement>('[data-co-panel-toggle]')!;
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        expect(content().hidden).toBe(false);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Show panel');
+        // The sidebar's spring runs on the clock (half a second), not on a count of frames.
+        for (let i = 0; i < 60 && !content().hidden; i++) await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        expect(content().hidden).toBe(true);
+        expect(host!.querySelectorAll('[data-co-panel-toggle]')).toHaveLength(1);
+        await act(async () => toggle().click());
+        expect(toggle().getAttribute('aria-label')).toBe('Hide panel');
+        for (let i = 0; i < 4 && content().hidden; i++) await frame();
+        expect(content().hidden).toBe(false);
       }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
@@ -517,7 +528,7 @@ for (const phone of [false, true]) {
       // The bar above the threads has no Goals (the person, 2026-12-15); the list folds by its own heading. On a computer it
       // ends with Hide panel (the person, 2026-12-18); Full screen waits for a thread to show.
       expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
-      expect(!!host!.querySelector('.ib-co-tabs [data-co-panel-toggle]')).toBe(!phone);
+      expect(!!host!.querySelector('[data-co-panel-toggle]')).toBe(!phone);
       await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();

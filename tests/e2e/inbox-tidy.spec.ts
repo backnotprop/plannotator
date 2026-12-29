@@ -25,6 +25,7 @@
  */
 
 import { devices, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -371,8 +372,7 @@ async function openTidy(page: Page) {
 
 /** Shows every message of the open thread (a long thread folds its middle). */
 async function expandThread(page: Page) {
-  const expand = page.locator('section.ib-pane').getByRole('button', { name: 'Expand all messages' });
-  if ((await expand.count()) > 0) await expand.click();
+  await openEveryMessage(page.locator('section.ib-pane'));
 }
 
 test('Tidy: one wake per agent, no banner, the rows stay put, the pick is not sent; progress in the popover', async () => {
@@ -380,8 +380,6 @@ test('Tidy: one wake per agent, no banner, the rows stay put, the pick is not se
   const [claude, pi] = world.connections as [Connection, Connection];
   await page.goto(world.url);
   await expect(page.locator(`.ib-lbody [data-thread-id="${world.t.deploy.thread}"]`).first()).toBeVisible();
-  // The hover thread (the person wrote last) sits in Quiet: open it so its row is compared too.
-  await page.locator('.ib-lbody').getByRole('button', { name: /^Quiet/ }).click();
   await expect(page.locator(`.ib-lbody [data-thread-id="${world.t.hover.thread}"]`).first()).toBeVisible();
   const before = await rows(page);
   const releaseBefore = (await threadMessages(world.t.release.thread))[0]!.questions!;

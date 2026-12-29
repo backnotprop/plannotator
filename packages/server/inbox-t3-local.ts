@@ -33,17 +33,24 @@
  *    T3 Code server" (decided before any request) gives the claim up at once.
  *    Any other failure, a call that ran out of time, or an Inbox stopped mid-
  *    call keeps it, and the thread is read back (`read`): the reply's id on
- *    its words' first line means T3 took it; its absence, that it may go
- *    again.
+ *    its words' first line means T3 took it. Only T3's state says it is not
+ *    there and may go again (`t3StateHolds`): `t3 thread show` lists the
+ *    latest messages only, with no times, and leaves out one T3 has queued
+ *    behind a running turn.
  *
- * Not on Windows: there `t3.cmd` goes through cmd.exe, which this build does
- * not trust with the text; a reply waits for a grant or the agent's read.
+ * On Windows the program `t3.cmd` starts runs directly, never through cmd.exe, which would read the text again
+ * (inbox-windows-app-cli.ts); a `t3.cmd` of another shape is not used.
  */
 
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { INBOX_T3_HOST, isT3ThreadId, type InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxT3ClaimName } from "@plannotator/shared/inbox/claims";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { appCliOf, type AppCli } from "./inbox-windows-app-cli";
+import { envPathOf } from "./env-path";
 import { syncSection } from "./inbox-perf";
 
 /** One `t3 thread` call may take this long. */
@@ -70,6 +77,7 @@ const T3_THREAD_GONE = /^Thread .+ (was not found|is no longer available)\.$/;
 
 /** The variables the `t3` command gets from this process: nothing that names an agent, a session or a token. */
 const T3_ENV_KEYS = ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES"];
+const T3_WINDOWS_ENV_KEYS = ["USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT"];
 
 export type T3LocalSend =
   /** T3 took it: a new turn now, or queued behind the running one. */
@@ -98,11 +106,20 @@ export interface T3Route {
   reason?: string;
 }
 
-/** What the thread's latest messages say of a reply: `present` (T3 took it), `absent`, `gone` (no such thread), or `unknown`. */
-export type T3ReadBack = "present" | "absent" | "gone" | "unknown";
+/**
+ * What the thread says of a reply: `present` (its agent has it), `queued` (T3 holds it behind the running turn), `removed`
+ * (its turn was cancelled before it began: taken out of T3's queue there), `absent`, `gone` (no such thread), or `unknown`.
+ */
+export type T3ReadBack = "present" | "queued" | "removed" | "absent" | "gone" | "unknown";
+
+/** `message`: T3's own id of it, which its words changed there and its move into the running turn keep. */
+export interface T3Look {
+  said: T3ReadBack;
+  message: string | null;
+}
 
 export interface T3Local {
-  /** Whether T3's `t3` command is on this machine and can be used (never on Windows; a test run's only in a scratch home). */
+  /** Whether T3's `t3` command is on this machine and can be used (a test run's only in a scratch home). */
   installed(): boolean;
   /** Whether a T3 server runs for this home now. */
   running(): boolean;
@@ -115,8 +132,10 @@ export interface T3Local {
   /** Whether T3 here has the thread (`t3 thread show`); false when it cannot say. */
   has(t3Thread: string): Promise<boolean>;
   send(t3Thread: string, text: string, signal?: AbortSignal): Promise<T3LocalSend>;
-  /** Reads the thread's latest messages for a user message whose first line ends with `(<marker>)`. */
+  /** Reads the thread for a user message whose first line ends with `(<marker>)`. */
   read(t3Thread: string, marker: string): Promise<T3ReadBack>;
+  /** The same from T3's state alone: no `t3` command runs, so it can be asked every second. `message`: T3's id of it, once known. */
+  look(t3Thread: string, marker: string, message?: string | null): Promise<T3Look>;
   /** The T3 thread that runs this Codex thread; null when T3's state names none or cannot be read. */
   threadOfCodexThread(codexThread: string): Promise<string | null>;
   stop(): void;
@@ -144,12 +163,22 @@ export function t3CommandOf(environment: AgentEnvironment): string | null {
   return environment.which("t3");
 }
 
+export function t3CallOf(environment: AgentEnvironment, command: string): AppCli {
+  const cli = appCliOf(command, environment.platform, environment.which) ?? { argv: [command], env: {} };
+  return { argv: cli.argv, env: { ...t3ChildEnv(environment), ...cli.env } };
+}
+
 /** The env a `t3` call gets: only T3_ENV_KEYS from `environment`, and T3's home. Never an agent's, a session's or a token's name. */
 export function t3ChildEnv(environment: AgentEnvironment): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of T3_ENV_KEYS) {
     const value = environment.env[key];
     if (value !== undefined) env[key] = value;
+  }
+  if (environment.platform === "win32") {
+    for (const [key, value] of Object.entries(environment.env)) if (value !== undefined && T3_WINDOWS_ENV_KEYS.includes(key.toUpperCase())) env[key] = value;
+    const path = envPathOf(environment.env, environment.platform);
+    if (path !== undefined) env.PATH = path;
   }
   env.T3CODE_HOME = t3HomeOf(environment);
   return env;
@@ -187,16 +216,8 @@ export function t3ServerRunning(t3Home: string): boolean {
   return t3ServerOf(t3Home) !== null;
 }
 
-/** The columns the lookup reads: T3's state of another shape is not read. */
-const PROVIDER_THREAD_COLUMNS = ["thread_id", "payload_json"];
-
-/**
- * The T3 thread whose Codex provider thread has this native id, from T3's
- * projection (`orchestration_v2_projection_provider_threads`, its row's
- * `thread_id` and `payload_json.nativeThreadRef`). Opened read only; any
- * failure (no file, another schema, a lock) is null.
- */
-export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+/** Reads T3's state database, opened read only; null on any failure (no file, another schema, a lock). */
+async function withT3State<T>(t3Home: string, read: (db: Database) => T | null): Promise<T | null> {
   const path = join(t3Home, "userdata", "statev2.sqlite");
   if (!existsSync(path)) return null;
   try {
@@ -205,19 +226,7 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
     try {
       // T3 writes while it runs: a moment's lock is waited out.
       db.run("PRAGMA busy_timeout = 2000");
-      const columns = new Set((db.query("PRAGMA table_info(orchestration_v2_projection_provider_threads)").all() as { name: unknown }[]).map((column) => column.name));
-      if (!PROVIDER_THREAD_COLUMNS.every((name) => columns.has(name))) return null;
-      const rows = db
-        .query(
-          `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
-           WHERE thread_id IS NOT NULL
-             AND json_extract(payload_json, '$.driver') = 'codex'
-             AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
-           LIMIT 2`,
-        )
-        .all(codexThread) as { thread_id: unknown }[];
-      // Two T3 threads on one Codex thread: not knowing which, none is picked.
-      return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+      return read(db);
     } finally {
       db.close();
     }
@@ -226,8 +235,69 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
   }
 }
 
-/** Whether T3's answer to `thread show --json` holds a user message whose first line names this reply. */
-export function t3ReadBackOf(json: string, marker: string): "present" | "absent" | "unknown" {
+/** T3's state of another shape is not read. */
+function hasColumns(db: Database, table: string, names: readonly string[]): boolean {
+  const columns = new Set((db.query(`PRAGMA table_info(${table})`).all() as { name: unknown }[]).map((column) => column.name));
+  return names.every((name) => columns.has(name));
+}
+
+/**
+ * The T3 thread whose Codex provider thread has this native id, from T3's
+ * projection (`orchestration_v2_projection_provider_threads`, its row's
+ * `thread_id` and `payload_json.nativeThreadRef`); null when it names none.
+ */
+export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+  return withT3State(t3Home, (db) => {
+    if (!hasColumns(db, "orchestration_v2_projection_provider_threads", ["thread_id", "payload_json"])) return null;
+    const rows = db
+      .query(
+        `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
+         WHERE thread_id IS NOT NULL
+           AND json_extract(payload_json, '$.driver') = 'codex'
+           AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
+         LIMIT 2`,
+      )
+      .all(codexThread) as { thread_id: unknown }[];
+    // Two T3 threads on one Codex thread: not knowing which, none is picked.
+    return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+  });
+}
+
+/**
+ * Whether T3's state holds this reply in the thread: as a user message (by T3's id of it once known, else by its first
+ * line), which its turn's run says is with the agent, queued or removed; or as the answer to a question the thread
+ * waited on (what `t3 thread send` makes of it then). "unknown" when the state cannot be read or knows no message of
+ * the thread.
+ */
+export async function t3StateHolds(t3Home: string, t3Thread: string, marker: string, message: string | null = null): Promise<T3Look> {
+  const said = await withT3State(t3Home, (db): T3Look | null => {
+    if (!hasColumns(db, "orchestration_v2_projection_messages", ["message_id", "thread_id", "role", "payload_json"])) return null;
+    if (!hasColumns(db, "orchestration_v2_projection_runtime_requests", ["thread_id", "payload_json"])) return null;
+    if (!db.query("SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ? LIMIT 1").get(t3Thread)) return null;
+    const named = `(${marker})`;
+    const messages = db
+      .query("SELECT message_id AS id, run_id AS run, json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user' AND (message_id = ? OR instr(payload_json, ?) > 0)")
+      .all(t3Thread, message, named) as { id: string; run: unknown; text: unknown }[];
+    const held = messages.filter(({ id, text }) => id === message || namesReply(text, marker));
+    if (held.length > 0) {
+      const runs = hasColumns(db, "orchestration_v2_projection_runs", ["run_id", "status", "payload_json"]) ? db.query("SELECT status, json_extract(payload_json, '$.startedAt') AS started FROM orchestration_v2_projection_runs WHERE run_id = ?") : null;
+      const each = held.map(({ run }) => {
+        const its = typeof run === "string" ? (runs?.get(run) as { status: unknown; started: unknown } | null | undefined) : null;
+        if (its?.status === "queued") return "queued" as const;
+        return its?.status === "cancelled" && its.started === null ? ("removed" as const) : ("present" as const);
+      });
+      return { said: each.find((one) => one === "present") ?? each.find((one) => one === "queued") ?? "removed", message: held[0]!.id };
+    }
+    const answered = db.query("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND instr(payload_json, ?) > 0 LIMIT 1").get(t3Thread, named);
+    return { said: answered ? "present" : "absent", message: null };
+  });
+  return said ?? { said: "unknown", message: null };
+}
+
+const namesReply = (text: unknown, marker: string) => typeof text === "string" && text.split("\n", 1)[0]!.trimEnd().endsWith(`(${marker})`);
+
+/** Whether T3's answer to `thread show --json` lists a user message whose first line names this reply; never that it is not there. */
+export function t3ReadBackOf(json: string, marker: string): "present" | "unknown" {
   let messages: unknown;
   try {
     messages = (JSON.parse(json) as { messages?: unknown }).messages;
@@ -235,24 +305,29 @@ export function t3ReadBackOf(json: string, marker: string): "present" | "absent"
     return "unknown";
   }
   if (!Array.isArray(messages)) return "unknown";
-  const named = `(${marker})`;
-  for (const message of messages as { role?: unknown; text?: unknown }[]) {
-    if (message?.role !== "user" || typeof message.text !== "string") continue;
-    if (message.text.split("\n", 1)[0]!.trimEnd().endsWith(named)) return "present";
-  }
-  // A full page may have scrolled past it: not known to be absent.
-  return messages.length >= READ_BACK_MESSAGES ? "unknown" : "absent";
+  return (messages as { role?: unknown; text?: unknown }[]).some((message) => message?.role === "user" && namesReply(message.text, marker)) ? "present" : "unknown";
+}
+
+/**
+ * What T3's command says of a call: its last line, since T3 may log first (a fresh home's migrations). When that line
+ * only closes what an error printed over several lines, the whole of it.
+ */
+export function t3SaidOf(output: string): string {
+  const lines = output.split("\n").filter((line) => line.trim());
+  let from = lines.length - 1;
+  if (/^[\s\]})]+[,;]?$/.test(lines[from] ?? "")) while (from > 0 && /^[\s\]})]/.test(lines[from]!)) from--;
+  return lines.slice(Math.max(from, 0)).map((line) => line.trim()).join(" ").slice(0, 300);
 }
 
 /**
  * The `t3` command the Inbox may run for this environment, or null (`T3Local.installed`). A test run reads agent
  * files only in a scratch home (never the person's real ~/.t3), and takes only a `t3` in a temp folder too (never one
- * a real T3CODE_HOME or PATH names), as the T3 launch host's. Never on Windows. Files and PATH only: nothing is run.
+ * a real T3CODE_HOME or PATH names), as the T3 launch host's. Files and PATH only: nothing is run.
  */
 export function t3UsableCommandOf(environment: AgentEnvironment): string | null {
-  if (environment.platform === "win32" || !agentHomeAllowed(environment)) return null;
+  if (!agentHomeAllowed(environment)) return null;
   const command = t3CommandOf(environment);
-  return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
+  return command && appCliOf(command, environment.platform, environment.which) && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
 }
 
 export function createT3Local(options: {
@@ -275,7 +350,6 @@ export function createT3Local(options: {
     const up = server();
     return up !== null && Date.now() - up.startedAt >= (options.settleMs ?? INBOX_T3_SETTLE_MS);
   };
-  const childEnv = (): Record<string, string> => t3ChildEnv(environment);
 
   /** What waits for T3 to run, and for it to stop: one probe looks for both. */
   const waiting = new Set<() => void>();
@@ -298,16 +372,14 @@ export function createT3Local(options: {
   };
 
   const run = async (args: string[], extra: { signal?: AbortSignal; stdin?: string; outputCap?: number } = {}) => {
-    const result = await environment.run([launcher() ?? t3LauncherOf(environment), "thread", ...args], {
+    const call = t3CallOf(environment, launcher() ?? t3LauncherOf(environment));
+    const result = await environment.run([...call.argv, "thread", ...args], {
       timeoutMs: options.sendTimeoutMs ?? INBOX_T3_SEND_TIMEOUT_MS,
-      env: childEnv(),
+      env: call.env,
       cleanEnv: true,
       ...extra,
     });
-    // T3 may log first (a fresh home's migrations): what it says of the call is its last line.
-    const said = `${result.stderr}\n${result.stdout}`;
-    const last = said.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 300) ?? "";
-    return { result, last };
+    return { result, last: t3SaidOf(`${result.stderr}\n${result.stdout}`) };
   };
 
   const found = new Map<string, string>();
@@ -354,8 +426,9 @@ export function createT3Local(options: {
         shown.delete(t3Thread);
         return "gone";
       }
-      return t3ReadBackOf(result.stdout, marker);
+      return t3ReadBackOf(result.stdout, marker) === "present" ? "present" : (await t3StateHolds(home(), t3Thread, marker)).said;
     },
+    look: (t3Thread, marker, message) => t3StateHolds(home(), t3Thread, marker, message),
     threadOfCodexThread: async (codexThread) => {
       const known = found.get(codexThread);
       if (known) return known;
@@ -386,14 +459,73 @@ export interface T3Claims {
   /** When the claim was made, null when there is none. */
   madeAt(itemId: string, session: string): number | null;
   make(itemId: string, session: string, t3Thread: string): boolean;
+  /** The T3 thread the claimed send went into, null when there is no claim. */
+  threadOf(itemId: string, session: string): string | null;
+  /** T3 holds the claimed send behind its thread's running turn: kept with the claim, so an Inbox restart knows it too. */
+  noteQueued(itemId: string, session: string, message: string | null): void;
+  /** T3's own id of that message, and when T3 itself was last asked about it (`noteAsked`); null when it is not held so. */
+  queued(itemId: string, session: string): { message: string | null; asked: number } | null;
+  noteAsked(itemId: string, session: string): void;
+  /** It was taken out of T3's queue there: no claim holds it, so it can be taken back, and it is never sent again. */
+  noteRemoved(itemId: string, session: string): void;
+  removed(itemId: string, session: string): boolean;
+  /** As removed, but T3's state only lacks it (another state file): it may come back, and `asked` is when it was last looked for. */
+  noteMissing(itemId: string, session: string): void;
+  missing(itemId: string, session: string): { thread: string; message: string | null; asked: number } | null;
+  /** T3 shows it again: held as before. */
+  back(itemId: string, session: string): void;
   drop(itemId: string, session: string): void;
   /** Every claim on disk, as `<item>.<session>` keys. */
   keys(): string[];
 }
 
+/** The claim folder of the T3 wake's own sends. */
+export const INBOX_T3_CLAIMS = "t3-send";
+/** The claim folder of the Codex wake's sends into T3 threads; the T3 wake reads it, so one item starts one turn. */
+export const INBOX_T3_CODEX_CLAIMS = "t3-send-codex";
+
+/** Whether the item goes to the T3 thread `session` through a wake: a waking tag, addressed to it, or a reply to what it wrote (whether or not that was promised a wake). */
+export function t3WakesItem(store: Pick<InboxStore, "isOwner" | "message">, item: InboxMessage, session: string): boolean {
+  if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_T3_HOST && tag.wakes) ?? false;
+  if (item.to) return item.to.host === INBOX_T3_HOST && isT3ThreadId(item.to.session);
+  const asked = item.reply_to ? store.message(item.reply_to) : null;
+  return asked?.author.kind === "agent" && asked.author.host === INBOX_T3_HOST && isT3ThreadId(asked.author.session);
+}
+
 export function createT3Claims(root: string, now: () => number = Date.now): T3Claims {
   // A session id is opaque and may be long: two T3 threads must never share a folder.
-  const dirOf = (itemId: string, session: string) => join(root, `${itemId}.${createHash("sha256").update(session).digest("hex").slice(0, 32)}`);
+  const dirOf = (itemId: string, session: string) => join(root, inboxT3ClaimName(itemId, session));
+  const removedOf = (itemId: string, session: string) => `${dirOf(itemId, session)}.removed`;
+  const missingOf = (itemId: string, session: string) => join(removedOf(itemId, session), "missing");
+  const read = (file: string): Record<string, unknown> => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+  const noteRemoved = (itemId: string, session: string) => {
+    try {
+      renameSync(dirOf(itemId, session), removedOf(itemId, session));
+    } catch {
+      // Kept as a claim: looked for again, never sent.
+    }
+  };
+  const queued = (itemId: string, session: string): { message: string | null; asked: number } | null => {
+    try {
+      const { message, asked } = JSON.parse(readFileSync(join(dirOf(itemId, session), "queued"), "utf8")) as { message?: unknown; asked?: unknown };
+      return { message: typeof message === "string" ? message : null, asked: typeof asked === "number" ? asked : 0 };
+    } catch {
+      return null;
+    }
+  };
+  const writeQueued = (itemId: string, session: string, mark: { message: string | null; asked: number }) => {
+    try {
+      writeFileSync(join(dirOf(itemId, session), "queued"), JSON.stringify(mark));
+    } catch {
+      // Looked for in T3's state again on the next try.
+    }
+  };
   return {
     has: (itemId, session) => existsSync(dirOf(itemId, session)),
     madeAt: (itemId, session) => {
@@ -425,9 +557,46 @@ export function createT3Claims(root: string, now: () => number = Date.now): T3Cl
       }
       return true;
     },
+    noteQueued: (itemId, session, message) => {
+      const mark = queued(itemId, session);
+      if (!mark || (message && !mark.message)) writeQueued(itemId, session, { message, asked: mark?.asked ?? now() });
+    },
+    queued,
+    noteAsked: (itemId, session) => writeQueued(itemId, session, { message: queued(itemId, session)?.message ?? null, asked: now() }),
+    noteRemoved,
+    noteMissing: (itemId, session) => {
+      noteRemoved(itemId, session);
+      try {
+        writeFileSync(missingOf(itemId, session), JSON.stringify({ asked: now() }));
+      } catch {
+        // As removed: not looked for again.
+      }
+    },
+    missing: (itemId, session) => {
+      const { asked } = read(missingOf(itemId, session));
+      const { thread } = read(join(removedOf(itemId, session), "claim.json"));
+      const { message } = read(join(removedOf(itemId, session), "queued"));
+      return typeof asked === "number" && typeof thread === "string" ? { thread, message: typeof message === "string" ? message : null, asked } : null;
+    },
+    back: (itemId, session) => {
+      try {
+        renameSync(removedOf(itemId, session), dirOf(itemId, session));
+        rmSync(join(dirOf(itemId, session), "missing"), { force: true });
+      } catch {
+        // Looked for again later.
+      }
+    },
+    removed: (itemId, session) => existsSync(removedOf(itemId, session)),
+    threadOf: (itemId, session) => {
+      try {
+        return (JSON.parse(readFileSync(join(dirOf(itemId, session), "claim.json"), "utf8")) as { thread?: string }).thread ?? null;
+      } catch {
+        return null;
+      }
+    },
     drop: (itemId, session) => {
       try {
-        rmSync(dirOf(itemId, session), { recursive: true, force: true });
+        for (const dir of [dirOf(itemId, session), removedOf(itemId, session)]) rmSync(dir, { recursive: true, force: true });
       } catch {
         // Left behind: a later sweep tries again.
       }
@@ -453,15 +622,51 @@ export function createT3Claims(root: string, now: () => number = Date.now): T3Cl
   };
 }
 
+/** How often T3 itself is asked (`t3 thread show`) about a reply its state says it still holds. */
+export const T3_QUEUE_ASK_MS = 5 * 60_000;
+
+/**
+ * A reply T3 held no longer waits for `session`: the agent read it in the Inbox, before its own turn there. That is its
+ * delivery, unless it was taken back or another agent read it. False while it does still wait.
+ */
+export function settleQueued(store: Pick<InboxStore, "pendingRepliesFor" | "deliveryIdOf" | "message" | "heldBy" | "recordDelivery" | "recordT3Wait" | "sessionMachine">, id: string, session: string, host: string): boolean {
+  // Kept by an earlier version for a linked computer's agent: never this computer's to call delivered.
+  if ((store.sessionMachine(session) ?? "here") !== "here") return true;
+  if (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session)?.some((item) => store.deliveryIdOf(item, session) === id)) return false;
+  const item = store.message(id);
+  const by = item ? store.heldBy(item) : null;
+  try {
+    if (by?.by === "read" && by.session && by.session !== session) store.recordT3Wait(id, null, session);
+    else if (!item?.taken_back_at) store.recordDelivery(id, { host, session });
+  } catch {
+    // Gone, or no longer this session's.
+  }
+  return true;
+}
+
+/** One that T3's state lacked is looked for every `T3_QUEUE_ASK_MS`: `back` when T3 has it again, when to look next, or null for one that is not looked for. */
+export async function lookForMissing(input: { local: T3Local | undefined | null; claims: T3Claims; itemId: string; session: string; marker: string; now: () => number }): Promise<"back" | number | null> {
+  const { local, claims, itemId, session, now } = input;
+  const lost = claims.missing(itemId, session);
+  if (!lost || !local?.installed()) return null;
+  if (now() - lost.asked < T3_QUEUE_ASK_MS) return lost.asked + T3_QUEUE_ASK_MS;
+  const { said } = await local.look(lost.thread, input.marker, lost.message ?? undefined);
+  if (said === "queued" || said === "present") return claims.back(itemId, session), "back";
+  claims.noteMissing(itemId, session);
+  return now() + T3_QUEUE_ASK_MS;
+}
+
 /**
  * What one try through `t3 thread send` came to:
- *  - `delivered`: T3 took it (it said so, or the thread shows it);
+ *  - `delivered`: its agent has it, or T3 took it and does not show whether it still waits;
+ *  - `queued`: T3 took it and holds it behind the running turn: the claim is kept, and it is looked at again until that turn is over;
  *  - `closed`: no T3 server runs here, nothing was sent (no claim is kept);
+ *  - `removed`: it was taken out of T3's queue there: its agent never got it, and it is not sent again;
  *  - `retry`: T3 did not take it (the thread read back without it): the claim is gone, try again later;
  *  - `gone`: T3 here has no such thread (the claim is gone);
  *  - `checking`: it may have gone: the claim is kept, and the thread is read back on a later try.
  */
-export type T3Try = "delivered" | "closed" | "retry" | "gone" | "checking";
+export type T3Try = "delivered" | "queued" | "removed" | "closed" | "retry" | "gone" | "checking";
 
 export async function tryThroughT3(input: {
   local: T3Local;
@@ -479,10 +684,29 @@ export async function tryThroughT3(input: {
   const { local, claims, itemId, session, t3Thread, marker, now } = input;
   if (claims.has(itemId, session)) {
     // Sent before with no answer, or cut short (an Inbox stopped mid-call): what the thread shows decides.
+    const waited = claims.queued(itemId, session);
+    const look = await local.look(t3Thread, marker, waited?.message);
+    let shown = look.said;
+    if (waited) {
+      // T3's state may be an old file's, or of a shape not known here: T3 itself is asked now and then.
+      if ((shown === "queued" || shown === "unknown") && local.running() && now() - waited.asked >= T3_QUEUE_ASK_MS) {
+        claims.noteAsked(itemId, session);
+        const asked = await local.read(t3Thread, marker);
+        if (asked === "present" || asked === "gone") shown = asked;
+      }
+      if (shown === "unknown") shown = "queued";
+      if (shown === "absent") return claims.noteMissing(itemId, session), "removed";
+    }
+    if (shown === "queued") return claims.noteQueued(itemId, session, look.message), "queued";
+    if (shown === "removed") return claims.noteRemoved(itemId, session), "removed";
+    if (shown === "present") return "delivered";
+    if (shown === "gone") return claims.drop(itemId, session), "gone";
     if (!local.running()) return "checking";
     const made = claims.madeAt(itemId, session);
     if (made !== null && now() - made < INBOX_T3_READ_BACK_AFTER_MS) return "checking";
     const said = await local.read(t3Thread, marker);
+    if (said === "queued") return claims.noteQueued(itemId, session, null), "queued";
+    if (said === "removed") return claims.noteRemoved(itemId, session), "removed";
     if (said === "present") return "delivered";
     if (said === "unknown") return "checking";
     claims.drop(itemId, session);
@@ -492,7 +716,12 @@ export async function tryThroughT3(input: {
   if (!local.running()) return "closed";
   if (!claims.make(itemId, session, t3Thread)) return "checking";
   const sent = await local.send(t3Thread, input.text, input.signal);
-  if ("sent" in sent) return "delivered";
+  if ("sent" in sent) {
+    const { said, message } = await local.look(t3Thread, marker);
+    if (said !== "queued") return "delivered";
+    claims.noteQueued(itemId, session, message);
+    return "queued";
+  }
   if ("notRunning" in sent) {
     claims.drop(itemId, session);
     return "closed";

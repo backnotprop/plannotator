@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsageReport, USAGE_KEEPING_UP_FACTS } from "@plannotator/core/usage-metrics";
+import { usageDayInputOf } from "@plannotator/shared/inbox/usage-days";
 import { buildUsageReport, checkUsageReport, flushUsage, noteUsageGroup, type UsageRawFacts } from "@plannotator/shared/usage-report";
 import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, type UsageFactsStore } from "./inbox-usage-facts";
 import { inboxKeepingUp, type InboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
@@ -67,7 +68,8 @@ function world() {
   };
   /** Question ids a still-waiting Re-ask lists, by thread. */
   const reasked = new Map<string, Set<string>>();
-  const input = () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRET, closedByArchive: () => false, reaskListedIds: (threadId: string) => reasked.get(threadId) ?? new Set<string>() }) as any;
+  const input = () =>
+    usageDayInputOf({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRET, closedByArchive: () => false, reaskListedIds: (threadId: string) => reasked.get(threadId) ?? new Set<string>() } as any, []);
   const k = (day = DAY): InboxKeepingUp => inboxKeepingUp(day, input());
   return { thread, reply, ask, input, k, messages, reasked };
 }
@@ -268,8 +270,7 @@ const base = (dataDir: string, extra: Record<string, unknown> = {}) => ({ versio
 
 function storeOf(w: ReturnType<typeof world>): UsageFactsStore {
   return {
-    decisionDataInput: () => w.input(),
-    launchedRoots: () => [],
+    usageDayInput: () => w.input(),
     initiatives: () => [],
     threadTagMarkList: () => [],
     scheduledThreads: () => [],

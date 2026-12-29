@@ -53,6 +53,7 @@
  *    is said by this wake (status null), so the session reads as ended as before.
  */
 
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -398,7 +399,7 @@ export function createInboxOrcaWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message" || chats.size === 0) return;
     const message = line.record as InboxMessage;
-    if (message.author.kind !== "person") return;
+    if (!isPersonAuthor(message.author)) return;
     const asked = !message.to && message.reply_to ? store.message(message.reply_to) : null;
     const owner = message.to?.session ?? (asked?.author.kind === "agent" ? asked.author.session : undefined);
     for (const session of new Set([owner, ...(message.tags ?? []).map((tag) => tag.session)])) {

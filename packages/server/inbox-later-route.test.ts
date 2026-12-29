@@ -69,6 +69,38 @@ test("a scheduled reply: unseen by the agent until its time, then sent once as t
   expect(server.store.thread(threadId)!.messages.some((m) => m.body === "Sneaky")).toBe(false);
 });
 
+test("archived while it waited: it is kept, and Try again brings the thread back and sends it once", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-later-archived-")));
+  roots.push(root);
+  const folder = join(root, "harbor");
+  mkdirSync(folder, { recursive: true });
+  const server = await startInboxServer({ dataDir: join(root, "data"), phones: false });
+  servers.push(server);
+  const client = new Client({ name: "inbox-later-archived-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
+  clients.push(client);
+  const asked = (await client.callTool({ name: "send_message", arguments: { project_path: folder, agent_session: "ses_fern", body: "Should I bump the API version?" } })) as Result;
+  const messageId = asked.structuredContent.message_id as string;
+  const base = `http://127.0.0.1:${server.port}`;
+  const post = async (path: string, body: Record<string, unknown>) =>
+    (await (
+      await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) })
+    ).json()) as { later: { id: string; state: string; failed?: { code: string } } };
+  const words = "Yes, bump it.";
+  const { later } = await post("/api/inbox/later", { kind: "reply", message_id: messageId, send_at: new Date(Date.now() + 60_000).toISOString(), request: { words, questions: [] } });
+  await post(`/api/inbox/messages/${messageId}/resolve`, { resolved: true });
+
+  const refused = await post(`/api/inbox/later/${later.id}`, { op: "send_now" });
+  expect(refused.later.failed?.code).toBe("thread_archived");
+  expect(server.store.thread(messageId)!.messages.some((m) => m.body === words)).toBe(false);
+
+  const again = await post(`/api/inbox/later/${later.id}`, { op: "retry" });
+  expect(again.later.state).toBe("sent");
+  const thread = server.store.thread(messageId)!;
+  expect(thread.messages.filter((m) => m.body === words)).toHaveLength(1);
+  expect(thread.resolved_at).toBeNull();
+});
+
 test("a scheduled New message: a row of the window's list only, never an agent's, kept through a restart, sent once; Cancel gives back a draft", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-later-new-")));
   roots.push(root);
@@ -132,6 +164,7 @@ test("a scheduled reply's files survive the upload sweep for as long as it waits
     server.stop();
     server = await startInboxServer({ dataDir, phones: false });
     servers.push(server);
+    await server.uploadsSwept;
   };
   const base = () => `http://127.0.0.1:${server.port}`;
   const post = (path: string, body: Record<string, unknown>) =>

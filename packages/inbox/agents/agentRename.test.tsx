@@ -299,8 +299,8 @@ test.skipIf(!hasDom)("the @ menu leads with the name the person gave, its token'
     root.render(<TagPicker id="tags" menu={{ items: people, emptyNotice: null, heading: null, activeIndex: null, anchor: null, query: '' }} options={options} onSelect={() => {}} />);
   });
   const row = (id: string) => [document.querySelector(`[data-tag-option="${id}"] .ib-tg-on`)!.textContent, document.querySelector(`[data-tag-option="${id}"] .ib-tg-od`)!.textContent];
-  expect(row('ses_a')).toEqual(['Billing fix', 'Invoice retry backoff · ledger · idle']);
-  expect(row('ses_b')).toEqual(['Ledger sync', 'ledger · working']);
+  expect(row('ses_a')).toEqual(['Billing fix', 'Invoice retry backoff']);
+  expect(document.querySelector('[data-tag-option="ses_b"] .ib-tg-on')!.textContent).toBe('Ledger sync');
   // What reaches the agent: the `@` token's label and the tag's, never the Inbox name.
   expect(people.find((p) => p.id === 'ses_a')!.label).toBe('Invoice retry backoff');
   expect(tagsToSend(['ses_a'], options, null)).toEqual([{ host: 'claude-code', session: 'ses_a', label: 'Invoice retry backoff' }]);

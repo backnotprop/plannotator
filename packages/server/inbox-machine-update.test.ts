@@ -123,12 +123,13 @@ describe("the far machine, when a linked machine presses Update", () => {
     await far.updates.machineStart();
     far.swap(NEWEST);
     await far.settled();
-    // The script still installs skills and plugins.
-    expect(far.updates.current()?.state).toBe("ready");
+    // The script still installs skills and plugins: a window's Update now waits for "ready" too.
+    expect(far.updates.current()?.state).toBe("updating");
     expect(far.facts.restarts).toBe(0);
     far.finish(0);
     await far.settled();
     expect(far.facts.restarts).toBe(1);
+    expect(far.updates.current()?.state).toBe("ready");
     await far.settled();
     expect(far.facts.restarts).toBe(1);
   });

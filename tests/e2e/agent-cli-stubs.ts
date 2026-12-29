@@ -48,6 +48,8 @@ export const AGENT_CLIS = [
   't3',
   // Not an agent: Orca's command (`orca-ide` on Linux), through which the Inbox starts and reaches a chat in Orca.
   'orca', 'orca-ide',
+  // Not an agent: Rex's command, through which the Inbox reaches Rex on Windows.
+  'rex',
 ] as const;
 
 /** Marks the runner's PATH as already guarded (the folder), so a second config load adds nothing. */

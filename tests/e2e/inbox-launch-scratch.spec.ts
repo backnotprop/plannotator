@@ -149,6 +149,12 @@ async function deleteFromMenu(page: Page, threadId: string, shotName?: string): 
   await p.locator('[data-thread-more]').click();
   await page.locator('[data-launch-item="delete"]').click();
   await expect(p.locator('[data-launch-confirm]')).toBeVisible();
+  // Each button holds its own words.
+  await expect.poll(() => p.locator('[data-launch-confirm] button').evaluateAll((buttons) => buttons.map((b) => {
+    const words = document.createRange();
+    words.selectNodeContents(b);
+    return words.getBoundingClientRect().width <= b.getBoundingClientRect().width;
+  }))).toEqual([true, true]);
   if (shotName) await shot(page, shotName);
   const answer = page.waitForResponse((r) => /\/api\/inbox\/launch\/lch_[^/]+\/delete$/.test(r.url()));
   await p.locator('[data-launch-delete]').click();
@@ -287,7 +293,8 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
     return { status: response.status, body: await response.json() };
   }, first!.launchId);
   expect(again).toEqual({ status: 200, body: { ok: true } });
-  expect(fake.calls()).toHaveLength(callsBefore);
+  // Only what acts on a session or folder counts: the Inbox's own reads of claude (its version, its agents) go on meanwhile.
+  expect(fake.calls().slice(callsBefore).filter((c) => ['stop', 'rm', 'purge'].includes(c.argv[0]!)).map((c) => c.argv)).toEqual([]);
   expect(readdirSync(first!.folder)).toEqual(['keep.txt']);
   for (const folder of [second!.folder, thirdFolder]) {
     expect(lstatSync(folder).isDirectory()).toBe(true);

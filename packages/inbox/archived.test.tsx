@@ -343,7 +343,7 @@ test.skipIf(!hasDom)("an agent's reply into an archived thread brings it back to
     host?.remove();
     const list = await renderApp('#');
     await until(() => listRow(list, world.filed) !== null, 'the row back in the list');
-    expect(listRow(list, world.filed)!.closest('[data-section-id]')?.getAttribute('data-section-id')).toBe('waiting');
+    expect(listRow(list, world.filed)!.closest('[data-section-id]')?.getAttribute('data-section-id')).toBe('list');
     await go('#settings/archived');
     await until(() => list.querySelector('[data-settings-archived]')?.getAttribute('data-settings-archived') === '0', 'the Archived block without it');
     expect(archivedRow(list, world.filed)).toBeNull();

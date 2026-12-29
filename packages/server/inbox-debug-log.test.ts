@@ -148,7 +148,8 @@ describe("on", () => {
     const text = readFileSync(logPath(dataDir), "utf8");
     expect(text).not.toContain(WORDS);
     expect(text).toContain("/api/inbox/search");
-    expect(text).toContain(`/api/inbox/messages/${MSG}/reply`);
+    expect(text).toContain("/api/inbox/messages/:id/reply");
+    expect(text).not.toContain(MSG);
   });
 
   test("no words in the log: words dressed as an id, on real requests and in every field a page fills", async () => {

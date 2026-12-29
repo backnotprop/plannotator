@@ -27,10 +27,11 @@
  * names a passed server whose name one of the person's own already has `<name>_d3e4112e` (agy's suffix form). That it
  * passes its own env on to them is ASSUMED, not seen. Nothing is spawned.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeAgyLaunchState {
   /** `initialize`'s `agentInfo.version`; null: none named. */
@@ -78,6 +79,8 @@ export interface FakeAgyLaunchState {
   chunk?: number;
   /** Before the reply, ask permission for these tool calls (kind, title, raw input), one at a time, each logged with its answer. */
   askTools?: { kind?: string; title: string; rawInput?: Record<string, unknown>; kindOnlyInUpdate?: boolean }[];
+  /** As agy 1.6.2: a refused call ends the turn at once with no message; the next prompt gets the reply. */
+  stopsAtRefusal?: boolean;
   /** Then run these tool calls without asking (as the real agy was seen to): `in_progress`, then `completed`. */
   unaskedTools?: { kind?: string; title: string }[];
   /** The turn's stopReason (default `end_turn`). */
@@ -90,8 +93,14 @@ export interface FakeAgyLaunchState {
   modes?: { currentModeId: string; availableModes: { id: string; name: string }[] };
   /** `initialize` advertises `session/close`, which is then never answered. */
   closeHangs?: boolean;
+  /** It copies a conversation saved under its `--gemini-dir` (`session/fork`, agy 1.6). */
+  forks?: boolean;
   /** Before the reply, ask the client for these files (`fs/read_text_file`), one at a time, each logged with its answer. */
   readFiles?: string[];
+  /** It ignores a cancel and SIGTERM: only SIGKILL ends it. */
+  stubborn?: boolean;
+  /** A line it writes to stderr as it starts. */
+  noise?: string;
   /** The `start` event records agy's whole environment, not only the names above. */
   recordEnv?: boolean;
 }
@@ -123,7 +132,9 @@ let started = false;
 const logStart = () => { if (!started) { started = true; log({ event: "start", cwd: process.cwd(), argv: args, env }); } };
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
-process.on("SIGTERM", () => stop("SIGTERM"));
+if (state().noise) process.stderr.write(state().noise + "\n");
+const stubborn = !!state().stubborn;
+process.on("SIGTERM", () => { if (!stubborn) stop("SIGTERM"); });
 process.stdin.on("end", () => stop("stdin"));
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -149,6 +160,7 @@ function finish(turn, result) {
   active = null;
   send({ id: turn.rpcId, result });
 }
+let refusedOnce = false;
 async function runTurn(turn) {
   active = turn;
   const s = state();
@@ -158,13 +170,15 @@ async function runTurn(turn) {
     await ask("fs/read_text_file", { sessionId: session, path: file });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
   }
-  for (const t of s.askTools || []) {
+  for (const t of refusedOnce ? [] : s.askTools || []) {
     const toolCallId = "call-" + hex(8);
     update({ sessionUpdate: "tool_call", toolCallId, title: t.title, kind: t.kind, status: "pending", rawInput: t.rawInput });
     const call = t.kindOnlyInUpdate ? { toolCallId } : { toolCallId, title: t.title, kind: t.kind, rawInput: t.rawInput };
     const result = await ask("session/request_permission", { sessionId: session, toolCall: call, options: s.permissionOptions || [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
-    update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
+    const allowed = !!(result && result.outcome && result.outcome.optionId === "allow");
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: allowed ? "completed" : "failed" });
+    if (!allowed && s.stopsAtRefusal) { refusedOnce = true; return finish(turn, { stopReason: "end_turn" }); }
   }
   for (const t of s.unaskedTools || []) {
     const toolCallId = "call-" + hex(8);
@@ -233,6 +247,7 @@ function handle(msg) {
   const now = state();
   const p = msg.params || {};
   if (msg.method === "session/cancel") {
+    if (stubborn) return;
     if (active) { active.cancelled = true; if (asked.size === 0) finish(active, { stopReason: "cancelled" }); }
     return;
   }
@@ -244,7 +259,7 @@ function handle(msg) {
       if (now.hangInitialize) return;
       const info = { name: "Antigravity ACP Server" };
       if (now.version !== null) info.version = now.version || "1.6.0";
-      const more = { ...(now.closeHangs ? { close: {} } : {}), ...(now.takesFolders ? { additionalDirectories: {} } : {}) };
+      const more = { ...(now.closeHangs ? { close: {} } : {}), ...(now.takesFolders ? { additionalDirectories: {} } : {}), ...(now.forks ? { fork: {} } : {}) };
       const caps = Object.keys(more).length > 0 ? { loadSession: true, sessionCapabilities: more } : { loadSession: true };
       return reply({ protocolVersion: 1, agentCapabilities: caps, authMethods: [], agentInfo: info });
     }
@@ -263,6 +278,14 @@ function handle(msg) {
       configNow = now.configOptions || null;
       modeNow = now.modes ? now.modes.currentModeId : null;
       return reply({ sessionId: session, ...(configNow ? { configOptions: configNow } : {}), ...(now.modes ? { modes: now.modes } : {}) });
+    case "session/fork": {
+      const flag = (name) => args[args.indexOf(name) + 1];
+      const saved = path.join(process.env.HOME, flag("--gemini-dir"), flag("--app-data-dir"), "conversations", p.sessionId + ".db");
+      if (!fs.existsSync(saved)) return fail("conversation not found");
+      session = hex(8) + "-" + hex(4) + "-" + hex(4) + "-" + hex(4) + "-" + hex(12);
+      configNow = now.configOptions || null;
+      return reply({ sessionId: session, ...(configNow ? { configOptions: configNow } : {}) });
+    }
     case "session/set_config_option": {
       configNow = (configNow || []).map((o) => (o.id === p.configId ? { ...o, currentValue: p.value } : o));
       return reply({ configOptions: configNow });
@@ -294,11 +317,14 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
   // Launch's lookup skips a world-writable folder (packages/shared/cli-lookup.ts), whatever the umask.
   chmodSync(bin, 0o755);
   const file = (name: string) => join(bin, name);
-  const set = (next: FakeAgyLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
+  // Whole at once: a running agy reads it at every call, and died of one half written.
+  const set = (next: FakeAgyLaunchState) => {
+    writeFileSync(file("state.next.json"), JSON.stringify(next));
+    renameSync(file("state.next.json"), file("state.json"));
+  };
   set(state);
   writeFileSync(file("fake-agy-launch.cjs"), SCRIPT);
-  writeFileSync(file("agy"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-agy-launch.cjs")}" "$@"\n`);
-  chmodSync(file("agy"), 0o755);
+  writeFakeProgram(bin, "agy", "fake-agy-launch.cjs");
   const all = (): FakeAgyLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

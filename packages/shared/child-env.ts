@@ -46,10 +46,12 @@ export const GIT_REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_
  * A fresh copy of the live `process.env`, with `extra` laid over it. A key in
  * `extra` whose value is `undefined` removes that variable from the child's
  * environment. Under the test sandbox, `SANDBOX_NO_KEYCHAIN_ENV` comes before
- * `extra`; outside it nothing is added.
+ * `extra`; outside it nothing is added. Windows leaves out PSModulePath: from
+ * PowerShell 7 it makes powershell.exe load the wrong modules (#4135).
  */
 export function childEnv(extra?: Readonly<ChildEnv>): ChildEnv {
   const env: ChildEnv = { ...process.env, ...(process.env.PLANNOTATOR_TEST_SANDBOX ? SANDBOX_NO_KEYCHAIN_ENV : {}) };
+  if (process.platform === "win32") for (const key of Object.keys(env)) if (key.toLowerCase() === "psmodulepath") delete env[key];
   if (extra) {
     for (const [key, value] of Object.entries(extra)) {
       if (value === undefined) delete env[key];

@@ -1,8 +1,7 @@
 /**
  * Super Threads' "Sign in" (`POST /api/inbox/super/sources/github/sign-in`): the dialog's GitHub line, signed out or
  * its sign-in turned down, opens Terminal on this computer already running `gh auth login`, the way the launcher's
- * Open in Terminal runs a command (inbox-launch.ts `open`: osascript, `do script`, the command an argument, never part
- * of the script's text). The command is this file's constant: nothing from the request is ever run.
+ * Open in Terminal runs a command (inbox-launch-terminal-window.ts). The command is this file's constant: nothing from the request is ever run.
  *
  * Only this computer's own window asks: a phone, the tailnet or a linked computer's window is refused, since the
  * terminal would open on a computer the person is not at (the window offers Check again there instead).
@@ -15,6 +14,7 @@
  * closed that Terminal and opened the dialog again is not told one is open.
  */
 import { childEnv, childPath } from "@plannotator/shared/child-env";
+import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 
 export const GH_SIGN_IN_COMMAND = "gh auth login";
 
@@ -42,13 +42,12 @@ export type SignInTerminal = (command: string) => Promise<{ ok: true } | { ok: f
 
 const OPEN_TIMEOUT_MS = 15_000;
 
-/** Terminal.app through osascript (macOS); elsewhere, or without osascript, it says so and opens nothing. */
+/** A terminal window running it (inbox-launch-terminal-window.ts: macOS and Windows); elsewhere it says so and opens nothing. */
 export function systemSignInTerminal(platform: NodeJS.Platform = process.platform): SignInTerminal {
   return async (command) => {
-    const osascript = platform === "darwin" ? Bun.which("osascript", { PATH: childPath() }) : null;
-    if (!osascript) return { ok: false, error: "Terminal can't be opened on this computer." };
-    const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
-    const child = Bun.spawn([osascript, ...script.flatMap((line) => ["-e", line]), command], { stdout: "ignore", stderr: "pipe", windowsHide: true, env: childEnv() });
+    const argv = platform === "darwin" || platform === "win32" ? terminalWindowArgv(command, platform, (name) => Bun.which(name, { PATH: childPath() })) : null;
+    if (!argv) return { ok: false, error: "Terminal can't be opened on this computer." };
+    const child = Bun.spawn(argv, { stdout: "ignore", stderr: "pipe", windowsHide: true, env: childEnv() });
     const timer = setTimeout(() => child.kill(), OPEN_TIMEOUT_MS);
     try {
       const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);

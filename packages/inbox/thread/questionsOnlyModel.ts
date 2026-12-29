@@ -11,7 +11,7 @@
  */
 import type { ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
+import { readInboxQuestionKind, isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
@@ -93,7 +93,7 @@ export function questionsOnlyModel(
   }
   const doneIds = new Set<string>();
   for (const m of messages) {
-    if (m.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(m.author)) continue;
     for (const q of [...(m.questions ?? []), ...(m.actions ?? [])]) {
       const kind = readInboxQuestionKind(q.kind);
       if (kind === 'unknown') continue;

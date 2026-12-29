@@ -18,8 +18,8 @@ BACKEND="${BACKEND:-rust}"
 TRACES="${TRACES:-}"
 [ -n "$TRACES" ] && mkdir -p "$TRACES"
 
-INSTANCES="${INSTANCES:-onMain onFix onWhatsNewFix onFixDraft onWindows}"
-PROPERTIES="${PROPERTIES:-NoTwoInstallers BinaryAlwaysThere InboxCanStart NothingFetchedWhileChecksOff RequestRateBounded StaleLockRecovered PersonCanUpdate WhatsNewWithinRun WhatsNewAfterAbandonedRequest WhatsNewAfterBlip WhatsNewAfterUpdate NewReleaseOffered NewReleaseOfferedAfterAbandonedCheck FailedUpdateShown}"
+INSTANCES="${INSTANCES:-onMain onFix onWhatsNewFix onFixDraft onWindows onStaging}"
+PROPERTIES="${PROPERTIES:-NoTwoInstallers BinaryAlwaysThere InboxCanStart NothingFetchedWhileChecksOff RequestRateBounded StaleLockRecovered PersonCanUpdate WhatsNewWithinRun WhatsNewAfterAbandonedRequest WhatsNewAfterBlip WhatsNewAfterUpdate NewReleaseOffered NewReleaseOfferedAfterAbandonedCheck FailedUpdateShown UpdateAlwaysOffered StageIsKnownRelease}"
 
 for instance in $INSTANCES; do
   for property in $PROPERTIES; do

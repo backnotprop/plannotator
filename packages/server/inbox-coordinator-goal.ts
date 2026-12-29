@@ -5,7 +5,7 @@
  */
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
-import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState } from "@plannotator/core/inbox-types";
+import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, GOAL_SOURCES_MAX, GOAL_WHO_MAX, goalLinkKey, goalLinkRef, goalNoteSources, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
@@ -140,7 +140,7 @@ export function createGoalWriter(reads: GoalReads) {
         if (id) {
           if (state !== "complete") throw refused("answer", "only a complete goal or a question you answered has one. Add --state complete.");
           const at = find(c, id);
-          if (!at || at.message.author.kind !== "agent" || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
+          if (!at || !isAgentAuthor(at.message.author) || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
           set.answer = { thread_id: at.thread.thread_id, message_id: at.message.id };
         } else set.answer = undefined;
       } else if (state !== "complete" && existing?.answer) set.answer = undefined;
@@ -208,8 +208,12 @@ export function createGoalWriter(reads: GoalReads) {
       ];
     },
 
-    /** What a goal just marked complete still lacks: its result, and what its threads made that no goal links. */
-    left(c: InboxCoordinator, goal: InboxCoordinatorAsk): string[] {
+    /**
+     * What a goal just marked complete still lacks: its result, its answer, and what its threads made that no goal links.
+     * `askAnswer`: it became complete in this call, which said nothing of an answer (`--answer ""` says there is none).
+     * Without threads the window finds the answer itself (packages/inbox/coordinator/goalAnswers.ts).
+     */
+    left(c: InboxCoordinator, goal: InboxCoordinatorAsk, askAnswer: boolean): string[] {
       const linked = new Set((c.asks ?? []).flatMap((one) => (one.links ?? []).map(goalLinkKey)));
       const own = new Set(goalOwnThreads(goal, c.asks ?? []));
       const threads = new Set(goal.threads ?? []);
@@ -219,7 +223,7 @@ export function createGoalWriter(reads: GoalReads) {
       const pages = new Map<string, { ref: string; id: string }>();
       for (const id of threads) {
         for (const message of reads.thread(id)?.messages ?? []) {
-          if (message.author.kind !== "agent") continue;
+          if (!isAgentAuthor(message.author)) continue;
           messageFiles(message).forEach((file, i) => {
             if (file.kind !== "html") return;
             pages.delete(file.name);
@@ -232,6 +236,7 @@ export function createGoalWriter(reads: GoalReads) {
       const few = (all: string[]) => [...all.slice(0, LEFT_SHOWN).map((one) => `  ${one}`), ...(all.length > LEFT_SHOWN ? [`  and ${all.length - LEFT_SHOWN} more`] : [])];
       return [
         ...(goal.result ? [] : [`It has no result yet, and the person opens a finished goal to read one. Say in a sentence what changed for them: ${OWN} ask ${goal.key} --state complete --result "<sentence>" (add --show "<message/n> <name>" for its picture).`]),
+        ...(askAnswer && threads.size && !goal.answer ? [`It does not link to the message that told the person the outcome. Name it, by the id your send returned: ${OWN} ask ${goal.key} --answer <message> (if you told them nothing, leave it out).`] : []),
         ...(prs.length || files.length ? [`Made in its ${threads.size === 1 ? "thread" : "threads"} and linked to no goal. Link what belongs to this one, and leave the rest: ${OWN} ask ${goal.key} --link "<one of these>"`, ...few(prs), ...few(files)] : []),
       ];
     },

@@ -26,6 +26,7 @@
 
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import { isInboxOwnFace, isInboxSetFace, type InboxProjectRepo } from "@plannotator/core/inbox-types";
 import { readCapped } from "./inbox-card-favicons";
@@ -130,9 +131,33 @@ export const REPO_LOGO_FILES = [
   "static/favicon.png",
   "static/favicon.ico",
 ];
+/** Looked for last, in the project's folder only: names other kinds of projects keep their icon under. */
+const OTHER_LOGO_FILES = [
+  "web/public/favicon.svg",
+  "web/public/favicon.png",
+  "web/public/favicon.ico",
+  "app/favicon.png",
+  "app/icon.ico",
+  "src/favicon.svg",
+  "src/favicon.png",
+  "src/favicon.ico",
+  "src/lib/assets/favicon.svg",
+  "src/lib/assets/favicon.png",
+  "public/apple-touch-icon.png",
+  "apple-touch-icon.png",
+  "assets/icon.svg",
+  "assets/icon.png",
+  "assets/logo.svg",
+  "assets/logo.png",
+  ".idea/icon.svg",
+  "src-tauri/icons/icon.png",
+  "build/icon.png",
+  "resources/icon.png",
+  "web/favicon.png",
+];
 const MONOREPO_DIRS = ["apps", "packages"];
 const MONOREPO_MAX_CHILDREN = 24;
-const INDEX_HTML = ["index.html", "public/index.html", "src/index.html"];
+const INDEX_HTML = ["index.html", "public/index.html", "src/index.html", "web/index.html"];
 
 /** The GitHub owner of a project's `origin`, or null: github.com only (never another host), a valid login only. */
 export function githubOwner(repo: InboxProjectRepo | null | undefined): string | null {
@@ -228,7 +253,7 @@ function findIn(root: string, base: string): { type: string; body: Uint8Array<Ar
   return null;
 }
 
-/** A favicon or logo inside the project's folder (`REPO_LOGO_FILES`, then `apps/*` and `packages/*`, then index.html), or null. Never throws. */
+/** A favicon or logo inside the project's folder (`findIn` there, then in each of `apps/*` and `packages/*`, then `OTHER_LOGO_FILES`), or null. Never throws. */
 export function findRepoLogo(root: string): { type: string; body: Uint8Array<ArrayBuffer> } | null {
   const real = realRoot(root);
   if (!real) return null;
@@ -251,6 +276,10 @@ export function findRepoLogo(root: string): { type: string; body: Uint8Array<Arr
       const found = findIn(real, join(dir, child));
       if (found) return found;
     }
+  }
+  for (const file of OTHER_LOGO_FILES) {
+    const found = readInside(real, file);
+    if (found) return found;
   }
   return null;
 }
@@ -516,7 +545,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
         if (upload) return { type: upload.type, body: upload.body, from: "upload" };
       }
       if (use.logo) {
-        const logo = repoLogo(project.root);
+        const logo = (await askFolders([project.root])) ? repoLogos.get(project.root)?.found : repoLogo(project.root);
         if (logo) return { ...logo, from: "repo" };
       }
       if (use.github) {

@@ -95,3 +95,112 @@ test("a reply that waited on a busy turn reads Sending for a minute after the tu
   expect(row()).toMatchObject({ state: "queued", reason: "idle", waiting_since: new Date(started).toISOString() });
   expect(live.deliverySignature()).not.toBe(turned);
 });
+
+test("trackWaits batches many sessions in one pendingRepliesFor pass, never drops a due auto-send (including continued and tagged sessions), and never sends twice", async () => {
+  const { store, live, poll, at, pass } = world();
+  const project = store.listProjects()[0]!;
+  // 40 live sessions: mix of busy/idle, tags true/false, plus a continued session pair (ses_old -> ses_new).
+  const msgBySession = new Map<string, string>();
+  for (let i = 0; i < 40; i++) {
+    const session = `ses_many_${i}`;
+    const m = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: null }, body: `Q ${i}?`, wakes: true }).message;
+    msgBySession.set(session, m.id);
+    await (await live.pollStarted(session, "claude-code", { project_path: "/work/harbor", busy: i % 2 === 0, send_now: true, tags: i % 4 !== 0 }))();
+  }
+  const oldMsg = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_old", name: null }, body: "Old q?", wakes: true }).message;
+  await (await live.pollStarted("ses_new", "claude-code", { project_path: "/work/harbor", busy: true, send_now: true, tags: true, continues: ["ses_old"] }))();
+
+  // Direct reply to busy steerable session, direct reply to idle session, direct reply to continued old session,
+  // and a tagged reply to a busy tags-capable session vs a busy tags-incapable session.
+  const rBusy = store.sendReply(msgBySession.get("ses_many_2")!, { words: "Go.", idempotency_key: "r-busy" }).reply!;
+  const rIdle = store.sendReply(msgBySession.get("ses_many_3")!, { words: "Idle.", idempotency_key: "r-idle" }).reply!;
+  const rInherited = store.sendReply(oldMsg.id, { words: "Carry on.", idempotency_key: "r-inh" }).reply!;
+  const rTagged = store.sendReply(msgBySession.get("ses_many_5")!, { words: "FYI", idempotency_key: "r-tag", tags: [{ host: "claude-code", session: "ses_many_6", name: null, wakes: true }, { host: "claude-code", session: "ses_many_4", name: null, wakes: true }] }).reply!;
+
+  // Spy on pendingReplies vs pendingRepliesFor during trackWaits().
+  let singleCalls = 0;
+  let batchCalls = 0;
+  const origSingle = store.pendingReplies.bind(store);
+  const origBatch = store.pendingRepliesFor.bind(store);
+  store.pendingReplies = ((...args: Parameters<typeof store.pendingReplies>) => {
+    singleCalls += 1;
+    return origSingle(...args);
+  }) as typeof store.pendingReplies;
+  store.pendingRepliesFor = ((...args: Parameters<typeof store.pendingRepliesFor>) => {
+    batchCalls += 1;
+    return origBatch(...args);
+  }) as typeof store.pendingRepliesFor;
+  try {
+    live.trackWaits();
+  } finally {
+    store.pendingReplies = origSingle;
+    store.pendingRepliesFor = origBatch;
+  }
+
+  expect(singleCalls).toBe(0);
+  expect(batchCalls).toBeLessThanOrEqual(2);
+  expect(live.hasAutoWait("ses_many_2")).toBe(true);
+  expect(live.hasAutoWait("ses_many_3")).toBe(false); // idle
+  expect(live.hasAutoWait("ses_new")).toBe(true); // inherited from ses_old
+  expect(live.hasAutoWait("ses_many_6")).toBe(true); // tags: true
+  expect(live.hasAutoWait("ses_many_4")).toBe(false); // tags: false
+  expect(live.hasAutoWait("ses_many_10")).toBe(false); // busy, nothing pending
+
+  // Run the exact server auto-send loop before due, when due, and repeatedly after: never drops, never sends twice.
+  const runAutoSend = () => {
+    live.trackWaits();
+    const marked: string[] = [];
+    for (const { session, tags } of live.steerableSessions()) {
+      if (!live.hasAutoWait(session)) continue;
+      for (const owed of [session, ...live.inheritedBy(session)]) {
+        for (const m of store.autoSendDue(owed, { afterMs: live.autoSendAfterMs, tags, clockOf: (id) => live.waitClockOf(session, id) })) marked.push(m.id);
+      }
+    }
+    return marked;
+  };
+
+  const keepAlive = async () => {
+    for (const s of ["ses_many_2", "ses_many_3", "ses_many_4", "ses_many_6", "ses_new"]) {
+      await (await live.pollStarted(s, "claude-code", {
+        project_path: "/work/harbor",
+        busy: s !== "ses_many_3",
+        send_now: true,
+        tags: s !== "ses_many_4",
+        ...(s === "ses_new" ? { continues: ["ses_old"] } : {}),
+      }))();
+    }
+  };
+
+  // Advance to 1 ms before due in 60 s heartbeats so sessions stay live throughout.
+  for (let elapsed = 0; elapsed + 60_000 < live.autoSendAfterMs; elapsed += 60_000) {
+    pass(60_000);
+    await keepAlive();
+    expect(runAutoSend()).toEqual([]);
+  }
+  const rem = live.autoSendAfterMs - (Math.floor((live.autoSendAfterMs - 1) / 60_000) * 60_000) - 1;
+  pass(rem);
+  await keepAlive();
+  expect(runAutoSend()).toEqual([]);
+
+  // Cross the due threshold by 1 ms.
+  pass(1);
+  await keepAlive();
+  const cursorBefore = store.cursor();
+  const first = runAutoSend();
+  expect(new Set(first)).toEqual(new Set([rBusy.id, rInherited.id, rTagged.id]));
+  expect(first).toHaveLength(3);
+  expect(store.message(rIdle.id)?.deliver_now_by ?? null).toBeNull();
+  expect(store.message(rBusy.id)?.deliver_now_by).toBe("auto");
+  expect(store.message(rInherited.id)?.deliver_now_by).toBe("auto");
+  expect(store.message(rTagged.id)?.tags?.find((t) => t.session === "ses_many_6")?.deliver_now_by).toBe("auto");
+  expect(store.message(rTagged.id)?.tags?.find((t) => t.session === "ses_many_4")?.deliver_now_by ?? null).toBeNull();
+  expect(store.cursor()).toBe(cursorBefore + 3);
+
+  // Repeated sweeps later must never mark any message a second time.
+  pass(60_000);
+  await keepAlive();
+  expect(runAutoSend()).toEqual([]);
+  expect(store.cursor()).toBe(cursorBefore + 3);
+  expect(at()).toBeGreaterThan(0);
+  void poll;
+});

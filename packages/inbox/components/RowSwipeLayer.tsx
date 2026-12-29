@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, type RefObject } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { SWIPE_ARCHIVE_LABEL, SWIPE_QUIET_LABEL, SWIPE_UNREAD_LABEL, attachRowSwipe, rowSwipeActions } from '../rowSwipe';
+import { SWIPE_ARCHIVE_LABEL, SWIPE_READ_LABEL, SWIPE_UNREAD_LABEL, attachRowSwipe, rowSwipeActions } from '../rowSwipe';
 import type { InboxListProps } from './InboxList';
 
 /**
@@ -19,7 +19,7 @@ export const RowSwipeLayer = forwardRef<HTMLDivElement>(function RowSwipeLayer(_
         <span className="ib-swa-in">
           <span className="ib-swa-v" data-v="read">
             <Icon name="checkCircle" size={20} />
-            {SWIPE_QUIET_LABEL}
+            {SWIPE_READ_LABEL}
           </span>
           <span className="ib-swa-v" data-v="mark-unread">
             <Icon name="envelope" size={20} />

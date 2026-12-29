@@ -6,13 +6,15 @@
  * stays `pi`, and wake lines name an agent from its host.
  */
 import { inboxRuntimeAgentName, type InboxAgentRuntime } from "@plannotator/core/inbox-types";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 
 type ToolCall = { method?: unknown; params?: { arguments?: Record<string, unknown> } & Record<string, unknown> } & Record<string, unknown>;
 
 function renamed(call: unknown, runtimeOf: (session: string) => InboxAgentRuntime | undefined): ToolCall | null {
   const c = call as ToolCall | null;
   if (!c || typeof c !== "object" || c.method !== "tools/call") return null;
-  const args = c.params?.arguments;
+  if (typeof c.params?.name !== "string" || !AUTHOR_TOOLS.has(c.params.name)) return null;
+  const args = c.params.arguments;
   const session = typeof args?.agent_session === "string" ? args.agent_session.trim() : "";
   if (!args || !session) return null;
   const name = inboxRuntimeAgentName(args.agent_host, args.agent_name, runtimeOf(session));

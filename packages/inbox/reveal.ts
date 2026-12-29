@@ -18,6 +18,7 @@
  * turns nothing on (the owner, 2026-11-04: reveals are opt-in); a feature's dialog offers "Turn it on" and "Not now",
  * and never opens once the settings say the feature is on.
  */
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxRevealClaimId, type InboxRevealId } from './api';
@@ -59,7 +60,7 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['simple_intro', 'smart_suggest', 'deep_inbox', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines', 'grid_notice']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['board', 'bro', 'grill_me_tip', 'personal_agents', 'routines', 'grid_notice']);
 
 /**
  * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or one of
@@ -306,7 +307,7 @@ export function noteRevealThread(thread: InboxThread): void {
   let lastAgentBody = '';
   let answered = 0;
   for (const message of thread.messages) {
-    if (message.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(message.author)) continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
     lastAgentBody = message.body;
   }

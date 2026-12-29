@@ -1449,11 +1449,13 @@ export function composeMarkerReviewPrompt(
   profile: ResolvedReviewProfile | undefined,
   userMessage: string,
   nonce: string,
+  shellGuidance?: string,
 ): string {
   const head = profileHasCustomSection(profile)
     ? (profile as ResolvedReviewProfile).instructions.trim()
     : MARKER_REVIEW_METHODOLOGY;
-  return head + "\n\n" + buildMarkerOutputContract(nonce) + "\n\n---\n\n" + userMessage;
+  const parts = [head, ...(shellGuidance ? [`## Shell access\n${shellGuidance}`] : []), buildMarkerOutputContract(nonce)];
+  return parts.join("\n\n") + "\n\n---\n\n" + userMessage;
 }
 
 // ---------------------------------------------------------------------------

@@ -101,7 +101,7 @@ test.each([
 
 test("serving answers with the page it read", async () => {
   const box = sandbox();
-  writeFileSync(box.page, "<!doctype html><title>Inbox</title><p data-page-under-test></p>");
+  writeFileSync(box.page, Bun.zstdCompressSync(Buffer.from("<!doctype html><title>Inbox</title><p data-page-under-test></p>")));
   const proc = box.spawn(["inbox", "--no-open"]);
   let named: InboxEntry | null = null;
   for (let i = 0; i < 300 && !named && proc.exitCode === null; i++) {

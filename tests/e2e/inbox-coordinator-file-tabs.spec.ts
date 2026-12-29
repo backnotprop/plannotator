@@ -153,6 +153,8 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     const chatWidth = (await chatPane(page).boundingBox())!.width;
     const paneWidth = (await dock(page).boundingBox())!.width;
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await expect(fileTab(page, 'chat')).toHaveText('landing.png');
     await expect(viewer(page)).toBeVisible();
@@ -278,6 +280,8 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.goto(`${url}#thread=${chat}`);
       await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
       await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+      await page.locator('[data-lightbox-more] > button').tap();
+      await page.locator('[data-lightbox-open-viewer]').tap();
       await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
       const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
       await expect(dock(page).locator('.ib-co-tabs')).toBeInViewport();
@@ -303,6 +307,8 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
     await dock(page).locator('.ib-co-worker:not([hidden])').locator('[data-attachment-name="notes.md"]').first().click();
     await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await reach(page, fileTab(page, worker));
     await fileTab(page, worker).focus();
@@ -365,7 +371,7 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(expand).toHaveAttribute('aria-pressed', 'true');
     await expand.click();
     await expect(expand).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.ib-toast')).toHaveCount(0);
+    await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
 
     // Returning to this tab must keep the live document, including any work in the page.
@@ -418,6 +424,8 @@ test('desktop Back skips closed chat and worker files, including a full-screen v
     const length = () => page.evaluate(() => history.length);
     const before = await length();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await viewer(page).focus();
     await page.keyboard.press('f');
@@ -461,6 +469,8 @@ test('phone Back covers one screen of tabs and Forward respects a closed image',
     await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
     await expect(chatPane(page)).toBeVisible();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+    await page.locator('[data-lightbox-more] > button').tap();
+    await page.locator('[data-lightbox-open-viewer]').tap();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await page.goBack();
     await expect(chatPane(page)).toBeVisible();
@@ -488,6 +498,8 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
     await expect(page.locator('[data-settings-split-view="on"]')).toHaveCount(1);
     await page.goto(`${url}#thread=${chat}`);
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     const view = page.locator('.ib-view').filter({ has: page.locator('img') }).first();
     const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
@@ -514,6 +526,10 @@ test('one edge resizes over an iframe; files keep one width and Threads its own,
   const panel = file.locator('.ib-apanel');
   const open = async (name: string, content: string) => {
     await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
+    if (/\.(png|webm)$/.test(name)) {
+      await page.locator('[data-lightbox-more] > button').click();
+      await page.locator('[data-lightbox-open-viewer]').click();
+    }
     await expect(file.locator(content).first()).toBeVisible();
     await expect(handle).toBeVisible();
   };
@@ -568,9 +584,20 @@ test('one edge resizes over an iframe; files keep one width and Threads its own,
     await expect.poll(width).toBe(wide);
     await edge.press('Home');
     await expect.poll(width).toBe(360);
+    // The panel widens as the file closes: it is never handed to paint at that width with the narrow one's tabs.
+    const folded = await page.evaluateHandle(() => {
+      const panel = document.querySelector<HTMLElement>('.ib-co-dock')!;
+      const seen: string[] = [];
+      new MutationObserver(() => {
+        const at = Math.round(panel.getBoundingClientRect().width);
+        if (at === 480 && !panel.querySelector('[role="tab"][data-key="threads"]')!.checkVisibility()) seen.push('Threads folded at 480');
+      }).observe(panel, { subtree: true, childList: true, attributes: true });
+      return seen;
+    });
     await closeOf(fileTab(page, worker)).click();
     await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await expect.poll(width).toBe(480);
+    expect(await folded.jsonValue()).toEqual([]);
     await reach(page, fileTab(page, 'chat'));
     await expect(panel).toBeVisible();
     await expect.poll(width).toBe(360);
@@ -918,5 +945,60 @@ test('a scripted report stops behind Threads and returns without uploading again
     expect(uploads).toBe(1);
   } finally {
     await page.close();
+  }
+});
+
+// The person, 2026-12-20: "it feels like there's some type of like vertical scroll within that small little frame where the
+// artifacts show. There shouldn't be any vertical scrolling." A trackpad's swipe up or down carries a little sideways: over
+// the strip it moved the tiles and left the list where it was.
+test('a swipe up or down over the artifacts strip moves the Threads list; a sideways one moves the tiles', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await threadTab(page, 'threads').click();
+    const strip = dock(page).locator('[data-co-strip] ul');
+    await expect(strip.locator('li').first()).toBeVisible({ timeout: 30_000 });
+    // Rows enough that the list scrolls.
+    await page.addStyleTag({ content: '.ib-co-rows::after { content: ""; display: block; height: 3000px; }' });
+    const list = dock(page).locator('.ib-co-scroll').first();
+    expect(await strip.evaluate((el) => [getComputedStyle(el).overflowY, el.scrollHeight - el.clientHeight])).toEqual(['hidden', 0]);
+    const box = (await strip.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(6, 100);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+    expect(await strip.evaluate((el) => [el.scrollTop, el.scrollLeft])).toEqual([0, 0]);
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(150, 4);
+    await expect.poll(() => strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});
+
+// On a phone the tab's verdict sits in the full-view dock, which takes no presses: Approve did nothing, Contents under it.
+test("a phone: Approve on the chat's file that waits for approval sends the verdict, clear of Contents", async ({ browser }) => {
+  writeFileSync(join(folder, 'design', 'retry-spec.md'), '# Retry spec\n\n## Schedule\n\nFour tries over 14 days.\n\n## Stopping\n\nThe subscription pauses.\n');
+  await tool({ reply_to: chat, body: 'The retry spec, for your yes.', agent_host: 'pi', agent_session: PI, approval: 'design/retry-spec.md' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    const tile = chatPane(page).locator('[data-attachment-name="retry-spec.md"]').first();
+    await tile.tap();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    const approve = viewer(page).locator('[data-approval-primary]');
+    const contents = viewer(page).locator('[data-contents-open]');
+    await expect(approve).toBeVisible();
+    await expect(contents).toBeVisible();
+    const [a, c] = [(await approve.boundingBox())!, (await contents.boundingBox())!];
+    expect(a.y >= c.y + c.height || c.y >= a.y + a.height || a.x >= c.x + c.width || c.x >= a.x + a.width).toBe(true);
+    await approve.tap({ timeout: 5_000 });
+    await expect(viewer(page).locator('[data-approval-done]')).toHaveText('Approved');
+    await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
+    await expect(tile.locator('[data-approval="approved"]')).toHaveText('Approved');
+  } finally {
+    await context.close();
   }
 });

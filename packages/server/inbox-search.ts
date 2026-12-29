@@ -9,10 +9,12 @@
  *   boost, never a filter), `sort=best|newest` (best match, the default;
  *   newest: each group by its latest message first). The index (packages/shared/inbox/search.ts) is
  *   built on the first call, in slices that yield, so every other route keeps
- *   answering; a call that finds it still building waits a moment, then
- *   answers `indexing: true` with no groups, and the window asks again. An
+ *   answering; a call that finds it still building is held until it is ready
+ *   (2 s at most, or until its asker goes), then answers; past that it says
+ *   `indexing: true` with no groups, and the window asks again. An
  *   empty `q` with no filters answers `recent` (the threads the person looked
  *   at last) and `recent_searches`.
+ *   `thread=msg_…` scopes messages on the owning Inbox, never a merged search, and adds `hits`: every match's id, oldest first.
  * - `POST /api/inbox/search/recent`: the window's recent searches, written
  *   only when the person opens a result (`{ q }`) or clears them
  *   (`{ clear: true }`): the last 6 in `inbox/recent-searches.json`.
@@ -53,8 +55,8 @@ export const INBOX_SEARCH_RECENT_PATH = "/api/inbox/search/recent";
 /** Recent searches kept. */
 export const INBOX_RECENT_SEARCHES_MAX = 6;
 export const INBOX_RECENT_SEARCHES_FILE = "recent-searches.json";
-/** How long a search waits for a build in progress before answering `indexing: true`. */
-export const INBOX_SEARCH_BUILD_WAIT_MS = 250;
+/** How long a search is held for a build in progress before answering `indexing: true`. */
+export const INBOX_SEARCH_BUILD_WAIT_MS = 2_000;
 
 export interface InboxSearchRoutes {
   index: InboxSearchIndex;
@@ -137,11 +139,32 @@ function count(url: URL, name: string, min: number, max: number): number | null 
   return n;
 }
 
-export function createInboxSearchRoutes(input: { store: InboxStore; serverSession: string; index?: InboxSearchIndexOptions; machineWaitMs?: number }): InboxSearchRoutes {
+export function createInboxSearchRoutes(input: { store: InboxStore; serverSession: string; index?: InboxSearchIndexOptions; machineWaitMs?: number; buildWaitMs?: number }): InboxSearchRoutes {
   const { store, serverSession } = input;
   const index = new InboxSearchIndex(store, input.index);
 
-  const answerOf = async (url: URL): Promise<SearchBody> => {
+  /** Held until the index is ready, `buildWaitMs` passed or the asker went. A re-read of the store voids a build: the next one is waited for too. */
+  const heldForIndex = async (signal: AbortSignal): Promise<void> => {
+    if (index.ready() || signal.aborted) return;
+    let over = false;
+    let end = () => {};
+    const ended = new Promise<void>((resolve) => {
+      end = () => {
+        over = true;
+        resolve();
+      };
+    });
+    const timer = setTimeout(end, input.buildWaitMs ?? INBOX_SEARCH_BUILD_WAIT_MS);
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      while (!over && !index.ready()) await Promise.race([index.ensureBuilt(), ended]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", end);
+    }
+  };
+
+  const answerOf = async (url: URL, signal: AbortSignal, thread?: string): Promise<SearchBody> => {
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, INBOX_SEARCH_QUERY_MAX);
     const projectParam = url.searchParams.get("project");
     let project: string | null = null;
@@ -161,16 +184,10 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
     const tags = [...new Set(url.searchParams.getAll("tag").filter(Boolean))];
     if (tags.length > INBOX_SEARCH_TAGS_MAX || tags.some((tag) => !isInboxId("ini", tag))) throw new InboxError("validation_error", `tag: ini_ ids, at most ${INBOX_SEARCH_TAGS_MAX}.`, { field: "tag" });
     const recentSearches = (answer: InboxSearchAnswer) => (answer.recent ? { recent_searches: readRecentSearches(store.dir) } : {});
-    if (!index.ready()) {
-      // The build runs in slices; give a short query a chance to land on a finished index.
-      const building = index.ensureBuilt();
-      await Promise.race([building, new Promise((resolve) => setTimeout(resolve, INBOX_SEARCH_BUILD_WAIT_MS))]);
-      if (!index.ready()) {
-        return { serverSession, q, terms: [], took_ms: 0, indexing: true, threads: index.threadCount(), totals: null, groups: null, recent: null };
-      }
-    }
+    await heldForIndex(signal);
+    if (!index.ready()) return { serverSession, q, terms: [], took_ms: 0, indexing: true, threads: index.threadCount(), totals: null, groups: null, recent: null, ...(thread ? { thread } : {}) };
     // A skill emoji's reply reads as its words "🦃 /bro", as the thread draws it (inbox-search-shown.ts).
-    const answer = searchShownToPerson(index.search({ q, project, status, from, tags, group, offset, limit, current, sort }), store);
+    const answer = searchShownToPerson(index.search({ q, project, status, from, tags, group: thread ? "messages" : group, offset, limit, current, sort, thread }), store);
     return { serverSession, ...answer, ...recentSearches(answer) };
   };
 
@@ -205,10 +222,15 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
       if (url.pathname === INBOX_SEARCH_PATH) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        if (machines && url.searchParams.get("machines") === "1") {
-          return json(await searchAcrossMachines({ req, url, machines, serverSession, waitMs: input.machineWaitMs ?? INBOX_SEARCH_MACHINE_WAIT_MS, hasProject: (id) => Boolean(store.project(id)), answerOf }));
+        const thread = url.searchParams.get("thread");
+        if (thread !== null) {
+          if (!isInboxId("msg", thread)) return json({ error: "Invalid thread." }, 400);
+          return json(await answerOf(url, req.signal, thread));
         }
-        return json(await answerOf(url));
+        if (machines && url.searchParams.get("machines") === "1") {
+          return json(await searchAcrossMachines({ req, url, machines, serverSession, waitMs: input.machineWaitMs ?? INBOX_SEARCH_MACHINE_WAIT_MS, hasProject: (id) => Boolean(store.project(id)), answerOf: (own) => answerOf(own, req.signal) }));
+        }
+        return json(await answerOf(url, req.signal));
       }
       if (url.pathname === INBOX_SEARCH_RECENT_PATH) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);

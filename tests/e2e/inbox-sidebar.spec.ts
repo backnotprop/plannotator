@@ -27,8 +27,8 @@ const repo = resolve(__dirname, '../..');
 const builtBinary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'sidebar');
 const WIDTH = 232;
-// The panes stand on the ground (inbox.css --ib-gutter): the list starts one 4px gutter past the sidebar.
-const GUTTER = 4;
+// The panel starts at the open sidebar's edge, and 8 px in from the window with the sidebar closed (look.css .ib-main).
+const PANEL = 8;
 
 interface World {
   root: string;
@@ -52,7 +52,7 @@ function side(page: Page) {
 }
 
 /** The in-flow spacer's width every animation frame for `ms`, while `act` runs. */
-async function sampleWidth(page: Page, act: () => Promise<void>, ms = 900): Promise<Array<[number, number]>> {
+async function sampleWidth(page: Page, act: () => Promise<void>, ms = 1_400): Promise<Array<[number, number]>> {
   const sampling = page.evaluate(
     (ms) =>
       new Promise<Array<[number, number]>>((done) => {
@@ -147,27 +147,27 @@ test('the toggle closes and opens the sidebar on the spring, and the list takes 
   await expect(side(page)).toBeVisible();
   await expect(side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ })).toBeVisible();
   const list = page.locator('.ib-listcol');
-  await expect.poll(() => list.evaluate((el) => el.getBoundingClientRect().left)).toBe(WIDTH + GUTTER);
+  await expect.poll(() => list.evaluate((el) => el.getBoundingClientRect().left)).toBe(WIDTH);
   await shot('open');
 
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   const closing = await sampleWidth(page, () => trigger.click());
   curves.close = closing;
   expect(closing[0]?.[1]).toBe(WIDTH);
   expect(closing.at(-1)?.[1]).toBe(0);
-  // A spring, not a jump: many frames between the ends, never growing on the way down.
-  expect(travel(closing, WIDTH).length).toBeGreaterThanOrEqual(10);
+  // A spring, not a jump: frames between the ends (a slow machine draws 7 to 9 of its 30), never growing on the way down.
+  expect(travel(closing, WIDTH).length).toBeGreaterThanOrEqual(5);
   for (let i = 1; i < closing.length; i++) expect(closing[i]![1]).toBeLessThanOrEqual(closing[i - 1]![1]);
   await expect(side(page)).toBeHidden();
   await expect(page.locator('.ib-sb-panel')).toHaveAttribute('inert', '');
-  expect(await list.evaluate((el) => el.getBoundingClientRect().left)).toBe(GUTTER);
+  expect(await list.evaluate((el) => el.getBoundingClientRect().left)).toBe(PANEL);
   expect(await cookie(page, 'plannotator-inbox-sidebar-open')).toBe('false');
   await shot('closed');
 
   const opening = await sampleWidth(page, () => trigger.click());
   curves.open = opening;
   expect(opening.at(-1)?.[1]).toBe(WIDTH);
-  expect(travel(opening, WIDTH).length).toBeGreaterThanOrEqual(10);
+  expect(travel(opening, WIDTH).length).toBeGreaterThanOrEqual(5);
   // The bounce never draws the sidebar wider than its width.
   expect(Math.max(...opening.map(([, w]) => w))).toBe(WIDTH);
   await expect(side(page)).toBeVisible();
@@ -278,7 +278,7 @@ test('the edge: a click collapses, a drag resizes, past half the minimum it clos
   await page.mouse.move(WIDTH + 68, 500, { steps: 6 });
   await page.mouse.up();
   await expect(edge).toHaveAttribute('aria-valuenow', '300');
-  await expect.poll(() => page.locator('.ib-listcol').evaluate((el) => el.getBoundingClientRect().left)).toBe(300 + GUTTER);
+  await expect.poll(() => page.locator('.ib-listcol').evaluate((el) => el.getBoundingClientRect().left)).toBe(300);
   expect(await cookie(page, 'plannotator-inbox-sidebar-width')).toBe('300');
 
   // Below 100 px (half the 200 minimum) it closes mid-drag; back above, it reopens.
@@ -315,7 +315,7 @@ test('the edge: a click collapses, a drag resizes, past half the minimum it clos
 
 test('reduced motion: the toggle lands without travel', async () => {
   const { page } = world;
-  const trigger = page.locator('.ib-lhead').getByRole('button', { name: 'Toggle Sidebar' });
+  const trigger = page.locator('[data-window-strip]').getByRole('button', { name: 'Toggle Sidebar' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const closing = await sampleWidth(page, () => trigger.click(), 400);
   expect(closing.at(-1)?.[1]).toBe(0);

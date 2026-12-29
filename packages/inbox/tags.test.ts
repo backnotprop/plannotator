@@ -7,6 +7,7 @@ import type { TaggableModel, TaggableSession } from './api';
 import {
   TAG_READERS_GROUP,
   effectiveTagMode,
+  recipientTag,
   sendTagsByTarget,
   sentRecipientsWords,
   tagDeliveryLine,
@@ -21,6 +22,7 @@ import {
 import { tagTokenSpans } from './tagHighlight';
 import { mentionMatches, mentionToken, mentionTrigger } from '@plannotator/ui/utils/mentions';
 import { namedTagOptions } from './thread/useThreadSessions';
+import { swarmModel } from './swarm/SwarmAddList';
 
 const time = (iso: string) => iso.slice(11, 16);
 const live = (session: string, host: string, project: { id: string; name: string }, extra: Partial<TaggableSession> = {}): TaggableSession => ({
@@ -57,6 +59,13 @@ const model: TaggableModel = {
 };
 
 describe('the picker', () => {
+  test('an agent the Inbox started keeps its own name in the @ list, as one that is woken, and in the swarm list, as one that reads', () => {
+    const one: TaggableModel = { ...model, sessions: [live('con-1', 'conductor', infra, { started: true, name: 'Harbor helper' })] };
+    const rows = (m: TaggableModel) => tagOptions(m, null, billing.id, time).map((o) => [o.group, o.label, o.wakes]);
+    expect(rows(one)).toEqual([['Conductor', 'Harbor helper', true]]);
+    expect(rows(swarmModel(one))).toEqual([[TAG_READERS_GROUP, 'Harbor helper', false]]);
+  });
+
   test('rows: the owner first in its agent group, then the agents as they come, the readers last; labels say which session', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(options.map((o) => [o.group, o.label, o.owner, o.wakes, o.taggable])).toEqual([
@@ -130,6 +139,24 @@ describe('the picker', () => {
     expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
   });
 
+  test("the last reply's own agent, picked in the words or in a comment: named apart from the tags that wake", () => {
+    const options = tagOptions(model, 'cc-owner', billing.id, time);
+    const targets = [
+      { id: 'msg-a', owner: 'cc-two' },
+      { id: 'msg-b', owner: 'cc-owner' },
+    ];
+    const own = { recipient_tag: { host: 'claude-code', session: 'cc-owner', label: options.find((o) => o.id === 'cc-owner')!.label } };
+    expect(recipientTag(targets, ['pi-1', 'cc-owner'], new Map(), options)).toEqual(own);
+    expect(recipientTag(targets, [], new Map([['msg-a', ['cc-owner']]]), options)).toEqual(own);
+    expect(recipientTag(targets, ['pi-1'], new Map([['msg-a', ['cc-two']]]), options)).toEqual({});
+    expect(recipientTag(targets, ['cc-owner'], new Map(), null)).toEqual({});
+    // A long name is cut in the words: the label is what stands there, not the whole title.
+    const long = tagOptions({ ...model, sessions: model.sessions.map((s) => (s.session === 'cc-owner' ? { ...s, label: 'Move the billing webhooks to the new queue before Friday' } : s)) }, 'cc-owner', billing.id, time);
+    const cut = recipientTag(targets, ['cc-owner'], new Map(), long).recipient_tag!.label;
+    expect(cut).toContain('…');
+    expect(`@${cut}`).toBe(mentionToken(tagPeople(long).find((p) => p.id === 'cc-owner')!));
+  });
+
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(tagHeadsUp(options.find((o) => o.id === 'cc-two')!, 'reply')).toBe(
@@ -157,6 +184,7 @@ describe('a sent reply', () => {
     );
     const codex = { host: 'codex', session: 'c', wakes: false };
     expect(tagDeliveryLine(codex, 'Codex', undefined, time).text).toBe('Saved for Codex. It sees it the next time it reads this thread.');
+    expect(tagDeliveryLine({ ...codex, ended: true }, 'Codex', undefined, time).text).toBe("Codex was not woken. That session has ended; it gets this only if it's resumed.");
     expect(tagDeliveryLine({ ...codex, read_at: '2026-10-19T19:30:00.000Z' }, 'Codex', undefined, time).text).toBe('Codex read this thread, 19:30');
     // A woken Codex tag whose `codex queue` ran out of time may not have gone: saved, not queued.
     const woken = { host: 'codex', session: 'c', wakes: true };
@@ -238,6 +266,8 @@ describe('the reply box line (approval "inbox-tag-handoff", A2)', () => {
   test('no line for the owner alone; Hand off only for one agent; neither switch while an agent is not woken', () => {
     expect(tagModeLine([owner], 'ask')).toBeNull();
     expect(tagModeLine([herdr, pi], 'ask')!.links.map((l) => l.mode)).toEqual(['add']);
+    // Woken, but in Conductor's cloud it can neither read the thread nor write in it.
+    expect(tagModeLine([opt('con-1', 'Harbor helper', { host: 'conductor' })], 'handoff')).toEqual({ mode: 'ask', lead: 'Asks', names: 'Harbor helper', after: '', links: [] });
     expect(tagModeLine([pi, codex], 'ask')).toMatchObject({ names: 'Pi and Codex', links: [] });
     expect(tagModeLine([pi, codex], 'ask')!.after).toBe(" · Codex isn't woken: it sees your reply the next time it reads this thread");
   });

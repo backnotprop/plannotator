@@ -20,6 +20,7 @@
  */
 
 import { shellSpring } from '@plannotator/ui/components/shell';
+import { listWindowOf } from './listWindow/listWindow';
 
 /**
  * Where the thread covers the list (a phone, a stacked window): when does the
@@ -73,7 +74,7 @@ export const SETTLE_EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
  */
 export const SHOW_LIT_AFTER_SLIDE_MS = Math.max(SETTLE_MOVE_MS, SETTLE_ENTER_DELAY_MS + SETTLE_ENTER_MS);
 export const SHOW_LIT_MS = 3000;
-/** The id every settle animation carries, so a new settle can cancel the last one's. */
+/** The id every settle animation carries. */
 export const SETTLE_ANIMATION_ID = 'ib-settle';
 
 export interface Box {
@@ -134,7 +135,7 @@ export function listBody(root: ParentNode | null): HTMLElement | null {
 }
 
 /** The elements that move: each row (with its hover action), a phone's row, each section's band, and the Agents view's agent rows. */
-const MOVERS = ':scope > .ib-group > .ib-rw[data-row], :scope > .ib-group > .ib-mrow[data-thread-id], :scope > .ib-group > .ib-band, :scope > .ib-group > .ib-agh';
+const MOVERS = ':scope > .ib-group .ib-rw[data-row], :scope > .ib-group .ib-mrow[data-thread-id], :scope > .ib-group > .ib-band, :scope > .ib-group > .ib-agh';
 
 function keyOf(el: HTMLElement): string {
   const row = el.getAttribute('data-row') ?? el.getAttribute('data-thread-id');
@@ -160,7 +161,16 @@ export interface SettleSnapshot {
   elements: Map<string, HTMLElement>;
   bodyBox: Box;
   scrollTop: number;
+  /** Where a row was, drawn or not (listWindow.tsx); absent where every row is drawn. */
+  places?: Places;
 }
+
+type Places = (id: string) => { top: number; height: number } | null;
+/** Where the slide takes a row that is not drawn: its place, or just outside the edge it lies past. */
+const offEdge = (at: { top: number; height: number }, view: number) => Math.max(-at.height, Math.min(view, at.top));
+
+/** The animations each list's last settle started. Asking the list for them (`getAnimations`) walks every row it draws. */
+const playing = new WeakMap<HTMLElement, Animation[]>();
 
 /**
  * Stop a settle that is still playing (its rows jump to their places) and
@@ -169,8 +179,8 @@ export interface SettleSnapshot {
  */
 export function stopSettle(body: HTMLElement): void {
   for (const ghost of body.querySelectorAll('.ib-settle-ghost')) ghost.remove();
-  if (typeof body.getAnimations !== 'function') return;
-  for (const animation of body.getAnimations({ subtree: true })) if (animation.id === SETTLE_ANIMATION_ID) animation.cancel();
+  for (const animation of playing.get(body) ?? []) animation.cancel();
+  playing.delete(body);
 }
 
 /**
@@ -183,7 +193,7 @@ export function captureSettle(body: HTMLElement): SettleSnapshot {
   const elements = movers(body);
   const boxes = new Map<string, Box>();
   for (const [key, el] of elements) boxes.set(key, boxOf(el));
-  return { order: [...elements.keys()].filter((k) => k.startsWith('row:')).map((k) => k.slice(4)), boxes, elements, bodyBox: boxOf(body), scrollTop: body.scrollTop };
+  return { order: [...elements.keys()].filter((k) => k.startsWith('row:')).map((k) => k.slice(4)), boxes, elements, bodyBox: boxOf(body), scrollTop: body.scrollTop, places: listWindowOf(body)?.places() };
 }
 
 /**
@@ -196,31 +206,49 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
   const after = new Map<string, Box>();
   for (const [key, el] of now) after.set(key, boxOf(el));
   const bodyBox = boxOf(body);
-  const plan = planSettle(before.boxes, after, { top: bodyBox.top, bottom: bodyBox.top + bodyBox.height });
+  const was = new Map(before.boxes);
+  const rowOf = (key: string) => (key.startsWith('row:') ? key.slice(4) : null);
+  for (const [key, box] of after) {
+    const id = was.has(key) ? null : rowOf(key);
+    const at = id === null ? null : before.places?.(id);
+    if (at) was.set(key, { ...box, top: before.bodyBox.top + offEdge(at, before.bodyBox.height) });
+  }
+  const plan = planSettle(was, after, { top: bodyBox.top, bottom: bodyBox.top + bodyBox.height });
+  const places = listWindowOf(body)?.places();
+  /** On screen before and still in the list, past the rows drawn now: a copy slides off the edge by this much. */
+  const slides = new Map<string, number>();
+  const resized = Math.abs(bodyBox.width - before.bodyBox.width) > 2;
+  plan.leaves = plan.leaves.filter((key) => {
+    const id = rowOf(key);
+    const at = id === null ? null : places?.(id);
+    if (at && !resized) slides.set(key, bodyBox.top + offEdge(at, bodyBox.height) - before.boxes.get(key)!.top);
+    return !at;
+  });
   if (typeof HTMLElement.prototype.animate !== 'function') return plan;
+  const started: Animation[] = [];
+  playing.set(body, started);
   for (const { key, dx, dy } of plan.moves) {
     // Above what is fading in or out on its way (a row is positioned; z-index holds only while it moves).
-    now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
+    started.push(now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_MOVE_MS,
       easing: SETTLE_MOVE_EASE,
-    });
+    }));
   }
   for (const key of plan.enters) {
-    now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
+    started.push(now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_ENTER_MS,
       delay: SETTLE_ENTER_DELAY_MS,
       easing: SETTLE_EASE_OUT,
       fill: 'backwards',
-    });
+    }));
   }
-  for (const key of plan.leaves) {
+  for (const key of [...plan.leaves, ...slides.keys()]) {
     const source = before.elements.get(key);
-    const was = before.boxes.get(key)!;
+    const box = before.boxes.get(key)!;
     if (!source) continue;
-    // A copy of the row that left, drawn where it was and faded out: the slide
-    // shows where the rows went, the fade shows that this one left.
+    // A copy of the row, drawn where it was: faded out, it says the row left; slid off the edge, where it went.
     const ghost = source.cloneNode(true) as HTMLElement;
     for (const el of [ghost, ...ghost.querySelectorAll<HTMLElement>('*')]) {
       el.removeAttribute('data-row');
@@ -232,12 +260,18 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
     ghost.setAttribute('aria-hidden', 'true');
     ghost.setAttribute('inert', '');
     // In the list's content box (it scrolls with the rows), from where the row was when measured.
-    ghost.style.top = `${was.top - before.bodyBox.top + before.scrollTop}px`;
-    ghost.style.left = `${was.left - before.bodyBox.left}px`;
-    ghost.style.width = `${was.width}px`;
-    ghost.style.height = `${was.height}px`;
-    body.appendChild(ghost);
-    const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' });
+    ghost.style.top = `${box.top - before.bodyBox.top + before.scrollTop}px`;
+    ghost.style.left = `${box.left - before.bodyBox.left}px`;
+    ghost.style.width = `${box.width}px`;
+    ghost.style.height = `${box.height}px`;
+    // Never the list's own last child: the section before it would have every row styled again (WebKit: 0.9 s at 3,000 rows).
+    (body.querySelector(':scope > .ib-settle-end') ?? body).append(ghost);
+    const by = slides.get(key);
+    const fade =
+      by === undefined
+        ? ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' })
+        : ghost.animate([{ transform: 'none' }, { transform: `translate(0, ${by}px)` }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_MOVE_MS, easing: SETTLE_MOVE_EASE, fill: 'forwards' });
+    started.push(fade);
     const drop = () => ghost.remove();
     fade.onfinish = drop;
     fade.oncancel = drop;

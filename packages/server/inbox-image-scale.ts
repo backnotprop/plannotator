@@ -37,6 +37,14 @@ const WEBP_MAX_SIDE = 16_383;
 /** Pictures that could not be scaled, remembered so a failure is not paid again on every request. */
 const FAILED_MAX = 512;
 
+/**
+ * A picture answer's `Cache-Control`: kept for good when the address names the bytes served (`h`, the original's
+ * sha256, which the window knows), else revalidated on every use. A changed file has another hash, so another address.
+ */
+export function pictureCacheControl(url: URL | null, sha256: string | null | undefined): string {
+  return url && sha256 && url.searchParams.get("h") === sha256 ? "private, max-age=31536000, immutable" : "private, no-cache";
+}
+
 /** The width the request asks for, or null: absent, or not one the window uses. */
 export function inboxImageWidth(url: URL): number | null {
   const raw = url.searchParams.get("w");

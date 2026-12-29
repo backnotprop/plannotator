@@ -50,7 +50,7 @@ function mount(report: InboxConnectReport | null, notes: InboxNoteAutoAdd[] = []
   const seen = { dismissed: 0, settings: 0 };
   act(() => {
     root = createRoot(host!);
-    root.render(<ConnectLine report={report} notes={notes} onDismiss={() => seen.dismissed++} onSettings={() => seen.settings++} />);
+    root.render(<ConnectLine report={report} notes={notes} covered={false} onShown={() => {}} onDismiss={() => seen.dismissed++} onSettings={() => seen.settings++} />);
   });
   return { el: host!, seen };
 }

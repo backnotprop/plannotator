@@ -3,14 +3,13 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import { inboxSnoozeRunning, inboxSnoozeWhen, type InboxRowSnooze } from '@plannotator/core/inbox-snooze';
 import { InboxApiError, inboxApi, type ListModel } from './api';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 
 interface SnoozeHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
   threadRow: () => InboxListRow | null;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   say: (text: string) => void;
   armSlide: () => void;
@@ -23,11 +22,11 @@ interface SnoozeHost {
   snoozedThisLoad: { current: boolean };
 }
 
-export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad }: SnoozeHost) {
+export function snoozeWrites({ rowOf, threadRow, showError, showToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad }: SnoozeHost) {
   const restoreSnooze = async (threadId: string, snooze: InboxRowSnooze | null | undefined) => {
     if (!snooze || !inboxSnoozeRunning(snooze.until)) return;
     try {
-      await inboxApi.snooze(threadId, snooze.until, snooze.at);
+      await inboxApi.snooze(threadId, snooze.until, { at: snooze.at });
     } catch (cause) {
       showError(cause);
       return;
@@ -58,7 +57,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
       lead: 'Snoozed',
       detail: when,
       speech: `Snoozed “${row.subject ?? '(no subject)'}” until ${when}.`,
-      onUndo: () => void putSnooze(threadId, earlier, drawnBefore),
+      onUndo: () => putSnooze(threadId, earlier, drawnBefore),
     });
   };
   const moveSnoozedRow = (threadId: string): InboxListSection[] | null => {
@@ -73,14 +72,12 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
   const putSnooze = async (threadId: string, earlier: InboxRowSnooze | null, drawnBefore: InboxListSection[] | null = null) => {
     snoozeMoved.current.delete(threadId);
     try {
-      await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, earlier?.at);
+      await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, { at: earlier?.at });
     } catch (cause) {
-      showError(cause);
-      return;
+      return showError(cause);
     }
     await afterWrite();
     putSnoozedRowBack(threadId, drawnBefore);
-    dismissToast();
     say(earlier ? 'Snooze moved back.' : 'Unsnoozed.');
   };
   const putSnoozedRowBack = (threadId: string, drawnBefore: InboxListSection[] | null) => {
@@ -101,7 +98,8 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
     const earlier = (rowOf(threadId) ?? (threadRow()?.thread_id === threadId ? threadRow() : null))?.snoozed ?? null;
     const drawnBefore = snoozeMoved.current.get(threadId) ?? null;
     try {
-      await inboxApi.snooze(threadId, null);
+      // Before the list settles the row goes back to its own place, as Undo does.
+      await inboxApi.snooze(threadId, null, drawnBefore ? {} : undefined);
     } catch (cause) {
       showError(cause);
       return;
@@ -115,14 +113,12 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
       lead: 'Unsnoozed',
       speech: `Unsnoozed “${row.subject ?? '(no subject)'}”.`,
       onUndo: earlier
-        ? () => {
-            dismissToast();
-            void restoreSnooze(threadId, earlier).then(() => {
+        ? () =>
+            restoreSnooze(threadId, earlier).then(() => {
               if (!drawnBefore && !cameBack) return;
               const moved = moveSnoozedRow(threadId);
               if (moved) snoozeMoved.current.set(threadId, moved);
-            });
-          }
+            })
         : undefined,
     });
   };

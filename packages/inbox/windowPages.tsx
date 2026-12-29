@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import { lazyPart, PanePart } from './lazyParts';
-import { SidebarTrigger } from './shell/sidebar';
+import { PhoneSidebarTrigger } from './shell/sidebar';
 
 // Keep list, thread, Reply and Back in the entry. One import warms every other
 // page below, including each lazyPart's synchronous path for the first visit.
@@ -18,7 +18,7 @@ function page<P extends object>(title: string, select: (pages: typeof import('./
         loading={
           <section className="ib-listcol" aria-busy="true" data-page-loading="">
             <div className="ib-lhead">
-              <SidebarTrigger />
+              <PhoneSidebarTrigger />
               <h1>{title}</h1>
             </div>
             <div className="ib-lbody">

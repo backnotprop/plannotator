@@ -4,8 +4,8 @@
  * does, and Ship log opens the same log (newest first, with Stop) by the ⋯ button, or a phone's sheet.
  *
  * Which ship: one going in this thread, or one going on any computer for a pull request this thread has (an agent on
- * a linked computer ships it in its own thread there). Read only for a thread with pull requests (`pull_keys`, sent
- * only while Code review is on), from the same reads the Reviews list draws (data/ships.ts).
+ * a linked computer ships it in its own thread there). Read only for a thread with pull requests (`pull_keys`, which the
+ * pane drops while Code review is off, thread/reviewTies.ts), from the same reads the Reviews list draws (data/ships.ts).
  */
 import { Menu } from '@base-ui/react/menu';
 import { useMemo, useState, type ReactNode } from 'react';

@@ -70,6 +70,7 @@ import { codexQueueMessage } from "./inbox-codex-wake";
 import type { AgentEnvironment } from "./inbox-agents";
 import { checkQwenTrust, qwenTrustHome, qwenWakeToken } from "./inbox-qwen-trust";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One send (connect, write, the peer's close) may take this long. */
@@ -444,7 +445,8 @@ export function createInboxQwenWake(options: {
   };
 
   // ── Timers: retries, receipts that never came, a session coming back ──
-  const retryAt = new Map<string, { at: number; wait: number }>();
+  const retryAt = new Map<string, WakeRetry>();
+  const waits = createWakeWaits(join(store.dir, "qwen-wake-waits.json"));
   const receiptTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let comebackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -474,9 +476,8 @@ export function createInboxQwenWake(options: {
     }, options.comebackMs ?? INBOX_QWEN_COMEBACK_MS);
     unref(comebackTimer);
   };
-  const retryLater = (key: string) => {
-    const wait = Math.min((retryAt.get(key)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
-    retryAt.set(key, { at: now() + wait, wait });
+  const retryLater = (key: string, reached = true) => {
+    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), RETRY_FIRST_MS, RETRY_MAX_MS, reached));
   };
 
   // ── The receipts socket ──
@@ -504,6 +505,9 @@ export function createInboxQwenWake(options: {
   };
   const applyReceipt = (key: string, claim: Claim, status: unknown) => {
     const settle = () => {
+      // Answered: the later items of its thread may go now. A drop keeps its count of tries.
+      if (status !== "dropped" && status !== "expired") retryAt.delete(key);
+      void Promise.resolve().then(() => sweep());
       const timer = receiptTimers.get(key);
       if (timer) clearTimeout(timer);
       receiptTimers.delete(key);
@@ -691,20 +695,19 @@ export function createInboxQwenWake(options: {
       socket.on("close", () => finish(connected ? "sent" : "unreachable"));
     });
 
-  const sendOne = async (item: InboxMessage, session: string, record: InboxQwenSessionRecord, controller: string): Promise<void> => {
+  /** False: the item waits (or its receipt does), and the later ones of its thread with it (`sendInOrder`). */
+  const sendOne = async (item: InboxMessage, session: string, record: InboxQwenSessionRecord, controller: string): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = keyOf(id, session);
-    const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return;
     const from = await bindReceipts();
-    if (!from || stopped) return;
-    if (id === item.id && !store.handover.hand(item, session, "qwen")) return;
+    if (!from || stopped) return false;
+    if (id === item.id && !store.handover.hand(item, session, "qwen")) return true;
     try {
       mkdirSync(dir, { recursive: true });
       mkdirSync(claimPath(key));
     } catch {
       // Claimed already (another sweep, or before a restart).
-      return;
+      return true;
     }
     const msgId = randomUUID();
     const claim: Claim = { itemId: id, session, msgId, at: now(), state: "sent", pid: record.pid };
@@ -729,18 +732,18 @@ export function createInboxQwenWake(options: {
       // Never written: free to send again later (the session may be gone: the registry is read again).
       if (claims.get(key) === claim) dropClaim(key);
       forgetRegistry();
-      retryLater(key);
+      retryLater(key, result === "failed");
       if (result === "failed") log(`a reply could not be sent to Qwen Code session ${session}; trying again later.`);
-      return;
+      return false;
     }
-    retryAt.delete(key);
     if (result === "timeout") {
+      retryAt.delete(key);
       // The session accepted the connection and did not finish reading: it may still read it, so never twice.
       if (claim.state === "sent") {
         claim.state = "uncertain";
         persist(claim);
       }
-      return;
+      return true;
     }
     // Written: what became of it comes as a receipt; none in time, and it may not have gone.
     if (claim.state === "sent") {
@@ -752,10 +755,13 @@ export function createInboxQwenWake(options: {
         log(`Qwen Code did not confirm a reply to session ${session}; it is not sent again, and the session sees it when it reads the thread.`);
         // Qwen drops a frame without a word when the grant is gone: ask whether it still is.
         askTrust();
+        retryAt.delete(key);
+        void sweep();
       }, options.receiptTimeoutMs ?? INBOX_QWEN_RECEIPT_TIMEOUT_MS);
       unref(timer);
       receiptTimers.set(key, timer);
     }
+    return claims.get(key) === claim && claim.state !== "sent";
   };
 
   let sweeping: Promise<void> | null = null;
@@ -767,7 +773,9 @@ export function createInboxQwenWake(options: {
     if (sessions.size === 0 && claims.size === 0) return;
     const pending = store.pendingRepliesFor(sessions, { tags: true });
     const pendingKeys = new Set<string>();
-    const work: { item: InboxMessage; session: string; record: InboxQwenSessionRecord }[] = [];
+    const work = new Map<string, { record: InboxQwenSessionRecord; items: InboxMessage[] }>();
+    /** Threads with an item whose receipt is not in: Qwen may still drop it, so a later one would pass it. */
+    const unanswered = new Map<string, Set<string>>();
     let waitsForComeback = false;
     for (const [session, items] of pending) {
       for (const item of items) {
@@ -778,6 +786,7 @@ export function createInboxQwenWake(options: {
           retryAt.delete(key);
           continue;
         }
+        if (claims.get(key)?.state === "sent") unanswered.set(session, (unanswered.get(session) ?? new Set()).add(item.thread_id));
         if (claims.has(key) || refused.has(session)) continue;
         const record = ended.has(session) ? null : recordOf(session);
         if (!record) {
@@ -785,7 +794,9 @@ export function createInboxQwenWake(options: {
           continue;
         }
         if (!reachable(record)) continue;
-        work.push({ item, session, record });
+        const one = work.get(session) ?? { record, items: [] };
+        one.items.push(item);
+        work.set(session, one);
       }
     }
     // A claim whose item no longer waits (delivered, read, deleted) is done with; one awaiting its receipt or transiently hidden is kept.
@@ -794,11 +805,11 @@ export function createInboxQwenWake(options: {
       dropClaim(key);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
+    waits.keep(pendingKeys);
     const controller = token();
-    if (work.length > 0 && controller) {
-      for (const { item, session, record } of work) {
-        if (stopped) return;
-        await sendOne(item, session, record, controller);
+    if (controller) {
+      for (const [session, { record, items }] of work) {
+        await sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send: (item) => sendOne(item, session, record, controller), stopped: () => stopped, held: unanswered.get(session) });
       }
     }
     scheduleRetry();

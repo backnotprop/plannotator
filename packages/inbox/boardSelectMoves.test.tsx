@@ -8,7 +8,7 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
 import type { BoardPageProps } from './board/BoardPage';
-import { $, CARDS, LAPTOP, box, card, click, draw, hasDom, held, json, moveTo, net, pickedIds, restorers, useBoardHarness } from './boardSelect.fixtures';
+import { $, CARDS, CLAUDE, LAPTOP, OLD, box, card, click, draw, hasDom, held, json, moveTo, net, pickedIds, restorers, useBoardHarness } from './boardSelect.fixtures';
 
 const { BOARD_LAYOUT_COOKIE } = await import('./board/boardLayout');
 
@@ -175,4 +175,20 @@ test.if(hasDom)('in the List, a group folded away takes its picks with it: nothi
   expect($('[data-board-picked]')!.textContent).toBe('1 selected');
   await moveTo('done');
   expect(net.writes[0]!.moves.map((m) => m.card)).toEqual(['crd_dock']);
+});
+
+test.if(hasDom)('cards not picked up yet: the one its agent keeps stays picked and is named, the others move', async () => {
+  const sent = { at: OLD, to: CLAUDE, thread_id: 'msg_1' };
+  const waiting = ['Alpha export', 'Beta totals', 'Gamma rounding'].map((title, i) => card(`crd_w${i}`, title, 'in_progress', { sent, picked_up: false }));
+  for (const one of waiting) net.cards.set(one.id, one);
+  net.unsend = (id) => (id === 'crd_w1' ? json({ error: 'Take back the later messages of this thread first.', code: 'cannot_take_back' }, 409) : null);
+  const drawn = draw({ model: { serverSession: 's', cursor: 1, cards: waiting, dropped_unseen: 0, seen_seq: 10 } });
+  click($('[data-board-select="select"]')!);
+  for (const one of waiting) click(box(one.id));
+  await moveTo('in_review');
+  expect(net.writes.filter((w) => w.kind === 'bulk').map((w) => w.moves.map((m) => m.card))).toEqual([['crd_w0', 'crd_w2']]);
+  expect(net.cards.get('crd_w1')!.sent).toEqual(sent);
+  expect($('[role="alert"]')!.textContent).toBe('“Beta totals” did not move. Take back the later messages of this thread first.');
+  expect(pickedIds()).toEqual(['crd_w1']);
+  expect(drawn.toasts.at(-1)).toMatchObject({ lead: 'Moved to In review', detail: '2 cards' });
 });

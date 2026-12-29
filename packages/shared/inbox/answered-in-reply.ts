@@ -1,6 +1,6 @@
 import { hasInboxReplyOwnWords, inboxAnsweredQuote, inboxReplyOwnWords } from "./answered-words";
 import { inboxQuestionState, isInboxQuestionSupersedable, parseInboxSupersedeRef } from "@plannotator/core/inbox-questions";
-import { isInboxCoordinatorReply, isInboxNote, type InboxAnsweredInReply, type InboxAnsweredInReplyRequest, type InboxAuthor, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorReply, isInboxNote, type InboxAnsweredInReply, type InboxAnsweredInReplyRequest, type InboxAuthor, type InboxMessage, type InboxQuestionRecord, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 
 export interface InboxAnsweredView {
@@ -19,7 +19,7 @@ type AgentAuthor = Extract<InboxAuthor, { kind: "agent" }>;
 
 // Never their coordinator's answer or plan press (`isInboxCoordinatorReply`): those words are not the person's.
 const isPersonWords = (message: InboxMessage): boolean =>
-  message.author.kind === "person" && !isInboxNote(message) && !isInboxCoordinatorReply(message) && (message.reask?.length ?? 0) === 0 && !message.taken_back_at;
+  isPersonAuthor(message.author) && !isInboxNote(message) && !isInboxCoordinatorReply(message) && (message.reask?.length ?? 0) === 0 && !message.taken_back_at;
 
 const sameAgent = (a: AgentAuthor, b: AgentAuthor): boolean =>
   a.session !== null && a.session === b.session && (a.host ?? null) === (b.host ?? null) && (a.machine ?? null) === (b.machine ?? null);
@@ -104,7 +104,7 @@ export function planInboxAnsweredInReply(
       continue;
     }
     const asked = view.message(target.message_id);
-    if (!asked || asked.author.kind !== "agent") {
+    if (!asked || !isAgentAuthor(asked.author)) {
       refuse(`${ref}: no agent message ${target.message_id}.`);
       continue;
     }

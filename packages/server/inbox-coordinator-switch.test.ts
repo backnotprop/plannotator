@@ -17,6 +17,7 @@
  * - who is refused, and that nothing is written then.
  */
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { makeFakeT3Home } from "../../tests/helpers/fake-t3";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { agentAuthor } from "./inbox-mcp-read";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -224,6 +226,20 @@ describe("to an agent already running", () => {
     expect(w.store.threadMessageIds(chat.id)).toHaveLength(after);
     expect((await w.switchTo({ session: OLD, idempotency_key: "press-2" })).coordinator?.chat_agent?.session).toBe(OLD);
     expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
+  });
+
+  test("named with its host in front (`t3:<id>`, as its shell has it) it is the same agent, and an id that has a colon of its own still works alone", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const thread = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    await w.poll(thread, "t3");
+    expect((await w.switchTo({ session: `t3:${thread}` })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `claude-code:${OLD}` })).status).toBe(200);
+    expect((await w.switchTo({ session: thread })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `t3:${thread}` })).code).toBe("already_its_agent");
+    expect((await w.switchTo({ session: `codex:${OLD}` })).code).toBe("session_not_live");
   });
 
   test("refused, with nothing written: its own agent, one of its workers, another coordinator's agent, one that is not running", async () => {
@@ -616,6 +632,50 @@ describe("an agent T3 Code or Orca runs, which writes under an id of its own", (
     codex(w, "codex-own", "On it.", chat);
     expect(w.store.threadOwner(chat)?.session).toBe("codex-own");
     expect(await status(w, "codex-own")).toBe(200);
+  });
+
+  test("never switched, once its own agent wrote: a new subagent's words never take the chat, another agent in its T3 thread goes on with it", async () => {
+    const w = await world();
+    const T3 = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    const t3 = makeFakeT3Home(join(w.folder, "..", "home"), { "codex-back": T3 });
+    const db = new Database(join(t3.dir, "userdata", "statev2.sqlite"));
+    db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('sub', ?, 'node-1', 'codex', 'codex', 'codex', NULL, 'idle', 1, 1, 'now', ?)", [T3, JSON.stringify({ nativeThreadRef: { nativeId: "codex-sub" } })]);
+    db.close();
+    const launch = { id: "lch_own", agent: "codex", session_ref: null, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "codex", session: "launch:lch_own" }, launch, idempotency_key: "chat" }).message.id;
+    w.store.settleLaunch(chat, { to: { host: "t3", session: T3 }, session_ref: T3, delivered: true });
+    expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+    codex(w, "codex-own", "On it.", chat);
+    expect(w.store.threadOwner(chat)?.session).toBe("codex-own");
+
+    for (const sub of ["codex-sub", "codex-elsewhere"]) expect(codex(w, sub, "The rounding is fixed.", chat).coordinator_guest).toBe(true);
+    expect(w.store.threadOwner(chat)?.session).toBe("codex-own");
+    expect([await status(w, "codex-own"), await status(w, "codex-sub")]).toEqual([200, 403]);
+
+    w.say(T3, "Now on Claude.", chat, "t3");
+    expect(w.store.threadOwner(chat)?.session).toBe(T3);
+    codex(w, "codex-back", "Back on Codex.", chat);
+    expect(w.store.threadOwner(chat)?.session).toBe("codex-back");
+  });
+
+  test("never switched: its T3 thread went from Codex to Claude, so the commands show Claude, and `wake` asks whether Claude runs", async () => {
+    const w = await world();
+    const T3 = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    const launch = { id: "lch_own", agent: "codex", session_ref: null, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "codex", session: "launch:lch_own" }, launch, idempotency_key: "chat" }).message.id;
+    w.store.settleLaunch(chat, { to: { host: "t3", session: T3 }, session_ref: T3, delivered: true });
+    await w.poll("codex-own", "codex");
+    codex(w, "codex-own", "On it.", chat);
+    expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+    const { id } = await w.record();
+    const shown = async () => ((await w.command("ses-bystander", { verb: "coordinators" })) as unknown as { json: { coordinators: { agent: { host: string } | null }[] } }).json.coordinators[0]!.agent?.host;
+    expect(await shown()).toBe("codex");
+    w.clock.ahead = 10 * 60_000;
+    await w.poll(T3, "t3");
+    w.say(T3, "Now on Claude.", chat, "t3");
+    expect(await status(w, T3)).toBe(200);
+    expect(await shown()).toBe("t3");
+    expect((await w.command("ses-bystander", { verb: "wake", of: id })).text).toContain("running already");
   });
 
   test("a cancelled start does not shut out the chat's agent when its conversation goes on under a new id", async () => {

@@ -44,21 +44,20 @@ afterEach(() => {
 
 describe('the view in use', () => {
   test('each view is its own fact, counted once a UTC day, and again on the next day', () => {
-    countListViewInUse('grouped', DAY);
-    countListViewInUse('grouped', DAY + 60_000);
     countListViewInUse('list', DAY);
+    countListViewInUse('list', DAY + 60_000);
     countListViewInUse('agents', DAY);
-    expect(usageCountsWaitingForTests()).toEqual({ 'inbox.list.view_smart': 1, 'inbox.list.view_simple': 1, 'inbox.list.view_agents': 1 });
-    countListViewInUse('grouped', NEXT_DAY);
-    countListViewInUse('grouped', NEXT_DAY + 60_000);
-    expect(usageCountsWaitingForTests()['inbox.list.view_smart']).toBe(2);
-    expect(usageCountsWaitingForTests()['inbox.list.view_simple']).toBe(1);
+    expect(usageCountsWaitingForTests()).toEqual({ 'inbox.list.view_simple': 1, 'inbox.list.view_agents': 1 });
+    countListViewInUse('list', NEXT_DAY);
+    countListViewInUse('list', NEXT_DAY + 60_000);
+    expect(usageCountsWaitingForTests()['inbox.list.view_simple']).toBe(2);
+    expect(usageCountsWaitingForTests()['inbox.list.view_agents']).toBe(1);
   });
 });
 
 describe('switching the view', () => {
   test('picking another view counts a switch; picking the view already on counts nothing', () => {
-    writeListView('grouped');
+    writeListView('list');
     expect(usageCountsWaitingForTests()).toEqual({});
     writeListView('agents');
     expect(usageCountsWaitingForTests()).toEqual({ 'inbox.list.view_switched': 1 });

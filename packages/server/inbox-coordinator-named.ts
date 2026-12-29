@@ -16,7 +16,7 @@ import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { goalOf, type CoordinatorGoalOut } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, COORDINATOR_STATES, stateOf, threadName, threadOf, type CoordinatorThreadIn, type CoordinatorThreadOut } from "@plannotator/shared/inbox/coordinator-view";
-import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import { shellQuoted } from "@plannotator/shared/inbox/thread-agents";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
@@ -56,14 +56,14 @@ export interface NamedCoordinator {
 /** `ended`: the ended ones. One is found by its id; by its name it is refused, with the id to read it by. */
 export function namedCoordinator(named: string, all: readonly NamedCoordinator[], ended: readonly NamedCoordinator[] = []): NamedCoordinator {
   const wanted = named.trim();
-  const label = (c: NamedCoordinator) => `${ghostQuoted(c.name ?? "Coordinator")}${c.machine ? ` on ${c.machine.name}` : ""}`;
+  const label = (c: NamedCoordinator) => `${shellQuoted(c.name ?? "Coordinator")}${c.machine ? ` on ${c.machine.name}` : ""}`;
   const found = COORDINATOR_ID_RE.test(wanted) ? all.filter((c) => c.id === wanted) : all.filter((c) => c.name?.trim().toLowerCase() === wanted.toLowerCase());
   if (found.length === 1) return found[0]!;
-  if (found.length > 1) throw new InboxError("several_coordinators", `More than one coordinator is named ${ghostQuoted(wanted)}. Give its id: ${found.map((c) => `${c.id}${c.machine ? ` (on ${c.machine.name})` : ""}`).join(", ")}.`);
+  if (found.length > 1) throw new InboxError("several_coordinators", `More than one coordinator is named ${shellQuoted(wanted)}. Give its id: ${found.map((c) => `${c.id}${c.machine ? ` (on ${c.machine.name})` : ""}`).join(", ")}.`);
   const was = ended.find((c) => c.id === wanted || c.name?.trim().toLowerCase() === wanted.toLowerCase());
   if (was?.id === wanted) return was;
   if (was) throw new InboxError("coordinator_not_found", `${label(was)} has ended. To read it, give its id: ${was.id}.`);
-  throw new InboxError("coordinator_not_found", `No running coordinator is ${ghostQuoted(wanted)}. ${all.length ? `There ${all.length === 1 ? "is" : "are"}: ${all.slice(0, 20).map(label).join(", ")}${all.length > 20 ? ` and ${all.length - 20} more` : ""}. ` : ""}See them all: plannotator inbox coordinators.`);
+  throw new InboxError("coordinator_not_found", `No running coordinator is ${shellQuoted(wanted)}. ${all.length ? `There ${all.length === 1 ? "is" : "are"}: ${all.slice(0, 20).map(label).join(", ")}${all.length > 20 ? ` and ${all.length - 20} more` : ""}. ` : ""}See them all: plannotator inbox coordinators.`);
 }
 
 export interface CoordinatorOverview {

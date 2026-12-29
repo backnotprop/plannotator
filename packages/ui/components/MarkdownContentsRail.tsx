@@ -920,7 +920,7 @@ export function MarkdownContentsRail({
       if (reducedMotion || typeof node.animate !== 'function') return;
       node.animate(
         [
-          { backgroundColor: 'color-mix(in oklch, var(--primary) 16%, transparent)' },
+          { backgroundColor: 'color-mix(in oklab, var(--primary) 16%, transparent)' },
           { backgroundColor: 'transparent' },
         ],
         { duration: 1400, easing: 'ease-out' },

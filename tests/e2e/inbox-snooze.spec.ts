@@ -58,7 +58,12 @@ test.describe.configure({ mode: 'serial' });
 const row = (page: Page, id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
 const band = (page: Page) => page.locator('[data-section-id="snoozed"]');
 const bandButton = (page: Page) => band(page).locator('.ib-band');
-const groupOf = (page: Page, id: string) => row(page, id).evaluate((el) => el.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null);
+/** The section the thread's row carries, or the folded band it is drawn in; null when it is not drawn. */
+const groupOf = (page: Page, id: string) =>
+  row(page, id).evaluateAll((rows) => {
+    const group = rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+    return group === 'list' ? rows[0]!.getAttribute('data-section') : group;
+  });
 const inboxCount = (page: Page) => page.locator('.ib-nav-inbox .ib-n');
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
@@ -337,9 +342,6 @@ test('the return at its time: back in its own section (Quiet comes back as New),
   // A thread looked at sits in Quiet; its return brings it back as New.
   await row(page, threads.webhook).click();
   await page.locator('section.ib-pane').getByRole('button', { name: 'Close the thread' }).click();
-  // The list holds a seen row in New where it was read; read fresh, it is in Quiet.
-  await page.reload();
-  if ((await page.locator('[data-section-id="quiet"] .ib-band').getAttribute('aria-expanded')) !== 'true') await page.locator('[data-section-id="quiet"] .ib-band').click();
   await expect.poll(() => groupOf(page, threads.webhook)).toBe('quiet');
   // 12 s ahead: room for the band to show it first on a slow runner, before it comes back.
   await snoozeFromPage(page, threads.webhook, new Date(Date.now() + 12_000).toISOString());
@@ -349,6 +351,8 @@ test('the return at its time: back in its own section (Quiet comes back as New),
   const notice = page.locator('[data-inbox-notice]');
   await expect(notice).toContainText('1 new', { timeout: 30_000 });
   await notice.click();
+  // The row lands under the pointer, whose hover actions cover the clock.
+  await page.mouse.move(700, 880);
   await expect.poll(() => groupOf(page, threads.webhook)).toBe('new');
   await expect(row(page, threads.webhook)).toHaveClass(/\bib-u\b/);
   await expect(row(page, threads.webhook).locator('[data-snooze-back-mark]')).toBeVisible();

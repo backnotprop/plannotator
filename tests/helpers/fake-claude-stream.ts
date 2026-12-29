@@ -21,18 +21,24 @@
  *    (answered with a `control_response`, then a `result` of subtype `error_during_execution`);
  *  - `apiError`: the turn ends as one the API refused: an `assistant` message with `error` and the text, then a
  *    `result` with `is_error: true`;
+ *  - `limit`: the turn ends as one the plan's limit refused, `rate_limit_event` first when `resetsAt` is given. What a real
+ *    refusal leaves in the conversation is not known: `keeps` plays both;
  *  - otherwise the answer goes to the Inbox through the MCP server named `plannotator` in `--mcp-config` (its env's
  *    `FAKE_INBOX_MCP_URL`: the test's stand-in for `plannotator inbox mcp`), in the local fake's words:
  *    `Done: <the person's first line> (<PLANNOTATOR_LAUNCH>) [<tool> <outcome>, …]`, then `result` `success`.
  *
+ * The messages of a conversation are lines in `$HOME/.claude/projects/-work/<id>.jsonl`, as Claude Code's transcript has them.
  * A session is kept in `$HOME/.fake-claude/<id>`: `--session-id` of one that exists, or `--resume` of one that does
  * not, fails as Claude Code does (stderr, exit 1). stdin's end ends the process (0); SIGTERM ends it with 143.
+ * `-p <words>` with no session is one question of its own (the host's check of the sign-in): refused as a turn is while
+ * the sign-in is, else `OK`; logged apart from the starts.
  * Every start (argv, cwd, the whole env), turn text and control message is logged in the state folder. The real
  * Claude Code is never run.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "../../packages/core/inbox-permission";
 import { InboxStore } from "../../packages/shared/inbox/store";
 import { writeInboxRegistry } from "../../packages/shared/inbox/registry";
@@ -45,6 +51,7 @@ import { createRunSteps, type RunSteps } from "../../packages/server/inbox-run-s
 import { fakeBoat, FAKE_BOAT_KEY } from "./fake-boat";
 import { installFakeClaude, type FakeClaudeConfig } from "./fake-claude";
 import { stubBridge } from "./stub-bridge";
+import { writeWhole } from "./write-whole";
 
 export interface FakeClaudeStreamPrompt {
   tool_name: string;
@@ -68,8 +75,18 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
+  /** `false`: a message refused for the sign-in as its turn began is not kept in the conversation (what a real refusal leaves is not known); `"queued"`: kept as one taken into a running turn is. */
+  revokedKeeps?: boolean | "queued";
+  /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
+  limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
+  /** How long `--resume` takes to say that it finds no conversation. */
+  noConversationMs?: number;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
+  /** Claude Code takes a message and does not say so: `"late"`, only once it is interrupted; `"never"`, not before it ends. */
+  replay?: "late" | "never";
+  /** What is written to it now is never read. */
+  deaf?: boolean;
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -91,6 +108,10 @@ export interface FakeClaudeStream {
   turns(): { session: string; text: string }[];
   /** Every line the host wrote that was not a turn (control responses, interrupts). */
   inputs(): Record<string, any>[];
+  /** The checks of the sign-in alone (`-p` with no session), and whether each was refused. */
+  probes(): { argv: string[]; refused: boolean }[];
+  /** How many messages with `words` the conversation in a machine's `home` has. */
+  inConversation(home: string, session: string, words: string): number;
   /** The turns the agent took by itself, at a background job's end (`background`). */
   ownTurns(): { session: string }[];
   alive(pid: number): boolean;
@@ -111,13 +132,20 @@ fs.mkdirSync(sessions, { recursive: true });
 const fresh = flag("--session-id");
 const resumed = flag("--resume");
 const session = fresh || resumed;
+const refusedAt = (at) => { const before = config().revokedBefore; return before && at < before; };
+if (!session && argv[0] === "-p") {
+  const refused = refusedAt(Date.now());
+  log("probes.jsonl", { argv, refused: !!refused });
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: !!refused, result: refused ? "Failed to authenticate: OAuth token revoked." : "OK" }) + "\n");
+  process.exit(refused ? 1 : 0);
+}
 if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-json" || flag("--output-format") !== "stream-json") {
   process.stderr.write("fake claude: not a stream-json session\n");
   process.exit(2);
 }
 log("starts.jsonl", { pid: process.pid, argv, cwd: process.cwd(), env: { ...process.env } });
 if (fresh && fs.existsSync(path.join(sessions, fresh))) { process.stderr.write("Error: Session ID " + fresh + " is already in use.\n"); process.exit(1); }
-if (resumed && !fs.existsSync(path.join(sessions, resumed))) { process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
+if (resumed && !fs.existsSync(path.join(sessions, resumed))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().noConversationMs || 0); process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
 fs.appendFileSync(path.join(sessions, session), "");
 let mode = flag("--permission-mode") || "default";
 const model = flag("--model") || "claude-default";
@@ -132,13 +160,20 @@ const waiting = new Map();
 let interrupted = null;
 const turns = [];
 const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split("\n").filter(Boolean));
-const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
+const unsaid = [];
+const replay = (uuid) => config().replay ? void unsaid.push(uuid) : says(uuid);
+const says = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
 const startedAt = Date.now();
 const tick = String.fromCharCode(96);
 const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from " + tick + "claude setup-token" + tick + ", or unset it and run " + tick + "claude auth login" + tick + ".";
 let jobs = 0;
+// What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you left off." takes it up.
+const cutFile = path.join(sessions, session + ".cut");
+const transcript = path.join(sessions, "../.claude/projects/-work", session + ".jsonl");
+const saysTo = (text, uuid) => { fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: [{ type: "text", text }] }, uuid, sessionId: session }) + "\n"); };
+const cutOff = (value) => fs.writeFileSync(cutFile, JSON.stringify(value));
 /** A background shell of the turn's, and at its end the agent's own turn. */
 function leaveBackground(ms) {
   const id = "b" + (++jobs);
@@ -156,6 +191,7 @@ async function ownTurn() {
   out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash"], mcp_servers: [] });
   const revokedBefore = config().revokedBefore;
   if (revokedBefore && startedAt < revokedBefore) {
+    cutOff({ own: true });
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
   }
@@ -178,13 +214,30 @@ async function turn({ text, uuid }) {
   if (!initSaid) { initSaid = true; out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash", "Read", "Edit", "Write"], mcp_servers: inbox ? [{ name: "plannotator", status: "connected" }] : [] }); }
   const c = config();
   const header = /^Plannotator Inbox: .*\((msg_\w+)\)$/m.exec(text);
-  const replyTo = header ? header[1] : null;
+  let replyTo = header ? header[1] : null;
   let words = text;
+  const cut = !header && /Go on where you left off\./.test(text) && fs.existsSync(cutFile) ? JSON.parse(fs.readFileSync(cutFile, "utf8")) : null;
   if (header) { words = text.slice(header.index).split("\n\n").slice(1).join("\n\n").split("\n\n[for context")[0]; }
-  const first = words.split("\n")[0].slice(0, 60);
+  let first = words.split("\n")[0].slice(0, 60);
+  if (cut && !cut.own) ({ first, replyTo } = cut);
+  const limit = c.limit && (!c.limit.startedBefore || startedAt < c.limit.startedBefore) ? c.limit : null;
+  if (c.revokedKeeps === false && c.revokedBefore && startedAt < c.revokedBefore) {
+    if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
+  }
+  if (c.revokedKeeps === "queued") fs.mkdirSync(path.dirname(transcript), { recursive: true }), fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "attachment", attachment: { type: "queued_command", prompt: text }, uuid, sessionId: session }) + "\n");
+  else if (!limit || limit.keeps) saysTo(text, uuid);
+  if (limit) {
+    if (limit.keeps) cutOff(cut || { first, replyTo });
+    else if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
+    if (limit.resetsAt) out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: limit.resetsAt, rateLimitType: "five_hour" } });
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: limit.text }] }, error: "rate_limit", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: limit.text, num_turns: 1 });
+  }
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "Reading the request." }] }, parent_tool_use_id: null });
-  const outcomes = [];
-  for (const spec of c.prompts || []) {
+  const outcomes = (cut && cut.outcomes) || [];
+  for (const spec of (cut ? [] : c.prompts) || []) {
     if (interrupted) break;
     const id = "toolu_" + crypto.randomBytes(6).toString("hex");
     out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: spec.tool_name, input: spec.tool_input || {} }] }, parent_tool_use_id: null });
@@ -205,9 +258,11 @@ async function turn({ text, uuid }) {
   const revokedBefore = config().revokedBefore;
   const apiError = revokedBefore && startedAt < revokedBefore ? { error: "authentication_failed", text: REVOKED } : c.apiError || null;
   if (apiError) {
+    if (apiError.text === REVOKED) cutOff(cut || { first, replyTo, outcomes });
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: apiError.text }] }, error: apiError.error, parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: apiError.text, num_turns: 1 });
   }
+  if (cut) fs.rmSync(cutFile, { force: true });
   const tools = outcomes.length ? " [" + outcomes.join(", ") + "]" : "";
   const body = (c.answer || "Done") + ": " + first + " (" + ((inbox && inbox.env && inbox.env.PLANNOTATOR_LAUNCH) || "no launch") + ")" + tools;
   if (inbox && inbox.env && inbox.env.FAKE_INBOX_MCP_URL && replyTo) {
@@ -237,6 +292,7 @@ async function drain() {
 
 let buffer = "";
 process.stdin.on("data", (chunk) => {
+  if (config().deaf) return;
   buffer += chunk.toString("utf8");
   for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
     const line = buffer.slice(0, at);
@@ -261,6 +317,7 @@ process.stdin.on("data", (chunk) => {
     } else if (message.type === "control_request" && message.request && message.request.subtype === "interrupt") {
       interrupted = true;
       turns.length = 0;
+      if (config().replay === "late") for (const uuid of unsaid.splice(0)) says(uuid);
       process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id } }) + "\n");
     }
   }
@@ -277,7 +334,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   mkdirSync(bin, { recursive: true });
   mkdirSync(state, { recursive: true });
   const script = join(dir, "fake-claude-stream.cjs");
-  writeFileSync(script, SCRIPT);
+  writeFileSync(script, endsWithTest() + SCRIPT);
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nFAKE_CLAUDE_STREAM_STATE='${state}' exec '${process.execPath}' '${script}' "$@"\n`);
   chmodSync(join(bin, "claude"), 0o755);
   writeFileSync(join(state, "config.json"), "{}");
@@ -293,10 +350,15 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   return {
     bin,
     state,
-    set: (config) => writeFileSync(join(state, "config.json"), JSON.stringify(config)),
+    set: (config) => writeWhole(join(state, "config.json"), JSON.stringify(config)),
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
+    probes: () => lines<{ argv: string[]; refused: boolean }>("probes.jsonl"),
+    inConversation: (home, session, words) => {
+      const file = join(home, ".claude", "projects", "-work", `${session}.jsonl`);
+      return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line.includes(words)).length : 0;
+    },
     ownTurns: () => lines<{ session: string }>("own-turns.jsonl"),
     alive(pid) {
       try {
@@ -325,7 +387,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "deaf" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;
@@ -334,8 +396,11 @@ export interface ClaudeWorldOptions {
   tools?: LaunchBoatTools;
   choice?: { model?: string; effort?: string };
   runSteps?: RunSteps;
+  /** How long before each try for a renewed sign-in (`LaunchBoat.signInTries`), in ms. */
+  signInTries?: readonly number[];
   /** The engine's clock (the run line's "silent"). */
   now?: () => number;
+  boatLinked?: () => boolean;
   cleanup: (undo: () => void | Promise<void>) => void;
 }
 
@@ -419,9 +484,13 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     log: () => {},
     selfCommand: [process.execPath, hook],
     runSteps,
-    lookAgain: () => void wake.sweep(),
+    lookAgain: (started) => {
+      if (started) wake.startedAgain(started);
+      void wake.sweep();
+    },
+    ...(options.boatLinked ? { boatLinked: options.boatLinked } : {}),
     ...(options.now ? { now: options.now } : {}),
-    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, home: (id) => boat.machines.get(id)!.home }),
+    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, ...(options.signInTries ? { signInTries: options.signInTries } : {}), home: (id) => boat.machines.get(id)!.home }),
   });
   launch = makeLaunch();
   cleanup(() => launch.stop());
@@ -435,6 +504,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
     confirms: true,
+    ...(options.now ? { now: options.now } : {}),
     log: () => {},
   });
   wake = makeWake();

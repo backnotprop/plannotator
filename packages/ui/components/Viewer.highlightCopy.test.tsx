@@ -6,8 +6,7 @@
  * Failures to catch: with the selection's composer open (focus in its empty
  * textarea, or on the page outside it) the copy carries nothing; Comment mode
  * (composer with no toolbar) carries nothing; the toolbar stage stops copying;
- * the copy grows an html part (rich text is the toolbar's Copy button alone,
- * the owner's call on #2191); text the person selected in the textarea is
+ * the copy carries Markdown syntax or loses its html part; text the person selected in the textarea is
  * overwritten by the highlight; another field on the page (an Inbox reply
  * box) loses its own copy while a composer with words in it stays open; a
  * copy with no highlight (or after the composer closed) takes the clipboard;
@@ -152,11 +151,13 @@ test.skipIf(!hasDom)('text the person selected in the textarea copies natively',
   expect(copyAt(area)).toMatchObject({ prevented: false, plain: undefined });
 });
 
-test.skipIf(!hasDom)('with rich copy on, the composer-stage copy is still plain text, as at the toolbar stage', async () => {
+test.skipIf(!hasDom)('the composer-stage copy is the words as shown with the rendered HTML beside them, as at the toolbar stage', async () => {
   richCopyPolicy!.setRichCopyEnabled(true);
   const el = await mount();
   const area = await openComposerFromToolbar(el);
-  expect(copyAt(area)).toEqual({ prevented: true, plain: SELECTED, html: undefined });
+  const copied = copyAt(area);
+  expect(copied).toMatchObject({ prevented: true, plain: SELECTED });
+  expect(copied.html).toContain('<strong>two, four</strong>');
 });
 
 test.skipIf(!hasDom)('with no highlight, Ctrl+C is the browser\'s own', async () => {

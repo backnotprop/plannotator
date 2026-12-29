@@ -157,6 +157,14 @@ describe("resolveReferenceLinks (#923)", () => {
   });
 });
 
+describe("resolveReferenceLinks — comments over several lines", () => {
+  test("a definition in a comment defines nothing; one right under the comment does", () => {
+    expect(resolveReferenceLinks("<!--\n[a]: https://old.example\n-->\n[b]: https://e.com\n\n[a] [b]")).toBe(
+      "<!--\n[a]: https://old.example\n-->\n\n\n[a] [b](https://e.com)",
+    );
+  });
+});
+
 describe("resolveReferenceLinks — owner review fixups (PR #1168)", () => {
   test("does not rewrite a reference inside a fence indented 4+ spaces (block parser still treats it as code)", () => {
     // The block parser detects a fence via `trimmed.startsWith('```')` after a
@@ -653,8 +661,8 @@ describe("parseMarkdownToBlocks — tables", () => {
     expect(parseMarkdownToBlocks("a \\| b\n--- | ---").map((b) => b.type)).toEqual(["paragraph"]);
   });
 
-  test("a heading, quote or list item with a pipe ends a table without outer pipes", () => {
-    for (const next of ["- x | y", "1. x | y", "# h | i", "> q | r"]) {
+  test("a heading, quote, list item or comment with a pipe ends a table without outer pipes", () => {
+    for (const next of ["- x | y", "1. x | y", "# h | i", "> q | r", "<!-- x | y -->"]) {
       const blocks = parseMarkdownToBlocks(`a | b\n--- | ---\n1 | 2\n${next}`);
       expect(blocks[0]).toMatchObject({ type: "table", content: "a | b\n--- | ---\n1 | 2" });
       expect(blocks).toHaveLength(2);
@@ -1040,7 +1048,7 @@ describe("parseMarkdownToBlocks — setext headings (CommonMark)", () => {
     expect(blocks.map((b) => b.startLine)).toEqual([1, 3, 5]);
   });
 
-  test("`---` under a sentence, a longer paragraph or a `|` line is a paragraph and a divider; under a short title it is a heading", () => {
+  test("`---` under a sentence, a longer paragraph, a `|` line or a comment is a paragraph and a divider; under a short title it is a heading", () => {
     // Each case sits under `intro` and a blank line, so its text starts on line 3.
     // [above the underline, underline, blocks after `intro`: type, content, level, source lines]
     type Row = [string, string, Array<[string, string, number, number, number]>];
@@ -1057,6 +1065,7 @@ describe("parseMarkdownToBlocks — setext headings (CommonMark)", () => {
       sentence("**Phase 1 is done.**"),
       sentence("_Phase 1 is done._"),
       sentence("a | b"),
+      sentence("<!-- Rollout -->"),
       ["We ship Phase 1\non Monday", "---", [["paragraph", "We ship Phase 1\non Monday", 0, 3, 4], ["hr", "", 0, 5, 5]]],
       ["Rollout plan", "---", [["heading", "Rollout plan", 2, 3, 3]]],
       ["We ship Phase 1 on Monday.", "===", [["heading", "We ship Phase 1 on Monday.", 1, 3, 3]]],
@@ -2267,6 +2276,16 @@ describe("exportAnnotations — line labels", () => {
     const output = exportAnnotations(blocks, anns);
     expect(output).not.toMatch(/\(line/);
     expect(output).toContain("[In diff content]");
+  });
+
+  test("a comment over several lines counts in the lines of the text after it", () => {
+    const commented = parseMarkdownToBlocks("<!--\nnotes\n\n- more\n-->\nShown text\n\nNext");
+    const on = (originalText: string) => {
+      const blockId = commented.find((b) => b.content.includes(originalText))!.id;
+      return exportAnnotations(commented, [{ blockId, type: "COMMENT", text: "ok", originalText, startOffset: 0 }]);
+    };
+    expect(on("Shown text")).toContain("(lines 1–6)");
+    expect(on("Next")).toContain("(line 8)");
   });
 
   test("sourceConverted adds caveat", () => {

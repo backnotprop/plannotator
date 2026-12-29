@@ -6,7 +6,8 @@
  * registered by that name, not for a `tool.*` glob (#3915), and the main mod
  * keeps no glob (#4752), so behind Claude Code's guard (Team and Enterprise
  * logins, early-run.ts) a held `plannotator` call or taken-over Bash command
- * opens only there. Claude Code before 2.1.326
+ * opens only there, and a `plannotator_inbox` call the mod passed on is
+ * answered only there. Claude Code before 2.1.326
  * has no `tool.run` and refuses a whole hooks module that names it; kept here,
  * only this small module is refused on those engines and the main
  * `plannotator` plugin (apps/hook/hooks/mod/register.ts) loads.
@@ -17,6 +18,12 @@
  * main plugin has no `tool.run` hook of its own, nor a `tool.*` glob (#4752),
  * so on every engine this is the only way a held call opens. With no main
  * plugin, the mod off, or no answer, the call goes on untouched.
+ *
+ * It also adds a named action of its own in `engine.create`,
+ * `$.plannotatorRunCompanion.hears()`: the tools this hook hears. The mod
+ * passes a `plannotator_inbox` call on to the session's check only where that
+ * list names the Inbox tool, so behind an older companion, whose hook does not
+ * hear it, the Inbox tool is still answered at `tool.call`.
  *
  * No dependency link between the two plugins: on Claude Code 2.1.287 an update
  * that adds one does not install it and marks the main plugin failed. The
@@ -36,7 +43,12 @@
  * literal and the hook a function literal, as the engine requires.
  */
 export function register(on: any) {
-  on('tool.run', { tool: ['Bash', /^mcp__.+__plannotator$/] }, async ($: any, e: any, next: any) => {
+  // The tools the tool.run hook below hears, which the mod reads before it passes an Inbox call on.
+  on('engine.create', async ($: any, e: any, next: any) => {
+    const built = await next(e)
+    return { ...built, plannotatorRunCompanion: { hears: async () => ['Bash', 'plannotator', 'plannotator_inbox'] } }
+  })
+  on('tool.run', { tool: ['Bash', /^mcp__.+__plannotator(_inbox)?$/] }, async ($: any, e: any, next: any) => {
     let answer: unknown
     try {
       // Asked first with no call: the action answers nothing, and where there is

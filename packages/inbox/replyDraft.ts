@@ -55,7 +55,7 @@ import { countUsage } from './usageApi';
 import { heldOffered, heldOfferEnds, heldSettling, offerHeld, resetHeldOffersForTests, settleHeld } from './replyDraftHeldOffer';
 import { useCallback, useEffect, useRef } from 'react';
 import { useDraftView } from './replyDraftView';
-import { INBOX_DRAFT_BODY_MAX, type InboxReplyDraft } from '@plannotator/core/inbox-types';
+import { INBOX_DRAFT_BODY_MAX, type InboxReplyDraft, type InboxReplyDraftTag } from '@plannotator/core/inbox-types';
 import {
   applyReplyDraftFileOps,
   composeReplyDraftFileOps,
@@ -160,6 +160,8 @@ const keepingMine = new Map<string, string>();
  * that goes meanwhile (Reload anyway, a tab ended) would otherwise lose them.
  */
 const onTheirWay = new Map<string, QueuedSave>();
+/** Per thread: its newest save, until it ends; a pane that opens the thread reads the draft after it. */
+const ending = new Map<string, Promise<void>>();
 /** Per thread: what this page keeps in the browser for it now (replyWordsKept.ts). */
 const keptHere = new Map<string, KeptWords>();
 /** Threads whose words an earlier page kept in the browser were looked for (once per thread, as it first opens). */
@@ -247,7 +249,7 @@ function replyDraftUnsaved(): boolean {
  * on their way are left to end (their counts are theirs); this page's localStorage is the test's to keep or clear.
  */
 function resetReplyDraftPageForTests(): void {
-  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, remoteWords, baseKnown, keepingMine, onTheirWay, keptHere]) kept.clear();
+  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, remoteWords, baseKnown, keepingMine, onTheirWay, ending, keptHere]) kept.clear();
   landings.clear();
   tooLongThreads.clear();
   refusedThreads.clear();
@@ -356,6 +358,9 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    */
   const quotes = useRef(new Map<string, { of: string; words?: string } | null>());
   const quoteOf = (target: string): { quote?: { of: string; words?: string } | null } => (quotes.current.has(target) ? { quote: quotes.current.get(target) ?? null } : {});
+  /** Per thread: the agents the box's words tag (`tags`); each save of that thread names them. No entry: the draft keeps its own still standing. */
+  const tagLists = useRef(new Map<string, readonly InboxReplyDraftTag[]>());
+  const tagsOf = (target: string): { tags?: readonly InboxReplyDraftTag[] } => (tagLists.current.has(target) ? { tags: tagLists.current.get(target) } : {});
 
   const generationOf = (target: string) => generations.current.get(target) ?? 0;
   const bump = (target: string) => generations.current.set(target, generationOf(target) + 1);
@@ -685,7 +690,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
         let answer: { draft: InboxReplyDraft | null };
         sentWords.current.set(target, text);
         try {
-          answer = await storeRef.current.save(target, { body: text, base: over.base, baseBody: baseBody ?? null, files: ops, ...aimOf(target), ...quoteOf(target), ...replyMentionsSave(target, text) }, { keepalive: false });
+          answer = await storeRef.current.save(target, { body: text, base: over.base, baseBody: baseBody ?? null, files: ops, ...aimOf(target), ...quoteOf(target), ...tagsOf(target), ...replyMentionsSave(target, text) }, { keepalive: false });
         } catch (cause) {
           if (codeOf(cause) === 'validation_error') {
             // Refused: not saved. For its size (the Inbox's own limit, a `body:` refusal) the line above the box
@@ -782,9 +787,12 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
         lastSaveEnded = Date.now();
         // Answered: its words are saved, or kept above as not saved or a conflict's. A newer save keeps its own.
         if (onTheirWay.get(target) === save) onTheirWay.delete(target);
+        if (ending.get(target) === ended) ending.delete(target);
         unsavedChanged();
       }
     });
+    const ended = chain.current;
+    ending.set(target, ended);
   }, []);
 
   /** Save what waits now (leaving the thread, the page going away). */
@@ -849,7 +857,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     // opened meanwhile holds them, so a key typed there goes after them, never in their place.
     holdFailed(threadId);
     setState({ loadedFor: null, draft: null, conflict: null, tooLong: tooLongThreads.has(threadId), failed: refusedThreads.has(threadId), unsaved: conflicts.current.get(threadId) ?? unsavedOf(threadId) });
-    void chain.current.then(async () => {
+    void chain.current.then(() => ending.get(threadId)).then(async () => {
       let tookBack = false;
       try {
         // Words an earlier page of this browser kept for the thread (a tab the browser ended) are this page's again, and
@@ -941,7 +949,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
       // `base_body`, as any save names it: the words of this window's last save SENT (it may have landed without its
       // answer), never words queued behind it; words that did not land, saved again, name only themselves.
       void storeRef.current
-        .save(next.threadId, { body: next.text, base: over.base, baseBody: given ? next.text : (sentWords.current.get(next.threadId) ?? null), files: ops, ...aimOf(next.threadId), ...quoteOf(next.threadId), ...replyMentionsSave(next.threadId, next.text) }, { keepalive: true })
+        .save(next.threadId, { body: next.text, base: over.base, baseBody: given ? next.text : (sentWords.current.get(next.threadId) ?? null), files: ops, ...aimOf(next.threadId), ...quoteOf(next.threadId), ...tagsOf(next.threadId), ...replyMentionsSave(next.threadId, next.text) }, { keepalive: true })
         .catch(() => {});
       sentWords.current.set(next.threadId, next.text);
       keptAlive.current = { threadId: next.threadId, text: next.text, ops, generation: generationOf(next.threadId), over };
@@ -1444,6 +1452,11 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     quotes.current.set(current.current, value ? { ...value } : null);
   }, []);
 
+  /** The agents the box's words tag: the open thread's next saves name them, so the draft comes back tagging them. */
+  const tags = useCallback((value: readonly InboxReplyDraftTag[]) => {
+    tagLists.current.set(current.current, value.map((tag) => ({ ...tag })));
+  }, []);
+
   /**
    * Restore draft, or the box's first edit while the offer stands: the offered draft (null: none), whether words were
    * typed since it came (`typed`) and the box's words when it came (`from`). A save queued before this carried words the
@@ -1464,7 +1477,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     return draft ? { draft, typed, from } : null;
   }, []);
 
-  return { ...view.read(), view, restoreOffer, save, saveNow, flush, discard, sent, waiting, unsavedNow, wordsNow, claim, release, keepRefused, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
+  return { ...view.read(), view, restoreOffer, save, saveNow, flush, discard, sent, waiting, unsavedNow, wordsNow, claim, release, keepRefused, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote, tags };
 }
 
 return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };

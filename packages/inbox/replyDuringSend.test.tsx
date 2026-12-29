@@ -113,6 +113,20 @@ function holdReplies(landed = false): () => void {
   return () => { setWriteIdleForTests(LIMIT); release(); };
 }
 
+/** Reply to the thread's first message: the arrow in a coordinator chat, else ⋯'s first item (this file's pane is a phone's). */
+async function replyToFirst(el: HTMLElement): Promise<void> {
+  const arrow = el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`);
+  if (arrow) return act(() => arrow.click());
+  const more = el.querySelector<HTMLButtonElement>(`[data-message-more="${THREAD}"]`)!;
+  await act(async () => {
+    more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    more.click();
+  });
+  await until(() => !!document.querySelector('[data-reply-item]'), LIMIT);
+  await act(async () => document.querySelector<HTMLElement>('[data-reply-item]')!.click());
+}
+
 /** The Draft line's Discard (a phone, above the box; this file's pane is a phone's): null when none is drawn, else whether it can be pressed. */
 function discardable(el: HTMLElement): boolean | null {
   const button = el.querySelector<HTMLButtonElement>('[data-draft-stamp] [data-draft-discard]');
@@ -648,7 +662,7 @@ for (const chat of [true, false]) {
     if (!chat) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
     const lines = ['Second', 'Third', 'Fourth', 'Fifth'];
     try {
-      act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+      await replyToFirst(el);
       const file = attachFile(el, `upl_second_${chat}`);
       try {
         await settle(2);
@@ -796,7 +810,7 @@ test.skipIf(!hasDom)('Send at the same spot after reopening with a quote is a fr
     performance.now = () => at;
     clickSend();
     await until(() => stored.size === 1 && !sendingNow(el), LIMIT * 6);
-    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+    await replyToFirst(el);
     type(el, 'Which terms?');
     expect(state(el)).toEqual({ words: 'Which terms?', line: null, sendable: true });
     expect(el.querySelector('[data-reply-quote]')).not.toBeNull();

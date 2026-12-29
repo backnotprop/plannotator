@@ -79,7 +79,7 @@ export function inboxMaskCredentials(text: string): string {
     if (verb < 0) continue;
     const at = words.slice(verb + 1).findIndex((word, i, rest) => {
       const name = word[0].replace(/^["']|["']$/g, "");
-      const tail = name.match(/[\w.-]+$/)?.[0];
+      const tail = name.match(/(?<![\w.-])[\w.-]+$/)?.[0];
       return !!rest[i + 1] && !name.startsWith("-") && !name.includes("=") && !rest[i + 1]![0].startsWith("-") && !!tail && privateOption(tail);
     });
     if (at >= 0) end = Math.min(end, part.index! + words[verb + 1 + at + 1]!.index!);

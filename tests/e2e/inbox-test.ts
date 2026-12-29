@@ -25,14 +25,22 @@ async function prepare(context: BrowserContext): Promise<BrowserContext> {
   context.on('close', () => contexts.delete(context));
   await context.addInitScript(() => {
     (window as { __plannotatorInboxHeld?: object }).__plannotatorInboxHeld = {};
-    // The specs were written for Smart groups, the default until Simple list took its place (listView.ts): each
-    // browser starts as a person who picked Smart groups, unless the spec picked a view itself.
-    try {
-      if (!/(?:^|; )plannotator-inbox-list-view=/.test(document.cookie)) document.cookie = 'plannotator-inbox-list-view=grouped; path=/; max-age=31536000; SameSite=Lax';
-    } catch {
-      // A page with no cookies (about:blank, a data: URL).
-    }
   });
+  // WebKit knows no clipboard permission and asks the person before a page reads: there the page reads back what it wrote.
+  const grant = context.grantPermissions.bind(context);
+  context.grantPermissions = async (permissions, options) => {
+    const others = permissions.filter((one) => !one.startsWith('clipboard-'));
+    if (context.browser()?.browserType().name() !== 'webkit' || others.length === permissions.length) return grant(permissions, options);
+    if (others.length) await grant(others, options);
+    await context.addInitScript(() => {
+      let text = '';
+      const { clipboard } = navigator;
+      if (!clipboard) return;
+      clipboard.writeText = async (next) => void (text = next);
+      clipboard.write = async ([item]) => void (text = item?.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : text);
+      clipboard.readText = async () => text;
+    });
+  };
   return context;
 }
 

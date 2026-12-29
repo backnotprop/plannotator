@@ -888,24 +888,24 @@ test('on, with the Board off: the row, and the list by whose move it is, the sta
   await expect(list.locator('[data-reviews-fold="not_reviewed"]')).toHaveAttribute('aria-expanded', 'true');
 });
 
-test("compact rows (approval inbox-reviews-compact-list): one 30px line each, the open row's second line, a stack unfolded, a phone", async () => {
+test("compact rows (approval inbox-reviews-compact-list): one 36px line each, the open row's second line, a stack unfolded, a phone", async () => {
   const { page } = world;
   const list = page.locator('[data-pulls-list]');
   const asks = list.locator('[data-pulls-row="github.com/northwind/web-app#880"]');
   await asks.click();
   await expect(asks.locator('[data-reviews-line2]')).toBeVisible();
   await page.mouse.move(0, 0);
-  // Measured: a closed row is one 30px line, the open one grows its second line; no title wraps.
+  // Measured: a closed row is one 36px line, the open one grows its second line; no title wraps.
   const rows = await list.locator('[data-reviews-row]').evaluateAll((els) =>
     els.map((el) => ({ open: el.getAttribute('aria-current') === 'true', height: el.getBoundingClientRect().height, title: el.querySelector('.ib-rvr-t')!.getBoundingClientRect().height })),
   );
   for (const row of rows) {
     if (row.open) expect(row.height).toBeGreaterThan(44);
-    else expect(Math.round(row.height)).toBe(30);
+    else expect(Math.round(row.height)).toBe(36);
     expect(row.title).toBeLessThanOrEqual(20);
   }
   const open = rows.find((row) => row.open)!;
-  console.log(`compact rows: closed ${rows.find((row) => !row.open)!.height}px, open ${open.height}px, ${Math.floor(800 / 30)} closed rows per 800px`);
+  console.log(`compact rows: closed ${rows.find((row) => !row.open)!.height}px, open ${open.height}px, ${Math.floor(800 / 36)} closed rows per 800px`);
   // No focus ring in a picture: a ring left by the keyboard steps reads like a highlight, which selection never is.
   const proof = async (name: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -929,13 +929,13 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   const unfold = list.locator(`[data-reviews-stack-toggle="${STACK_ID}"]`);
   const stackRow = list.locator(`[data-reviews-row][data-pulls-row="${STACK_ID}"]`);
-  // The count's hit area: the row's full 30px and a little to each side, though it draws 22px tall.
+  // The count's hit area: the row's full 36px and a little to each side, though it draws 22px tall.
   const hit = await unfold.evaluate((button) => {
     const box = button.getBoundingClientRect();
     const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[data-reviews-stack-toggle]') === button;
     const cx = box.left + box.width / 2;
     const cy = box.top + box.height / 2;
-    return { drawn: box.height, top: at(cx, cy - 12), bottom: at(cx, cy + 11.5), left: at(box.left - 2, cy), right: at(box.right + 2, cy) };
+    return { drawn: box.height, top: at(cx, cy - 17), bottom: at(cx, cy + 17), left: at(box.left - 2, cy), right: at(box.right + 2, cy) };
   });
   expect(hit).toEqual({ drawn: 22, top: true, bottom: true, left: true, right: true });
   // The keyboard: the stack's row, its count, then its layers once unfolded.
@@ -1163,13 +1163,13 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     await expect(line.locator('[data-reviews-agent="claude-code"]')).toBeVisible();
     await expect(line.locator('.ib-rvr-age [aria-hidden]')).toHaveText('11mo');
     await expect(page.locator('[data-reviews-stack-toggle="thr_every_mark"]')).toHaveText('120');
-    // The narrowest list (380px): still one 30px line, every mark inside the row, the title cut with "…" only.
+    // The narrowest list (380px): still one 36px line, every mark inside the row, the title cut with "…" only.
     const fit = await row.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const marks = [...el.querySelectorAll('.ib-rvr-end > *')].map((m) => m.getBoundingClientRect()).filter((r) => r.width > 1);
       return { column: Math.round(el.closest('.ib-listcol')!.getBoundingClientRect().width), height: Math.round(box.height), inside: marks.every((r) => r.left >= box.left && r.right <= box.right) };
     });
-    expect(fit).toEqual({ column: 380, height: 30, inside: true });
+    expect(fit).toEqual({ column: 380, height: 36, inside: true });
     await page.mouse.move(0, 0);
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(proofDir, 'compact-06-every-mark-dark.png') });
@@ -1501,18 +1501,18 @@ test('Review layer by layer: the layer\'s own diff, Next layer, Whole stack from
       box: read(root.querySelector('[data-guide-code-view-mounted]')!),
       head: { rule: head.borderBottomWidth, radius: head.borderTopLeftRadius, pageColour: head.backgroundColor === getComputedStyle(root.querySelector('.ib-gbody')!).backgroundColor },
       firstHeadTop: Math.round(root.querySelector('[data-file-header]')!.getBoundingClientRect().top - root.querySelector('.ib-gbody')!.getBoundingClientRect().top),
-      // One surface: the rail and the code one colour, a hairline between them, no corner; the bar the strip that stands out.
+      // One surface: the rail and the code one colour, a hairline's room between them, no corner; the bar clear on the same surface.
       oneSurface: getComputedStyle(root.querySelector('.ib-gbody')!).backgroundColor === getComputedStyle(root.querySelector('.ib-rsplit')!).backgroundColor,
       railLine: getComputedStyle(root.querySelector('.ib-rrail')!).borderRightWidth,
       corner: getComputedStyle(root.querySelector('.ib-gbody')!).borderTopLeftRadius,
       cornerRight: getComputedStyle(root.querySelector('.ib-gbody')!).borderTopRightRadius,
-      barApart: getComputedStyle(root.querySelector('.ib-vhead')!).backgroundColor !== getComputedStyle(root.querySelector('.ib-gbody')!).backgroundColor,
+      barFill: getComputedStyle(root.querySelector('.ib-vhead')!).backgroundColor,
     };
   });
   expect(frame.section).toEqual(frame.none);
   expect(frame.box).toEqual(frame.none);
-  expect(frame).toMatchObject({ head: { rule: '1px', radius: '0px', pageColour: true }, firstHeadTop: 0, oneSurface: true, railLine: '1px', corner: '0px', cornerRight: '0px', barApart: true });
-  // A 37 px bar over everything; the rail runs to the foot of the page, the code beside it and right under the bar:
+  expect(frame).toMatchObject({ head: { rule: '1px', radius: '0px', pageColour: true }, firstHeadTop: 0, oneSurface: true, railLine: '1px', corner: '0px', cornerRight: '0px', barFill: 'rgba(0, 0, 0, 0)' });
+  // A 46 px bar over everything, as every head; the rail runs to the foot of the page, the code beside it and right under the bar:
   // no row over the code (no empty band; the diff controls are in the bar).
   const layers = await review.evaluate((root) => {
     const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
@@ -1526,7 +1526,7 @@ test('Review layer by layer: the layer\'s own diff, Next layer, Whole stack from
       row: root.querySelectorAll('[data-pull-tabs], .ib-prp-tabs').length,
     };
   });
-  expect(layers).toEqual({ barHeight: 37, railTop: 0, railFoot: 0, beside: 0, codeTop: 0, row: 0 });
+  expect(layers).toEqual({ barHeight: 46, railTop: 0, railFoot: 0, beside: 0, codeTop: 0, row: 0 });
   await shot(page, '7-layer-review');
   // A long title gives way in the header: cut with "…" (whole in its hover); Back and the decision stay in the window.
   const fn = review.locator('[data-pull-review-title]');
@@ -2794,13 +2794,13 @@ test('a stack in the rail: the layer on screen says so, and All layers is not pr
   }
 });
 
-test('the sidebar toggle: first in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
+test('the sidebar toggle: the window strip\'s, none in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
   const { context, page } = await stubbedReview(browser, 1440, COLLIDING_PATHS_DIFF);
   try {
     const review = page.locator('[data-pull-review]');
-    const trigger = review.locator('.ib-vhead [data-sidebar="trigger"]');
+    const trigger = page.locator('[data-window-strip] [data-sidebar="trigger"]');
     const left = async () => (await review.boundingBox())!.x;
-    await expect(review.locator('.ib-vhead > :first-child')).toHaveAttribute('data-sidebar', 'trigger');
+    await expect(review.locator('.ib-vhead [data-sidebar="trigger"]')).toHaveCount(0);
     // Open: the page sits beside the sidebar, whose rows a click reaches. Nothing lies under the page.
     const reviews = page.locator('.ib-side').getByRole('button', { name: /Reviews/ }).first();
     await expect(reviews).toBeVisible();
@@ -4159,7 +4159,17 @@ test('New review, a walkthrough: the words are the ask, its thread is named from
   // Code review off: the field isn't there, and nothing is sent.
   await setCodeReview(false);
   await expect(claude.submitGuide({ project_path: world.projects.web, thread: 'walk-off', walkthrough: true, guide: { title: 'Off', intent: 'Off.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/i18n/fallback.ts' }] }] } } as never)).rejects.toThrow('walkthrough');
+  // Read again while it is off: the bar follows the switch both ways, with no read after the flip.
+  const bar = page.locator('[data-header-title]').first();
+  const rereads = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/inbox/threads/${threadId}` && response.ok());
+  await page.reload();
+  await rereads;
+  await expect(bar).toContainText('How does a failed charge get retried?');
+  await shot(page, 'w-thread-off', ['light']);
   await setCodeReview(true);
+  await expect(bar).not.toContainText('How does a failed charge get retried?');
+  await expect(bar).toContainText('Failed charge');
+  await shot(page, 'w-thread-on', ['light']);
 });
 
 test("A link's review posts to its forge, though no list has it; the picker's links keep what's chosen, and only signed-in hosts are asked", async () => {

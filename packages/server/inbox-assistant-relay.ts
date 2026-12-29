@@ -38,7 +38,7 @@ interface RelayInput {
   agent_session?: string;
   agent_host?: string;
   idempotency_key?: string;
-  priority?: boolean;
+  priority?: unknown;
   attachments?: readonly unknown[];
   answered_in_reply?: readonly unknown[];
   done?: unknown;

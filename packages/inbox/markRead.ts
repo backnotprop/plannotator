@@ -13,9 +13,6 @@ import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type Inb
 import { plural, shortAgentName } from './format';
 import { rowAgentName } from './scriptAuthor';
 
-/** How long the Undo toast stays (the server's set-aside note waits a little longer). */
-export const MARK_READ_UNDO_MS = 7_000;
-
 /**
  * How long Mark read waits for a look this tab sent to land before it decides
  * (App.tsx `markRead`): past it, it decides on the state it has.
@@ -186,15 +183,9 @@ export function setAsideWarning(count: SetAsideCount, bulk: boolean): { title: s
   };
 }
 
-/**
- * The toast after Mark unread (the subject names the row, as the list's Mark read toast does). `moved`: the thread
- * was the open one, which closes, and the list settles with its row back in New, so the toast says so. From a row
- * the list holds still (approval "inbox-list-view", R7): the row is bold where it is and goes to New when the list
- * next settles, so the toast names it only.
- */
-export function markUnreadToast(before: Pick<InboxListRow, 'subject'>, moved: boolean): { lead: string; detail: string } {
-  const subject = `“${before.subject ?? '(no subject)'}”`;
-  return { lead: 'Marked unread', detail: moved ? `${subject} · back in New` : subject };
+/** The toast after Mark unread: the subject names the row, as the list's Mark read toast does. */
+export function markUnreadToast(before: Pick<InboxListRow, 'subject'>): { lead: string; name: string } {
+  return { lead: 'Marked unread', name: before.subject ?? '(no subject)' };
 }
 
 export interface MarkReadToast {
@@ -202,66 +193,51 @@ export interface MarkReadToast {
   lead: string;
   /** What a phone says instead ("Read": the pressed Read button says the same). */
   phoneLead?: string;
-  /** The muted rest of the line, cut with "…" where it does not fit (Toast.tsx; the live region says it whole). */
-  detail: string;
-  /** A phone's detail: what happened first, the agent's name last, so a cut only ever eats the name. */
-  phoneDetail?: string;
+  /** The thread it was, cut with "…" where it does not fit (Toast.tsx; the live region says it whole), or the news of it, whole. */
+  name?: string;
+  detail?: string;
   /** An agent was stopped or held up on the thread: the toast warns and offers Reply. */
   warn: boolean;
   /** What the live region says instead, when the detail cut the agent's name (shortAgentName). */
   speech?: string;
 }
 
-/**
- * Where the thread marked read was when the person marked it:
- * - `open`: it is the thread open on screen (its header names it);
- * - `held`: a row that is not the open thread (another thread open, or none):
- *   the list holds still (settle.ts; approval "inbox-list-view", R7) and the
- *   row has not moved yet;
- * - `list`: the row has moved (a seen update held in New, moved to Quiet beside
- *   an open thread, App.tsx `moveSeenToQuiet`).
- */
-export type MarkReadPlace = 'open' | 'held' | 'list';
+/** Where the thread marked read was when the person marked it: `open` on screen (its header names it), or `held`, any other row. */
+export type MarkReadPlace = 'open' | 'held';
 
 /**
  * The toast after Mark read (design record "inbox-toast", approved
- * 2026-10-14), from the row as it was before (`before`). On the open thread
- * it says where the row goes (the header names the thread); on any other row
- * the subject says which one, since the toast sits over the open thread's
+ * 2026-10-14), from the row as it was before (`before`). On any row but the
+ * open thread's the subject says which one, since the toast sits over the open thread's
  * pane. What the agent is told is the thread's Read banner's to say.
  */
 export function markReadToast(
   before: Pick<InboxListRow, 'subject' | 'author' | 'questions' | 'participants'> & { resolved_at?: string | null; unsent?: InboxListRow['unsent']; scheduled_running?: true },
   place: MarkReadPlace,
 ): MarkReadToast {
-  const subject = `“${before.subject ?? '(no subject)'}”`;
+  const name = before.subject ?? '(no subject)';
   const warn = before.questions.stopped || before.questions.holds_up.length > 0;
   // Another thread is open: name the row marked, or the toast reads as if the open thread was.
-  if (place === 'held') return { lead: 'Marked read', phoneLead: 'Read', detail: subject, warn };
+  if (place === 'held') return { lead: 'Marked read', phoneLead: 'Read', name, warn };
   if (before.questions.stopped) {
     // The row's agent as its tiles name it: a script's, or the session that took its thread over (scriptAuthor.ts).
-    const name = rowAgentName(before, before.author);
-    const short = shortAgentName(name);
+    const agent = rowAgentName(before, before.author);
+    const short = shortAgentName(agent);
     return {
       lead: 'Marked read',
       phoneLead: 'Read',
       detail: `${short} was stopped`,
-      phoneDetail: `Stopped · ${short}`,
       warn: true,
-      ...(short !== name ? { speech: `Marked read. ${name} was stopped.` } : {}),
+      ...(short !== agent ? { speech: `Marked read. ${agent} was stopped.` } : {}),
     };
   }
   if (before.questions.holds_up.length > 0) {
     return { lead: 'Marked read', phoneLead: 'Read', detail: `Held up ${plural(before.questions.holds_up.length, 'thing')}`, warn: true };
   }
-  // A thread that came back from the archive goes back there; any other goes to Quiet.
+  // A thread that came back from the archive goes back there; any other stays where it is.
   const archived = (before.resolved_at ?? null) !== null;
   // Words typed in the reply box, or comments waiting, keep it out of Quiet (approval "inbox-reply-drafts"; Mark read closes the picks).
   const kept = !archived && before.unsent != null && (before.unsent.reply_at !== null || before.unsent.comments > 0);
-  if (kept) return { lead: 'Marked read', phoneLead: 'Read', detail: place === 'open' ? 'Your draft keeps it in New' : `${subject} · your draft keeps it in New`, warn: false };
-  // A routine's run going keeps it in New until the run ends (shared/inbox/list.ts `inboxSectionWhileRoutineRuns`):
-  // no move to promise, so the toast of a row that stays put (`held`, App.tsx `seenStaysPut`).
-  if (place === 'open' && !archived && before.scheduled_running === true) return { lead: 'Marked read', phoneLead: 'Read', detail: subject, warn: false };
-  if (place === 'open') return { lead: 'Marked read', phoneLead: 'Read', detail: archived ? 'Goes back to Archived' : 'Moves to Quiet', warn: false };
-  return { lead: archived ? 'Back in Archived' : 'Moved to Quiet', detail: subject, warn: false };
+  if (kept) return { lead: 'Marked read', phoneLead: 'Read', detail: 'Your draft is kept', warn: false };
+  return { lead: 'Marked read', phoneLead: 'Read', ...(archived ? { detail: 'Goes back to Archived' } : { name }), warn: false };
 }

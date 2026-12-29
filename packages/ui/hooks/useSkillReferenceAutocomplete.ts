@@ -10,7 +10,7 @@ import {
   type SkillTriggerContext,
   uniqueSkillReferences,
 } from '../utils/skillReferences';
-import { fetchSkillCatalog, getCachedSkillCatalog, onSkillCatalogReload } from '../utils/skillCatalog';
+import { fetchSkillCatalog, getCachedSkillCatalog, isSkillCatalogFetchDeferred, onSkillCatalogReload } from '../utils/skillCatalog';
 import { replaceUndoably } from '../utils/undoableEdit';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
 
@@ -134,8 +134,16 @@ export function useSkillReferenceAutocomplete(options: {
   const [reloads, setReloads] = useState(0);
   useEffect(() => (enabled ? onSkillCatalogReload(() => setReloads((n) => n + 1)) : undefined), [enabled]);
 
+  // With `deferSkillCatalogFetch` on (the Inbox), don't fetch on mount or on
+  // thread-scope reloads until the text actually holds a `/` or `$` trigger.
+  const needsCatalog = !isSkillCatalogFetchDeferred() || text.includes('/') || text.includes('$');
+
   useEffect(() => {
     if (!enabled) return;
+    if (!needsCatalog) {
+      setCatalog(getCachedSkillCatalog());
+      return;
+    }
     let cancelled = false;
     fetchSkillCatalog().then((skills) => {
       if (!cancelled) setCatalog(skills);
@@ -143,7 +151,7 @@ export function useSkillReferenceAutocomplete(options: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, reloads]);
+  }, [enabled, needsCatalog, reloads]);
 
   const trigger: SkillTriggerContext | null = useMemo(() => {
     if (!enabled || (catalog.length === 0 && !commands?.length) || caret === null) return null;

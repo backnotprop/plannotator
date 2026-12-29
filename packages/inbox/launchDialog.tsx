@@ -37,7 +37,8 @@ export function InboxLaunchDialog({ due, ready, heldBack, client = inboxLaunchCl
     ready,
     eligible: due,
     firstRunWindow: false,
-    blocked: heldBack(),
+    // It searches the whole page, on every render of the window: only when the dialog could open.
+    blocked: due && ready && heldBack(),
     onDrawn: noteOneTimeDialogShown,
     client,
     ...(loadArt ? { loadArt } : {}),

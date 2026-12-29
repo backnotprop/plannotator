@@ -50,7 +50,7 @@ export async function coordinatorTyping(page: Page, url: string, chat: string, w
   await expect(page.locator('[data-settings-split-view]')).toBeVisible();
   await page.goBack();
   await expect(tab('threads')).toBeVisible();
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   const search = page.locator('dialog[data-search-palette]');
   await expect(search).toBeVisible();
   // On a fresh Inbox the Search tip takes the first Escape.

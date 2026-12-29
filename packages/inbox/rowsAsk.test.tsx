@@ -125,7 +125,7 @@ describe.if(hasDom)("Settings → Rows' ask box", () => {
     const el = await render(<RowsAsk />);
     await type(el, 'Hide the PRs');
     await press(el, '[data-rows-ask-send]');
-    expect([el.querySelector('[data-rows-ask-error]')!.getAttribute('role'), box(el).value, el.querySelector('[data-rows-ask-sent]')]).toEqual(['alert', 'Hide the PRs', null]);
+    expect([el.querySelector('[data-rows-ask-error]')!.getAttribute('role'), box(el).value, !!el.querySelector('[data-rows-ask-sent]')]).toEqual(['alert', 'Hide the PRs', false]);
     await press(el, '[data-rows-ask-send]');
     expect([sends().length, new Set(sends().map((call) => call.body!.idempotency_key)).size, el.querySelector('[data-rows-ask-sent]') !== null]).toEqual([2, 1, true]);
   });

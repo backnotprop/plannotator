@@ -4,6 +4,7 @@
  * "You removed … from this thread" where the person removed an agent (approval "inbox-remove-agent-from-thread"):
  * after the thread's last message at that time, so before the next one, or at the thread's end.
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxAgentMove } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxLineBy, InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
@@ -65,7 +66,7 @@ export function threadMovesOf(
   const joined = new Set<string>();
   for (const m of thread.messages) {
     // A coordinator's chat given to another agent says so in its own line (parts/SwitchLine.tsx).
-    if (m.author.kind !== 'person' || isSwitchNote(m)) continue;
+    if (!isPersonAuthor(m.author) || isSwitchNote(m)) continue;
     const handed = !!(m.handoff && !m.handoff.undone_at && m.to);
     if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host, session: m.to!.session });
     const added = messageTags(m).filter((t) => t.joined && !joined.has(t.session));

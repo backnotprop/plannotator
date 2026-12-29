@@ -14,7 +14,8 @@ import type { InboxArtifactsPage } from "@plannotator/core/inbox-artifact-pins";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readInboxAttachmentText, recordInboxAttachments, sentDiagramIdentity } from "@plannotator/shared/inbox/attachments";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createInboxArtifactPins, inboxArtifactsPage } from "./inbox-artifact-pins";
+import { createInboxArtifactPins, inboxArtifactsPage, inboxWallEntries } from "./inbox-artifact-pins";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -281,4 +282,23 @@ describe("the artifact pin routes", () => {
     // Another path is not this module's.
     expect(await r.route(new Request("http://localhost/api/inbox/pins"), new URL("http://localhost/api/inbox/pins"))).toBeNull();
   });
+});
+
+test("the Wall reads only the threads that may hold an artifact, and lists what it listed when it read every thread", () => {
+  const w = everyThreadWorld();
+  try {
+    for (const archived of [true, false]) {
+      const before = inboxWallEntries(unindexed(w.store), archived);
+      expect(inboxWallEntries(w.store, archived)).toEqual(before);
+      const evicted = w.evicted();
+      const { value, reads } = withReads(evicted, () => inboxWallEntries(evicted, archived));
+      expect(value).toEqual(before);
+      const holding = new Set(inboxWallEntries(w.store, true).map((entry) => entry.row.thread_id));
+      expect(holding.size).toBeGreaterThan(5);
+      expect(reads).toBeLessThanOrEqual(holding.size);
+      expect(reads).toBeLessThan(w.store.threadIds().length / 2);
+    }
+  } finally {
+    w.remove();
+  }
 });

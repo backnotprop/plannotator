@@ -293,7 +293,7 @@ test.skipIf(!hasDom)('a film in full screen waits with its comment row laid out 
     await until(() => message() !== null, 'the message');
     const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
     // The stage holds the player's own dark box, not an empty light stage.
-    expect(held.querySelector('.ib-vidstage > .ib-vidbox > .ib-video')).not.toBeNull();
+    expect(held.querySelector('.ib-vidstage [data-video-film] .ib-video')).not.toBeNull();
     const waitingRow = rowParts(held);
 
     await act(async () => answerFiles!());

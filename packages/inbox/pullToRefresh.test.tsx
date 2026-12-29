@@ -22,6 +22,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inboxApi } from './api';
 import { PHONE_QUERY } from './phone';
 import { PULL_LOST_MS, PULL_READY_PX, dampPull } from './pullRefresh';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
@@ -195,6 +196,8 @@ async function renderApp(hash: string): Promise<HTMLElement> {
   return host;
 }
 
+/** The rows on the phone's first screen: it draws the rest as the list scrolls. */
+const drawnIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-listcol .ib-lbody [data-thread-id]')].map((row) => row.getAttribute('data-thread-id')!);
 const rowOf = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`);
 
 
@@ -399,16 +402,10 @@ function pointer(target: EventTarget, type: 'pointerdown' | 'pointerup' | 'point
   });
 }
 
-/**
- * The row the finger is on leaves the list mid-pull: the agent asks a question in that thread, so its row
- * moves from "New since you looked" to "Waiting on you", and React draws it anew there (the old row element
- * leaves the document). Taken in by Show, as a second finger could.
- */
-async function rowLeaves(el: HTMLElement, id: string, row: HTMLElement) {
-  await agentSends(':::question\nShip it today?\n- Yes\n- No\n:::', id);
+/** The row the finger is on leaves the list mid-pull: its thread is archived elsewhere (the row element leaves the document). */
+async function rowLeaves(_el: HTMLElement, id: string, row: HTMLElement) {
+  await inboxApi.resolve(id, true);
   act(() => pokeStream!());
-  await until(() => notice(el) !== null, 'the "1 new" notice');
-  act(() => (notice(el) as HTMLElement).click());
   await until(() => !row.isConnected, 'the row element to leave the document');
 }
 
@@ -431,7 +428,7 @@ test.skipIf(!hasDom)('the row under the finger leaves the list mid-pull: the lif
   const el = await renderApp('');
   const body = list(el);
   // The pull starts on a row (touch events keep going to it, even once it is gone).
-  const id = world.news[0]!;
+  const id = drawnIds(el)[0]!;
   const row = rowOf(el, id)!;
   pointer(row, 'pointerdown', 7);
   drag(row, { x: 180, y: 200 }, 0, PAST, false);
@@ -453,7 +450,7 @@ test.skipIf(!hasDom)('a pull whose lift never came is let go by the next touch o
   media.phone = true;
   const el = await renderApp('');
   const body = list(el);
-  const id = world.news[0]!;
+  const id = drawnIds(el)[0]!;
   const row = rowOf(el, id)!;
   pointer(row, 'pointerdown', 7);
   drag(row, { x: 180, y: 200 }, 0, PAST, false);
@@ -530,7 +527,7 @@ test.skipIf(!hasDom)('a list at a fractional top (0.5 px) still pulls', async ()
 test.skipIf(!hasDom)('a second finger lifting never ends the pull: only the finger that started it does', async () => {
   media.phone = true;
   const el = await renderApp('');
-  const id = world.news[0]!;
+  const id = drawnIds(el)[0]!;
   const row = rowOf(el, id)!;
   pointer(row, 'pointerdown', 7);
   drag(row, { x: 180, y: 200 }, 0, PAST, false);
@@ -553,7 +550,7 @@ test.skipIf(!hasDom)('a pull whose lift was lost is let go by a touch anywhere (
   media.phone = true;
   const el = await renderApp('');
   const body = list(el);
-  const id = world.news[0]!;
+  const id = drawnIds(el)[0]!;
   const row = rowOf(el, id)!;
   pointer(row, 'pointerdown', 7);
   drag(row, { x: 180, y: 200 }, 0, PAST, false);
@@ -573,7 +570,7 @@ test.skipIf(!hasDom)('a pull whose lift was lost is let go by a touch anywhere (
   expect(listReads).toBe(reads);
 
   // Lost again, and no touch comes at all: it is let go by itself after PULL_LOST_MS.
-  const id2 = world.news[1]!;
+  const id2 = drawnIds(el)[1]!;
   const row2 = rowOf(el, id2)!;
   pointer(row2, 'pointerdown', 11);
   drag(row2, { x: 180, y: 300 }, 0, PAST, false);

@@ -14,6 +14,7 @@
  * that was away).
  */
 
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
 import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose";
 import type { InboxTag } from "@plannotator/core/inbox-types";
@@ -57,7 +58,7 @@ export function threadAgentsOf(store: InboxStore, threadId: string): ThreadAgent
     const message = store.message(id);
     if (!message) continue;
     if (message.author.kind === "agent") add(message.author.session, message.author.host, message.author.machine, true);
-    if (message.author.kind !== "person") continue;
+    if (!isPersonAuthor(message.author)) continue;
     if (message.to) add(message.to.session, message.to.host, message.to.machine, true);
     for (const tag of message.tags ?? []) add(tag.session, tag.host, tag.machine, tag.joined === true);
   }

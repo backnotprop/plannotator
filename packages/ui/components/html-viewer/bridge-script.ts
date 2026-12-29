@@ -26,13 +26,13 @@ export const ANNOTATION_HIGHLIGHT_CSS = `
  * elements — it draws the dedicated overlay box below — but keyboard (vim)
  * navigation keeps this class-based visual. */
 .plannotator-pinpoint-hover {
-  background-color: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.12) !important;
+  background-color: oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.12) !important;
   border-radius: 3px;
   cursor: pointer !important;
 }
 /* SVG groups can't render a CSS background, so use a soft glow instead. */
 .plannotator-pinpoint-hover:is(g, svg) {
-  filter: drop-shadow(0 0 4px oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.55));
+  filter: drop-shadow(0 0 4px oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.55));
 }
 /* Mouse pinpoint hover: a fixed-position outline box sized to the hovered
  * element's rect. Never a class/style write on the page's own elements. */
@@ -42,16 +42,16 @@ export const ANNOTATION_HIGHLIGHT_CSS = `
   pointer-events: none;
   display: none;
   box-sizing: border-box;
-  border: 2px solid oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.85);
+  border: 2px solid oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.85);
   border-radius: 5px;
-  background: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.06);
+  background: oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.06);
 }
 [data-plannotator-pinpoint-box].pn-pin-enter {
   animation: pn-pinpoint-in 0.12s ease-out;
 }
 [data-plannotator-pinpoint-box][data-pinned] {
   border-color: var(--pn-accent, #d97757);
-  background: oklch(from var(--pn-accent, #d97757) l c h / 0.08);
+  background: oklab(from var(--pn-accent, #d97757) l a b / 0.08);
 }
 @keyframes pn-pinpoint-in {
   from { opacity: 0; transform: scale(0.985); }
@@ -1911,9 +1911,9 @@ ${SANDBOX_SHIM_SCRIPT}
     '.pn-layer { position: fixed; inset: 0; pointer-events: none; }',
     '.pn-hl { position: fixed; pointer-events: none; border-radius: 2px; box-sizing: border-box; }',
     '.pn-hl-comment { background: oklch(0.70 0.18 60 / 0.28); border-bottom: 2px solid var(--pn-accent, #d97757); }',
-    '.pn-hl-deletion { background: oklch(from var(--pn-destructive, #c0392b) l c h / 0.28); background-image: linear-gradient(to bottom, transparent calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% + 1px), transparent calc(50% + 1px)); }',
-    '.pn-hl-focus { background: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.35); box-shadow: 0 0 8px oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.4); }',
-    '.pn-hl-draft { background: oklch(from var(--pn-focus-highlight, #4493f8) l c h / 0.22); }',
+    '.pn-hl-deletion { background: oklab(from var(--pn-destructive, #c0392b) l a b / 0.28); background-image: linear-gradient(to bottom, transparent calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% + 1px), transparent calc(50% + 1px)); }',
+    '.pn-hl-focus { background: oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.35); box-shadow: 0 0 8px oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.4); }',
+    '.pn-hl-draft { background: oklab(from var(--pn-focus-highlight, #4493f8) l a b / 0.22); }',
     '.pn-hl-hover { filter: brightness(1.25) saturate(1.1); }',
     '.pn-marker { position: fixed; width: 25px; height: 25px; border: 0; padding: 0; margin: 0; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.2s ease-out both; }',
     '.pn-marker[data-selected="true"] { transform: translate(-50%, -50%) scale(1.08); }',
@@ -7000,7 +7000,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // markers-don't. Fail-safe: any error tears the layer down and printing
   // proceeds without annotation visuals.
   var PRINT_HL_COMMENT = 'background:oklch(0.70 0.18 60 / 0.28);border-bottom:2px solid var(--pn-accent, #d97757);';
-  var PRINT_HL_DELETION = 'background:oklch(from var(--pn-destructive, #c0392b) l c h / 0.28);background-image:linear-gradient(to bottom, transparent calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% + 1px), transparent calc(50% + 1px));';
+  var PRINT_HL_DELETION = 'background:oklab(from var(--pn-destructive, #c0392b) l a b / 0.28);background-image:linear-gradient(to bottom, transparent calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% - 1px), var(--pn-destructive, #c0392b) calc(50% + 1px), transparent calc(50% + 1px));';
   var printLayerEl = null;
   var retiredPrintLayerEl = null;
 

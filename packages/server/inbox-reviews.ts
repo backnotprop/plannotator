@@ -10,6 +10,7 @@
  * The rules (whose move, the rows) are core's (`packages/core/inbox-reviews.ts`).
  */
 
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { readFileSync } from "node:fs";
 import { parseGuideSnapshotJson } from "@plannotator/core/guide-format";
 import {
@@ -36,6 +37,8 @@ export interface InboxReviewIndexStore {
   cursor(): number;
   reloadCount(): number;
   threadIds(): string[];
+  /** False when no agent message of the thread carries a review card: it is not read. */
+  threadMayHoldReview(threadId: string): boolean;
   threadMessageIds(threadId: string): readonly string[];
   message(id: string): InboxMessage | null;
   threadSubject(threadId: string): string | null;
@@ -79,7 +82,7 @@ export function inboxReviewThreadOf(
       answered = null;
       continue;
     }
-    if (!latestReview || message.author.kind !== "person") continue;
+    if (!latestReview || !isPersonAuthor(message.author)) continue;
     const mark = message.review_verdict;
     // A verdict on an earlier review card answers that card, not the newest one.
     if (mark && mark.of !== latestReview.id) continue;
@@ -145,6 +148,7 @@ export function createInboxReviewIndex(store: InboxReviewIndexStore): InboxRevie
       };
       const threads: InboxReviewThread[] = [];
       for (const threadId of store.threadIds()) {
+        if (!store.threadMayHoldReview(threadId)) continue;
         const thread = inboxReviewThreadOf(store, threadId, sourceOf);
         if (thread) threads.push(thread);
       }

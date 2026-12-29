@@ -25,10 +25,10 @@
 
 import { findDirectiveBlocks, findQuestionBlocks } from '@plannotator/core/question-block';
 import { INBOX_REPLY_SENTENCE_LINE, parseInboxQuestionBlocks, splitInboxReplyBody } from '@plannotator/core/inbox-questions';
-import { parseInboxActionBlocks, withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
+import { inboxPlanShownBody,parseInboxActionBlocks, withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { skillReactionText } from '@plannotator/core/inbox-folding';
-import { isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, inboxNoteAuthor, isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { chatMarkdownToHtml } from '@plannotator/ui/utils/aiChatFormat';
 import { copyRichTextToClipboard, plainTextClipboardHtml, sanitizeRichHtml } from '@plannotator/ui/utils/richClipboard';
 import { pickWords } from './components/ReplacedQuestion';
@@ -42,7 +42,7 @@ export const threadCopyCount = (thread: InboxThread) => withoutUndrawnNotes(thre
 
 /** The message's author as the thread names it: the agent, or "You". */
 export function copyAuthor(message: InboxMessageWire): string {
-  return message.author.kind === 'agent' ? agentName(message.author) : 'You';
+  return message.author.kind === 'agent' ? agentName(message.author) : (inboxNoteAuthor(message)?.name ?? inboxAuthorShownName(message.author));
 }
 
 /**
@@ -181,6 +181,7 @@ function personMarkdown(message: InboxMessageWire): string {
   // A skill emoji's reply: its words as the thread draws them, "🦃 /bro" (core inbox-skill-reaction.ts).
   const reaction = skillReactionText(message);
   if (reaction) return reaction;
+  if (message.plan_result) return personMarkdown({ ...message, body: inboxPlanShownBody(message), plan_result: undefined });
   const text = withoutInboxActionsSection(splitInboxSkillsBlock(message.body)?.before ?? message.body);
   const parts = splitInboxReplyBody(text);
   if (!parts.changed) return text.trim();

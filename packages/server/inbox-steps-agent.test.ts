@@ -17,7 +17,7 @@
  * shows it, the compaction list says "steps 2/5", a reply's wake carries the
  * approved line, and the entry stays within 5% of the size the window states.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -167,6 +167,66 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
   });
 
+  test("a stale list: the wake names its open steps and their age, a fresh one keeps the short line; the same list sent again is fresh", async () => {
+    const w = await world();
+    await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+    const list = () => w.server.store.stepsOf(w.thread, "ses_a")!;
+    const written = Date.parse(list().updated_at);
+    const DAY = 24 * 60 * 60_000;
+    try {
+      setSystemTime(new Date(written + DAY - 60_000));
+      await w.personReplies("One.");
+      const fresh = (await w.poll()).at(-1)!;
+      expect(inboxWakeText(fresh)).toContain(APPROVED_WAKE);
+
+      setSystemTime(new Date(written + 3 * DAY - 60_000));
+      await w.personReplies("Waiting.");
+      const early = inboxWakeText((await w.poll()).at(-1)!);
+      for (const part of ["2 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(early).toContain(part);
+      expect(early).not.toContain("Ship it behind a flag");
+
+      setSystemTime(new Date(written + 4 * DAY + 60_000));
+      await w.personReplies("Two.");
+      const stale = inboxWakeText((await w.poll()).at(-1)!);
+      expect(stale).not.toContain(APPROVED_WAKE);
+      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Ship it behind a flag" (waiting)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
+      for (const settled of ["Classify failed charges", "Retry Stripe 409s"]) expect(stale).not.toContain(settled);
+
+      await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+      expect(Date.parse(list().updated_at)).toBe(written);
+      await w.personReplies("Three.");
+      expect(inboxWakeText((await w.poll()).at(-1)!)).toContain(APPROVED_WAKE);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a list whose open steps all wait on the person is stale after 3 days, and the same list sent again starts that anew", async () => {
+    const w = await world();
+    const steps = [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }];
+    const send = () => w.call("steps", { ...w.agent, thread_id: w.thread, steps });
+    await send();
+    const DAY = 24 * 60 * 60_000;
+    const written = Date.parse(w.server.store.stepsOf(w.thread, "ses_a")!.updated_at);
+    const openAt = async (at: number) => {
+      setSystemTime(new Date(at));
+      await w.personReplies(`At ${at}.`);
+      return (await w.poll()).at(-1)!.steps?.stale?.open ?? null;
+    };
+    try {
+      expect(await openAt(written + 3 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 3 * DAY)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+      setSystemTime(new Date(written + 4 * DAY));
+      await send();
+      setSystemTime(new Date(written + 6 * DAY));
+      await send();
+      expect(await openAt(written + 9 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 9 * DAY + 60_000)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("code review only: no steps action or field, a steps call writes nothing, and a send that carries steps still goes", async () => {
     const w = await world(REVIEW_ONLY);
     const served = await w.tools();
@@ -262,6 +322,24 @@ describe("the action and the field", () => {
     expect(blocked.isError).toBe(true);
   });
 
+  test("a waiting step's question, \"<message id>/<key>\", is saved and shown by read_thread; any other shape is refused and nothing is written", async () => {
+    const w = await world();
+    const ref = `${w.thread}/q-1a2b3c4d`;
+    const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question: ` ${ref} ` }, { step: "Ship", status: "todo", question: "" }] });
+    expect(saved.isError).toBeFalsy();
+    const steps = w.server.store.stepsOf(w.thread, "ses_a")!.steps;
+    expect(steps[0]!.question).toBe(ref);
+    expect("question" in steps[1]!).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(read.content[0]!.text).toContain(`- waiting: Pick the retry window (on ${ref})`);
+    const before = w.server.store.cursor();
+    for (const question of ["q-1a2b3c4d", w.thread, `${w.thread}/x-1a2b3c4d`, 7]) {
+      const bad = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question }] });
+      expect(bad.isError).toBe(true);
+    }
+    expect(w.server.store.cursor()).toBe(before);
+  });
+
   test("past the limits nothing is sent and nothing is written", async () => {
     const w = await world();
     const before = w.server.store.cursor();
@@ -316,8 +394,9 @@ describe("the action and the field", () => {
   // in the window, or still there once the session keeps a list.
   test("a reply that answers the session's questions, with no list of its own there: the wake says when to start one, the checklist hidden or not", async () => {
     const w = await world(HIDDEN);
+    // Each ask its own question: the same one again in the thread is answered from the thread, not posted (#5914).
     const ask = async (key: string) => {
-      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
+      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: `The cursor fix is in.\n\n:::question\nHow far back should the ${key} backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::` });
       return sent.structuredContent!.message_id as string;
     };
     const answer = async (messageId: string, key: string) => {

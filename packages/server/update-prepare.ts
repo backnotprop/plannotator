@@ -41,7 +41,9 @@ import { join, resolve } from "node:path";
 import tls from "node:tls";
 import { curlCaCertificates, errorCode, isCertificateError, isRevokedError, notG3, readPemFile, systemTrustedCa } from "@plannotator/shared/system-trusted-ca";
 import { isAllowedOverrideUrl } from "@plannotator/shared/update-check";
+import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { AUTO_UPDATE_LOCK_STALE_MS, UPDATE_PREPARE_FAILED, installScriptUrl } from "./auto-update";
+import { takeStaged } from "./update-stage";
 import { UPDATE_OLD_SCRIPT_NOTE, UPDATE_STAGING_PREFIX, UPDATE_TLS_HINT, type UpdateTlsFailure } from "./update-log";
 
 export { UPDATE_CHECKSUM_MISMATCH, UPDATE_PREPARE_FAILED } from "./auto-update";
@@ -174,10 +176,15 @@ async function fetchText(
   }
 }
 
+export type UpdateFiles =
+  | { ok: true; tag: string; native: string; script: string; expected: string; scriptChecksPin: boolean; notes: string[] }
+  | { ok: false; error: string; tls?: UpdateTlsFailure };
+
 /**
- * Download and stage. Never throws; on any failure nothing is left on disk.
+ * The install script and the expected checksums, with this binary's own
+ * fetch and every check above. Never throws; writes nothing.
  */
-export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
+export async function fetchUpdateFiles(deps: PrepareDeps): Promise<UpdateFiles> {
   const env = deps.env ?? process.env;
   const f = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? UPDATE_PREPARE_TIMEOUT_MS;
@@ -232,7 +239,28 @@ export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
     if (assets[i] === native) return { ok: false, error: reason, ...(!r.ok && r.tls && { tls: r.tls }) };
     notes.push(`${reason} (not this machine's CPU type; skipped)`);
   }
+  return { ok: true, tag, native, script: body, expected: pairs.join(" "), scriptChecksPin: body.includes("PLANNOTATOR_EXPECTED_SHA256"), notes };
+}
 
+/**
+ * Download and stage. Never throws; on any failure nothing is left on disk.
+ */
+export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
+  const files = await fetchUpdateFiles(deps);
+  if (!files.ok) return files;
+  return writePrepared(files.script, files.expected, files.scriptChecksPin, files.notes, deps);
+}
+
+/** The private temp dir the wrapper runs install.sh from. `stagedBinary`: the verified binary staged in the background. */
+export function writePrepared(
+  body: string,
+  expected: string,
+  scriptChecksPin: boolean,
+  notes: string[],
+  deps: Pick<PrepareDeps, "env" | "tmpRoot" | "caStore">,
+  stagedBinary?: string,
+): PrepareResult {
+  const env = deps.env ?? process.env;
   // Absolute even under a relative TMPDIR: the wrapper only uses an absolute dir.
   const root = resolve(deps.tmpRoot ?? tmpdir());
   let dir: string | null = null;
@@ -240,10 +268,11 @@ export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
     dir = mkdtempSync(join(root, UPDATE_DIR_PREFIX));
     chmodSync(dir, 0o700);
     writeFileSync(join(dir, "install.sh"), body, { mode: 0o600 });
-    writeFileSync(join(dir, "expected-sha256"), pairs.join(" "), { mode: 0o600 });
+    writeFileSync(join(dir, "expected-sha256"), expected, { mode: 0o600 });
+    if (stagedBinary) writeFileSync(join(dir, STAGED_BINARY_FILE), stagedBinary, { mode: 0o600 });
     const bundle = curlBundleWithExtraCa(env, deps.caStore);
     if (bundle) writeFileSync(join(dir, CURL_BUNDLE_FILE), bundle, { mode: 0o600 });
-    return { ok: true, dir, expected: pairs.join(" "), scriptChecksPin: body.includes("PLANNOTATOR_EXPECTED_SHA256"), notes };
+    return { ok: true, dir, expected, scriptChecksPin, notes };
   } catch (err) {
     if (dir) rmSync(dir, { recursive: true, force: true });
     return { ok: false, staging: true, error: stagingReason(err, root) };
@@ -266,6 +295,9 @@ function stagingReason(err: unknown, root: string): string {
  * NODE_EXTRA_CA_CERTS hint.
  */
 export const CURL_BUNDLE_FILE = "curl-ca-bundle.pem";
+
+/** The file in the prepared dir naming the binary staged in the background (update-stage.ts); the wrapper passes it as PLANNOTATOR_STAGED_BINARY. */
+export const STAGED_BINARY_FILE = "staged-binary";
 
 /** curl's default bundle, by distro (the first that exists); macOS curl's LibreSSL file last. */
 const CURL_DEFAULT_BUNDLES = [
@@ -335,6 +367,8 @@ export function sweepStaleUpdateDirs(tmpRoot: string = tmpdir(), now: number = D
 }
 
 export interface UpdatePrepareCommandDeps extends Omit<PrepareDeps, "version"> {
+  /** Where a background stage lives (default: the data dir). */
+  dataDir?: string;
   out?: (text: string) => void;
   err?: (text: string) => void;
   now?: () => number;
@@ -354,7 +388,12 @@ export async function runUpdatePrepareCommand(args: string[], deps: UpdatePrepar
     return UPDATE_PREPARE_FAILED;
   }
   sweepStaleUpdateDirs(resolve(deps.tmpRoot ?? tmpdir()), (deps.now ?? Date.now)());
-  const result = await prepareUpdate({ ...deps, version });
+  const tag = normalizeReleaseTag(version);
+  const taken = tag && deps.platform !== "win32" ? takeStaged(deps.dataDir ?? getPlannotatorDataDir(), tag) : null;
+  if (taken) err("update: using the update downloaded in the background\n");
+  const result = taken
+    ? writePrepared(taken.script, taken.expected, taken.scriptChecksPin, [], deps, taken.binary)
+    : await prepareUpdate({ ...deps, version });
   if (!result.ok) {
     if (result.staging) {
       err(`${UPDATE_STAGING_PREFIX}${result.error}; nothing was changed\n`);

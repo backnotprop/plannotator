@@ -38,7 +38,7 @@ export function withAgentKinds(options: readonly TagOption[], kinds: readonly Ag
 /**
  * The list in a coordinator's chat: its own session left out (it cannot be named to itself), the kinds added: only
  * the ones its `start` accepts (coordinatorStartAgents, the list the server checks). `kinds` are what New message
- * offers now, so Antigravity and Muse Code (COORDINATOR_WHEN_OFFERED) are among them while New message offers them
+ * offers now, so Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid (COORDINATOR_WHEN_OFFERED) are among them while New message offers them
  * (Antigravity unless its off switch is set).
  */
 export const coordinatorTagList = (options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] => {

@@ -5,9 +5,9 @@
  *
  *   POST /api/inbox/threads/:id/acted   `{}`: the person played a film there now; `{ ok: true }`
  *
- * Opening a thread rides the opening look (`POST /seen { opened: true }`) and drafts ride their own saves, so this is
- * the one write of its own. The id may be a linked machine's thread (the merged list reads the note for its row).
- * Not on the device door. Bun only.
+ * Opening a thread is a look, not an act, so it never records here; drafts and Ask AI ride their own saves. A film
+ * played is the one act with a write of its own. The id may be a linked machine's thread (the merged list reads the
+ * note for its row). Not on the device door. Bun only.
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";

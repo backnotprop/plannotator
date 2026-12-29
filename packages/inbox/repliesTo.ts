@@ -1,4 +1,4 @@
-import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { replyGroups } from './replyGroups';
 
 /**
@@ -13,7 +13,7 @@ export function repliesTo(messages: readonly InboxMessageWire[]): Map<string, In
   const replies = new Map<string, InboxMessageWire[]>();
   for (const message of messages) {
     if (message.taken_back_at) continue;
-    if (message.author.kind === 'person') {
+    if (isPersonAuthor(message.author)) {
       if (!isInboxNote(message) && !message.coordinator_note) sources.set(message.id, message);
       continue;
     }

@@ -11,7 +11,8 @@
  * Proves: in a thread with no file open, the image preview under the message
  * opens full screen (Full screen chosen), and × (named Back to the thread),
  * Escape and the browser's Back each bring back the thread as it was, with
- * no file beside it; so does an image in the text (full screen by the rule).
+ * no file beside it; so does an image in the text (the lightbox first; its
+ * Open in viewer is full screen by the rule).
  * A file beside the thread taken full screen with the switch goes back
  * beside it with ×, Escape and Back, and one more Back is the thread alone.
  * On an iPhone, ‹ Back to the thread and the browser's Back bring back the
@@ -75,6 +76,11 @@ async function chooseView(view: 'full' | 'side' | null, context = world.context)
 }
 
 /** The thread on screen with no file open, at the top of the history this test builds. */
+async function openPreview(p = world.page) {
+  await preview(p).click();
+  await p.locator('[data-lightbox-more] > button').click();
+  await p.locator('[data-lightbox-open-viewer]').click();
+}
 async function freshThread(p = world.page) {
   await p.goto(`${world.url}${threadHash()}`);
   await expect(preview(p)).toBeVisible();
@@ -153,7 +159,7 @@ test("the owner's path: the preview under a message opens full screen; × brings
   await chooseView('full');
   await freshThread();
   await shot(p, 'desktop-01-thread');
-  await preview().click();
+  await openPreview();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await expect(pane()).toHaveAttribute('data-attachment-pane', world.ids['receipt.png']!);
   await shot(p, 'desktop-02-full-screen');
@@ -162,7 +168,7 @@ test("the owner's path: the preview under a message opens full screen; × brings
   await shot(p, 'desktop-03-after-x');
   await expectThreadAsItWas();
   // The × names where it goes.
-  await preview().click();
+  await openPreview();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await expect(close).toHaveAccessibleName('Back to the thread');
   await close.hover();
@@ -177,23 +183,33 @@ test('Escape and the browser’s Back agree with ×: the thread as it was; an im
   const p = world.page;
   await chooseView('full');
   await freshThread();
-  await preview().click();
+  await openPreview();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.keyboard.press('Escape');
   await expectThreadAsItWas();
-  await preview().click();
+  await openPreview();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.goBack();
   await expectThreadAsItWas();
-  // An image in the text: full screen by the rule, whatever the choice.
+  // An image in the text: the lightbox first; Escape leaves the thread as it was. Open in viewer: full screen by the rule, whatever the choice.
   await chooseView(null);
   await freshThread();
   const inline = p.locator(`.ib-body img[data-inline-image="${world.ids['checkout.png']}"]`);
+  const lightbox = p.locator('[data-image-lightbox]');
   await inline.click();
+  await expect(lightbox).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(lightbox).toHaveCount(0);
+  await expectThreadAsItWas();
+  await inline.click();
+  await p.locator('[data-lightbox-more] > button').click();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await bar().locator('[data-full-view-close]').click();
   await expectThreadAsItWas();
   await inline.click();
+  await p.locator('[data-lightbox-more] > button').click();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.keyboard.press('Escape');
   await expectThreadAsItWas();
@@ -241,13 +257,13 @@ test('on an iPhone (WebKit): ‹ Back to the thread and the browser’s Back bri
     const p = await context.newPage();
     await p.emulateMedia({ reducedMotion: 'reduce' });
     await freshThread(p);
-    await preview(p).click();
+    await openPreview(p);
     await expect(pane(p)).toHaveAttribute('data-full-view', '');
     await shot(p, 'phone-01-full-screen');
     await bar(p).locator('[data-full-view-exit="back"]').click();
     await expectThreadAsItWas(p);
     await shot(p, 'phone-02-after-back');
-    await preview(p).click();
+    await openPreview(p);
     await expect(pane(p)).toHaveAttribute('data-full-view', '');
     await p.goBack();
     await expectThreadAsItWas(p);

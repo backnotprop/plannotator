@@ -7,6 +7,7 @@
  * path (`packages/shared/inbox/decision-data.ts`, `decision-export.ts`), so each rule has one definition. Pure and
  * browser-safe (no `node:`).
  */
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import type { DecisionExportState } from "./inbox-decisions";
 import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "./inbox-types";
 
@@ -75,15 +76,18 @@ export function decisionFateOf(question: DecisionFateFields, setAside: boolean, 
   return question.answer ? "picked_unsent" : "open";
 }
 
+/** The fields of a message a row reads. */
+export type DecisionMessage = Pick<InboxMessage, "id" | "thread_id" | "created_at" | "author" | "attachments" | "inline_images">;
+
 /** The row of one stored question, or null when it is not a question an agent asked. */
-export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
+export function decisionRowOf<M extends DecisionMessage>(question: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, M>, "get">, headOf: (projectId: string) => string, closedByArchive: (message: M) => boolean): DecisionRow | null {
   if (question.kind === "action") return null;
   // The person's coordinator answered it for them: not a decision of the person's (Decision data and the export).
   if (isInboxCoordinatorPick(question.picked_by)) return null;
   // Asked in place of a worker's question, which carries the same answer: one decision, not two.
   if (question.stand_in) return null;
   const message = byId.get(question.message_id);
-  if (!message || message.author.kind !== "agent") return null;
+  if (!message || !isAgentAuthor(message.author)) return null;
   const asked = ms(message.created_at);
   if (asked === null) return null;
   const sent = question.sent_reply_id ? ms(byId.get(question.sent_reply_id)?.created_at) : null;
@@ -116,7 +120,7 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
  * "Answered in words" both read it.
  */
 export function ownWordsTime(message: InboxMessage, carried: ReadonlySet<string>): number | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || isInboxCoordinatorReply(message) || (message.reask?.length ?? 0) > 0) return null;
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || isInboxCoordinatorReply(message) || (message.reask?.length ?? 0) > 0) return null;
   const at = ms(message.created_at);
   if (!readableTime(at) || carried.has(message.id)) return null;
   return at;

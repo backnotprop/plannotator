@@ -20,6 +20,8 @@ import { useEffect, useRef } from 'react';
 import { registerThreadDropTarget, sayThreadDrag, THREAD_DROP_LAYER } from '../threadDrag';
 import { announce, registerDropTarget, type DragPayload, type DropHit } from './paneDrag';
 import { mainWidthOf } from '../stack';
+import { listRowTitle } from '../listRows';
+import { listBody } from '../settle';
 import * as L from './layoutModel';
 import { hiddenForRoom, steppedAside, type PaneRect, type Room } from './layoutRoom';
 import { outerEdgeAt, outerPlace, outerRect, outerWords, type AreaBox } from './outerEdge';
@@ -105,10 +107,9 @@ function sideRect(box: DOMRect, place: Place) {
   return { left: box.left, top: box.top, width: box.width, height: box.height };
 }
 
-/** A list row's title, for what the live region says (the row's subject line, as the list draws it). */
+/** A list row's title, for what the live region says. */
 function rowTitle(threadId: string): string {
-  const row = document.querySelector(`.ib-lbody [data-thread-id="${CSS.escape(threadId)}"]`);
-  const label = row?.querySelector('.ib-subj')?.textContent?.trim() || 'Thread';
+  const label = listRowTitle(listBody(document), threadId)?.trim() || 'Thread';
   return label.length > 60 ? `${label.slice(0, 57)}…` : label;
 }
 

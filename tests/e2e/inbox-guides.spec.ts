@@ -470,12 +470,11 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
   const projects = (await (await page.request.get(`${world.url}api/inbox/projects`)).json()).projects as { id: string; name: string }[];
   const ledger = projects.find((p) => p.name === 'ledger')!;
   for (const [i, name] of names.entries()) {
-    // Every project below 900px of list draws the three-line row; one project
-    // keeps the wide row. The wide row's title cell holds the name (one line,
-    // cut with "…"), the subject and the mark. The three-line row and, below
-    // 768px (a phone, packages/inbox/phone.ts), the mail row put the name on
-    // line 2, also cut with "…", and the subject and the mark on line 3
-    // (approval "list-rows-mail-icons").
+    // Every project below 900px of list draws the two-line row; one project
+    // keeps the wide row. The name is one line, cut with "…", in every shape;
+    // the mark sits with the row's marks: before the time on a wide row, at the
+    // end of the project's line on a two-line row and, below 768px (a phone,
+    // packages/inbox/phone.ts), on the mail row.
     const row = page.locator(`.ib-lbody [data-thread-id="${threads[i]}"]`);
     for (const route of ['', `#project=${ledger.id}`]) {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -502,9 +501,10 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
           .toBe(true);
         const measured = await row.evaluate((el) => {
           const body = el.closest('.ib-lbody')!;
-          const wideRow = el.querySelector('.ib-subj') !== null;
-          // The line with the mark: the wide row's title cell, else line 3.
-          const line = el.querySelector(':is(.ib-subj, .ib-l3, .ib-m3)')!.getBoundingClientRect();
+          // What holds the mark, and what it must end before: the time on its line, or the row's own edge.
+          const marks = el.querySelector('[data-guide-mark]')!.closest('.ib-marks')!;
+          const line = marks.getBoundingClientRect();
+          const time = marks.parentElement!.querySelector(':scope > .ib-t');
           const box = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
           const title = el.querySelector<HTMLElement>(':is(.ib-title, .ib-m2)')!;
           const t = title.getBoundingClientRect();
@@ -512,9 +512,9 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
             listOverflow: body.scrollWidth - body.clientWidth,
             rowOverflow: el.scrollWidth - el.clientWidth,
             lineRight: line.right,
-            // What the mark's line must end before: the count words' column, or the row's own edge.
-            limit: wideRow ? box('.ib-cw').left : el.getBoundingClientRect().right,
-            titleShown: Math.min(t.right, line.right) - t.left,
+            limit: time ? time.getBoundingClientRect().left : el.getBoundingClientRect().right,
+            titleShown: t.right - t.left,
+            overlap: t.right > line.left && t.bottom > line.top && t.top < line.bottom,
             titleRight: t.right,
             rowRight: el.getBoundingClientRect().right,
             titleCut: title.scrollWidth > title.clientWidth + 1,
@@ -527,7 +527,8 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
         expect(measured.markRight, `the Guided review mark is clipped ${where}`).toBeLessThanOrEqual(measured.lineRight + 0.5);
         expect(measured.listOverflow, `the list scrolls sideways ${where}`).toBe(0);
         expect(measured.rowOverflow, `the row spills ${where}`).toBe(0);
-        expect(measured.lineRight, `the title cell runs into the count ${where}`).toBeLessThanOrEqual(measured.limit);
+        expect(measured.overlap, `the name runs under the marks ${where}`).toBe(false);
+        expect(measured.lineRight, `the marks run into the time ${where}`).toBeLessThanOrEqual(measured.limit);
         expect(measured.titleLines, `the name stays on one line ${where}`).toBe(1);
         expect(measured.titleRight, `the name leaves the row ${where}`).toBeLessThanOrEqual(measured.rowRight + 0.5);
         if (name.length === 120) expect(measured.titleCut, `the long name keeps its ellipsis ${where}`).toBe(true);

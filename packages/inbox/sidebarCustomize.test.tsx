@@ -268,8 +268,9 @@ test.skipIf(!hasDom)('the grip\'s menu moves an item: Move to bottom, Move up, a
   await click(panel()!.querySelector('[data-sidebar-grip="search"]'));
   expect(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="up"]')!.hasAttribute('data-disabled')).toBe(true);
   await click(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="down"]'));
-  const top = [...document.querySelectorAll('.ib-side > .ib-side-item')].map((el) => el.getAttribute('data-sidebar-item'));
-  expect(top).toEqual(['new-message', 'search', 'inbox', 'drafts']);
+  // On a computer both are icons on the heading row, so the panel's order is where the move shows.
+  const order = [...panel()!.querySelectorAll('[data-sidebar-grip]')].map((el) => el.getAttribute('data-sidebar-grip'));
+  expect(order.indexOf('new-message')).toBe(order.indexOf('search') - 1);
 });
 
 test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a change reads Custom; Reset is off at the default; Escape closes and focus goes back', async () => {
@@ -482,29 +483,28 @@ function headingNamed(name: string): HTMLButtonElement {
   return found[0]!;
 }
 
-test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
+test.skipIf(!hasDom)('with the coordinator switch on, Projects and Coordinators are two names, and each heading folds its own section only', async () => {
   setCoordinatorsForTest(true, []);
   draw();
   expect(projectsHeading()).toBeNull();
   draw({ projects: PROJECTS as never });
-  const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
+  const open = () => ['Projects', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
   const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;
   expect(open()).toEqual(['true', 'true']);
-  expect(bodyOf('Folders').textContent).toContain('alpha');
+  expect(bodyOf('Projects').textContent).toContain('alpha');
   expect(bodyOf('Coordinators').textContent).toContain('New coordinator');
-  await click(headingNamed('Folders'));
+  await click(headingNamed('Projects'));
   expect(open()).toEqual(['false', 'true']);
-  expect(bodyOf('Folders').textContent).not.toContain('alpha');
-  await click(headingNamed('Folders'));
+  expect(bodyOf('Projects').textContent).not.toContain('alpha');
+  await click(headingNamed('Projects'));
   await click(headingNamed('Coordinators'));
   expect(open()).toEqual(['true', 'false']);
   expect(bodyOf('Coordinators').textContent).not.toContain('New coordinator');
   // What hides the section calls it what its heading does.
   await act(async () => openSidebarCustomizer(null));
-  expect(panel()!.querySelector('[data-sbc-fixed="projects"]')!.textContent).toBe('Folders');
-  await rightClick(headingNamed('Folders'));
-  expect(menu()!.querySelector('[data-sidebar-toggle="projects"]')!.textContent).toBe('Folders');
-  // Off again: the folders are Projects, as for everyone without the feature.
+  expect(panel()!.querySelector('[data-sbc-fixed="projects"]')!.textContent).toBe('Projects');
+  await rightClick(headingNamed('Projects'));
+  expect(menu()!.querySelector('[data-sidebar-toggle="projects"]')!.textContent).toBe('Projects');
   act(() => setCoordinatorsForTest(false, []));
   expect(headingNamed('Projects').getAttribute('data-sidebar-section')).toBe('projects');
 });

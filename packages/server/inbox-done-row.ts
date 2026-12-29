@@ -3,25 +3,15 @@
  * states and its newest checklist (only while the Checklist switch is on: `lists` null otherwise), and whether anyone
  * wrote after. One pass over the stored PRs and lists per list read; this Inbox's own rows only (a linked machine's
  * rows carry their own, from there). Runs after `last_sent` is on the row (`withActed`). A thread brought back reads
- * its own messages once more (`messagesOf`), for the agent message that brought it back (`back_at`).
+ * its return log (`logOf`, core `inboxDoneLogOf`), for the agent message that brought it back (`back_at`).
  */
 import { inboxDoneBackAt, inboxDoneOf, type InboxDoneLogEntry } from "@plannotator/core/inbox-types";
-import { isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull } from "@plannotator/core/inbox-types";
-
-/** The thread's messages as the return reads them: agents' and the person's own, in order; the Inbox's notes left out. */
-export function doneLogOf(messages: readonly InboxMessage[]): InboxDoneLogEntry[] {
-  const out: InboxDoneLogEntry[] = [];
-  for (const message of messages) {
-    if (message.taken_back_at || isInboxNote(message) || isInboxActionReport(message) || isInboxRunDivider(message)) continue;
-    if (message.author.kind === "agent" || message.author.kind === "person") out.push({ by: message.author.kind, at: message.created_at });
-  }
-  return out;
-}
+import type { InboxListRow, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
 
 export function doneRowDecorator(
   pulls: readonly InboxThreadPull[],
   lists: readonly InboxSteps[] | null,
-  messagesOf: (threadId: string) => readonly InboxMessage[] = () => [],
+  logOf: (threadId: string) => readonly InboxDoneLogEntry[] = () => [],
 ): (row: InboxListRow) => InboxListRow {
   const pullsOf = new Map<string, InboxThreadPull[]>();
   for (const pull of pulls) {
@@ -42,7 +32,7 @@ export function doneRowDecorator(
     if (threadPulls.length === 0 && !steps) return row;
     const done = inboxDoneOf(threadPulls, steps, { agent: row.last_agent_at ?? null, person: row.last_sent?.at ?? null });
     if (!done) return row;
-    const backAt = done.back ? inboxDoneBackAt(done.at, doneLogOf(messagesOf(row.thread_id))) : null;
+    const backAt = done.back ? inboxDoneBackAt(done.at, logOf(row.thread_id)) : null;
     return { ...row, done: backAt ? { ...done, back_at: backAt } : done };
   };
 }

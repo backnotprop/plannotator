@@ -1,6 +1,8 @@
+import { inboxNoteAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { createPortal } from 'react-dom';
+import { VideoPlayerShell } from '@plannotator/ui/components/video-timeline';
 import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
-import { useContext, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
@@ -15,7 +17,7 @@ import { fileDraftKey } from '../fileCommentDrafts';
 import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { PaneScopeContext, usePaneScope, useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
@@ -194,7 +196,7 @@ export function FilePanePending(props: FilePanePendingProps) {
     </span>
   );
   // The head's from line, as AttachmentPane words it (a tight head shrinks its controls around it: the same width now).
-  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${message.author.kind === 'person' ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
+  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${inboxNoteAuthor(message)?.name ?? (isPersonAuthor(message.author) ? 'You' : props.agent)} · ${whenTime(record.sent_at)}` : `from ${inboxNoteAuthor(message)?.name ?? props.agent} in ${props.projectName}`);
   // The picture's or the film's comment row, where its view draws it: in full screen's composer (AttachmentPane gives
   // the composer to an image, a film and a recording in full screen), else at the file's foot.
   const commentRow = (kind === 'image' || timed) && (() => {
@@ -204,7 +206,7 @@ export function FilePanePending(props: FilePanePendingProps) {
       const noun = kind === 'image' ? 'image' : kind === 'audio' ? 'recording' : 'video';
       return <FullScreenComposer value={value} noun={noun} comment={readOnly ? null : <div className="ib-fcomp-comment" data-image-composer="">{shell}</div>} />;
     }
-    return readOnly ? null : <div ref={markImageComposer} className={`ib-imgcompose${timed ? ' ib-vidcompose' : ''}`} data-image-composer="">{shell}</div>;
+    return readOnly ? null : <div ref={toastFloor} className={`ib-imgcompose${timed ? ' ib-vidcompose' : ''}`} data-image-composer="">{shell}</div>;
   })();
   return (
     <section
@@ -258,11 +260,9 @@ export function FilePanePending(props: FilePanePendingProps) {
           {timed && (
             <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${kind === 'audio' ? ' ib-audview' : ''}`} inert>
               <div className={`ib-vidstage${kind === 'audio' ? ' ib-audstage' : ''}`}>
-                {/* The film's own box, dark as the player is (inbox.css `.ib-video`), at the shape the record carries. */}
+                {/* The player's shape at the one the record carries: the film's dark box over an empty strip. */}
                 {kind === 'video' && (
-                  <div className="ib-vidbox" style={{ '--ib-ar': String(record.width && record.height ? record.width / record.height : 16 / 9) } as CSSProperties}>
-                    <div className="ib-video" />
-                  </div>
+                  <VideoPlayerShell ratio={record.width && record.height ? record.width / record.height : 16 / 9} fit={phone ? 'flow' : 'fill'} tallest="56vh" touch={phone} filmClass="ib-video" />
                 )}
               </div>
               {commentRow}

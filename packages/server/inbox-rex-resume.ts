@@ -17,6 +17,7 @@
  */
 import { INBOX_RETRY_MS } from "@plannotator/shared/inbox/agent-link";
 import { INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
+import { windowsProcessListing, windowsProcessStartedAt } from "./inbox-process-windows";
 
 /** How long after this Inbox starts a Rex session it has not heard from may still be running. */
 export const INBOX_REX_RESUME_AFTER_BOOT_MS = INBOX_RETRY_MS.max + INBOX_SESSION_LIVE_MS;
@@ -29,6 +30,7 @@ export const INBOX_PROCESS_LISTING_TIMEOUT_MS = 5_000;
 
 /** Every process's pid, parent and whole command line, or null when ps could not run (or took past `timeoutMs`). */
 export async function inboxProcessListing(timeoutMs: number = INBOX_PROCESS_LISTING_TIMEOUT_MS, command: readonly string[] = ["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,command="]): Promise<string | null> {
+  if (process.platform === "win32") return windowsProcessListing();
   try {
     const ps = Bun.spawn([...command], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
     let late = false;
@@ -49,6 +51,7 @@ export async function inboxProcessListing(timeoutMs: number = INBOX_PROCESS_LIST
  * when `ps` could not tell (no such process, no `ps`).
  */
 export async function inboxProcessStartedAt(pid: number, now: () => number = Date.now): Promise<number | null> {
+  if (process.platform === "win32") return windowsProcessStartedAt(pid);
   try {
     const ps = Bun.spawn(["/bin/ps", "-o", "etime=", "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
     const [text, code] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);

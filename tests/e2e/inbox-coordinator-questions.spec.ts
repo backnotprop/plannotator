@@ -109,10 +109,10 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[]): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[], more: Record<string, unknown> = {}): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
   const text = await post(`${base(laptop)}/mcp`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}) } },
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}), ...more } },
   });
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
 }
@@ -477,12 +477,17 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
   const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
+  const whole = (page: Page) => card(page, a).getByRole('button', { name: 'Show the whole question' });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  // On every device the card stays, as in its thread: Unskip, a note, its Send.
-  for (const page of pages) await expect(unskip(page)).toBeVisible({ timeout: 15_000 });
+  // On every device the card stays, small, as in its thread: opened, it has Unskip, a note, its Send.
+  for (const page of pages) {
+    await expect(card(page, a).locator('[data-question-status-word]')).toHaveText('Skipped', { timeout: 15_000 });
+    await whole(page).click();
+    await expect(unskip(page)).toBeVisible();
+  }
   await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
@@ -498,6 +503,7 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
 
   const before = (await questionOf(a)).revision;
   await skip(w.far).click();
+  await whole(w.far).click();
   await unskip(w.far).click();
   // Both landed, in order: the Skip, then its Undo.
   await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
@@ -507,6 +513,7 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   // Skip, a note, Send: from the other computer, and it reaches the agent's thread once.
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await whole(w.far).click();
   await card(w.far, a).getByRole('button', { name: 'Add note', exact: true }).click();
   await card(w.far, a).locator('textarea').last().fill('Not before the release.');
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('picked');
@@ -599,10 +606,18 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await press(`/api/inbox/messages/${fee.worker.message}/reply`, { idempotency_key: 'own-words-there', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['HALF_UP'] } }] });
   const tax = await ask('tax');
   await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
+  // Its agent takes one back and says why: the coordinator's card closes, its record says who and why.
+  const vat = await ask('vat');
+  await say(`ses-own-${rounds}-vat`, null, 'VAT rounding is set by the ledger.', vat.worker.message, undefined, { supersedes: [`${vat.worker.message}/${vat.worker.key}`], reason: '  VAT rounding is set\nby the ledger.  ' });
   for (const page of pages) {
-    await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
-    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+    await expect(mineCard(page, fee.mine).locator('[data-question-status-word]')).toHaveText('Answered', { timeout: 20_000 });
+    await expect(mineCard(page, fee.mine).locator('[data-question-status-time]')).toHaveText(/^in the agent’s thread · /);
+    await expect(mineCard(page, tax.mine)).toContainText('Closed by Claude Code · ', { timeout: 20_000 });
+    await expect(mineCard(page, vat.mine)).toContainText('Closed by Claude Code: VAT rounding is set by the ledger · ', { timeout: 20_000 });
   }
+  const closed = (await questionOf(vat.mine)) as Q & { stand_in?: { settled?: Record<string, unknown> } };
+  expect(closed).toMatchObject({ state: 'closed', stand_in: { settled: { state: 'replaced', closed_by: 'Claude Code', reason: 'VAT rounding is set by the ledger.' } } });
+  expect(((await questionOf(vat.worker)) as Q & { superseded_by?: { reason?: string } }).superseded_by?.reason).toBe('VAT rounding is set by the ledger.');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
   await shot(w.here, '7-answered-there');
   await shot(w.phone, '7-answered-there-phone');
@@ -610,7 +625,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test("a question's picture opens over that question's options: the full screen viewer in the chat, an agent's tab and on a passed-up card, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
+test("a question's picture opens over that question's options: on a computer the lightbox, then Open in viewer, in the chat, an agent's tab and on a passed-up card, and from the other computer; the phone's full screen viewer; a picture in the text over its message's pictures", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -623,12 +638,22 @@ test("a question's picture opens over that question's options: the full screen v
   await r.verb({ verb: 'pass-up', item: `${agent.message_id}/${agent.questions![0]!.key}` });
   const w = await fresh();
   const viewer = (page: Page) => page.locator('[data-image-lightbox]');
-  /** The chat and an agent's tab (the person, 2026-12-18: "I click on an image, it opens the light box, I can annotate right there"): the viewer over the choices, never Review. */
+  /** The chat and an agent's tab: a computer's lightbox over the choices, then Open in viewer; a phone's viewer. Never Review. */
   const overChoices = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
     await zoom.scrollIntoViewIfNeeded();
     await opens();
     const file = page.locator('[data-attachment-pane]');
     const caption = page.locator('[data-option-caption]');
+    {
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'B · Together, image 2 of 2');
+      await page.keyboard.press('ArrowLeft');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
+      await expect(file).toHaveCount(0);
+      await viewer(page).locator('[data-lightbox-more] > button').click();
+      await viewer(page).locator('[data-lightbox-open-viewer]').click();
+    }
     await expect(file).toHaveClass(/ib-full/);
     await expect(caption).toContainText('A · One by one');
     await expect(viewer(page)).toHaveCount(0);
@@ -657,9 +682,20 @@ test("a question's picture opens over that question's options: the full screen v
       await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
       await overChoices(page, inMessage(page, agent.message_id));
     }
-    // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
+    // A picture in the text: the lightbox over its message's two pictures; on its hover, Open in viewer opens the viewer
+    // as in any thread, the whole window, through every file of the thread, and Escape is back in the chat.
     for (const page of [w.here, w.far]) {
-      await page.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+      const inText = page.locator(`article[data-message-article="${pictures.message_id}"] img`).first();
+      await inText.click();
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Draft, image 1 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Final, image 2 of 2');
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer(page)).toHaveAttribute('aria-label', 'Final, image 2 of 2');
+      await page.keyboard.press('Escape');
+      await expect(viewer(page)).toHaveCount(0);
+      await inText.hover();
+      await page.locator(`[data-picture-view]`).first().click();
       const file = page.locator('[data-attachment-pane]');
       await expect(file).toHaveAccessibleName('first.png, file 1 of 4');
       await expect(file).toHaveClass(/ib-full/);
@@ -708,7 +744,7 @@ test('a before and after on a passed-up card opens as a pair, on the computer th
   }
 });
 
-test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there', async () => {
+test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there (a computer: the lightbox, then Open in viewer)', async () => {
   const r = await round([]);
   // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
   for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
@@ -729,6 +765,12 @@ test('a passed-up card draws its message whole, as in its thread: its pictures w
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
       await card(page, a).locator('img[alt="The card in the first message"]').first().click();
+      {
+        // The lightbox over the message's three pictures, then the viewer one step away.
+        await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'The card in the first message, image 2 of 3');
+        await page.locator('[data-lightbox-more] > button').click();
+        await page.locator('[data-lightbox-open-viewer]').click();
+      }
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
       await shot(page, `8-picture-open-${name}`);
       await open(page, page === w.far ? studio : laptop, r.chat);
@@ -857,13 +899,20 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
-      // A choice's picture opens in the worker's full screen viewer, as in its thread, over this question's choices.
+      // A choice's picture: on a computer the lightbox over this question's choices, then the worker's full screen viewer, as in its thread.
       await one.locator('[data-question-zoom]').first().click();
+      {
+        await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'A · Compact, image 1 of 2');
+        await page.waitForTimeout(800);
+        await still('9-lightbox');
+        await page.locator('[data-lightbox-more] > button').click();
+        await page.locator('[data-lightbox-open-viewer]').click();
+      }
       const box = page.locator('[data-attachment-pane].ib-full');
       await expect(box).toBeVisible({ timeout: 15_000 });
       await expect(page.locator('[data-option-caption]')).toContainText('Compact');
       await page.waitForTimeout(800);
-      await still('9-lightbox');
+      await still('9-viewer');
       await page.keyboard.press('Escape');
       await expect(box).toHaveCount(0);
       // A second comment, on a choice's words: it is this question's too.

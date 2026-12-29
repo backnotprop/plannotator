@@ -25,7 +25,8 @@
 .ib-goal .ib-goal-switch { flex: none; margin-inline-start: -10px; scrollbar-width: none; }
 .ib-goal-media { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
 .ib-goal-media > a { display: flex; flex-direction: column; align-items: flex-start; flex: 0 1 auto; min-height: 0; cursor: zoom-in; }
-.ib-goal-media :is(img, video) { display: block; flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; object-position: left top; border-radius: 6px; }
+.ib-goal-page > .ib-goal-show:has([data-video-box]) { flex: none; }
+.ib-goal-media img { display: block; flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; object-position: left top; border-radius: 6px; }
 .ib-goal-page::after { content: ''; flex: none; height: 4px; }
 .ib-goal-links { display: flex; flex-direction: column; margin-top: -6px; }
 .pn-inbox .ib-goal-link { display: flex; align-items: center; gap: 10px; min-height: 33px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; border-radius: 8px; color: inherit; font-size: var(--ib-fs-14-5, 14.5px); font-weight: 400; text-align: start; text-decoration: none; }

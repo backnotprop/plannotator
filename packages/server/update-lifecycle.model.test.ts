@@ -34,7 +34,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -52,6 +52,7 @@ import {
 } from "@plannotator/shared/update-check";
 import { acquireUpdateLock, autoUpdatePaths, setBootTimeForTests, startManualUpdate, thisLockMachine, type InstallerLaunch } from "./auto-update";
 import { createInboxUpdates, INBOX_UPDATING_TICK_MS, type InboxUpdates } from "./inbox-updates";
+import { readStaged, stagedRoot } from "./update-stage";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-10-01T12:00:00.000Z");
@@ -106,6 +107,13 @@ interface Model {
   inst: ModelInstaller[];
   pageRequests: number;
   tagRequests: Record<number, number>;
+  /** update-staged/<v> complete (0: none); the stager's version (0: none runs); failed.json. */
+  staged: number;
+  stagerV: number;
+  stageFail: { v: number; at: number; attempts: number } | null;
+  /** This start is installing the stage (applyStagedOnStart); `restartWanted`: onRestartWanted was called. */
+  applying: boolean;
+  restartWanted: boolean;
 }
 
 const isRunning = (i: ModelInstaller) => i.phase === "spawned" || i.phase === "locked" || i.phase === "downloaded" || i.phase === "replaced";
@@ -141,6 +149,11 @@ function initialModel(): Model {
     inst: [],
     pageRequests: 0,
     tagRequests: {},
+    staged: 0,
+    stagerV: 0,
+    stageFail: null,
+    applying: false,
+    restartWanted: false,
   };
 }
 
@@ -155,8 +168,8 @@ const canAcquire = (m: Model) => !lockHeldView(m);
 
 function uiState(m: Model): string {
   if (!m.ib.alive) return "none";
-  if (m.ib.onDisk && m.ib.onDisk !== m.ib.runs) return "ready";
   if (lockHeldView(m)) return "updating";
+  if (m.ib.onDisk && m.ib.onDisk !== m.ib.runs) return "ready";
   if (m.pendingPerson && m.pendingV > m.ib.runs && m.resultV === m.pendingV && m.resultCode !== 0) return "failed";
   // Checks off stop only the automatic checks: a known release is still offered.
   if (!m.latest || m.latest <= m.ib.runs) return "none";
@@ -243,10 +256,36 @@ function tick(m: Model, fresh: number): void {
   releaseCheck(m, fresh, false);
   if (m.latest > m.ib.runs && m.notes[m.latest] !== "content") ensureNotes(m, m.latest);
   if (m.ib.updated && m.notes[m.ib.updated] !== "content") ensureNotes(m, m.ib.updated);
+  maintainStage(m);
   m.ib.lastTick = m.now;
   // The link offered with readable notes: a later start on this version no longer shows it.
   if (m.ib.updated && m.notes[m.ib.updated] === "content" && m.wnPending === m.ib.updated) m.wnPending = 0;
+  settleApply(m);
 }
+
+// update-stage.ts stageRetryMs, in minutes.
+const stageRetry = (attempts: number) => Math.min(10 * 2 ** Math.max(0, attempts - 1), 360);
+
+/** inbox-updates.ts maintainStage: drop a stage nothing can use, start one stager for the newest release. */
+function maintainStage(m: Model): void {
+  const target = m.latest > m.ib.runs && m.latest > m.ib.onDisk ? m.latest : 0;
+  if (m.staged && m.staged !== target) m.staged = 0;
+  if (!target || !m.checksOn || lockHeldView(m) || m.staged === target || m.stagerV) return;
+  if (m.stageFail && m.stageFail.v === target && m.now - m.stageFail.at < stageRetry(m.stageFail.attempts)) return;
+  m.stagerV = target;
+}
+
+/** settleMachineUpdate for a start that applied the stage: restart once the install is done and the binary is new. */
+function settleApply(m: Model): void {
+  if (!m.applying) return;
+  reap(m);
+  if (lockHeldView(m)) return;
+  m.applying = false;
+  if (m.ib.onDisk && m.ib.onDisk !== m.ib.runs) m.restartWanted = true;
+}
+
+/** The button's additive `staged`: available, and the newest release is staged. */
+const uiStaged = (m: Model) => uiState(m) === "available" && m.staged === m.latest;
 
 function startInbox(m: Model): void {
   const runs = m.binV;
@@ -255,6 +294,10 @@ function startInbox(m: Model): void {
   if (newer) m.wnPending = runs;
   m.ib = { alive: true, runs, updated: owed ? runs : 0, onDisk: runs, startedAt: m.now, lastTick: m.now };
   m.inboxVer = runs;
+  m.applying = false;
+  m.restartWanted = false;
+  // applyStagedOnStart, before the first tick: a stage of the newest release the person never pressed for.
+  if (m.staged > runs && m.staged === m.latest && launch(m, m.staged, false)) m.applying = true;
   tick(m, 1);
 }
 
@@ -303,6 +346,9 @@ interface Real {
   checksOn: boolean;
   pageTimes: number[];
   tagTimes: Record<number, number[]>;
+  /** The fake stager: a real process named in update-staged/.lock, as the stager holds it. */
+  stager: { v: number; holder: ChildProcess } | null;
+  restartWanted: boolean;
 }
 
 const NOTES = (v: number) => `## What's New in v${ver(v)}\n\nWhat ${ver(v)} brings.\n\n## Install / Update\n\ncurl ...\n`;
@@ -400,8 +446,13 @@ function startReal(real: Real): void {
     listSessions: () => [],
     probeVersion: async (path) => /^plannotator\s+(\S+)/.exec(readFileSync(path, "utf-8"))?.[1] ?? null,
     launchInstaller: fakeLaunch(real),
+    startStager: (v) => fakeStager(real, v),
     onChange: () => {},
+    onRestartWanted: () => {
+      real.restartWanted = true;
+    },
   });
+  real.restartWanted = false;
   // The health tick is called by the test (an Advance), never by a timer.
   const realSetInterval = globalThis.setInterval;
   globalThis.setInterval = ((fn: () => void) => {
@@ -456,6 +507,34 @@ function fakeLaunch(real: Real): (launch: InstallerLaunch) => void {
     real.holders.push(holder);
     writeHolderLine(launch.lockPath, holder);
   };
+}
+
+/** spawnStager's stand-in: a real process, named in update-staged/.lock as the stager writes it. */
+function fakeStager(real: Real, version: string): void {
+  const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore", detached: true }); // inbox-guard: own child
+  mkdirSync(stagedRoot(real.dataDir), { recursive: true });
+  writeFileSync(join(stagedRoot(real.dataDir), ".lock"), `${holder.pid}\n`);
+  real.stager = { v: Number(/0\.30\.(\d+)/.exec(version)![1]), holder };
+}
+
+async function endStager(real: Real): Promise<void> {
+  const st = real.stager;
+  real.stager = null;
+  if (!st || st.holder.exitCode !== null || st.holder.signalCode !== null) return;
+  const gone = new Promise((resolve) => st.holder.once("exit", resolve));
+  st.holder.kill("SIGKILL"); // inbox-guard: own child
+  await gone;
+}
+
+/** A complete stage, as update-stage.ts renames one into place. */
+function writeStage(real: Real, v: number): void {
+  const dir = join(stagedRoot(real.dataDir), ver(v));
+  mkdirSync(dir, { recursive: true });
+  const bin = `plannotator ${ver(v)}\n`;
+  writeFileSync(join(dir, "plannotator"), bin);
+  writeFileSync(join(dir, "install.sh"), "#!/bin/bash\n");
+  writeFileSync(join(dir, "expected-sha256"), "x");
+  writeFileSync(join(dir, "staged.json"), JSON.stringify({ version: ver(v), asset: "x", sha256: "a".repeat(64), size: bin.length, stagedAt: real.clock, scriptChecksPin: true }));
 }
 
 // ---------------------------------------------------------------------------
@@ -572,11 +651,19 @@ class UpdateNow implements Cmd {
   async run(m: Model, r: Real) {
     // With checks off the click asks GitHub once first (the person's own request).
     if (!m.checksOn) releaseCheck(m, 10, true);
+    // launch(): a foreground install downloads itself, so the background download stops (stopStaging's SIGTERM).
+    const stops = m.stagerV !== 0 && m.staged !== m.latest;
+    if (stops) m.stagerV = 0;
     const launched = launch(m, m.latest, true);
     r.explicit = true;
     try {
       const outcome = await r.updates!.updateNow();
       expect(outcome.outcome).toBe(launched ? "launched" : "locked");
+      if (stops) {
+        const holder = r.stager!.holder;
+        if (holder.exitCode === null && holder.signalCode === null) await new Promise((resolve) => holder.once("exit", resolve));
+        r.stager = null;
+      }
       await settle(r);
     } finally {
       r.explicit = false;
@@ -599,7 +686,12 @@ class InstallerStep implements Cmd {
       m.lock = { kind: "wrapper", at: m.now, owner: index };
       writeHolderLine(lock, r.holders[index]!);
     } else if (ins.phase === "locked") {
-      if (m.netUp) ins.phase = "downloaded";
+      // update-prepare takes a stage of this version (offline too); the wrapper removes it after install.sh.
+      if (m.staged === ins.v) {
+        m.staged = 0;
+        rmSync(join(stagedRoot(r.dataDir), ver(ins.v)), { recursive: true, force: true });
+        ins.phase = "downloaded";
+      } else if (m.netUp) ins.phase = "downloaded";
       else await this.finish(m, r, index, 75);
     } else if (ins.phase === "downloaded") {
       ins.phase = "replaced";
@@ -664,6 +756,42 @@ class StartInbox implements Cmd {
   toString = () => "StartInbox";
 }
 
+/** The background download ends: staged, a download that failed its checks (or offline), or killed outright. */
+class StagerStep implements Cmd {
+  constructor(readonly outcome: "ok" | "fails" | "killed") {}
+  check = (m: Model) => m.stagerV !== 0;
+  async run(m: Model, r: Real) {
+    const v = m.stagerV;
+    m.stagerV = 0;
+    const lock = join(stagedRoot(r.dataDir), ".lock");
+    if (this.outcome === "ok" && m.netUp) {
+      m.staged = v;
+      writeStage(r, v);
+    } else if (this.outcome !== "killed") {
+      const attempts = m.stageFail?.v === v ? m.stageFail.attempts + 1 : 1;
+      m.stageFail = { v, at: m.now, attempts };
+      writeFileSync(join(stagedRoot(r.dataDir), "failed.json"), JSON.stringify({ version: ver(v), at: r.clock, attempts, error: "x" }));
+    }
+    // A stager that ends removes its lock; one killed outright leaves it, held by a process that is gone.
+    if (this.outcome !== "killed") rmSync(lock, { force: true });
+    await endStager(r);
+  }
+  toString = () => `StagerStep(${this.outcome})`;
+}
+
+/** The Inbox restarts itself onto the stage it installed as it started (onRestartWanted). */
+class AutoRestart implements Cmd {
+  check = (m: Model) => m.ib.alive && m.restartWanted;
+  async run(m: Model, r: Real) {
+    m.ib.alive = false;
+    startInbox(m);
+    stopReal(r);
+    startReal(r);
+    await settle(r);
+  }
+  toString = () => "AutoRestart";
+}
+
 async function killHolder(r: Real, index: number): Promise<void> {
   const holder = r.holders[index];
   if (!holder || holder.exitCode !== null || holder.signalCode !== null) return;
@@ -699,6 +827,9 @@ const anyCommand = [
   fc.constant(new Restart()),
   fc.constant(new QuitInbox()),
   fc.constant(new StartInbox()),
+  fc.constantFrom("ok", "ok", "fails", "killed").map((o) => new StagerStep(o as "ok" | "fails" | "killed")),
+  fc.constantFrom("ok", "ok", "fails", "killed").map((o) => new StagerStep(o as "ok" | "fails" | "killed")),
+  fc.constant(new AutoRestart()),
 ];
 
 // ---------------------------------------------------------------------------
@@ -759,6 +890,8 @@ function newWorld(): World {
     checksOn: true,
     pageTimes: [],
     tagTimes: {},
+    stager: null,
+    restartWanted: false,
   };
   r.gh = startGitHub(r);
   writeBinary(r, 1);
@@ -771,6 +904,7 @@ function newWorld(): World {
 async function disposeWorld(r: Real): Promise<void> {
   stopReal(r);
   for (let i = 0; i < r.holders.length; i++) await killHolder(r, i);
+  await endStager(r);
   r.gh.stop(true);
   forgetUnwrittenUpdateStateForTests(r.dataDir);
   rmSync(r.dataDir, { recursive: true, force: true });
@@ -788,6 +922,13 @@ function conforms(m: Model, r: Real): void {
   expect({ state, link: r.updates?.updated() ?? null }).toEqual({ state: uiState(m), link: link(m) ? ver(link(m)) : null });
   expect({ page: r.pageRequests, tags: r.tagRequests }).toEqual({ page: m.pageRequests, tags: m.tagRequests });
   expect(existsSync(autoUpdatePaths(r.dataDir).lock)).toBe(!!m.lock);
+  // Background staging: the stager the code started, the stage it keeps, the button's `staged`, the restart it asks for.
+  expect({ stager: r.stager?.v ?? 0, staged: readStaged(r.dataDir) ? Number(/0\.30\.(\d+)/.exec(readStaged(r.dataDir)!.manifest.version)![1]) : 0, flag: r.updates?.current()?.staged === true, restart: r.restartWanted }).toEqual({
+    stager: m.stagerV,
+    staged: m.staged,
+    flag: uiStaged(m),
+    restart: m.restartWanted,
+  });
 }
 
 /** Run the commands on a fresh world, checking `after` after each one. */
@@ -884,6 +1025,63 @@ describe("update lifecycle: the code follows the model (spec/update-lifecycle.qn
   );
 
   test(
+    "the same through background staging: a stage made, failed or killed; Update now taking it offline; a start applying it and restarting onto it",
+    async () => {
+      const stageFlow = [
+        fc.constant(new Publish()),
+        fc.constantFrom(1, 10, 30, 60).map((d) => new Advance(d)),
+        fc.constantFrom("ok", "ok", "ok", "fails", "killed").map((o) => new StagerStep(o as "ok" | "fails" | "killed")),
+        fc.constantFrom("ok", "ok", "ok", "fails", "killed").map((o) => new StagerStep(o as "ok" | "fails" | "killed")),
+        fc.constant(new UpdateNow()),
+        fc.boolean().map((ok) => new InstallerStep(ok)),
+        fc.boolean().map((ok) => new InstallerStep(ok)),
+        fc.boolean().map((ok) => new InstallerStep(ok)),
+        fc.constant(new KillInstaller()),
+        fc.constant(new NetToggle()),
+        fc.constant(new QuitInbox()),
+        fc.constant(new StartInbox()),
+        fc.constant(new StartInbox()),
+        fc.constant(new AutoRestart()),
+        fc.constant(new Restart()),
+      ];
+      await fc.assert(
+        fc.asyncProperty(fc.commands(stageFlow, { maxCommands: 60, size: "xlarge" }), (cmds) => runModel([new StartInbox(), ...cmds], (m, r) => (safety(m, r), installsAndLocks(m, r)))),
+        { numRuns: RUNS },
+      );
+    },
+    120_000,
+  );
+
+  test("never pressed: a stage is installed as the Inbox next starts, offline too, and it restarts onto it", async () => {
+    for (const offline of [false, true]) {
+      let after: Model | null = null;
+      await runModel(
+        [
+          new StartInbox(),
+          new Publish(),
+          new Advance(10),
+          new StagerStep("ok"),
+          new QuitInbox(),
+          ...(offline ? [new NetToggle()] : []),
+          new StartInbox(),
+          new InstallerStep(true),
+          new InstallerStep(true),
+          new InstallerStep(true),
+          new InstallerStep(true),
+          new Advance(1),
+          new AutoRestart(),
+        ],
+        (m, r) => {
+          safety(m, r);
+          after = structuredClone(m);
+        },
+      );
+      expect(after!.ib.runs).toBe(2);
+      expect(after!.staged).toBe(0);
+    }
+  }, 60_000);
+
+  test(
     "the same through the install flow: Update now, the installer's steps, a kill, Ready, Restart",
     async () => {
       const installFlow = [
@@ -905,6 +1103,8 @@ describe("update lifecycle: the code follows the model (spec/update-lifecycle.qn
         fc.constant(new NetToggle()),
         fc.constant(new QuitInbox()),
         fc.constant(new StartInbox()),
+        fc.constantFrom("ok", "ok", "fails", "killed").map((o) => new StagerStep(o as "ok" | "fails" | "killed")),
+        fc.constant(new AutoRestart()),
       ];
       await fc.assert(
         fc.asyncProperty(fc.commands(installFlow, { maxCommands: 60, size: "xlarge" }), (cmds) => runModel([new StartInbox(), ...cmds], safety)),

@@ -4,7 +4,8 @@
  * fixed 296 px, so labels like "The channel, and with it shapes 2 and 3" wrapped
  * and the thread's name was cut at 130 px. Now it is as wide as its longest
  * line, between 296 px and 460 px, never past the viewport less its 16 px
- * gutter; only a line past the cap wraps.
+ * gutter; only a line past the cap wraps. Since 2026-12-27 the card names the
+ * questions and has one width, wide enough for the same items.
  *
  *  - Three ~45-character items each sit on one line at desktop width, and the
  *    thread's name in the header gets room past the old 130 px.
@@ -67,7 +68,7 @@ async function hoverBadge(page: Page, threadId: string): Promise<void> {
   const words = page.locator(`[data-thread-id="${threadId}"] [data-wait-words]`);
   if (await words.count()) await words.hover();
   else {
-    await page.keyboard.press('Shift');
+    await page.keyboard.press('Tab');
     await page.locator(`[data-thread-id="${threadId}"]`).first().focus();
   }
   await expect(card(page)).toBeVisible();
@@ -91,7 +92,7 @@ async function measure(page: Page) {
       right: r.right,
       width: r.width,
       vw: document.documentElement.clientWidth,
-      rows: [...el.querySelectorAll('.ib-wc-row .ib-wc-t')].map((t) => ({ text: t.textContent, lines: lines(t) })),
+      rows: [...el.querySelectorAll('.ib-oc-why')].map((t) => ({ text: t.textContent, lines: lines(t) })),
       chip: chip ? { width: chip.getBoundingClientRect().width, cut: chip.scrollWidth > chip.clientWidth + 0.5, text: chip.textContent, title: chip.getAttribute('title') } : null,
     };
   });
@@ -148,7 +149,7 @@ test('desktop: three ~45-character items each on one line, the thread name given
   await page.emulateMedia({ colorScheme: 'light' });
   await page.waitForTimeout(300);
   const m = await measure(page);
-  expect(m.rows.map((r) => r.text)).toEqual(ITEMS);
+  expect(m.rows.map((r) => r.text)).toEqual(ITEMS.map((item) => `Holds up: ${item}`));
   for (const r of m.rows) expect(r.lines, `"${r.text}" wraps`).toBe(1);
   expect(m.width).toBeGreaterThan(296);
   expect(m.width).toBeLessThanOrEqual(460);
@@ -194,7 +195,7 @@ test('a narrow window (390): the card is capped to the viewport less its gutter'
       el.className = 'ib-wcard ib-wc-hold';
       el.dataset.probe = '';
       el.style.cssText = 'position:fixed;top:60px;right:8px;z-index:9999';
-      el.innerHTML = `<div class="ib-wc-head"><span class="ib-wc-h">Holds up 3</span><span class="ib-wc-chip">${text}</span></div><div class="ib-wc-row"><span class="ib-wc-t">${text}</span></div>`;
+      el.innerHTML = `<div class="ib-wc-head"><span class="ib-wc-h">Holds up 3</span><span class="ib-wc-chip">${text}</span></div><div class="ib-oc-line"><span>${text}</span><span class="ib-oc-why">${text}</span></div>`;
       root.appendChild(el);
     }, LONG_ITEM + ' ' + LONG_ITEM);
     await page.waitForTimeout(200);

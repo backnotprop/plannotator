@@ -1,5 +1,5 @@
 /**
- * Plannotator Desktop's top strip and heading (shell/DesktopRail.tsx, inbox.css "Desktop"), in a real browser
+ * Plannotator Desktop's top strip and heading (shell/WindowStrip.tsx, shell/windowStrip.css), in a real browser
  * against the compiled binary, with Desktop's user agent and a Mac's platform:
  *
  *  - the toggle, Back and Forward sit in one strip beside the traffic lights' 84 px, on the heads' line; the headers'
@@ -7,8 +7,8 @@
  *  - the heading reads "Plannotator Desktop" on one line, at the sidebar's narrowest too;
  *  - Back and Forward walk the page's history;
  *  - a narrow list column (the sidebar closed, a thread beside it, a 900 px window) keeps ⋯ inside its header and
- *    moves Search and New message into ⋯;
- *  - without Desktop's user agent nothing of this draws.
+ *    moves Search and New thread into ⋯;
+ *  - without Desktop's user agent the browser draws its own strip (inbox-window-strip.spec.ts), no heading.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -80,7 +80,7 @@ test('the strip holds the toggle, Back and Forward beside the lights, and the he
   const strip = await rect(page, '.ib-drail');
   const toggle = await rect(page, '.ib-drail .ib-sb-trigger');
   expect(toggle.left).toBeGreaterThanOrEqual(84);
-  expect(Math.abs(toggle.top + toggle.height / 2 - 23)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggle.top + toggle.height / 2 - 31)).toBeLessThanOrEqual(1);
   expect(Math.round(strip.width)).toBe(232);
   for (const button of ['.ib-drail .ib-sb-trigger', '.ib-drail [aria-label="Back"]', '.ib-drail [aria-label="Forward"]']) expect(await reachable(page, button)).toBe(true);
   expect(await page.locator('.ib-sb-trigger:not(.ib-drail > *)').evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).length)).toBe(0);
@@ -91,7 +91,7 @@ test('the strip holds the toggle, Back and Forward beside the lights, and the he
   const closedStrip = await rect(page, '.ib-drail');
   const title = await rect(page, '.ib-listcol .ib-lhead h1');
   expect(title.left).toBeGreaterThanOrEqual(closedStrip.right - 8);
-  expect(Math.abs(title.top + title.height / 2 - 23)).toBeLessThanOrEqual(2);
+  expect(Math.abs(title.top + title.height / 2 - 31)).toBeLessThanOrEqual(2);
   await page.close();
 });
 
@@ -123,7 +123,7 @@ test('Back and Forward walk the page history', async () => {
   await page.close();
 });
 
-test('a narrow list header keeps ⋯ and moves Search and New message into it', async () => {
+test('a narrow list header keeps ⋯ and moves Search and New thread into it', async () => {
   const page = await desktop.newPage();
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page, 'collapsed', 200);
@@ -134,19 +134,20 @@ test('a narrow list header keeps ⋯ and moves Search and New message into it', 
   expect(more.right).toBeLessThanOrEqual(head.right + 0.5);
   await expect(page.locator('.ib-listcol .ib-lhead .ib-lhead-search')).toHaveCount(0);
   await page.locator('.ib-listcol .ib-lhead [data-tidy-menu]').click();
-  await expect(page.getByRole('menuitem', { name: 'New message' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'New thread' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Search' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.close();
 });
 
-test('a browser draws none of it', async () => {
+test('a browser draws its own strip, without the heading or the window\'s room', async () => {
   const page = await browserCtx.newPage();
   await page.goto(world.url);
   await page.locator('.pn-inbox .ib-main').waitFor();
   expect(await page.evaluate(() => document.documentElement.hasAttribute('data-desktop'))).toBe(false);
-  await expect(page.locator('.ib-drail')).toHaveCount(0);
+  await expect(page.locator('[data-desktop-rail]')).toHaveCount(0);
+  await expect(page.locator('[data-window-strip] .ib-sb-trigger')).toBeVisible();
   await expect(page.locator('.ib-brand')).toHaveText('PlannotatorInbox');
-  await expect(page.locator('.ib-listcol .ib-lhead .ib-sb-trigger')).toBeVisible();
+  await expect(page.locator('.ib-lhead .ib-sb-trigger')).toHaveCount(0);
   await page.close();
 });

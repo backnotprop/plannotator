@@ -5,7 +5,7 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -27,6 +27,8 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
     expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Asked.", "--waits-on", "msg_a/q-1"])).toMatchObject({ ok: true, call: { key: "mac", keep: "Asked.", waits_on: "msg_a/q-1" } });
+    for (const argv of [["ask", "mac", "--waits-on", "msg_a/q-1"], ["ask", "mac", "--into", "x", "--waits-on", "msg_a/q-1"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
     for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });
@@ -166,6 +168,31 @@ describe("run", () => {
     const given = ["--link", "#12", "--link", "msg_a/1 Sizes", "--unlink", "#9", "--now", "Built.", "--quote", ""];
     expect(parseCoordinatorCommand(["ask", "title", ...given])).toMatchObject({ ok: true, call: { key: "title", links: ["#12", "msg_a/1 Sizes"], unlinks: ["#9"], now: "Built.", quote: "" } });
     for (const argv of [["ask", "title", "--remove", "--link", "#12"], ["asks", "--link", "#12"], ["ask", "title", "--link"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+  });
+
+  test("--file gives a command its text from a file, whole, however the shell wrote it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-file-"));
+    const words = 'He said "go", é 日本 “curly”.\n\n100% of $HOME & done.';
+    const session = ["--session", "claude-code:ses_coord"];
+    try {
+      writeFileSync(join(dir, "plain.md"), words);
+      writeFileSync(join(dir, "bom.md"), `\uFEFF${words}\r\n`);
+      writeFileSync(join(dir, "utf16.md"), Buffer.from(`\uFEFF${words}`, "utf16le"));
+      writeFileSync(join(dir, "empty.md"), "\r\n");
+      for (const name of ["plain.md", "bom.md", "utf16.md"]) {
+        const h = harness();
+        expect(await runInboxCoordinatorCommand(["tell", "msg_a", "--file", join(dir, name), ...session], h.deps)).toBe(0);
+        expect(h.sent.at(-1)!.body).toMatchObject({ verb: "tell", thread: "msg_a", text: words });
+        expect(await runInboxCoordinatorCommand(["start", "--project", "ledger", "--name", "Bug", "--file", join(dir, name), ...session], h.deps)).toBe(0);
+        expect(h.sent.at(-1)!.body).toMatchObject({ verb: "start", body: words });
+      }
+      for (const argv of [["tell", "msg_a", "--file", join(dir, "gone.md")], ["tell", "msg_a", "--file", join(dir, "empty.md")], ["ask", "mac", "--file", join(dir, "empty.md")], ["tell", "msg_a", "and these", "--file", join(dir, "plain.md")], ["start", "--project", "ledger", "--name", "Bug", "--body", "x", "--file", join(dir, "plain.md")], ["stop", "msg_a", "--file", join(dir, "plain.md")]]) {
+        const h = harness();
+        expect({ argv, code: await runInboxCoordinatorCommand([...argv, ...session], h.deps), calls: h.sent.length }).toEqual({ argv, code: 2, calls: 0 });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
@@ -332,6 +359,33 @@ describe("run", () => {
     // On, the same call goes to the Inbox.
     expect((await run({ coordinatorOn: () => true })).err[0]).toStartWith("inbox_not_running: ");
     expect(starts).toEqual(["started"]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a config or an Inbox record this process may not read is out of reach, never off", async () => {
+    const saved = { dir: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-blocked-"));
+    const config = join(dir, "config.json");
+    const record = join(dir, "inbox", "inbox.json");
+    mkdirSync(join(dir, "inbox"));
+    process.env.PLANNOTATOR_DATA_DIR = dir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    try {
+      for (const blocked of [config, record]) {
+        writeFileSync(config, "{}");
+        writeFileSync(record, "{}");
+        chmodSync(blocked, 0o000);
+        const h = harness();
+        expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], { ...h.deps, coordinatorOn: () => false, runningInbox: undefined })).toBe(1);
+        expect(h.err[0]).toStartWith("inbox_out_of_reach: ");
+        chmodSync(blocked, 0o600);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      for (const [key, value] of [["PLANNOTATOR_DATA_DIR", saved.dir], ["PLANNOTATOR_EXPERIMENTAL", saved.experimental]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   test("--help prints the coordinator's guide only to one, by the Inbox's record; any other agent gets the one for reading them", async () => {

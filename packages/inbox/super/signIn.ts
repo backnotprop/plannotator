@@ -1,7 +1,7 @@
 /**
  * The GitHub line's "Sign in" (SuperGitHubLine.tsx): Terminal opens on this computer already running `gh auth login`
  * (`POST /api/inbox/super/sources/github/sign-in`, packages/server/inbox-super-signin.ts; the command is the server's
- * own). Offered only where that terminal opens in front of the person: this computer's own window on a Mac, never a
+ * own). Offered only where that terminal opens in front of the person: this computer's own window on a Mac or Windows, never a
  * phone or a page over the tailnet (as the thread's Open in Terminal, components/Thread.tsx `openTerminal`); there the
  * line keeps "Check again".
  *
@@ -12,7 +12,7 @@
 import { useEffect } from 'react';
 import { post } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import { isMac } from '../notifyStatus';
+import { isMac, isWindows } from '../notifyStatus';
 import { usePhone } from '../phone';
 import { readGitHubStatus } from './superStore';
 import { useSuperTailnet } from './superOn';
@@ -27,7 +27,7 @@ export function useSignInHere(): boolean {
   const tailnet = useSuperTailnet();
   // Another computer's GitHub signs in at that computer: its terminal would open there, not here.
   const far = useSuperDialogMachine() !== null;
-  return !phone && !tailnet && !far && isMac();
+  return !phone && !tailnet && !far && (isMac() || isWindows());
 }
 
 /** Ask the Inbox to open Terminal running the sign-in. */

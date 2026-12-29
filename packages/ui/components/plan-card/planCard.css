@@ -5,7 +5,7 @@
 
 /* ── The frame ── */
 .ib-swarm-plan { container-type: inline-size; margin: 4px 0 2px; border-radius: 12px; overflow: hidden; background: var(--card);
-  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+  box-shadow: 0 0 0 1px color-mix(in oklab, oklch(0.62 0.13 285) 30%, var(--border)); }
 /* Dark is the window's default; light is `:root.light` (ThemeProvider), or a light island's `.ib-lightscope.light`. */
 .ib-sp-band { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; padding: 11px 16px;
   background: linear-gradient(115deg, oklch(0.34 0.075 305), oklch(0.33 0.065 255) 38%, oklch(0.33 0.055 190) 68%, oklch(0.34 0.05 105));
@@ -30,8 +30,8 @@
 .ib-pc-file { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding: 7px 14px 7px 8px; border: 0; border-radius: 10px;
   background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .ib-pc-file:disabled { cursor: default; }
-@media (hover: hover) { .ib-pc-file:not(:disabled):hover { background: color-mix(in oklch, var(--muted) 55%, var(--card)); } }
-.ib-pc-file[aria-current="true"] { background: color-mix(in oklch, var(--primary) 9%, var(--card)); }
+@media (hover: hover) { .ib-pc-file:not(:disabled):hover { background: color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--card)); } }
+.ib-pc-file[aria-current="true"] { background: color-mix(in oklab, var(--primary) 9%, var(--card)); }
 .pn-inbox .ib-pc-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-pc-fi { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; overflow: hidden;
   background: var(--muted); color: var(--muted-foreground); }
@@ -73,7 +73,7 @@
 
 /* ── A version the agent replaced: one line in the band's look, opened on a press ── */
 .ib-pc-fold.ib-sp-band { display: flex; align-items: center; width: 100%; margin: 4px 0 2px; border: 0; border-radius: 12px; font: inherit; text-align: left; cursor: pointer;
-  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+  box-shadow: 0 0 0 1px color-mix(in oklab, oklch(0.62 0.13 285) 30%, var(--border)); }
 .ib-pc-fold > svg:last-child { margin-left: auto; opacity: 0.7; }
 .pn-inbox .ib-pc-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
@@ -83,7 +83,7 @@
 .ib-pc-line p, .ib-pc-line [data-block-id] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-pc-tog { display: inline-flex; align-items: center; gap: 4px; align-self: start; margin: 1px -6px 0 8px; padding: 3px 6px; border: 0; border-radius: 6px;
   background: none; color: var(--muted-foreground); cursor: pointer; }
-@media (hover: hover) { .ib-pc-tog:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+@media (hover: hover) { .ib-pc-tog:hover { color: var(--foreground); background: color-mix(in oklab, var(--muted) 60%, transparent); } }
 .pn-inbox .ib-pc-tog:focus-visible, .pn-inbox .ib-pc-all:focus-visible, .pn-inbox .ib-pc-back:focus-visible, .pn-inbox .ib-pc-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-pc-cmark { display: inline-flex; color: oklch(0.66 0.16 55); }
 .ib-pc-all, .ib-pc-back { align-self: center; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: inherit; cursor: pointer; white-space: nowrap; }
@@ -131,7 +131,7 @@
   font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); text-align: left; cursor: pointer; }
 .ib-pd-head-w { flex: 1 1 auto; min-width: 0; }
 .ib-pd-head-c { display: inline-flex; align-items: center; gap: 4px; margin: 0 -6px 0 8px; padding: 3px 6px; border-radius: 6px; }
-@media (hover: hover) { .ib-pd-head-b:hover { color: var(--foreground); } .ib-pd-head-b:hover .ib-pd-head-c { background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+@media (hover: hover) { .ib-pd-head-b:hover { color: var(--foreground); } .ib-pd-head-b:hover .ib-pd-head-c { background: color-mix(in oklab, var(--muted) 60%, transparent); } }
 .pn-inbox .ib-pd-head-b:focus-visible, .pn-inbox .ib-pd-use:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 /* At rest the line and the first phase caption read as one quiet group. */
 .ib-pd-head + .ib-pc-cap { margin-top: 8px; }
@@ -170,8 +170,8 @@
 
 /* ── Outside the Inbox (no `.pn-inbox` around the card): what the Inbox's own sheet gives the card there ── */
 :is(.ib-pc, .ib-pc-fold):not(.pn-inbox *) {
-  --ib-st-mut: color-mix(in oklch, var(--muted-foreground) 88%, var(--card));
-  --ib-st-ring: color-mix(in oklch, var(--muted-foreground) 70%, var(--card));
+  --ib-st-mut: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 88%, var(--card));
+  --ib-st-ring: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 70%, var(--card));
   --ib-st-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
 }
 :is(.ib-pc, .ib-pc-fold):not(.pn-inbox *) svg.ib-ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -194,5 +194,5 @@
 .ib-pc:not(.pn-inbox *) .ib-stg-wait circle { stroke: var(--ib-st-amber); }
 .ib-pc:not(.pn-inbox *) .ib-stg-wait path { stroke: var(--ib-st-amber); stroke-width: 1.4; }
 .ib-pc:not(.pn-inbox *) .ib-stg-drop path { stroke: var(--ib-st-ring); stroke-width: 1.4; }
-.ib-pc:not(.pn-inbox *) .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
-.ib-pc:not(.pn-inbox *) .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }
+.ib-pc:not(.pn-inbox *) .ib-stpie .o { fill: none; stroke: color-mix(in oklab, var(--foreground) 30%, transparent); stroke-width: 1.3; }
+.ib-pc:not(.pn-inbox *) .ib-stpie .w { fill: color-mix(in oklab, var(--foreground) 55%, transparent); }

@@ -29,6 +29,17 @@ const local = new Set<string>();
  */
 const contested = new Set<string>();
 
+/**
+ * List rows whose ids were learned already. Learning only adds, so a row the next list brings unchanged (the same
+ * object) has nothing to say again, until this Inbox has another id: that decides which rows are its own.
+ */
+let learned = new WeakSet<object>();
+
+/** The rows not learned yet, taken as learned from here on. */
+export function rowsToLearn<R extends object>(rows: readonly R[]): R[] {
+  return rows.filter((row) => !learned.has(row) && learned.add(row));
+}
+
 const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** What the merged list last said of each linked machine: its name, the marks it takes, and whether it can reach this Inbox. */
@@ -126,7 +137,10 @@ export function linkedMachinesWith(mark: string): string[] {
 
 /** This Inbox's id, as the merged list names it, and (when the list carries them) every linked machine's facts. */
 export function setSelfMachine(id: string | null | undefined, machines?: Parameters<typeof setLinkedMachines>[0]): void {
-  if (typeof id === 'string' && MACHINE_ID.test(id)) selfMachine = id;
+  if (typeof id === 'string' && MACHINE_ID.test(id) && id !== selfMachine) {
+    selfMachine = id;
+    learned = new WeakSet();
+  }
   setLinkedMachines(machines);
 }
 
@@ -233,6 +247,7 @@ export function resetMachineRoutes(): void {
   owners.clear();
   local.clear();
   contested.clear();
+  learned = new WeakSet();
 }
 
 /**

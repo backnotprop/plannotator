@@ -731,6 +731,8 @@ export interface ManualUpdateDeps {
   now: () => number;
   platform: NodeJS.Platform;
   isManaged: () => boolean;
+  /** `start`: the Inbox applying a staged update as it starts; its failure stays out of the sidebar, as auto-update's does. */
+  by?: "person" | "start";
 }
 
 export type ManualUpdateBegin =
@@ -762,13 +764,13 @@ export function beginManualUpdate(deps: ManualUpdateDeps): ManualUpdateBegin {
     unlinkSync(paths.result);
   } catch {}
   patchUpdateState(
-    (s) => ({ ...s, pending: { version: latest.version, fromVersion: current, startedAt: now, by: "person" } }),
+    (s) => ({ ...s, pending: { version: latest.version, fromVersion: current, startedAt: now, ...(deps.by !== "start" && { by: "person" as const }) } }),
     deps.dataDir,
   );
   const remembered = readInstallFlags(deps.dataDir);
   if (remembered.problem) log(remembered.problem, deps.dataDir);
   const flagNote = remembered.flags.length > 0 ? ` with ${remembered.flags.join(", ")}` : "";
-  log(`Update now: installing v${latest.version} (from v${current})${flagNote}`, deps.dataDir);
+  log(`${deps.by === "start" ? "Inbox start: installing the staged" : "Update now: installing"} v${latest.version} (from v${current})${flagNote}`, deps.dataDir);
   return {
     outcome: "ready",
     fromVersion: current,
@@ -863,9 +865,11 @@ release_lock() {
   esac
 }
 update_dir=""
+staged_binary=""
 code=1
 cleanup() {
   [ -n "$update_dir" ] && rm -rf "$update_dir"
+  [ -n "$staged_binary" ] && rm -rf "\${staged_binary%/plannotator}"
 }
 record() {
   printf '{"version":"%s","exitCode":%d}\\n' "$PLANNOTATOR_UPDATE_VERSION" "$1" > "$PLANNOTATOR_UPDATE_RESULT.tmp" && mv -f "$PLANNOTATOR_UPDATE_RESULT.tmp" "$PLANNOTATOR_UPDATE_RESULT"
@@ -902,7 +906,19 @@ if [ -n "$update_dir" ] && [ -f "$update_dir/install.sh" ]; then
   if [ -f "$update_dir/curl-ca-bundle.pem" ]; then
     export CURL_CA_BUNDLE="$update_dir/curl-ca-bundle.pem"
   fi
-  PLANNOTATOR_EXPECTED_SHA256=$(cat "$update_dir/expected-sha256" 2>/dev/null) PLANNOTATOR_UPDATE_MISMATCH_FILE="$update_dir/checksum-mismatch" bash "$update_dir/install.sh" --version "$PLANNOTATOR_UPDATE_VERSION" --non-interactive "$@" </dev/null
+  # The binary downloaded in the background (update-stage.ts): one absolute
+  # line inside the data dir's update-staged/.taken-*; install.sh checks it
+  # against the pinned checksum and downloads when it does not match.
+  if [ -f "$update_dir/staged-binary" ]; then
+    staged_binary=$(cat "$update_dir/staged-binary" 2>/dev/null)
+    case "$staged_binary" in
+      *"
+"*|*/../*) staged_binary="" ;;
+      /*/update-staged/.taken-?*/plannotator) ;;
+      *) staged_binary="" ;;
+    esac
+  fi
+  PLANNOTATOR_STAGED_BINARY="$staged_binary" PLANNOTATOR_EXPECTED_SHA256=$(cat "$update_dir/expected-sha256" 2>/dev/null) PLANNOTATOR_UPDATE_MISMATCH_FILE="$update_dir/checksum-mismatch" bash "$update_dir/install.sh" --version "$PLANNOTATOR_UPDATE_VERSION" --non-interactive "$@" </dev/null
   code=$?
   # A mismatch is only what install.sh's pin check marked as one.
   if [ -f "$update_dir/checksum-mismatch" ]; then

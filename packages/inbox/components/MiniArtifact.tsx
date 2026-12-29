@@ -4,6 +4,7 @@ import { readableVersion } from '../attachments';
 import { useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { artifactImageUrl } from '../images';
 import { Icon } from '../icons';
+import { useShownMedia } from '../data/machineBack';
 import { hasMachineMark, machineOf } from '../inboxUrl';
 import { ReuseButton } from '../reuse';
 import { ArtifactPinButton } from './ArtifactPinButton';
@@ -39,7 +40,6 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
   const source = useInboxFileSource();
   const grid = useContext(GridMenuContext);
   const [armed, setArmed] = useState<string>();
-  const [broken, setBroken] = useState<string>();
   const target = file && grid?.target === file.id;
   const active = armed === id || target;
   const arm = () => setArmed(id);
@@ -48,8 +48,9 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
   const picture = !!file && (video || kind === 'image');
   const waiting = picture && defer && !active;
   const src = picture && !waiting ? preview(source, file, video) : undefined;
+  const media = useShownMedia(file?.id, src);
   // A file with no picture, or a picture that failed: its type icon on the same 4:3 face, never a broken image.
-  const drawn = picture && !(src && src === broken) && (waiting || !!src);
+  const drawn = picture && !(src && media.failed) && (waiting || !!src);
   const badge = video ? (file?.duration_ms ? '▶ ' + formatInboxVideoTime(file.duration_ms / 1000) : '▶')
     : kind === 'image' ? undefined : file?.name.split('.').pop()?.slice(0, 6).toUpperCase() || 'DOC';
   const common = {
@@ -67,7 +68,7 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
   const body = (
     <>
       {drawn ? (
-        <img alt="" src={src} decoding="async" draggable={false} onError={() => setBroken(src)} />
+        <img key={media.key} alt="" src={src} decoding="async" draggable={false} onError={media.onError} />
       ) : (
         <i data-mini-file=""><Icon name={kind ? typedIcon(kind) : 'doc'} size={22} /></i>
       )}

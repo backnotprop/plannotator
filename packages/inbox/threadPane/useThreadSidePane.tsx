@@ -2,9 +2,9 @@
  * The thread pane's pieces for ThreadPane (docs/agent-guides/inbox-window.md, "The thread pane"), as useThreadSwarm
  * hands the swarm's: the header button, the pane, and the ways in from the foot's two popovers. ThreadPane only places
  * them. The model is built from what the thread already holds (`threadPaneModel`); a launched agent's permission
- * prompts are left out of Waiting on you and Decided. Not open on a new thread (whether it is open is not kept); the
- * tab last used is (paneMemory.ts). A file or the other pane beside the thread closes it, and opening it closes them;
- * so does anything covering the thread (Artifacts, a guided review), and a thread with nothing left for it.
+ * prompts are left out of Waiting on you and Decided. Not open on a new thread: neither whether it is open nor its tab
+ * is kept (`openingTab`). A file or the other pane beside the thread closes it, and opening it closes them; so does
+ * anything covering the thread (Artifacts, a guided review), and a thread with nothing left for it.
  * Experimental, off by default (threadPaneOn.ts): off, it builds nothing and hands ThreadPane nothing to place.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -15,7 +15,6 @@ import { usePaneScope } from '../panes/scope';
 import { isEditableTarget } from '../shortcuts/guards';
 import { Tip } from '../components/Tip';
 import { ListCheckGlyph } from './ListCheckGlyph';
-import { keepPaneTab, paneTabFor, readPaneTab } from './paneMemory';
 import { useThreadPaneSwitch } from './threadPaneOn';
 import { takePaneOpenAsk, usePaneOpenAsked, useReportPaneFill } from './paneOffer';
 import { ThreadSidePane, type PaneFocus } from './ThreadSidePane';
@@ -28,6 +27,16 @@ export interface ThreadSidePaneShown {
   waiting: ThreadPaneWaitingItem[];
   decided: ThreadPaneDecision[];
   jump: (target: ThreadPaneCardTarget) => void;
+}
+
+/**
+ * The tab the pane opens on by itself: Waiting on you while something waits, else Working on, and Decided only when
+ * nothing else has a row (the owner, 2026-12-28: "The last tab that should ever show is decided").
+ */
+function openingTab({ working, waiting, decided }: Pick<ThreadSidePaneShown, 'working' | 'waiting' | 'decided'>): ThreadPaneTab {
+  if (threadPaneWaitingCount(waiting) > 0) return 'waiting';
+  if (working.lists.length > 0) return 'working';
+  return waiting.length === 0 && decided.length > 0 ? 'decided' : 'waiting';
 }
 
 /** The pane's width beside the thread, and the least the thread keeps beside it: below both, the pane covers the thread. */
@@ -140,7 +149,7 @@ export function useThreadSidePane(input: {
     if (fileOpen) setState(null);
   }, [fileOpen]);
   const openOn = tab !== null && offered;
-  const shownTab: ThreadPaneTab | null = openOn && shownModel ? (shownModel.tabs.includes(tab) ? tab : paneTabFor(shownModel.tabs, shownModel.waiting.length, null)) : null;
+  const shownTab: ThreadPaneTab | null = openOn && shownModel ? (shownModel.tabs.includes(tab) ? tab : openingTab(shownModel)) : null;
 
   /**
    * Focus moves into the pane only on the person's own way in (`ask`, once each); a pane drawn again (beside ↔ over
@@ -170,7 +179,6 @@ export function useThreadSidePane(input: {
     (next: ThreadPaneTab) => {
       if (fileOpen) closeFile();
       if (other?.open) other.close();
-      keepPaneTab(next);
       setState({ thread: threadId, tab: next });
       focus.ask += 1;
       setAsk(focus.ask);
@@ -191,20 +199,20 @@ export function useThreadSidePane(input: {
   useEffect(() => {
     if (!openAsked || !offered || !shownModel || openOn) return;
     takePaneOpenAsk();
-    show(paneTabFor(shownModel.tabs, threadPaneWaitingCount(shownModel.waiting), readPaneTab()));
+    show(openingTab(shownModel));
   }, [openAsked, offered, shownModel, openOn, show]);
 
   if (!offered || !shownModel) return { button: null, pane: null, into: () => null, sig: '' };
   // As the foot's button counts: a question picked in the draft is listed, not counted.
   const waitingCount = threadPaneWaitingCount(shownModel.waiting);
   const button = (
-    <Tip content={openOn ? 'Close Work and decisions' : 'Work and decisions'}>
+    <Tip content={openOn ? 'Close Work and decisions' : waitingCount > 0 ? `Work and decisions · ${waitingCount} waiting on you` : 'Work and decisions'}>
       <button
         type="button"
         className="ib-iconbtn ib-artbtn ib-tp-btn"
         aria-label={waitingCount > 0 ? `Work and decisions, ${waitingCount} waiting on you` : 'Work and decisions'}
         aria-pressed={openOn}
-        onClick={() => (openOn ? close() : show(paneTabFor(shownModel.tabs, waitingCount, readPaneTab())))}
+        onClick={() => (openOn ? close() : show(openingTab(shownModel)))}
         data-thread-pane-button=""
       >
         <ListCheckGlyph size={17} />
@@ -221,10 +229,7 @@ export function useThreadSidePane(input: {
       <ThreadSidePane
         shown={{ tabs: shownModel.tabs, working: shownModel.working, waiting: shownModel.waiting, decided: shownModel.decided, jump }}
         tab={shownTab}
-        onTab={(next) => {
-          keepPaneTab(next);
-          setState({ thread: threadId, tab: next });
-        }}
+        onTab={(next) => setState({ thread: threadId, tab: next })}
         onClose={close}
         covers={covers}
         phone={phone}

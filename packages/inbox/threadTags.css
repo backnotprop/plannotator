@@ -104,8 +104,6 @@
 .ib-rtag { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 14em; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; white-space: nowrap; }
 .ib-rtag-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-rtag-more { flex: none; white-space: pre; opacity: 0.75; }
-.ib-row .ib-cw > .ib-rtag { max-width: 100%; }
-.ib-row .ib-cw > .ib-rtag + :not(:empty) { margin-left: 8px; }
 .ib-nrow .ib-l1 > .ib-rtag, .ib-mrow .ib-m1 > .ib-rtag { margin-left: auto; line-height: 17px; }
 .ib-mrow .ib-m1 > .ib-rtag { font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-nrow .ib-l1 > .ib-rtag + .ib-t, .pn-inbox .ib-mrow .ib-m1 > .ib-rtag + .ib-t { margin-left: 0; }
@@ -133,8 +131,8 @@
 .ib-tagc-sqt { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgb(0 0 0 / 0.35); }
 .ib-tagc-hue { padding: 2px 8px 8px; }
 .ib-tagc-hue input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 16px; margin: 0; border-radius: 8px; outline: 0; touch-action: none; background: linear-gradient(90deg, #f00, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00); }
-.ib-tagc-hue input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--popover); box-shadow: 0 0 0 2px var(--foreground), 0 1px 3px color-mix(in oklch, var(--foreground) 30%, transparent); }
-.ib-tagc-hue input::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--popover); box-shadow: 0 0 0 2px var(--foreground), 0 1px 3px color-mix(in oklch, var(--foreground) 30%, transparent); }
+.ib-tagc-hue input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--popover); box-shadow: 0 0 0 2px var(--foreground), 0 1px 3px color-mix(in oklab, var(--foreground) 30%, transparent); }
+.ib-tagc-hue input::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--popover); box-shadow: 0 0 0 2px var(--foreground), 0 1px 3px color-mix(in oklab, var(--foreground) 30%, transparent); }
 .ib-tagc-hue input:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .ib-tagc-hex { display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 8px 8px; padding: 0 8px; border-radius: 6px; background: var(--ib-hover); font-size: var(--ib-fs-13, 13px); }
 .ib-tagc-hexl { color: var(--muted-foreground); }

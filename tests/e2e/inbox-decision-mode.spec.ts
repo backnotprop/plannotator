@@ -283,8 +283,17 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   for (let i = 0; i < 2; i++) await expect.poll(() => tiles.nth(i).locator('[data-question-picture]').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await shot(page, tag, '03-picture-choices');
 
-  // 04 · A picture choice opened from inside the dialog: the thread's full screen viewer on that choice, and a zoom answers nothing.
+  // 04 · A picture choice opened from inside the dialog: a computer's lightbox over its choices, above the dialog, then
+  // the thread's full screen viewer on that choice (a phone's too); a zoom answers nothing.
   await tiles.nth(1).locator('[data-question-zoom]').click();
+  {
+    const box = page.locator('[data-image-lightbox]');
+    await expect(box).toHaveAttribute('aria-label', /, image 2 of 2$/);
+    await expect.poll(() => onTop(page, '[data-image-lightbox]')).toBe(true);
+    await shot(page, tag, '04a-picture-in-the-lightbox');
+    await box.locator('[data-lightbox-more] > button').click();
+    await box.locator('[data-lightbox-open-viewer]').click();
+  }
   const viewer = page.locator('[data-attachment-pane].ib-full');
   await expect(viewer).toBeVisible();
   await expect(page.locator('[data-option-caption]')).toBeVisible();
@@ -343,7 +352,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await option(page, 'Yes, tonight').click();
   await expect.poll(async () => (await questionOf(run.thread, PLAIN))?.answer?.selected).toEqual(['Yes, tonight']);
   await goToCard(page, PLAIN);
-  await expect(card(page).locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(card(page).locator('[data-question-status-word]')).toHaveText('Picked');
   await expect(send).toBeEnabled();
   await expect(send).toHaveText(/Send 2/);
   await page.waitForTimeout(6000);
@@ -376,7 +385,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await expect(dialog).toHaveCount(0);
   const changeKey = (await questionOf(run.thread, CHANGE))!.key;
   const threadCard = page.locator(`section.ib-pane [data-message-id="${run.claudeMessage}"] fieldset[data-question-key="${changeKey}"]`);
-  await expect(threadCard.locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(threadCard.locator('[data-question-status-word]')).toHaveText('Picked');
   await threadCard.scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
   expect(replies, 'leaving sends nothing').toHaveLength(2);
@@ -440,6 +449,8 @@ test('a named thread shows choices below its picture and opens from the title', 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
   await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();

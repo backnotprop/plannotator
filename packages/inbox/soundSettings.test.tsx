@@ -11,7 +11,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,7 +24,7 @@ const hasDom = typeof document !== 'undefined';
 const { SettingsPage } = (hasDom ? await import('./components/Settings') : {}) as typeof import('./components/Settings');
 const { NotificationAsk } = (hasDom ? await import('./components/NotificationAsk') : {}) as typeof import('./components/NotificationAsk');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { useInboxSound, endRingHold, DING_DONG } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
+const { useInboxSound, endRingHold, DING_DONG, DING_DONG_MS } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
 const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
 let root: Root | null = null;
@@ -130,11 +130,11 @@ describe.if(hasDom)('Settings: the sound row', () => {
     const group = row.querySelector('[role="radiogroup"]') as HTMLElement;
     expect(group.getAttribute('aria-label')).toBe('When to play a sound');
     // The description says what the chosen one rings for, and screen readers hear it with the choice.
-    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toBe('A reply, a new thread or a question, while no Inbox tab is in front');
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toBe('Replies only while no Inbox tab is in front');
     const radios = [...group.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
     expect(radios.map((r) => r.parentElement!.textContent)).toEqual(['questions and new threads', 'every agent message']);
     expect(radios.map((r) => r.checked)).toEqual([false, true]);
-    expect(row.querySelector('.ib-desc')?.textContent).toBe('A reply, a new thread or a question, while no Inbox tab is in front');
+    expect(row.querySelector('.ib-desc')?.textContent).toBe('Replies only while no Inbox tab is in front');
     const slider = row.querySelector('input[type="range"]') as HTMLInputElement;
     expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['10', '100', '10', '60']);
     expect(slider.getAttribute('aria-label')).toBe('Volume');
@@ -155,7 +155,7 @@ describe.if(hasDom)('Settings: the sound row', () => {
     block = renderSettings(asks.sound);
     expect(block.querySelector('[data-sound-when]')?.getAttribute('data-sound-when')).toBe('asks');
     expect((block.querySelector('[data-sound-when-o="asks"] input') as HTMLInputElement).checked).toBe(true);
-    expect(block.querySelector('[data-settings-sound] .ib-desc')?.textContent).toBe('While no Inbox tab is in front');
+    expect(block.querySelector('[data-settings-sound] .ib-desc')?.textContent).toBe('Replies in a thread you have stay quiet');
     act(() => (block.querySelector('[data-sound-when-o="messages"] input') as HTMLInputElement).click());
     expect(asks.seen).toEqual(['when:messages']);
   });
@@ -267,6 +267,7 @@ describe.if(hasDom)('useInboxSound', () => {
   test('before the first click a question rings nothing; the first click arms it; then a hidden tab rings once per burst', () => {
     const el = mount(<Probe />);
     front = { visible: false, focused: false };
+    window.dispatchEvent(new Event('blur'));
     act(() => api.arrived(QUESTION));
     expect(rings()).toBe(0);
     expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('no');
@@ -281,6 +282,7 @@ describe.if(hasDom)('useInboxSound', () => {
       window.dispatchEvent(new Event('focus'));
     });
     front = { visible: false, focused: false };
+    window.dispatchEvent(new Event('blur'));
     act(() => api.arrived(QUESTION));
     act(() => api.arrived(QUESTION));
     act(() => api.arrived(QUESTION));
@@ -308,6 +310,7 @@ describe.if(hasDom)('useInboxSound', () => {
       expect(recorder.contexts).toBe(1);
       expect(made!.state).toBe('suspended');
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => api.arrived(QUESTION));
       expect(rings()).toBe(0);
       act(() => {
@@ -322,11 +325,49 @@ describe.if(hasDom)('useInboxSound', () => {
         window.dispatchEvent(new Event('focus'));
       });
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => api.arrived(QUESTION));
       expect(rings()).toBe(1);
     } finally {
       window.requestIdleCallback = real.ric;
       window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test('in Chromium the audio output closes after a press and after a ring, and the next ring opens it again', () => {
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: {} });
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        made = this;
+      }
+      suspend() {
+        this.state = 'suspended';
+        return Promise.resolve();
+      }
+    };
+    jest.useFakeTimers();
+    try {
+      mount(<Probe />);
+      act(() => void window.dispatchEvent(new Event('pointerdown')));
+      expect(made!.state).toBe('running');
+      act(() => void jest.advanceTimersByTime(3000));
+      expect(made!.state).toBe('suspended');
+      front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
+      act(() => void api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+      expect(made!.state).toBe('running');
+      // Never while the sound still plays.
+      act(() => void jest.advanceTimersByTime(DING_DONG_MS));
+      expect(made!.state).toBe('running');
+      act(() => void jest.advanceTimersByTime(3000));
+      expect(made!.state).toBe('suspended');
+    } finally {
+      jest.useRealTimers();
+      Reflect.deleteProperty(navigator, 'userAgentData');
     }
   });
 
@@ -354,6 +395,7 @@ describe.if(hasDom)('useInboxSound', () => {
       expect(recorder.contexts).toBe(1);
       expect(made!.state).toBe('running');
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => api.arrived(QUESTION));
       expect(rings()).toBe(1);
     } finally {
@@ -374,6 +416,7 @@ describe.if(hasDom)('useInboxSound', () => {
     };
     const el = mount(<Probe />);
     front = { visible: false, focused: false };
+    window.dispatchEvent(new Event('blur'));
     // Outside act (as a browser runs it, so React's act warnings are off here): the click arms at once and leaves
     // `armed` to a transition that has not committed yet.
     const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -415,6 +458,7 @@ describe.if(hasDom)('useInboxSound', () => {
       });
       expect(recorder.contexts).toBe(1);
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => api.arrived(QUESTION));
       expect(rings()).toBe(1);
     } finally {
@@ -442,6 +486,7 @@ describe.if(hasDom)('useInboxSound', () => {
       act(() => idle.splice(0).forEach((fn) => fn()));
       expect(recorder.contexts).toBe(1);
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => api.arrived(QUESTION));
       expect(rings()).toBe(1);
     } finally {
@@ -472,15 +517,23 @@ describe.if(hasDom)('useInboxSound', () => {
     }
   });
 
-  test('the tab in front: nothing rings; Play always plays, in front or not', () => {
+  test('the tab in front: a question rings once per burst (a press in a page frame ends none), a reply never; Play always plays', () => {
     mount(<Probe />);
     act(() => {
       window.dispatchEvent(new Event('pointerdown'));
     });
-    act(() => api.arrived(QUESTION));
+    act(() => api.arrived(REPLY));
     expect(rings()).toBe(0);
-    act(() => api.preview());
+    act(() => api.arrived(QUESTION));
     expect(rings()).toBe(1);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    act(() => api.arrived(QUESTION));
+    expect(rings()).toBe(1);
+    act(() => api.preview());
+    expect(rings()).toBe(2);
     expect(api.playing).toBe(true);
   });
 
@@ -494,6 +547,7 @@ describe.if(hasDom)('useInboxSound', () => {
       window.dispatchEvent(new Event('focus'));
     });
     front = { visible: false, focused: false };
+    window.dispatchEvent(new Event('blur'));
   }
 
   /** Runs `body` with Date.now reading `clock.t` (the ring lock and the bursts count time with it). */
@@ -664,6 +718,7 @@ describe.if(hasDom)('useInboxSound', () => {
     try {
       mount(<Probe />);
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       let rang: unknown;
       act(() => {
         rang = api.arrived(QUESTION);
@@ -686,6 +741,7 @@ describe.if(hasDom)('useInboxSound', () => {
     try {
       mount(<Probe />);
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       act(() => void api.arrived(QUESTION));
       activation.isActive = true;
       activation.hasBeenActive = true;
@@ -713,6 +769,7 @@ describe.if(hasDom)('useInboxSound', () => {
     try {
       mount(<Probe />);
       front = { visible: false, focused: false };
+      window.dispatchEvent(new Event('blur'));
       expect(api.arrived(QUESTION)).toEqual({ asks: false, plain: false, fresh: false });
       expect(rings()).toBe(0);
     } finally {

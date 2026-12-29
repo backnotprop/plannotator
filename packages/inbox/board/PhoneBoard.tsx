@@ -4,6 +4,8 @@ import { INBOX_CARD_COLUMN_LABELS, type InboxCardColumn, type InboxCardWire } fr
 import { formatCount, whenTime } from '../format';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { OnceButton } from './OnceButton';
+import { stateRank } from './cardState';
+import { LaneCount } from './LaneCount';
 import { StatusMark } from './StatusMark';
 import { boardLanes, cardOwnerName, type BoardLane, type boardCounts } from './model';
 import { useBoardLayout } from './boardColumns';
@@ -76,7 +78,7 @@ export function PhoneBoard({
   ...common
 }: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
   const layout = useBoardLayout();
-  const lanes = boardLanes(cards, common.now, layout);
+  const lanes = boardLanes(cards, common.now, layout, (card) => stateRank(common.stateOf(card)));
   // Done's columns and Cancelled start folded.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set([...lanes.filter((lane) => lane.column === 'done').map((lane) => lane.id), 'dropped']));
   const [allDone, setAllDone] = useState(false);
@@ -111,9 +113,9 @@ export function PhoneBoard({
     stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
   }, [focusCard]);
   const firstDone = lanes.find((lane) => lane.column === 'done')?.id;
-  const groups: { key: string; column: InboxCardColumn; tone?: InboxBoardColumnColour; label: string; count: number; body: ReactNode }[] = lanes.map((lane) => {
+  const groups: { key: string; column: InboxCardColumn; tone?: InboxBoardColumnColour; label: string; count: ReactNode; body: ReactNode }[] = lanes.map((lane) => {
     const own = { key: lane.id, column: lane.column, tone: lane.color, label: lane.label };
-    if (lane.id !== firstDone) return { ...own, count: lane.cards.length, body: list(lane.cards, laneEmptyLine(lane, lanes)) };
+    if (lane.id !== firstDone) return { ...own, count: <LaneCount lane={lane} stateOf={common.stateOf} />, body: list(lane.cards, laneEmptyLine(lane, lanes)) };
     // The first Done column ends in "All done": the older done cards show in it (they are in no lane).
     const placedElsewhere = new Set(lanes.filter((other) => other.column === 'done' && other.id !== lane.id).flatMap((other) => other.cards.map((card) => card.id)));
     const recent = new Set(lane.cards.map((card) => card.id));
@@ -122,7 +124,7 @@ export function PhoneBoard({
     const showAll = allDone && older.length > 0;
     return {
       ...own,
-      count: showAll ? all.length : lane.cards.length,
+      count: <span className="ib-lane-n">{formatCount(showAll ? all.length : lane.cards.length)}</span>,
       body: (
         <>
           {showAll ? list(all, '') : list(lane.cards, laneEmptyLine(lane, lanes))}
@@ -148,7 +150,7 @@ export function PhoneBoard({
     key: 'dropped',
     column: 'dropped',
     label: 'Cancelled',
-    count: counts.dropped,
+    count: <span className="ib-lane-n">{formatCount(counts.dropped)}</span>,
     body: dropped.length > 0 ? <DroppedList cards={dropped} onRestore={onRestore} /> : <p className="ib-lane-empty">Nothing cancelled.</p>,
   });
   return (
@@ -164,7 +166,7 @@ export function PhoneBoard({
                 <span className="ib-lane-l" dir="auto">
                   {group.label}
                 </span>
-                <span className="ib-lane-n">{formatCount(group.count)}</span>
+                {group.count}
                 <FoldChev open={opened} />
               </button>
             </h2>

@@ -6,7 +6,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
 import { useWaitingAgents } from '../planRecovery';
-import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
+import { ThreadBoatLimit, ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
@@ -79,8 +79,11 @@ function AgentRunLine({
   onChangeUrl,
   coordinatorChat,
   footWork = false,
+  stoppable = false,
 }: {
   footWork?: boolean;
+  /** Stop wherever it may still run: while it starts, or reads failed or stopped. */
+  stoppable?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
@@ -220,6 +223,7 @@ function AgentRunLine({
           ) : null}
         </>
       );
+      actions = stoppable ? stopHere : null;
       break;
     case 'cloning':
       // E1, E2.
@@ -385,6 +389,7 @@ function AgentRunLine({
                 : run.cause
                   ? `${name} stopped. ${run.cause}`
                   : `${name} stopped. Your reply starts it again.`;
+      actions = stoppable && !run.stopped_by_person ? stopHere : null;
       break;
     case 'failed':
       icon = 'warn';
@@ -392,8 +397,8 @@ function AgentRunLine({
         text = (
           <>
             <b>
-              {/* The agent's own error is the note above: the line says only that it couldn't answer, and that the message is kept. */}
-              {name} {INBOX_TURN_FAILED_WORDS}.
+              {/* The agent's own error is the note above, so the line says only that it couldn't answer; or its own `cause` (signed out), with no note. */}
+              {run.cause ?? `${name} ${INBOX_TURN_FAILED_WORDS}.`}
             </b>{' '}
             {kept}
           </>
@@ -442,7 +447,7 @@ function AgentRunLine({
           ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
             <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
-            <b>{name} didn't start.</b>
+            <b>{name} didn't start{run.again ? ' again' : ''}.</b>
           )} {run.cause ?? ''} {kept}
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (
@@ -482,6 +487,7 @@ function AgentRunLine({
               Try again
             </button>
           )}
+          {stoppable && stopHere}
         </>
       );
       break;
@@ -497,7 +503,7 @@ function AgentRunLine({
 
   return (
     <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
-      {!((paused || run.turn_error) && run.usage_limit) && <span className="ib-run-main">
+      {!((paused || run.turn_error) && (run.usage_limit || run.usage_limit_boat)) && <span className="ib-run-main">
         {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
@@ -540,6 +546,8 @@ function AgentRunLine({
       </span>}
       {(paused || run.turn_error) && run.usage_limit === 'codex' ? (
         <ThreadLimitReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} tryAgain={paused || run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (paused || run.turn_error) && run.usage_limit_boat ? (
+        <ThreadBoatLimit returnTime={run.limit_wait?.resets_at} beside={actions} />
       ) : (paused || run.turn_error) && run.usage_limit === 'claude-code' ? (
         <ThreadClaudeReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} beside={actions} />
       ) : (

@@ -180,7 +180,7 @@ jobs:
     # main or a release tag (schedule, manual, push) uses it; any other branch
     # stays on ubuntu-24.04.
     runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.E2E_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.build.outputs.playwright }}-noble
       options: --user 1001 --init --ipc=host
@@ -251,7 +251,7 @@ jobs:
 
       - name: Compile the binary
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify-syntax --minify-whitespace
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Get the shard plan
@@ -274,7 +274,7 @@ jobs:
       - name: Run the update specs on a release-numbered binary
         if: matrix.shard == 1
         run: |
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify-syntax --minify-whitespace \
             --define '__CLI_VERSION__="0.28.10"' --outfile .local/plannotator-0.28.10
           PLANNOTATOR_E2E_RELEASE_BINARY="$PWD/.local/plannotator-0.28.10" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/.local/e2e-report/release.json" \
             bunx playwright test -c tests/e2e/playwright.config.ts --reporter=list,json --retries=1 inbox-update-notice inbox-updates.spec

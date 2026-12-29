@@ -21,6 +21,10 @@ export const startInName = (id: InboxStartIn): string => (isInboxStartInOwn(id) 
 /** The runtime whose own places New message can list (null: the background, or a start command, with none). */
 export const startInRuntime = (id: InboxStartIn): InboxStartInPlace | null => (id === 'inbox' || id === 'boat' || isInboxStartInOwn(id) ? null : id);
 
+/** A coordinator runs on a computer, never on boat; its workers may still start there. */
+export const startInWithoutBoat = (block: InboxComposeStartIn | undefined): InboxComposeStartIn | undefined =>
+  block?.boat ? { ...block, boat: undefined } : block;
+
 /** boat runs `agent` there (that computer has boat linked). */
 const onBoat = (block: InboxComposeStartIn | undefined, agent: string): boolean => !!block?.boat?.agents.includes(agent as never);
 /** `agent` can't start on that computer itself, only on boat. */

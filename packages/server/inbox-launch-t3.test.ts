@@ -170,14 +170,13 @@ describe("starting an agent in T3 Code", () => {
     expect(old.background).toEqual([]);
   });
 
-  test("a start in the background leaves a reply written meanwhile on its placeholder, as before; only a start that took the first turn (T3 Code) moves it", async () => {
+  test("a start in the background takes a reply written meanwhile to its session, after the first message, both still to be delivered", async () => {
     const t = setup({ startIn: "inbox" });
     const root = await t.prepare("Tighten the checkout copy.");
     const early = t.store.sendReply(root.id, { words: "Keep the button label.", idempotency_key: "early-bg" }).reply!;
-    const placeholder = early.to!.session;
     t.launch.begin(root);
     await until("started", () => t.store.message(root.id)!.launch!.session_ref);
-    expect(t.store.message(early.id)!.to!.session).toBe(placeholder);
+    expect(t.store.pendingReplies(t.store.message(root.id)!.to!.session).map((m) => m.id)).toEqual([root.id, early.id]);
   });
 
   test("a routine's run never starts in T3 Code: in the background, as with Rex", async () => {
@@ -370,8 +369,7 @@ describe("an agent that runs in T3 Code", () => {
     await Bun.sleep(100);
     expect(t.launch.runOfMessage(root.id)).toBeNull();
     t.t3!.setRunStatus("completed");
-    t.clock.now += 61_000;
-    expect(await until("the line", () => t.launch.runOfMessage(root.id))).toMatchObject({ state: "failed", t3: { started: true } });
+    expect(await until("the line", () => ((t.clock.now += 61_000), t.launch.runOfMessage(root.id)))).toMatchObject({ state: "failed", t3: { started: true } });
   });
 });
 

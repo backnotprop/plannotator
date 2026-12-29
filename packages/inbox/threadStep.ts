@@ -3,7 +3,7 @@
  * Shift+J/K addendum and the J/K swap addendum, 2026-10-27): the list's order as it shows, from the thread open
  * now. Folded Quiet is not drawn, so it is skipped; no wrap at the ends.
  */
-import { drawListRows, listRowOrder } from './components/phoneRowMount';
+import { bringRow, listRowOrder } from './listRows';
 
 export type ThreadStep = { to: string } | { end: 'first' | 'last' } | null;
 
@@ -25,18 +25,10 @@ export function threadStep(order: readonly string[], current: string, dir: 1 | -
   return to ? { to } : { end: dir > 0 ? 'last' : 'first' };
 }
 
-/**
- * The ids of the list's rows, in order, once each (it draws some rows twice, one hidden). A phone's list draws its
- * rows as they are scrolled to (components/phoneRowMount.tsx): its rows not drawn yet are in their places too.
- */
-export function listOrder(body: ParentNode): string[] {
-  return [...new Set(listRowOrder(body))];
-}
-
 /** J / K with a thread open: `threadStep` by the list's order, the row it lands on drawn first (a phone's list). */
 export function listStep(body: ParentNode, current: string, dir: 1 | -1, slot: readonly string[] = []): ThreadStep {
-  const step = threadStep(listOrder(body), current, dir, slot);
-  if (step && 'to' in step) drawListRows(body, [step.to]);
+  const step = threadStep(listRowOrder(body), current, dir, slot);
+  if (step && 'to' in step) bringRow(body, step.to);
   return step;
 }
 

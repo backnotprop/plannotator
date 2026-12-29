@@ -29,7 +29,7 @@ export function limitClock(iso: string, now: number): string {
 const back = (limit: Pick<InboxPlanLimit, "back_at">, now: number) => (limit.back_at ? `, back ${limitClock(limit.back_at, now).replace(/^(?=\d)/, "at ")}` : "");
 
 /** What a thread's agent waits for, as its state says it. */
-export const waitsForLimit = (limit: InboxPlanLimit, now: number) => `the ${PLAN[limit.plan]} limit${back(limit, now)}`;
+export const waitsForLimit = (limit: InboxPlanLimit, now: number) => `the ${PLAN[limit.plan]} limit${limit.boat ? " of its login on boat" : ""}${back(limit, now)}`;
 
 interface Agent {
   session: string;
@@ -38,9 +38,9 @@ interface Agent {
 }
 
 /** Where a limit event is filed: one place for each account, in the place of a thread's id. */
-const placeOf = (agent: Agent) => `limit:${agent.limit.plan}:${agent.limit.login ?? agent.machine}`;
+const placeOf = (agent: Agent) => (agent.limit.boat ? unnamedPlaceOf(agent) : `limit:${agent.limit.plan}:${agent.limit.login ?? agent.machine}`);
 /** Where it was filed while its login was not known. */
-const unnamedPlaceOf = (agent: Agent) => `limit:${agent.limit.plan}:${agent.machine}`;
+const unnamedPlaceOf = (agent: Agent) => `limit:${agent.limit.plan}:${agent.limit.boat ? "boat:" : ""}${agent.machine}`;
 const msOf = (iso: string | null) => (iso ? Date.parse(iso) : Number.NaN);
 /** `state|window|model|mark or wave|end in ms`, with the number of agents last. A stop with no end known: its start in place of the mark, so the next one is not taken for it. */
 const keyOf = (limit: InboxPlanLimit, count: number) => [limit.state, limit.window ?? "", limit.model ?? "", limit.state === "near" ? limit.mark : limit.state === "went_on" ? limit.wave ?? limit.at : limit.back_at ? "" : limit.at, msOf(limit.back_at) || "", count].join("|");
@@ -90,7 +90,7 @@ export function coordinatorLimitNews(threads: readonly CoordinatorThreadIn[], ke
     const [waits, near, went] = [of("waiting"), of("near"), of("went_on")];
     const { machine, limit: any } = agents[0]!;
     const where = any.login === null && machine ? more.nameOf?.(machine) ?? null : null;
-    const named = `${PLAN[any.plan]} limit${where ? ` on ${where}` : ""}`;
+    const named = `${PLAN[any.plan]} limit${any.boat ? " of the login on boat" : ""}${where ? ` on ${where}` : ""}`;
     const tell = (limit: InboxPlanLimit, count: number, at: number, detail: string, name: string, same: (item: CoordinatorItem) => boolean, over: (item: CoordinatorItem) => boolean) => {
       const before = mine.filter(same);
       const key = keyOf(limit, count);

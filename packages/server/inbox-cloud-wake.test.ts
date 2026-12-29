@@ -149,6 +149,66 @@ describe("the cloud wake", () => {
     await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
   });
 
+  test("a Capy wake retried after a 5xx carries the same clientKey, so Capy keeps one; the next wake has its own", async () => {
+    const hook = stubRoutine();
+    hook.replies.push({ status: 503 });
+    const w = await world({ gapMs: 50, retryMs: 100 });
+    const agent = await w.pair(hook.url, "capy", "Capy fixer");
+    const sent = await w.send(agent.session, "Fix the flaky login test.");
+    await until(() => hook.seen.length === 2);
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+    expect(hook.seen[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
+    const [first, retried] = hook.seen.map((seen) => seen.body.clientKey);
+    expect(Object.keys(hook.seen[0]!.body)).toEqual(["text", "delivery", "clientKey"]);
+    expect(hook.seen[0]!.body.delivery).toBe("queue");
+    expect(typeof first).toBe("string");
+    expect(retried).toBe(first);
+    await w.reply(sent.message.id, "Also check signup.", "r1");
+    await until(() => hook.seen.length === 3);
+    expect(typeof hook.seen[2]!.body.clientKey).toBe("string");
+    expect(hook.seen[2]!.body.clientKey).not.toBe(first);
+  });
+
+  test("Manus pairs as its own kind; its wake names the task in the body and sends the key as x-manus-api-key", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(`${hook.url}?task_id=TaskAbc123`, "manus", "Manus helper");
+    const to = (await w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[];
+    expect(to.flatMap((group) => group.sessions)).toContainEqual(expect.objectContaining({ session: agent.session, host: "cloud-manus", label: "Manus helper" }));
+    const sent = await w.send(agent.session, "Summarise the open questions.");
+    await until(() => hook.seen.length === 1);
+    expect(hook.seen[0]!.headers["x-manus-api-key"]).toBe(KEY);
+    expect(hook.seen[0]!.headers.authorization).toBeUndefined();
+    expect(hook.seen[0]!.body).toEqual({ task_id: "TaskAbc123", message: { content: expect.stringContaining("Summarise the open questions.") }, delivery_mode: "queue" });
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+  });
+
+  test("Capy's thread id and Manus's task id: an id is kept as its API address, anything else is refused on the id field", async () => {
+    const w = await world();
+    const paired = async (preset: string, name: string) => (await w.call("/api/inbox/cloud-agents", { name, preset })).json.agent as InboxCloudAgentView;
+    const capy = await paired("capy", "Capy fixer");
+    const manus = await paired("manus", "Manus helper");
+    for (const [session, bad, words] of [
+      [capy.session, "thr 1/../x", "Paste the thread id."],
+      [manus.session, "https://api.manus.ai/v2/task.sendMessage", "Paste the task id."],
+      [manus.session, "task id?", "Paste the task id."],
+      [capy.session, "https://capy.example/api/v1/threads/thr_1/message", "Paste the thread id."],
+      [capy.session, "https://api.capy.ai/api/v1/threads/thr_1/message/../../x", "Paste the thread id."],
+      [manus.session, "https://manus.example/v2/task.sendMessage?task_id=TaskAbc123", "Paste the task id."],
+      [manus.session, "https://api.manus.ai/v2/task.sendMessage?task_id=TaskAbc123&x=1", "Paste the task id."],
+    ] as const) {
+      const refused = await w.call(`/api/inbox/cloud-agents/${session}/wake`, { url: bad, key: KEY });
+      expect(refused.status).toBe(422);
+      expect(refused.json).toMatchObject({ code: "validation_error", field: "url", error: words });
+    }
+    expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: "https://api.capy.ai/api/v1/threads/thr_09/message", key: KEY })).status).toBe(200);
+    expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: " thr_01ABC ", key: KEY })).status).toBe(200);
+    expect((await w.call(`/api/inbox/cloud-agents/${manus.session}/wake`, { url: "TaskAbc123", key: KEY })).status).toBe(200);
+    const list = (JSON.parse(readFileSync(cloudAgentsPath(w.dataDir), "utf8")) as { agents: { session: string; url: string }[] }).agents;
+    expect(list.find((agent) => agent.session === capy.session)?.url).toBe("https://api.capy.ai/api/v1/threads/thr_01ABC/message");
+    expect(list.find((agent) => agent.session === manus.session)?.url).toBe("https://api.manus.ai/v2/task.sendMessage?task_id=TaskAbc123");
+  });
+
   test("replies inside the minute are held and go together in one wake (Grok Bot: a JSON body)", async () => {
     const hook = stubRoutine();
     const w = await world({ gapMs: 600 });

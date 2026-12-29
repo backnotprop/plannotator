@@ -27,7 +27,7 @@
  */
 
 import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, inboxNoteAuthor, isInboxAnnotatableKind, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
@@ -100,7 +100,7 @@ export function htmlArtifactName(artifact: Pick<HtmlArtifact, 'title'>): string 
 }
 
 /** Who sent a message and when, as a tile says it (also the Artifacts wall's, from its rows). */
-export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at'>): ArtifactOrigin {
+export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at' | 'coordinator_note'>): ArtifactOrigin {
   const day = new Date().toDateString();
   const kept = origins.get(message);
   if (kept?.day === day) return kept.origin;
@@ -111,16 +111,17 @@ export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'crea
 
 const origins = new WeakMap<object, { day: string; origin: ArtifactOrigin }>();
 
-function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at'>): ArtifactOrigin {
-  const fromPerson = message.author.kind === 'person';
+function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at' | 'coordinator_note'>): ArtifactOrigin {
+  const author = inboxNoteAuthor(message) ?? message.author;
+  const fromPerson = isPersonAuthor(author);
   return {
     messageId: message.id,
-    sender: fromPerson ? 'You' : agentName(message.author),
+    sender: fromPerson ? 'You' : author.kind === 'agent' ? agentName(author) : inboxAuthorShownName(author),
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
-    session: message.author.kind === 'agent' ? message.author.session : null,
-    host: message.author.kind === 'agent' ? message.author.host : null,
+    session: author.kind === 'agent' ? author.session : null,
+    host: author.kind === 'agent' ? author.host : null,
   };
 }
 

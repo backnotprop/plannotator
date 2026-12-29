@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi } from '../../api';
 import { InboxWriteTimeout } from '../../apiWrite';
 import { dropKept, forgetWords, keptLateGone } from '../../replyWordsKept';
@@ -68,7 +69,7 @@ export function lateKeysOf(threadId: string, still: () => boolean, apply: (late:
 /** The thread's record when the thread as drawn holds its reply (it went), else null. */
 export function landedRecord(thread: { thread_id: string; messages: readonly { author: { kind: string }; idempotency_key?: string | null }[] }): UnconfirmedSend | null {
   const earlier = unconfirmed.get(thread.thread_id);
-  return earlier && thread.messages.some((m) => m.author.kind === 'person' && m.idempotency_key === earlier.key) ? earlier : null;
+  return earlier && thread.messages.some((m) => isPersonAuthor(m.author) && m.idempotency_key === earlier.key) ? earlier : null;
 }
 
 /** The thread is left: its record goes, unless it was given up with no answer (`late`: it may still land). */
@@ -84,7 +85,7 @@ export const REPLY_LANDED_MS = 10_000;
 export async function replyLanded(threadId: string, key: string, timeoutMs = REPLY_LANDED_MS): Promise<'yes' | 'no' | 'unknown' | 'gone'> {
   try {
     const read = await inboxApi.thread(threadId, timeoutMs);
-    return read.thread.messages.some((m) => m.author.kind === 'person' && m.idempotency_key === key) ? 'yes' : 'no';
+    return read.thread.messages.some((m) => isPersonAuthor(m.author) && m.idempotency_key === key) ? 'yes' : 'no';
   } catch (cause) {
     return cause instanceof InboxApiError && cause.status === 404 ? 'gone' : 'unknown';
   }

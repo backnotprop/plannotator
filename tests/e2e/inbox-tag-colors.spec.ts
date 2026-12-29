@@ -12,7 +12,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -21,10 +21,12 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
+const proofDir = resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'), 'tag-colors');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 
 interface World {
   url: string;
+  src: string;
   agents: SimAgent[];
   context: BrowserContext;
   page: Page;
@@ -110,7 +112,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  world = { url: started.stdout.trim(), agents: [claude], context, page, errors, threads: { calm: calm.thread_id as string, vivid: vivid.thread_id as string } };
+  world = { url: started.stdout.trim(), src: join(root, 'src'), agents: [claude], context, page, errors, threads: { calm: calm.thread_id as string, vivid: vivid.thread_id as string } };
 });
 
 test.afterAll(async () => {
@@ -239,24 +241,35 @@ test('a vivid pick on the square gives a row clearly stronger than a calm tag’
   expect(world.errors).toEqual([]);
 });
 
-test('beside an open thread, a tagged row’s hover buttons cut no word: the tag and the time they cover go whole and come back', async () => {
+for (const { look, rows, line } of [
+  { look: 'the defaults', rows: ['smallNames', 'titleFirst', 'projectPicture'], line: '.ib-l2' },
+  { look: 'the preview on', rows: ['smallNames'], line: '.ib-l1' },
+]) test(`beside an open thread, ${look}: a tagged row’s hover buttons cut no word, and its tag stays`, async () => {
   const { page, threads } = world;
+  const saved = await page.evaluate(async (rows) => {
+    const { serverSession } = (await (await fetch('/api/inbox/health')).json()) as { serverSession: string };
+    return (await fetch('/api/inbox/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, serverSession }) })).ok;
+  }, rows);
+  expect(saved).toBe(true);
+  await page.goto('about:blank');
+  await page.goto(world.url);
   await page.emulateMedia({ colorScheme: 'light' });
   await rowButton(page, threads.calm).click();
   // The thread is open beside the list (its row is the current one), so the list is the narrow column.
   await expect(rowButton(page, threads.calm)).toHaveAttribute('aria-current', 'true');
   const row = rowButton(page, threads.vivid);
-  // Three lines beside the thread: the tag's name sits on line 1, just before the time.
-  const tag = row.locator('.ib-l1 > .ib-rtag');
+  // With the preview the tag sits on line 1, whose room for the buttons is there at rest; with the name first it is on
+  // line 2, which they leave alone.
+  const tag = row.locator(`${line} .ib-rtag`);
   await expect(tag).toHaveText('Onboarding');
-  await expect(row.locator('.ib-l1 > .ib-rtag + .ib-t')).toBeVisible();
+  await expect(row.locator('.ib-l1 > .ib-t')).toBeVisible();
   // Where the tag sits in its row, and the row in its group, never on the page. A hover moving anything changes these.
   const place = () =>
     page.evaluate((id) => {
       const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
       const r = rw.getBoundingClientRect();
-      const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
-      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      const t = rw.querySelector('.ib-rtag')!.getBoundingClientRect();
+      const group = rw.closest('.ib-group')!.getBoundingClientRect();
       return {
         tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
         row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },
@@ -266,28 +279,83 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
   await row.hover();
   const buttons = page.locator(`[data-row="${threads.vivid}"] > .ib-racts`);
   await expect(buttons.locator('[data-row-archive]')).toBeVisible();
-  // Nothing on line 1 that the buttons cover is drawn under them: each piece is gone whole or ends before them.
+  // Nothing the buttons cover is drawn under them: each piece is gone whole or ends before them.
   const cut = await page.evaluate((id) => {
     const rw = document.querySelector(`.ib-lbody [data-row="${id}"]`)!;
-    const left = rw.querySelector('.ib-racts')!.getBoundingClientRect().left;
-    return [...rw.querySelectorAll('.ib-l1 > *')]
+    const over = rw.querySelector('.ib-racts')!.getBoundingClientRect();
+    return [...rw.querySelectorAll('.ib-l1 > *, .ib-l2 .ib-rtag')]
       .filter((el) => {
         const style = getComputedStyle(el);
-        return style.visibility !== 'hidden' && style.opacity !== '0' && el.getBoundingClientRect().right > left;
+        // The words' own box: a name's element runs on past its last letter.
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const box = words.getBoundingClientRect();
+        return style.visibility !== 'hidden' && style.opacity !== '0' && Math.min(box.right, el.getBoundingClientRect().right) > over.left && box.top < over.bottom;
       })
       .map((el) => el.className);
   }, threads.vivid);
-  expect(cut, 'line 1 pieces drawn under the buttons').toEqual([]);
-  // Still under the pointer (nothing above the list moved it away), and its tag gone whole.
+  expect(cut, 'pieces drawn under the buttons').toEqual([]);
+  // Still under the pointer (nothing above the list moved it away), and its tag still read.
   expect(await page.evaluate((id) => document.querySelector(`.ib-lbody [data-row="${id}"]`)!.matches(':hover'), threads.vivid), 'the pointer is still on the row').toBe(true);
-  await expect(tag).toHaveCSS('opacity', '0');
-  // Nothing moved, and the row still says its tag.
-  expect(await place()).toEqual(before);
+  await expect(tag).toHaveCSS('opacity', '1');
+  const after = await place();
+  expect(after).toEqual(before);
   await expect(row).toHaveAccessibleName(/Onboarding/);
   // The pointer leaves: the buttons go and the tag and the time are back.
   await page.mouse.move(5, 890);
   await expect(buttons).toHaveCount(0);
-  await expect(tag).toHaveCSS('opacity', '1');
+  await expect.poll(place).toEqual(before);
   await expect(row.locator('.ib-l1 > .ib-t')).toBeVisible();
   expect(world.errors).toEqual([]);
+});
+
+test('a 320 px phone: a row with a tag and a draft keeps some of its project, and everything inside the row', async () => {
+  const { page, agents, url } = world;
+  const { thread_id } = await agents[0]!.send({ project_path: scratchProject(world.src, 'ledger-reconciliation-service'), subject: 'Tagged and waiting', body: 'The numbers are in.' });
+  const id = thread_id as string;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(url);
+  await tagFromRowMenu(page, id, 'Quarter-end close review');
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', url))).json()) as { serverSession: string };
+  const rows = ['smallNames', 'titleFirst', 'projectPicture'];
+  const saved = await fetch(new URL('/api/inbox/settings', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, serverSession }) });
+  expect(saved.ok).toBe(true);
+  for (const engine of [chromium, webkit]) {
+    const own = await engine.launch(engine === chromium ? { channel: 'chromium' } : { args: [] });
+    try {
+      for (const size of [14, 20]) {
+        const { defaultBrowserType: _, ...phone } = devices['iPhone 15'];
+        const context = await own.newContext({ ...phone, viewport: { width: 320, height: 760 }, reducedMotion: 'reduce' });
+        const on = await context.newPage();
+        await on.route('**/api/inbox/threads?archived=exclude*', async (route) => {
+          const response = await route.fetch({ url: route.request().url().replace(/&since=[^&]*/, '') });
+          const model = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
+          for (const row of model.sections.flatMap((s) => s.threads)) if (row.thread_id === id) row.unsent = { reply_at: new Date().toISOString(), picks: 0, comments: 0 };
+          await route.fulfill({ response, json: model });
+        });
+        await on.goto(url);
+        const row = on.locator(`.ib-mrow[data-thread-id="${id}"]`);
+        await expect(row.locator('.ib-rtag')).toBeVisible();
+        await expect(row.locator('[data-draft-label]')).toHaveText('Draft');
+        await on.evaluate((px) => document.documentElement.style.setProperty('--inbox-text-size', String(px)), size);
+        await on.waitForTimeout(400);
+        const at = `${engine.name()}, text ${size}`;
+        const drawn = await row.evaluate((r) => {
+          const box = (sel: string) => r.querySelector(sel)!.getBoundingClientRect();
+          const edge = r.getBoundingClientRect().right - parseFloat(getComputedStyle(r).paddingRight);
+          return { project: box('.ib-from .ib-p').width, projectRight: box('.ib-from').right, draft: box('[data-draft-label]').toJSON() as DOMRect, tag: box('.ib-rtag').toJSON() as DOMRect, edge };
+        });
+        expect(drawn.project, `${at}: the project keeps some letters`).toBeGreaterThanOrEqual(50);
+        expect(drawn.draft.left, `${at}: the draft after the project`).toBeGreaterThanOrEqual(drawn.projectRight - 0.5);
+        expect(drawn.tag.left, `${at}: the tag after the draft`).toBeGreaterThanOrEqual(drawn.draft.right - 0.5);
+        expect(drawn.tag.width, `${at}: some of the tag`).toBeGreaterThanOrEqual(20);
+        expect(drawn.tag.right, `${at}: the tag inside the row`).toBeLessThanOrEqual(drawn.edge + 0.5);
+        await row.screenshot({ path: join(proofDir, `phone-320-${engine.name()}-${size}.png`) });
+        await context.close();
+      }
+    } finally {
+      await own.close();
+    }
+  }
 });

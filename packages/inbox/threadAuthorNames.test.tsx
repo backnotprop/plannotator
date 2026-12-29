@@ -173,7 +173,7 @@ const settle = async () => {
 function pane(thread: InboxThread) {
   return (
     <div className="pn-inbox">
-      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onMessageAgent={{ open: (session) => messaged.push(session), linked: false }} />
+      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onMessageAgent={{ open: (session) => messaged.push(session) }} />
     </div>
   );
 }
@@ -266,7 +266,7 @@ test.skipIf(!hasDom)('a renamed or titled session is its own name on every messa
   expect(names()).toEqual(['Claude Code', 'Dead-letter page', 'Codex', 'You', 'Claude Code', 'Dead-letter page']);
 });
 
-test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message… and Rename…; a rename shows on every message of the session at once', async () => {
+test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New thread… and Rename…; a rename shows on every message of the session at once', async () => {
   setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
   await render(threadOf(SEVERAL()));
   // The newest message is open: its name is a button that opens a menu.
@@ -275,7 +275,7 @@ test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message
   expect(name.closest('[aria-hidden="true"]')).toBeNull();
   await press(name);
   const menu = document.querySelector<HTMLElement>('[data-author-menu="ses_b"]')!;
-  expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['New message…', 'Rename…']);
+  expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['New thread…', 'Rename…']);
   // Escape closes it, focus back on the name.
   await act(async () => {
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

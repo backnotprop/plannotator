@@ -296,3 +296,49 @@ test('a phone: hide a thread from its drop-down and a goal from its page', async
   await expect(row(phone, working)).toBeVisible();
   await phone.context().close();
 });
+
+// The person, 2026-12-20: "The artifacts part of the threads panel should be collapsible." Folded is kept where the
+// coordinator lives, so it holds over a reload and in the linked Inbox's window too.
+test('a computer: the artifacts strip folds from either Inbox and stays folded over a reload', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const draw = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  mkdirSync(join(folder, 'shots'), { recursive: true });
+  const tones = ['#3b5bdb', '#c2255c', '#2b8a3e', '#e67700', '#0b7285'];
+  for (const [i, tone] of tones.entries()) {
+    await draw.setContent(`<body style="margin:0;height:100vh;display:grid;place-content:center;background:${tone};color:#fff;font:64px system-ui">Screen ${i + 1}</body>`);
+    await draw.screenshot({ path: join(folder, 'shots', `screen-${i + 1}.png`) });
+  }
+  await draw.close();
+  await say(laptop, 'ses-search', { reply_to: working, body: 'The search page on a phone, before and after.', attachments: tones.map((_, i) => `shots/screen-${i + 1}.png`) });
+  const strip = (page: Page) => panel(page).locator('[data-co-strip]');
+  const head = (page: Page) => strip(page).locator('.ib-co-fold');
+  const here = await openOn(browser, studio);
+  const there = await openOn(browser, laptop);
+  for (const page of [here, there]) {
+    await expect(strip(page).locator('li')).toHaveCount(tones.length, { timeout: 30_000 });
+    await expect(head(page)).toHaveText(`Artifacts ${tones.length}`);
+    await expect(head(page)).toHaveAttribute('aria-expanded', 'true');
+  }
+  const hiddenBefore = await hidden(here).locator('.ib-co-hiddenfold').allInnerTexts();
+  await here.mouse.move(1, 1);
+  await shot(here, '20-strip-open');
+  await head(here).hover();
+  await shot(here, '21-strip-open-pointed');
+
+  await head(here).click();
+  await expect(strip(here).locator('li')).toHaveCount(0);
+  await expect(head(here)).toHaveAttribute('aria-expanded', 'false');
+  await expect(strip(there).locator('li')).toHaveCount(0, { timeout: 20_000 });
+  await here.reload();
+  await expect(head(here)).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+  await expect(strip(here).locator('li')).toHaveCount(0);
+  // A fold is not a hidden row: the bottom's Hidden says what it said.
+  expect(await hidden(here).locator('.ib-co-hiddenfold').allInnerTexts()).toEqual(hiddenBefore);
+  await here.mouse.move(1, 1);
+  await shot(here, '22-strip-folded');
+
+  await head(there).click();
+  await expect(strip(there).locator('li')).toHaveCount(tones.length);
+  await expect(strip(here).locator('li')).toHaveCount(tones.length, { timeout: 20_000 });
+  for (const page of [here, there]) await page.context().close();
+});

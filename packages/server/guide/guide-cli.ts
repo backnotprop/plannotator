@@ -44,7 +44,7 @@ import {
 } from "@plannotator/shared/guide-store";
 import { getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, parsePRUrl, type PRRef } from "@plannotator/shared/pr-types";
 import { parseRemoteUrl } from "@plannotator/shared/repo";
-import { loadConfig, resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
+import { loadConfig, resolveGuideShareUrl, resolveGuideSharingEnabled } from "@plannotator/shared/config";
 import { reviewGuideCommand } from "@plannotator/shared/review-guide-open";
 import { validateGuideOutput } from "./guide-review";
 import { GuideShareError, shareGuide, unshareGuide } from "./guide-share";
@@ -425,7 +425,7 @@ export async function runGuideShare(argv: string[], env: NodeJS.ProcessEnv = pro
   if (!parsedSource.ok) return parsedSource.result;
   if (parsedSource.args.rest.length > 0) return { code: 2, stderr: `Unknown argument: ${parsedSource.args.rest[0]}\n\n${GUIDE_CLI_USAGE}\n` };
 
-  if (!resolveSharingEnabled(loadConfig(), env)) {
+  if (!resolveGuideSharingEnabled(loadConfig(), env)) {
     return { code: 1, stderr: "Sharing is disabled (by an organization's managed settings, PLANNOTATOR_SHARE=disabled, or share: \"disabled\" in the data dir's config.json). Use `plannotator guide export` for a local file instead.\n" };
   }
   const source = loadSnapshotSource(parsedSource.args, cwd, io);

@@ -16,6 +16,7 @@
  * the question.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { lstat, readlink, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -87,6 +88,7 @@ export type PermissionAnswer =
  */
 export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
+  if (!store.threadMayAsk(root.thread_id) || !store.threadHasPermissionAsks(root.thread_id)) return out;
   const ids = store.threadMessageIds(root.thread_id);
   const others = new Set<string>();
   if (store.hasCoordinatorSwitch(root.thread_id)) {
@@ -99,7 +101,7 @@ export function openPermissionQuestions(store: InboxStore, root: InboxMessage): 
   }
   for (const id of ids) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
+    if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
     if (store.questionsOf(id).some((q) => q.state === "open" || q.state === "picked")) out.push({ message, at: Date.parse(message.created_at) });
   }
   return out;
@@ -109,20 +111,6 @@ export function openPermissionQuestions(store: InboxStore, root: InboxMessage): 
 export function openPermissionSince(store: InboxStore, root: InboxMessage): number | null {
   const open = openPermissionQuestions(store, root);
   return open.length === 0 ? null : Math.min(...open.map((q) => q.at));
-}
-
-/** When the person last answered a permission question of a launched thread (their reply's time), or null. */
-export function lastPermissionAnswerAt(store: InboxStore, threadId: string): number | null {
-  let latest: number | null = null;
-  for (const id of store.threadMessageIds(threadId)) {
-    const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) continue;
-    for (const question of store.questionsOf(id)) {
-      const reply = question.state === "sent" && question.sent_reply_id ? store.message(question.sent_reply_id) : null;
-      if (reply) latest = Math.max(latest ?? 0, Date.parse(reply.created_at));
-    }
-  }
-  return latest;
 }
 
 /** What the Inbox found at a file tool's path: a Write's file exists, does not, or is not known; where a link points. */
@@ -150,7 +138,7 @@ export function createLaunchQuestions(options: {
   const scopesOf = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
     const repo = repoOf(root);
     const command = commandOf(event);
-    if (!options.remembered || !repo || !command || terms.allowHere === false) return null;
+    if (!options.remembered || !repo || !command || terms.allowHere === false || terms.onceOnly) return null;
     const scopes = permissionScopes(command);
     return scopes ? { repo, command, scopes } : null;
   };
@@ -169,7 +157,7 @@ export function createLaunchQuestions(options: {
   const withdraw = (messageId: string, text: string): void => {
     options.forget?.(messageId);
     const message = store.message(messageId);
-    if (!message || message.author.kind !== "agent") return;
+    if (!message || !isAgentAuthor(message.author)) return;
     const live = store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
     if (live.length === 0) return;
     try {

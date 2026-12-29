@@ -27,6 +27,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
+import { openInFileViewer } from './option-viewer';
 import { LiveSessions, seedWorstCase, type WorstCaseWorld } from '../../scripts/inbox-worst-case';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -225,7 +226,7 @@ test('the names: real folder names, a parent folder for two "api", days and year
   const { context, page } = await open(browser, WIDTHS[0]!);
   try {
     const sidebar = await page.locator('.ib-side .ib-proj .ib-name').allTextContents();
-    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'api · work', 'api · personal', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
+    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'work/api', 'personal/api', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
     // With 46 projects the nav items keep their 32 px (row 28).
     for (const height of await page.locator('.ib-side > .ib-nav').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) expect(height).toBe(32);
     // Last year's thread says its year (row 12).
@@ -412,8 +413,19 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
   await page.waitForTimeout(500);
 }
 
-// 930: near the narrowest window with a file beside its thread (a 440 px thread, a 480 px file and the panes' 4 px left gutter: 924; the panes sit flush).
-for (const width of [930, 1024,1180, 1280]) {
+// The room of a 440 px thread, a 480 px file and the panel's 8 px margins: one pixel less, and the file covers the thread.
+test('935: a file covers its thread, never squeezed beside it', async ({ browser }) => {
+  const { context, page } = await open(browser, { name: '935', width: 935, height: 800 });
+  try {
+    await openFile(page, world.seed.threads.kinds, world.seed.kinds.yaml);
+    await page.waitForSelector('section.ib-view [data-code-view]');
+    expect((await page.locator('section.ib-view').boundingBox())!.width).toBeGreaterThanOrEqual(900);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const width of [936, 1024, 1180, 1280]) {
   test(`${width}: a file beside the thread keeps a readable column; comments overlay the file only below 780 px of pane width (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });
     try {
@@ -569,6 +581,9 @@ test('a panorama shows whole, a 1×1 image stays one pixel, a minified file wrap
     await shot(page, 'images-1440');
     // The panorama in the viewer: its own height, scrolling sideways.
     await page.locator(`section.ib-pane [data-gallery-image][data-attachment-name="${world.seed.kinds.pano}"]`).first().click();
+    const large = page.locator('[data-image-lightbox] [data-lightbox-image]').first();
+    await expect.poll(async () => { const r = await large.boundingBox(); return !!r && r.width > 1440 && r.height >= 120; }).toBe(true);
+    await openInFileViewer(page);
     await page.waitForSelector('section.ib-view .ib-imgstage[data-wide="true"] img');
     await page.waitForTimeout(500);
     // The image is moved with a transform (ui's ImageZoomStage): wider than the stage means there is more to pan to.

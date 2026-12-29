@@ -63,7 +63,7 @@ function columnInput(value: unknown): unknown {
   return inboxCardColumnOf(value) ?? value;
 }
 
-function agentCard({ priority: _priority, priority_at: _priorityAt, ...card }: InboxCardWire): InboxCardWire {
+function agentCard({ priority: _priority, priority_at: _priorityAt, route: _route, ...card }: InboxCardWire): InboxCardWire {
   return card;
 }
 
@@ -146,13 +146,14 @@ function passProject(context: InboxMcpContext, project: InboxProject | null, fal
   return `pass project_path ${project?.root ?? "<its folder>"}`;
 }
 
-/** The card `id`, in the caller's project scope, or a refusal naming where it is. */
-function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null) {
+/** The card `id`, in the caller's project scope or sent to it by the person (from any project), or a refusal naming where it is. */
+function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null, session: string | null) {
   const { store } = context;
   if (!id?.trim()) throw new InboxError("validation_error", "card_id: the card to change (list shows yours).", { field: "card_id" });
   const card = store.card(id.trim());
   if (!card) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
-  if (projectIds && !projectIds.has(card.project_id)) {
+  const own = session !== null && card.sent?.to.kind === "agent" && card.sent.to.session === session;
+  if (projectIds && !own && !projectIds.has(card.project_id)) {
     const project = store.project(card.project_id);
     throw new InboxError("card_other_project", `Card ${card.id} is in project ${project?.name ?? card.project_id}, not this one: ${passProject(context, project, card.project_id)} to change it.`);
   }
@@ -281,7 +282,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     return answer(replayed ? "Already made (the same idempotency_key)" : "Made a card on the person's Board; keep it current with move or say as the work moves", store.cardWire(card), { replayed }, card.title, tag_decided === true);
   }
 
-  const card = cardInScope(context, input.card_id, every ? null : projectIds);
+  const card = cardInScope(context, input.card_id, every ? null : projectIds, session);
   if (input.op === "move" && !input.column) throw new InboxError("validation_error", "column: where the card goes (move).", { field: "column" });
   if (input.op === "say" && !input.say && !input.you && !input.title && input.initiative === undefined) {
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });

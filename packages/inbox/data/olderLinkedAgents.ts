@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { INBOX_AGENTS_LISTED_MAX, type InboxAgent, type InboxAgentsGroup, type InboxComposeProject } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 
@@ -20,18 +20,32 @@ export function liveAgents(projects: InboxComposeProject[]): InboxAgent[] {
   }))).sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
 }
 
+/** With nothing moved there, a machine is still asked this often: "Last heard" on an agent's card says the minute. */
+const ASK_AGAIN_MS = 60_000;
+
+/** `groups` is a new object at almost every list read (a poll moves `last_seen_at`): `sessions_rev` says when to ask. */
 export function useOlderLinkedAgents(groups: readonly InboxAgentsGroup[] | null, visible: readonly InboxAgentsGroup[] | null, self: string | null) {
   const [extra, setExtra] = useState<ReadonlyMap<string, InboxAgent[]>>(new Map());
+  const asked = useRef(new Map<string, { rev: number | undefined; at: number }>());
   const key = olderAgentMachines(groups, visible, self).join(',');
   useEffect(() => {
     if (!key) return;
-    let current = true;
     const ids = key.split(',');
-    void Promise.all(ids.map(async (machine) => {
-      const rows = await inboxApi.composeSessions(null, null, machine).then((model) => liveAgents(model.projects)).catch(() => []);
-      return [machine, rows] as const;
-    })).then((entries) => { if (current) setExtra(new Map(entries)); });
-    return () => { current = false; };
+    for (const machine of asked.current.keys()) if (!ids.includes(machine)) asked.current.delete(machine);
+    setExtra((held) => ([...held.keys()].every((machine) => ids.includes(machine)) ? held : new Map([...held].filter(([machine]) => ids.includes(machine)))));
+    for (const machine of ids) {
+      const rev = groups?.find((group) => group.machine === machine)?.sessions_rev;
+      const last = asked.current.get(machine);
+      if (last && last.rev === rev && Date.now() - last.at < ASK_AGAIN_MS) continue;
+      const ask = { rev, at: Date.now() };
+      asked.current.set(machine, ask);
+      void inboxApi.composeSessions(null, null, machine).then((model) => liveAgents(model.projects)).catch(() => null).then((rows) => {
+        if (asked.current.get(machine) !== ask) return;
+        // Failed: the next list read asks again.
+        if (!rows) asked.current.delete(machine);
+        setExtra((held) => new Map(held).set(machine, rows ?? []));
+      });
+    }
   }, [key, groups]);
   return key ? extra : null;
 }

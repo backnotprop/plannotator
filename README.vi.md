@@ -255,7 +255,7 @@ Sau đó hoàn tất bước dành cho agent của bạn:
 
 | Agent | Sau khi chạy installer | Chi tiết |
 |---|---|---|
-| **Amp** | Sao chép [`plannotator.ts`](apps/amp-plugin/plannotator.ts) vào `~/.config/amp/plugins/`, rồi `plugins: reload`. Các workflow nằm trong command palette. | [README](apps/amp-plugin/README.md) |
+| **Amp** | Sao chép [`plannotator.ts`](apps/amp-plugin/plannotator.ts) vào `~/.config/amp/plugins/`, rồi `thread: reload configuration`. Các workflow nằm trong command palette. | [README](apps/amp-plugin/README.md) |
 | **Claude Code** | `/plugin marketplace add backnotprop/plannotator`, rồi `/plugin install plannotator@plannotator`. Khởi động lại Claude Code. | [README](apps/hook/README.md) |
 | **Codex** | Không cần làm gì. Plan review được bật tự động qua `Stop` hook thử nghiệm của Codex (macOS/Linux/WSL; trên Windows gốc, hook của Codex đang thử nghiệm và installer in ra các bước cài đặt thủ công). Đã gồm các skill `$plannotator-review`, `$plannotator-annotate` và `$plannotator-last`. | [README](apps/codex/README.md) |
 | **Copilot CLI** | `/plugin marketplace add backnotprop/plannotator`, rồi `/plugin install plannotator-copilot@plannotator`. Khởi động lại. Plan review kích hoạt trong plan mode (`Shift+Tab`). | [README](apps/copilot/README.md) |

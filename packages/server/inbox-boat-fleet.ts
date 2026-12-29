@@ -43,6 +43,8 @@ export interface BoatFleet {
    * new one's id as soon as there is one, to keep: from then on the machine is the caller's to remove.
    */
   up(id: string | null, name: string, known?: (id: string) => void): Promise<string>;
+  /** Whether this machine's home is known to have been filled since it last woke, or was new, when `up` last gave it. */
+  filled(id: string): boolean;
   /** Its agent works: it stays up until `idle`. */
   working(id: string): void;
   idle(id: string): void;
@@ -51,10 +53,11 @@ export interface BoatFleet {
   close(): void;
 }
 
-/** A create not yet answered (`start`), or a machine to delete (`id`). */
+/** A create not yet answered (`start`), a machine to delete (`id`), or one being woken that must sleep again if that fails (`rest`). */
 interface Owed {
   start?: string;
   id?: string;
+  rest?: string;
   at: number;
 }
 
@@ -171,6 +174,7 @@ export function boatFleet(
     }
     settling = false;
   };
+  for (const o of owed) if (o.rest) inHand.add(o);
   if (owed.size > 0) void settleAll();
 
   // The machines that are starting, each until it takes commands.
@@ -252,12 +256,18 @@ export function boatFleet(
       await remove(id);
       throw error;
     }
+    whole.add(id);
+    awakeUntil.set(id, now() + WORKING_S * 1000);
     return id;
   };
 
+  const whole = new Set<string>();
+  /** Until when a machine up now cannot have slept again: the time this Inbox last gave it. */
+  const awakeUntil = new Map<string, number>();
   /**
    * Until boat has filled its home again (`HYDRATING_MAX_MS` at most). `since`: when this Inbox woke it; a `hydratedAt`
    * from before then is the sleep before's, for `HYDRATED_STALE_MS`. A boat that says nothing of it is not waited for.
+   * `whole` has it only when boat said so.
    */
   const hydrated = async (id: string, since: number | null): Promise<void> => {
     for (const start = now(); now() - start < HYDRATING_MAX_MS; await wait(1_000)) {
@@ -271,13 +281,16 @@ export function boatFleet(
       if (read?.hydrated === false) continue;
       const at = typeof read?.hydratedAt === "string" ? Date.parse(read.hydratedAt) : Number.NaN;
       // A minute's room for the two clocks: the sleep before's was ten minutes before it slept at least (`IDLE_S`).
-      if (since === null || read?.hydrated !== true || !(at < since - 60_000) || now() - start > HYDRATED_STALE_MS) return;
+      if (read?.hydrated === true && (since === null || at >= since - 60_000)) return void whole.add(id);
+      if (read?.hydrated !== true || !(at < since! - 60_000) || now() - start > HYDRATED_STALE_MS) return;
     }
   };
 
   const wake = async (id: string, name: string, known?: (id: string) => void): Promise<string> => {
     let state = "";
     let filled: unknown;
+    // Up already, boat's `hydrated` may still be the sleep before's: believed only of a wake seen filled that still lasts.
+    const lasts = whole.has(id) && now() < (awakeUntil.get(id) ?? 0);
     // One that is falling asleep wakes only once it is.
     for (const since = now(); ; await wait(1_000)) {
       try {
@@ -292,30 +305,72 @@ export function boatFleet(
       if (now() - since > STARTING_MAX_MS) throw new Error("boat: the machine took too long to sleep.");
     }
     // Woken by another just now, its home still being filled.
-    if (UP.has(state)) return filled === false ? (await hydrated(id, null), id) : id;
+    if (UP.has(state)) {
+      // Never cleared while it is known: another start may be reading it (`filled`).
+      if (filled !== true || !lasts) whole.delete(id);
+      if (filled === false) await hydrated(id, null);
+      return id;
+    }
     if (state === "error" || state === "cancelled") {
       const fresh = await make(name, known);
       await remove(id);
       return fresh;
     }
+    whole.delete(id);
     const woke = now();
+    const o = await owe({ rest: id }, true);
     if (state === "archived") {
       await inTurn(() => call("POST", `/sandboxes/${id}/resume`, {})).catch((error) => {
         // It is waking already (an answer lost on the way, or someone on boat's site).
-        if (!(error instanceof BoatError) || error.status !== 409) throw error;
+        if (error instanceof BoatError && error.status === 409) return;
+        // boat's no: it sleeps on. No answer: it may be waking.
+        if (error instanceof BoatError && error.status < 500) paid(o);
+        else void restOnceUp(o);
+        throw error;
       });
     }
-    await ready(id);
+    await ready(id).catch((error) => {
+      void restOnceUp(o);
+      throw error;
+    });
+    paid(o);
     await hydrated(id, woke);
     // Its agent was in the middle of a turn.
     if (busy.has(id)) live(id, WORKING_S);
     return id;
+  };
+  /**
+   * A wake that gave up on a machine still starting: it comes up later with nobody there, for as long as its last agent's
+   * work would have kept it (`WORKING_S`), and boat takes no time for one that is not up. So its time is set once it is.
+   * In the journal until then: the next Inbox goes on with it.
+   */
+  const resting = new Set<string>();
+  const restOnceUp = async (o: Owed): Promise<void> => {
+    const id = o.rest!;
+    if (resting.has(id)) return paid(o);
+    resting.add(id);
+    while (now() - o.at < WORKING_S * 1000) {
+      await wait(15_000);
+      // Woken again meanwhile: that one's to settle.
+      if (closed) return;
+      if (busy.has(id) || waking.has(id)) break;
+      try {
+        const state = (await call("GET", `/sandboxes/${id}`)).sandbox?.state ?? "";
+        if (UP.has(state)) live(id, IDLE_S);
+        if (UP.has(state) || DOWN.has(state)) break;
+      } catch (error) {
+        if (gone(error)) break;
+      }
+    }
+    resting.delete(id);
+    paid(o);
   };
   /** One wake per machine: everyone who asks meanwhile gets the same one. */
   const waking = new Map<string, Promise<string>>();
 
   const remove = async (id: string) => {
     busy.delete(id);
+    whole.delete(id);
     wanted.delete(id);
     waiting.get(id)?.reject(new Error("boat: the machine was deleted."));
     waiting.delete(id);
@@ -323,6 +378,7 @@ export function boatFleet(
   };
 
   const busy = new Set<string>();
+  for (const o of owed) if (o.rest) void restOnceUp(o);
   // How long each may go on: the latest wanted, sent one at a time, so an earlier one never lands last.
   const wanted = new Map<string, number>();
   const telling = new Set<string>();
@@ -346,6 +402,7 @@ export function boatFleet(
   };
   const live = (id: string, ttlSeconds: number) => {
     wanted.set(id, ttlSeconds);
+    awakeUntil.set(id, now() + ttlSeconds * 1000);
     void tell(id);
   };
   let renew: ReturnType<typeof setInterval> | null = null;
@@ -360,6 +417,7 @@ export function boatFleet(
       }
       return one;
     },
+    filled: (id) => whole.has(id),
     working(id) {
       // Sent again when it already works: a time boat refused, or an idle one sent since, would let it sleep under work.
       busy.add(id);

@@ -124,7 +124,7 @@ test.skipIf(!hasDom)('switched to other changes: the line goes and nothing rides
   for (const other of ['uncommitted', 'branch']) {
     await act(async () => el(`[data-review-choice="${other}"]`).click());
     await settle();
-    expect([other, document.querySelector('[data-review-yours]')]).toEqual([other, null]);
+    expect([other, !!document.querySelector('[data-review-yours]')]).toEqual([other, false]);
   }
   await act(async () => el('[data-review-choice="last"]').click());
   await settle();

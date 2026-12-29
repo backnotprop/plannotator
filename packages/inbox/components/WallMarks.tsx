@@ -16,7 +16,7 @@ import { emptyTrash, setTrashed, trashable, useMarksVersion } from '../data/arti
 import { formatBytes, plural } from '../format';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf, selfMachineId } from '../inboxUrl';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ArtifactGrid } from './ArtifactGrid';
 import { Tip } from './Tip';
 import { WallFace, usePdfPages } from './WallFace';
@@ -98,7 +98,7 @@ function Shelf({ title, bar, rows, none, render }: { title: string; bar?: React.
   return (
     <section className="ib-dpage ib-wall" aria-label={title} data-artifacts-shelf={title.toLowerCase()}>
       <div className="ib-dh ib-wall-h">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <Tip content="Artifacts">
           <button type="button" className="ib-wall-back" aria-label="Back to Artifacts" onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null })}>
             <Icon name="chevL" size={16} />
@@ -139,29 +139,29 @@ const TrashTile = memo(function TrashTile({ row, lined }: { row: InboxArtifactRo
   const where = machineName(row.thread_id);
   const sub = [row.attachment ? formatBytes(row.attachment.size) : null, days === 0 ? 'Removed today' : `${plural(days, 'day')} left`].filter(Boolean).join(' · ');
   return (
-    <>
-      <div className="ib-wall-tile" aria-label={[name, sub, where].filter(Boolean).join(', ')}>
-        <span className="ib-wall-stage">
-          <WallFace row={row} guide={null} pages={pages} />
-        </span>
-        <span className="ib-wall-cap">
+    <div className="ib-wall-tile" aria-label={[name, sub, where].filter(Boolean).join(', ')}>
+      <span className="ib-wall-stage">
+        <WallFace row={row} guide={null} pages={pages} />
+      </span>
+      <span className="ib-wall-cap">
+        <span className="ib-wall-cap-row">
           <span className="ib-wall-cap-nm" dir="auto" data-wall-name={name}>
             {name}
           </span>
-          <span className="ib-wall-cap-sub" data-trash-left="">
-            {sub}
-          </span>
-          {lined && (
-            <span className="ib-wall-cap-sub ib-wall-cap-machine" data-wall-machine="" aria-hidden={where ? undefined : true}>
-              {where ?? '\u00a0'}
-            </span>
-          )}
+          <button type="button" className="ib-wall-restore" onClick={() => void setTrashed(row.thread_id, row.key, name, false)} data-artifact-restore={row.key}>
+            Restore
+          </button>
         </span>
-      </div>
-      <button type="button" className="ib-wall-restore" onClick={() => void setTrashed(row.thread_id, row.key, name, false)} data-artifact-restore={row.key}>
-        Restore
-      </button>
-    </>
+        <span className="ib-wall-cap-sub" data-trash-left="">
+          {sub}
+        </span>
+        {lined && (
+          <span className="ib-wall-cap-sub ib-wall-cap-machine" data-wall-machine="" aria-hidden={where ? undefined : true}>
+            {where ?? '\u00a0'}
+          </span>
+        )}
+      </span>
+    </div>
   );
 });
 

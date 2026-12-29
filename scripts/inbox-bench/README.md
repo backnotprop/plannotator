@@ -138,7 +138,7 @@ context values that change in those same actions; `BENCH_CPU=4` slows the CPU; `
 `BENCH_SMALL=1` seeds 300 threads for a quick check; `BENCH_THREADS=50` (`--threads=50`) seeds that many
 threads, an ordinary Inbox; `BENCH_FRAMES=1` (`--frames`) opens a 1900 × 1000 window with the sidebar closed and
 prints `FRAME` lines (a JPEG every 200 ms) of the second reopen, a thread-link reopen and a switch. `--cpu=4` is
-`BENCH_CPU=4`; `BENCH_VIEW=list` (`--view=list`) starts the Inbox on Simple list.
+`BENCH_CPU=4`.
 `BENCH_CHAT=1000` (`--chat=1000`) replaces the pass with four cold opens of caught-up coordinator chats of that many
 reports, a new one each time, from the sidebar with the site's storage cleared (`--chat=1000:200`: the last 200 not
 seen yet), then 20 keys typed in its reply box at once: `chatMs`

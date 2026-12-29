@@ -14,6 +14,7 @@ import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
 import { closeToWall } from './wallReturn';
+import { placeFocusAfterTraverse } from './traverseFocus';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -33,6 +34,12 @@ export function closeTo(route: Route): void {
     return writeRoute(route, { replace: true, fullMark: null });
   }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+/** A review's own Back by key: where the browser's Back would put focus, not on the page (its button is gone). */
+export function closeLayer(from: Route, route: Route): void {
+  closeTo(route);
+  placeFocusAfterTraverse(from);
 }
 
 export function closeByPerson(route: Route): void {
@@ -102,12 +109,6 @@ export function leavesCoveringPane(route: Route): boolean {
 /** The thread covers the list (a phone, a stacked window): the list is out of sight while a thread is open. */
 export function listCovered(): boolean {
   return isPhone() || covering.thread;
-}
-
-/** A row of the list on screen, by its thread (one element per row: the wide, three-line or phone row). */
-export function rowElement(body: ParentNode, threadId: string): HTMLElement | null {
-  // The one on screen: a list draws some rows twice (one hidden), and a row in folded Quiet is not drawn at all.
-  return [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(threadId)}"]`)].find((el) => el.getClientRects().length > 0) ?? null;
 }
 
 /** The tab is visible and has focus: what the tour's replay needs to stand in for notifications with its chip. */

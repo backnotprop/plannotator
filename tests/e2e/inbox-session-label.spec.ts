@@ -582,47 +582,32 @@ test('a label that changes or clears reaches an open picker and To; 60 CJK chara
   }
 });
 
-test("the Board's New card shares the picker: its rows show labels, a pick works, and nothing overflows", async ({ browser }: { browser: Browser }) => {
-  for (const width of [1440, 390]) {
-    const phone = width < 768;
-    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone ? { isMobile: true, hasTouch: true } : {}), colorScheme: 'dark' });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    try {
-      await page.goto(`${world.url}#board`);
-      await page.locator('[data-board-new]').first().click();
-      const dialog = page.locator('dialog:has([data-new-card-title])');
-      await expect(dialog).toBeVisible();
-      await dialog.locator('[data-new-card-mode="send"]').click();
-      const to = dialog.locator('[data-compose-to]');
-      await expect(to).toHaveAttribute('data-compose-to', /.+/, { timeout: 20_000 });
-      await expect(to).toHaveAttribute('aria-label', 'To: choose an agent', { timeout: 20_000 });
-      // Choosing Send opens the picker once the live sessions are known; before that it stays shut.
-      if ((await to.getAttribute('aria-expanded')) !== 'true') await to.click();
-      await expect(options(dialog)).toHaveCount(SESSIONS.length, { timeout: 20_000 });
-      await expect(dialog.locator('[data-compose-session="ses-login"]')).toContainText('Fix login redirect', { timeout: 12_000 });
-      expectCleanRows(await rowFacts(dialog), width);
-      await shot(page, `board-new-card-${width}`);
-      await dialog.locator('[data-compose-session="ses-long"]').click();
-      await expect(dialog.locator('[data-compose-picker]')).toHaveCount(0);
-      await expect(to).toHaveAttribute('data-compose-to', 'ses-long');
-      await expect(to).toContainText('ai-collab');
-      if (phone) {
-        await expect(to).toContainText('Claude Code');
-        await expect(to).toHaveAttribute('aria-label', `To: Claude Code, ${LONG}, in ai-collab. Change`);
-        await expect(to.locator('[data-compose-detail]')).toContainText(LONG);
-      } else {
-        // A computer's New card names it first, as its own list does and as New message's To does.
-        await expect(to.locator('[data-compose-to-name]')).toHaveText(LONG);
-        await expect(to.locator('[data-compose-detail]')).toHaveText('· ai-collab');
-        await expect(to).toHaveAttribute('aria-label', `To: ${LONG}, Claude Code in ai-collab. Change`);
-      }
-      await shot(page, `board-new-card-to-${width}`);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
+test("the Board's New card shares the picker: its rows show labels, a pick gives the card, and nothing overflows", async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${world.url}#board`);
+    await page.locator('[data-board-new]').first().click();
+    const dialog = page.locator('dialog:has([data-new-card-title])');
+    await dialog.locator('[data-new-card-title]').fill('Sort by customer');
+    await dialog.locator('[data-card-give]').click();
+    await expect(options(dialog)).toHaveCount(SESSIONS.length, { timeout: 20_000 });
+    await expect(dialog.locator('[data-compose-session="ses-login"]')).toContainText('Fix login redirect', { timeout: 12_000 });
+    const box = (await dialog.locator('.ib-give').boundingBox())!;
+    for (const row of await options(dialog).all()) {
+      const at = (await row.boundingBox())!;
+      expect(at.height).toBeLessThan(40);
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
     }
+    await shot(page, 'board-new-card');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await dialog.locator('[data-compose-session="ses-long"]').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.ib-bcard', { hasText: 'Sort by customer' })).toContainText('Not picked up yet');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
   }
 });

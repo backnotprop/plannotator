@@ -34,6 +34,7 @@ export function isInboxPermissionSession(session: string | null | undefined): bo
 /** The follow-ups that withdraw a question no hook waits on any more. */
 export const INBOX_PERMISSION_ANSWERED_IN_TERMINAL = "Answered in Terminal.";
 export const INBOX_PERMISSION_NO_LONGER_WAITING = "No longer waiting.";
+export const INBOX_PERMISSION_TIMED_OUT = "Claude Code said no by itself after 2 minutes.";
 /** The follow-up when a card could not offer exactly this prompt's choices: it is never answered here. */
 export const INBOX_PERMISSION_ASK_IN_TERMINAL = "This one can't be answered here. Answer it in Terminal.";
 
@@ -46,6 +47,8 @@ export interface InboxPermissionEvent {
   permission_suggestions: Record<string, unknown>[];
   /** The session's permission mode as Claude Code's common hook input says (`default`, `bypassPermissions`, …), or null. */
   permission_mode: string | null;
+  /** The subagent that asks, as Claude Code's hook input names it; absent for the session itself. */
+  agent_id?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -53,7 +56,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** The event from a hook's stdin JSON (or the route's body), or null when it is not one. */
 export function readInboxPermissionEvent(value: unknown): InboxPermissionEvent | null {
   if (!isRecord(value)) return null;
-  const { session_id, tool_name, tool_input, cwd, permission_suggestions, permission_mode } = value;
+  const { session_id, tool_name, tool_input, cwd, permission_suggestions, permission_mode, agent_id } = value;
   if (typeof session_id !== "string" || session_id === "" || typeof tool_name !== "string" || tool_name === "") return null;
   return {
     session_id,
@@ -62,6 +65,7 @@ export function readInboxPermissionEvent(value: unknown): InboxPermissionEvent |
     cwd: typeof cwd === "string" && cwd !== "" ? cwd : null,
     permission_suggestions: Array.isArray(permission_suggestions) ? permission_suggestions.filter(isRecord) : [],
     permission_mode: typeof permission_mode === "string" && permission_mode !== "" ? permission_mode : null,
+    ...(typeof agent_id === "string" && agent_id !== "" ? { agent_id } : {}),
   };
 }
 
@@ -427,6 +431,7 @@ export interface InboxPermissionOptions {
   modes?: boolean;
   /** False when the host takes only a deny from here (its own dialog keeps the approval): Deny, or hand it to Terminal. */
   allowHere?: boolean;
+  onceOnly?: boolean;
   /** The host can take the prompt in its own dialog: Approve in Terminal is offered too (an allow from here may not count). */
   terminal?: boolean;
   /** One plain line from the host the card shows by the answers (why it is approved only in Terminal), or null. */
@@ -510,10 +515,12 @@ export function inboxPermissionQuestion(event: InboxPermissionEvent, options: { 
  * always, Full permissions only when the session can switch to it), then
  * Approve in Terminal when the host can take it in its own dialog
  * (`terminal`). Deny and Approve in Terminal alone when the host takes no
- * allow from here (`allowHere: false`).
+ * allow from here (`allowHere: false`). Allow once, Deny and Approve in
+ * Terminal for the host's own safety check (`onceOnly`).
  */
 export function inboxPermissionChoices(event: InboxPermissionEvent, options: InboxPermissionOptions = {}): string[] {
   if (options.allowHere === false) return [INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL];
+  if (options.onceOnly) return [INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, ...(options.terminal ? [INBOX_PERMISSION_TERMINAL] : [])];
   const session = inboxPermissionSessionChoice(event, options.shownPath);
   return [
     INBOX_PERMISSION_ALLOW_ONCE,
@@ -777,6 +784,7 @@ export function inboxPermissionAnswer(answer: QuestionAnswer | null, event: Inbo
     return picked !== undefined && allows.includes(picked) ? { choice: "terminal", reason: null } : { choice: "deny", reason };
   }
   if (picked === INBOX_PERMISSION_TERMINAL && options.terminal) return { choice: "terminal", reason: null };
+  if (options.onceOnly) return picked === INBOX_PERMISSION_ALLOW_ONCE ? { choice: "once", reason: null } : { choice: "deny", reason };
   if (picked === INBOX_PERMISSION_ALLOW_ONCE || (options.always !== undefined && picked === options.always)) return { choice: "once", reason: null };
   if (picked === INBOX_PERMISSION_AUTO) return { choice: options.full || options.modes === false ? "once" : "auto", reason: null };
   if (picked === INBOX_PERMISSION_FULL) return { choice: options.fullPermissions && options.modes !== false ? "full" : "once", reason: null };

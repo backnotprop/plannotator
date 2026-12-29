@@ -82,6 +82,8 @@ const BlockRendererBody: React.FC<{
   questionPictureBadge?: QuestionBlockProps['pictureBadge'];
   /** A picture tile's zoom, with its question and choice (see `QuestionBlock` `onZoomChoice`). */
   onQuestionPictureZoom?: QuestionBlockProps['onZoomChoice'];
+  /** A picture tile's second opener, on hover (see `QuestionBlock` `onViewChoice`). */
+  onQuestionPictureView?: QuestionBlockProps['onViewChoice'];
   /** A picture choice's size before it loads (see `QuestionBlock` `pictureSize`). */
   questionPictureSize?: QuestionBlockProps['pictureSize'];
   /** Accept recommended, gentler (see `QuestionBlock` `acceptBehavior`). */
@@ -89,7 +91,7 @@ const BlockRendererBody: React.FC<{
   questionLayout?: QuestionBlockProps['layout'];
   /** The one-tap question card (see `QuestionBlock` `compact`). */
   questionCompact?: QuestionBlockProps['compact'];
-}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, questionPictureSize, questionAcceptBehavior, questionLayout, questionCompact }) => {
+}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, onQuestionPictureView, questionPictureSize, questionAcceptBehavior, questionLayout, questionCompact }) => {
   const imageRows = React.useContext(ImageRowsContext);
   const sourceLike = React.useContext(SourceLikeInlineContext);
   const linkCard = React.useContext(LinkCardContext);
@@ -248,6 +250,7 @@ const BlockRendererBody: React.FC<{
               pictureChoices={questionPictureChoices}
               pictureBadge={questionPictureBadge}
               onZoomChoice={onQuestionPictureZoom}
+              onViewChoice={onQuestionPictureView}
               pictureSize={questionPictureSize}
               acceptBehavior={questionAcceptBehavior}
               layout={questionLayout}

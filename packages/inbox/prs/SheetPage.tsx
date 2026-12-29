@@ -21,7 +21,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, inboxPullSizeKnown, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { inboxApi } from '../api';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
@@ -1011,7 +1011,7 @@ export function SheetPage(props: SheetPageProps) {
                 <Icon name="chevL" size={18} />
               </button>
             ) : mode === 'page' ? (
-              <SidebarTrigger />
+              <PhoneSidebarTrigger />
             ) : null}
             <h1 id={titleId} tabIndex={-1}>
               Pull requests

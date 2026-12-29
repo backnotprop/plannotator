@@ -53,6 +53,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
   return (
     <div className="ib-wc-roster" role="group" aria-labelledby={`ib-cx-files-${coordinator.id}`} data-cx-files="">
       <span className="ib-wc-label" id={`ib-cx-files-${coordinator.id}`}>Files</span>
+      <p className="ib-wc-hint" data-cx-files-how="">Files your coordinator uses as context in every project.</p>
       {(coordinator.files ?? []).map((file) => (
         <div className="ib-cx-file" key={file.id} data-cx-file={file.id}>
           <a className="ib-cx-open" href={inboxUrl(`/coordinators/${coordinator.id}/files/${file.id}`, undefined, machine)} target="_blank" rel="noopener">
@@ -60,7 +61,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
             <span className="ib-wc-name" dir="auto">{file.name}</span>
             <span className="ib-cx-size">{formatBytes(file.size)}</span>
           </a>
-          <button type="button" className="ib-cx-x" aria-label={`Remove ${file.name}`} title="Remove" onClick={() => remove(file.id)}>
+          <button type="button" className="ib-cx-x" aria-label={`Remove ${file.name}`} onClick={() => remove(file.id)}>
             <Icon name="x" size={14} />
           </button>
         </div>
@@ -73,7 +74,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
             <span className={one.failed ? 'ib-wc-error' : 'ib-cx-size'} role={one.failed ? 'alert' : undefined}>{one.failed ?? `${Math.round(one.done * 100)}%`}</span>
           </span>
           {one.failed && (
-            <button type="button" className="ib-cx-x" aria-label={`Dismiss ${one.name}`} title="Dismiss" onClick={() => dismiss(one.key)}>
+            <button type="button" className="ib-cx-x" aria-label={`Dismiss ${one.name}`} onClick={() => dismiss(one.key)}>
               <Icon name="x" size={14} />
             </button>
           )}
@@ -89,7 +90,6 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
           if (picked.length) add(picked);
         }} />
       </span>
-      <p className="ib-wc-hint">I read these in every thread, whatever its project.</p>
       {error && <p role="alert" className="ib-wc-error">{error}</p>}
     </div>
   );

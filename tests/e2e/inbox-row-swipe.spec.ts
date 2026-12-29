@@ -151,7 +151,7 @@ for (const phone of [
   { name: 'iPhone 15 (WebKit)', device: devices['iPhone 15'], browserName: 'webkit' as const, tag: 'iphone15' },
   { name: 'Pixel 7 (Chromium)', device: devices['Pixel 7'], browserName: 'chromium' as const, tag: 'pixel7' },
 ])
-  test(`${phone.name}: a row swipes to Quiet or Archive, through the same actions, warning and Undo`, async () => {
+  test(`${phone.name}: a row swipes to Mark read or Archive, through the same actions, warning and Undo`, async () => {
     const { defaultBrowserType: _ignored, ...device } = phone.device;
     // (WebKit launches without the config's Chromium flags, which Linux WebKit exits on.)
     const browser: Browser = phone.browserName === 'webkit' ? await webkit.launch({ args: [] }) : await chromium.launch();
@@ -239,6 +239,9 @@ for (const phone of [
       await expect(toast(page)).toHaveCount(0);
 
       // A long swipe right on the thread with open questions asks first; Cancel leaves the row where it was.
+      await row(page, asked).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      // A touch just after a scroll stops the list and never swipes (rowSwipe.ts SCROLL_REST_MS).
+      await page.waitForTimeout(400);
       const before = (await row(page, asked).boundingBox())!;
       await swipe(asked, width * 0.7);
       await expect(warning(page)).toBeVisible();

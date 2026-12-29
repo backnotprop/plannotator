@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 
 export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
@@ -132,12 +133,14 @@ function main() {
     // As Codex says it: the queued item's own id (what thread/queue/delete takes).
     if (code === 0) process.stdout.write("Queued message fq-" + process.pid + " for thread " + thread + ".\n");
     // FAKE_CODEX_QUEUE_DELAY_MS: the call takes that long (a thread's turn can start before it returns).
-    const delay = Number(process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
+    // FAKE_CODEX_QUEUE_DELAY_FILE: the same, changed while the test runs.
+    const delay = Number(read(process.env.FAKE_CODEX_QUEUE_DELAY_FILE) || process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
     if (delay > 0) setTimeout(() => process.exit(code), delay);
     else process.exit(code);
     return;
   }
   // codex app-server over stdio, the requests the Codex wake makes: each is logged ({ name, rpc }) and answered;
+  // thread/queue/list answers the entries in FAKE_CODEX_QUEUE_LIST_FILE (none without the file; "fail": an error);
   // thread/queue/delete says deleted (false while FAKE_CODEX_QUEUE_GONE is "1": Codex had started it already).
   if (name === "codex" && args[0] === "app-server") {
     let buffer = "";
@@ -151,7 +154,14 @@ function main() {
         try { request = JSON.parse(line); } catch { continue; }
         fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ name, args: ["app-server", "rpc"], rpc: { method: request.method, params: request.params } }) + "\n");
         if (request.id === undefined) continue;
-        const result = request.method === "thread/queue/delete" ? { deleted: process.env.FAKE_CODEX_QUEUE_GONE !== "1" } : {};
+        const listFile = process.env.FAKE_CODEX_QUEUE_LIST_FILE;
+        const listed = listFile && fs.existsSync(listFile) ? fs.readFileSync(listFile, "utf8") : "[]";
+        if (request.method === "thread/queue/list" && listed === "fail") {
+          process.stdout.write(JSON.stringify({ id: request.id, error: { code: -32600, message: "database is locked" } }) + "\n");
+          continue;
+        }
+        const result =
+          request.method === "thread/queue/delete" ? { deleted: process.env.FAKE_CODEX_QUEUE_GONE !== "1" } : request.method === "thread/queue/list" ? { data: JSON.parse(listed), nextCursor: null } : {};
         process.stdout.write(JSON.stringify({ id: request.id, result }) + "\n");
       }
     });
@@ -329,7 +339,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
   const pids = join(root, "pids");
   mkdirSync(pids, { recursive: true });
   const script = join(root, "fake-agent.js");
-  writeFileSync(script, FAKE);
+  writeFileSync(script, endsWithTest() + FAKE);
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,

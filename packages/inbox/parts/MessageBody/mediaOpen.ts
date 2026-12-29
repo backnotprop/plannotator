@@ -5,7 +5,7 @@
  * look (`ib-btn ib-sm` in an `annotation-exclude` span after the element, its word drawn from `data-label`, so the
  * body's text stays the agent's; images.ts `syncMessageImages`), named "Open <name>" as an attached file's tile is.
  * Only once the Inbox keeps the file (its `inline_images` record, captured on a read of the thread): until then
- * there is nothing to open in the viewer, and the button appears when the record lands (the next render).
+ * there is nothing to open in the viewer. The button has its place from the first frame, and shows when the record lands.
  * Inbox only: ui draws the player (`HostResolvedMedia`) and knows nothing of this.
  */
 
@@ -16,13 +16,12 @@ export interface MediaOpenRecord {
   name: string;
 }
 
-/** Keep an "Open" button after each inline player whose record exists; remove the others. Safe to call at any time. */
+/** Keep an "Open" button after each inline player, hidden (`data-waiting`) until its record exists; remove the others. Safe to call at any time. */
 export function syncMediaOpen(body: HTMLElement, recordOf: (src: string | null) => MediaOpenRecord | null): void {
   const kept = new Set<Element>();
   for (const media of body.querySelectorAll<HTMLMediaElement>('video[data-inline-media], audio[data-inline-media]')) {
     if (media.hidden) continue;
     const record = recordOf(media.getAttribute('src'));
-    if (!record) continue;
     let open = media.nextElementSibling;
     if (!open?.hasAttribute(OPEN_ATTR)) {
       open = body.ownerDocument.createElement('span');
@@ -36,10 +35,12 @@ export function syncMediaOpen(body: HTMLElement, recordOf: (src: string | null) 
       media.after(open);
     }
     const button = open.firstElementChild as HTMLButtonElement;
+    kept.add(open);
+    open.toggleAttribute('data-waiting', !record);
+    if (!record) continue;
     const name = `Open ${record.name}`;
     if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
     if (button.getAttribute('data-inline-image') !== record.id) button.setAttribute('data-inline-image', record.id);
-    kept.add(open);
   }
   for (const open of body.querySelectorAll(`[${OPEN_ATTR}]`)) if (!kept.has(open)) open.remove();
 }

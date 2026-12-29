@@ -8,11 +8,11 @@ import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types'
 import type { SettingsModel } from '../api';
 import type { Route } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
 import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { InboxApiError } from '../apiError';
 import { onRoutineHeld, runShown, scheduledApi } from './client';
 import { useEditorKey } from './editorKey';
@@ -26,10 +26,10 @@ import { timeFrom } from './words';
 export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
 
-/** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */
-export type ScheduledSwitch = 'on' | 'off' | 'loading' | 'unsupported';
+/** The capability switch: `loading` until the settings are read. */
+export type ScheduledSwitch = 'on' | 'off' | 'loading';
 
-type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
+type Toast = (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
 
 export interface ScheduledPageProps {
   /** The open one's id, `new` for a new one, or null for the table alone. */
@@ -53,7 +53,7 @@ export interface ScheduledPageProps {
 /** The page at its address, from the window's settings and route. */
 export function ScheduledRoute(props: { route: Route; settings: Pick<SettingsModel, 'scheduled_threads'> | null; rows: readonly InboxListRow[]; phone: boolean; stacked: boolean; onToast: Toast }) {
   const { settings } = props;
-  const state = settings === null ? 'loading' : !settings.scheduled_threads ? 'unsupported' : settings.scheduled_threads.on ? 'on' : 'off';
+  const state = settings === null ? 'loading' : settings.scheduled_threads?.on ? 'on' : 'off';
   return (
     <ScheduledPage
       openId={props.route.scheduled ?? null}
@@ -128,7 +128,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
         (answer) => putScheduled(answer.scheduled),
         (cause: unknown) => props.onToast?.({ icon: 'warn', wrap: true, lead: `${row.name} could not be brought back. ${errorText(cause, 'Try again.')}` }),
       );
-    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
+    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', name: row.name, onUndo: undo });
   };
   const acts: RowActs = {
     computer: (row) => routineComputer(snap, row),
@@ -174,7 +174,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
     <>
       <section className={`ib-listcol st-list${openId ? ' st-list-split' : ''}`} aria-label="Routines" data-scheduled-page="">
         <div className="ib-lhead">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Routines</h1>
           {on && (
             <button type="button" className="ib-btn st-new" aria-label="New routine" onClick={() => props.onOpen('new')} data-scheduled-new="">
@@ -186,11 +186,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
           {props.switch === 'loading' ? null : (
             <>
               {/* This computer's own: said above a linked computer's routines too, which list and run as ever. */}
-              {props.switch === 'unsupported' ? (
-                <p className="st-note" data-scheduled-off-note="">
-                  Routines aren't available on Windows.
-                </p>
-              ) : props.switch === 'off' ? (
+              {props.switch === 'off' ? (
                 <p className="st-note" data-scheduled-off-note="">
                   Routines are off on this computer.{' '}
                   <button type="button" className="st-link" onClick={() => props.onSettings('capabilities')}>

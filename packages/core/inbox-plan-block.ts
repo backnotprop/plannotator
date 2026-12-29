@@ -28,6 +28,7 @@
  * Pure: no I/O, no clock. Never throws on any input.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import { findDirectiveBlocks } from "./question-block";
 import { cutText } from "./text-cut";
 import { readInboxPlanPreamble, type InboxPlanDecisionChange, type InboxPlanPreamble } from "./inbox-plan-decisions";
@@ -267,11 +268,13 @@ export function inboxPlanDidWords(message: { plan_result?: (Pick<InboxPlanResult
 /**
  * The person's own reply to a plan as their thread draws it: the lead line the store wrote first for the agent ("The
  * person approved your plan (message msg_…") replaced by what they did ("Started the plan"); the rest as written.
- * The body itself, for any other message.
+ * A body without that lead keeps all of its words, below what they did. The body itself, for any other message.
  */
 export function inboxPlanShownBody(message: { body: string; plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string {
   const did = inboxPlanDidWords(message);
   if (!did) return message.body;
+  // "started" opened a Start's lead until 2026-12-10.
+  if (!/^The person (approved|started|sent) /.test(message.body)) return [did, message.body].filter(Boolean).join("\n\n");
   const end = message.body.indexOf("\n\n");
   return end < 0 ? did : `${did}\n\n${message.body.slice(end + 2)}`;
 }
@@ -325,7 +328,7 @@ export function inboxPlanStates(
   const versions = new Map<string, number>();
   const plans: { message: InboxPlanMessageLike; index: number }[] = [];
   messages.forEach((message, index) => {
-    if (message.author.kind !== "agent" || !parseInboxPlanBlock(message.body)) return;
+    if (!isAgentAuthor(message.author) || !parseInboxPlanBlock(message.body)) return;
     const session = sessionOf(message);
     const version = (versions.get(session) ?? 0) + 1;
     versions.set(session, version);
@@ -335,12 +338,12 @@ export function inboxPlanStates(
   for (const { message, index } of plans) {
     const state = out.get(message.id)!;
     const later = messages.slice(index + 1);
-    const result = later.find((m) => m.author.kind === "person" && m.plan_result?.message_id === message.id)?.plan_result ?? null;
+    const result = later.find((m) => isPersonAuthor(m.author) && m.plan_result?.message_id === message.id)?.plan_result ?? null;
     const newer = plans.some((p) => p.index > index && sessionOf(p.message) === sessionOf(message));
     state.result = result;
     // The person's own reply since answers it in words; their coordinator's answer to a question does not (its plan
     // press is the result above).
-    state.replied = later.some((m) => m.author.kind === "person" && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
+    state.replied = later.some((m) => isPersonAuthor(m.author) && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
     state.state = result ? (result.outcome === "send_back" ? "sent_back" : "started") : newer ? "superseded" : "open";
   }
   return out;

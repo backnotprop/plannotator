@@ -9,10 +9,11 @@
  * `OPENCALL` opens a tool call that never ends; `SPEAKLATER` speaks once `speak` is set. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real Vibe is never run, and nothing reads `~/.vibe`.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeVibeLaunchState {
   /** `vibe-acp --version`'s line. */
@@ -215,8 +216,7 @@ export function installFakeVibeLaunch(root: string, state: FakeVibeLaunchState =
   const set = (next: FakeVibeLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-vibe-launch.cjs"), SCRIPT);
-  writeFileSync(file("vibe-acp"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-vibe-launch.cjs")}" "$@"\n`);
-  chmodSync(file("vibe-acp"), 0o755);
+  writeFakeProgram(bin, "vibe-acp", "fake-vibe-launch.cjs");
   const calls = (): FakeVibeLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

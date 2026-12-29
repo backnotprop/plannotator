@@ -195,14 +195,9 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // `viewChoiceWanted`). `ahead` because only the page knows that view: a person on Agents never claims it, and an
   // `ahead` entry never holds the line, so the others go on without it.
   { id: "view_choice", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
-  // Simple list's dialogs (the owner, 2026-12-16; packages/inbox/simpleIntro.ts decides who, since the view is each
-  // browser's own): "You're on Simple list" (`simple_intro`) for a new Inbox, early: three threads, no tenure; "Try
-  // Simple list?" (`smart_suggest`) for someone on Smart groups. `ahead`: only the page sees the browser's view.
+  // Simple list's three dialogs are retired (2026-12-21) with Smart groups: the server keeps them closed.
   { id: "simple_intro", kind: "offer", tenureMs: 0, minThreads: 3, ahead: true, enabled: true },
   { id: "smart_suggest", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
-  // "A lot of threads?" (`deep_inbox`): over 100 open threads on Smart groups, as the list shows them (the page counts
-  // them, a linked computer's too; the store's total holds archived ones, so no `minThreads`), whenever that comes:
-  // `waits`, it never retires. Also after `smart_suggest`, never on the day of another of these (packages/server/inbox.ts).
   { id: "deep_inbox", kind: "offer", tenureMs: 0, minThreads: 0, ahead: true, waits: true, enabled: true },
   // 4. "Choose how your list looks", "Rows" (approval "inbox-rows-dialog"; q-2c590791: "It's when they have more
   // threads, that's the point"): due for everyone, fresh installs too, once the machine holds five threads.
@@ -220,10 +215,7 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // connecting one drops it. "Tags first" when both ship: a tags entry goes between Snooze and this one.
   // Either button settles it; Escape is its Not now.
   { id: "personal_agents", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
-  // 9. Priority (the owner, 2026-11-13: after tags and personal agents, "only if users haven't used priority yet"):
-  // open while the person never added a thread to Priority (packages/server/inbox-priority-intro.ts). After personal
-  // agents (a tags entry goes before those). 8 threads is the server's stand-in for "order matters"; the page
-  // also waits for 3 threads waiting on the person (priorityIntro.ts). Got it and Try it settle it; Escape is its Not now.
+  // 9. Priority's dialog is retired (2026-12-21) with the Priority group it showed: the server keeps it closed.
   { id: "priority", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 8, enabled: true },
   // Work and decisions (`THREAD_PANE_OFFER_SHOWN`): after Priority, two days of use as Snooze. `ahead`: its moment (a
   // thread open that would fill the pane) is one only the page sees, so it never holds the line back and, never

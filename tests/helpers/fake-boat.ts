@@ -8,7 +8,7 @@
  * (a write to its input, its end, calling it off, clearing the machine) are done in memory too, with what they promise:
  * a write's name is taken once. A turn runs until `codex.finish()`, or `turnMs` when given.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,12 @@ export interface FakeCodexTurn {
   text: string;
   at: number;
   steered: boolean;
+}
+
+/** The input file of what runs in a machine's home is gone, as boat has lost files. */
+export function loseInput(home: string): void {
+  const proc = join(home, ".plannotator/proc");
+  for (const name of readdirSync(proc)) rmSync(join(proc, name, "in"), { force: true });
 }
 
 export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; /** How long boat takes to answer each call (ms). */ delay?: (method: string, path: string) => number; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number; /** After a wake, how long until boat has filled its home again (`hydrated`). */ hydrateMs?: number } = {}) {
@@ -106,7 +112,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     const words = shellWords(command);
     if (words[0] !== "bash" || words[1] !== "-c") return null;
     // Clearing the machine (`endBoatProcesses`): everything of the Inbox's there ends.
-    if (words[2]?.includes('rm -rf "$HOME/.plannotator/proc"')) {
+    if (words[2]?.includes('for d in */; do')) {
       for (const p of m.procs.values()) if (!p.exit) p.kill();
       m.named?.clear();
       return { exitCode: 0, stdout: "" };
@@ -123,7 +129,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       if (!taken.has(write!)) (taken.add(write!), p.input(stdin));
       return { exitCode: 0, stdout: "" };
     }
-    if (script.includes('mkdir "$1" 2>/dev/null && exit 0')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
+    if (script.includes('mkdir "$1" 2>/dev/null && {')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
     if (script.includes('/reader")"')) return procOf(args[0])?.close?.(), { exitCode: 0, stdout: "" };
     return null;
   };

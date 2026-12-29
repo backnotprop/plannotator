@@ -15,8 +15,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { inboxSkillCatalog } from "./inbox-skills";
-import { listReferenceSkills } from "./review-skill-loader";
+import { createInboxSkillsCache, inboxSkillCatalog, inboxSkillsRouteAsync } from "./inbox-skills";
+import { listReferenceSkills, listReferenceSkillsAsync, listRepoReferenceSkills, listRepoReferenceSkillsAsync } from "./review-skill-loader";
 import { checkoutIsScratch, makeOutsideScratch } from "../../tests/helpers/outside-scratch";
 
 type Json = Record<string, any>;
@@ -172,5 +172,91 @@ describe("GET /api/inbox/skills", () => {
     const answer = await w.get("/api/inbox/skills");
     expect(answer.status).toBe(200);
     expect(answer.body.skills.filter((s: Json) => s.root !== "plannotator")).toEqual([]);
+  });
+
+  test("async discovery matches sync discovery and listRepoReferenceSkills skips global roots", async () => {
+    const w = await setup();
+    const project = join(w.root, "project");
+    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\n", "# Deploy\n");
+    expect(await listReferenceSkillsAsync()).toEqual(listReferenceSkills());
+    expect(await listRepoReferenceSkillsAsync(project)).toEqual(listRepoReferenceSkills(project));
+    expect((await listRepoReferenceSkillsAsync(project)).map((s) => s.name)).toEqual(["deploy-notes", "project-only"]);
+  });
+
+  test("?thread=&project_only=1 skips global discovery and returns project_skills alone", async () => {
+    const w = await setup();
+    const project = join(w.root, "project");
+    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\n", "# Deploy\n");
+    let globalCalls = 0;
+    const cache = createInboxSkillsCache({
+      discoverGlobal: async () => {
+        globalCalls++;
+        return listReferenceSkillsAsync();
+      },
+      discoverRepo: listRepoReferenceSkillsAsync,
+    });
+    try {
+      const req = new Request("http://127.0.0.1/api/inbox/skills?thread=msg_1&project_only=1", {
+        headers: { "Sec-Fetch-Site": "same-origin" },
+      });
+      const res = (await inboxSkillsRouteAsync(req, new URL(req.url), {
+        cache,
+        threadRoot: (id) => (id === "msg_1" ? project : null),
+      }))!;
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Json;
+      expect(globalCalls).toBe(0);
+      expect(body.skills).toBeUndefined();
+      expect(body.project_skills.map((s: Json) => s.name)).toEqual(["deploy-notes", "project-only"]);
+    } finally {
+      cache.stop();
+    }
+  });
+
+  test("createInboxSkillsCache deduplicates in-flight reads and serves stale-while-revalidate past TTL", async () => {
+    let now = 1_000;
+    let calls = 0;
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const cache = createInboxSkillsCache({
+      ttlMs: 5_000,
+      now: () => now,
+      discoverGlobal: () => {
+        calls++;
+        const version = calls;
+        return new Promise((resolve) => {
+          const done = () => resolve([{ name: `skill-v${version}`, root: "claude", humanOnly: false, dir: `/tmp/v${version}` }]);
+          if (version === 1) releaseFirst = done;
+          else releaseSecond = done;
+        });
+      },
+    });
+    try {
+      // Cold: two concurrent callers share one single-flight discovery.
+      const p1 = cache.getGlobal();
+      const p2 = cache.getGlobal();
+      expect(calls).toBe(1);
+      releaseFirst();
+      expect((await p1).map((s) => s.name)).toEqual(["skill-v1"]);
+      expect((await p2).map((s) => s.name)).toEqual(["skill-v1"]);
+
+      // Warm hit within TTL: no new discovery.
+      now += 2_000;
+      expect((await cache.getGlobal()).map((s) => s.name)).toEqual(["skill-v1"]);
+      expect(calls).toBe(1);
+
+      // Past TTL: returns stale v1 immediately and refreshes v2 in the background.
+      now += 4_000;
+      const stale = await cache.getGlobal();
+      expect(stale.map((s) => s.name)).toEqual(["skill-v1"]);
+      expect(calls).toBe(2);
+      releaseSecond();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect((await cache.getGlobal()).map((s) => s.name)).toEqual(["skill-v2"]);
+      expect(calls).toBe(2);
+    } finally {
+      cache.stop();
+    }
   });
 });

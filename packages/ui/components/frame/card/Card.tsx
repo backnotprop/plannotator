@@ -236,9 +236,9 @@ function useBreatheInPhase(ref: { readonly current: HTMLElement | null }, workin
 function Blank() {
   return (
     <>
-      <i className="absolute left-[12%] right-[30%] top-[24%] h-0.5 bg-[color-mix(in_oklch,var(--foreground)_10%,transparent)]" />
-      <i className="absolute left-[12%] right-[12%] top-[40%] h-px bg-[color-mix(in_oklch,var(--foreground)_10%,transparent)]" />
-      <i className="absolute left-[12%] right-[24%] top-[52%] h-px bg-[color-mix(in_oklch,var(--foreground)_10%,transparent)]" />
+      <i className="absolute left-[12%] right-[30%] top-[24%] h-0.5 bg-[color-mix(in_oklab,var(--foreground)_10%,transparent)]" />
+      <i className="absolute left-[12%] right-[12%] top-[40%] h-px bg-[color-mix(in_oklab,var(--foreground)_10%,transparent)]" />
+      <i className="absolute left-[12%] right-[24%] top-[52%] h-px bg-[color-mix(in_oklab,var(--foreground)_10%,transparent)]" />
     </>
   );
 }

@@ -15,7 +15,7 @@
 import { useId, useRef, useState } from 'react';
 import { inboxPullIsOpen, inboxPullLabel, inboxPullLandsNext, inboxPullSizeKnown, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ChecksMark, checksLabel } from './ChecksMark';
 import { ageShort, needsYou, stackCounts, statusParts, statusWords, topFirst } from './sheetModel';
 import { Named, Person } from '../pulls/Face';
@@ -60,7 +60,7 @@ export function StackPage(props: StackPageProps) {
   const [picked, setPicked] = useState<string[] | null>(null);
   const crumb = (
     <nav className="ib-prst-crumb" aria-label="Breadcrumb">
-      <SidebarTrigger />
+      <PhoneSidebarTrigger />
       <button type="button" className="ib-bback" onClick={props.onBack} data-pr-stack-back="">
         <Icon name="chevL" size={15} />
         Pull requests

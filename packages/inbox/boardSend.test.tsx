@@ -1,21 +1,9 @@
 /**
- * Send to an agent and Start on the Board (approval "inbox-board", step 2)
- * against a REAL Inbox (its own process, tests/helpers/inbox-dom-server.ts),
- * with a live agent session polling the bridge as a connection does. What is
- * proved, with the window's own code (BoardPage) doing the calls:
+ * Giving a card to an agent on the Board against a REAL Inbox (its own process, tests/helpers/inbox-dom-server.ts), with
+ * a live agent session polling the bridge as a connection does, the window's own code (BoardPage) doing the calls.
  *
- *  - Start on an agent's Todo card sends that agent ONE message in the
- *    card's thread naming the card, and marks the card sent; the card stays
- *    in Todo. When the answer to the send is lost, pressing Start again
- *    sends nothing more: the message and the send replay.
- *  - New card, Send to an agent: the card is made first (so the message can
- *    name it), then a thread to the session, then the send. When the answer
- *    to the thread is lost, pressing Send again makes no second card and no
- *    second thread. The agent's wake carries the card's id.
- *
- * What regresses: a retry that sends a second message or makes a second
- * card, a message that says "it is yours now" for a card that does not
- * exist, or a Start that moves the card.
+ * What regresses: an answer lost on the way and Try again sends a second message, a New card given to an agent that
+ * makes a second card or thread, or a message that names a card that does not exist.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -48,7 +36,7 @@ let savedFetch: typeof fetch;
 let reader: ReadableStreamDefaultReader<Uint8Array>;
 let buffered = '';
 /** The next request whose answer the test throws away after the server handled it (a lost answer). */
-let loseAnswerOf: { method: string; path: RegExp } | null = null;
+let loseAnswerOf: { method: string; path: RegExp; op?: string | null } | null = null;
 /** The next request that fails before it reaches the server (nothing happens there). */
 let failBeforeOf: { method: string; path: RegExp } | null = null;
 /** Whether the window's read of the live sessions has been answered in this test. */
@@ -132,7 +120,7 @@ beforeEach(() => {
     }
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     if (method === 'GET' && path.startsWith('/api/inbox/sessions')) sessionsAnswered = true;
-    if (loseAnswerOf && loseAnswerOf.method === method && loseAnswerOf.path.test(path)) {
+    if (loseAnswerOf && loseAnswerOf.method === method && loseAnswerOf.path.test(path) && (!loseAnswerOf.op || String(init?.body).includes(`"op":"${loseAnswerOf.op}"`))) {
       loseAnswerOf = null;
       throw new TypeError('Failed to fetch');
     }
@@ -188,78 +176,60 @@ async function drawBoard(openCard: string | null) {
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
   };
   act(() => root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>));
 }
 
 const cardsTitled = async (title: string) => (await get<{ cards: InboxCardWire[] }>('/api/inbox/cards')).cards.filter((c) => c.title === title);
 
-test.if(hasDom)('Start tells the card’s live agent once, in the card’s thread, naming the card; a retry after a lost answer sends nothing more', async () => {
+const press = async (selector: string, what: string) => {
+  await until(() => !!document.querySelector(selector), what);
+  await act(async () => document.querySelector<HTMLElement>(selector)!.click());
+};
+const agentRow = (session: string) => `[data-compose-session="${session}"]`;
+const given = async (session: string, id: string) => {
+  const { commands } = (await ask({ poll: { session, body: {} } })) as { commands: { type: string; body: string; thread_id: string }[] };
+  return commands.filter((c) => c.body.includes(`Board card ${id}`));
+};
+
+test.if(hasDom)('a card given to a live agent: whichever answer is lost, Try again and it has one message', async () => {
   const session = `ses_a${index - 1}`;
-  // The agent's connection polls: it is live. It makes a card (Todo, an agent's default), linked to its thread.
   await ask({ poll: { session, body: {} } });
   const { carded } = (await ask({ card: { project: world.project, session, title: 'Retry budget', say: 'Not started', thread: world.stopped } })) as { carded: string };
   await drawBoard(carded);
-  await until(() => !!document.querySelector<HTMLButtonElement>('[data-card-start]:not([disabled])'), 'Start, with the agent live');
-  // The send's answer is lost: the window says so, the server has done it.
-  loseAnswerOf = { method: 'POST', path: new RegExp(`^/api/inbox/cards/${carded}$`) };
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-card-start]')!.click());
-  await until(() => !document.querySelector('[data-card-start][disabled]'), 'Start done');
-  // The answer was lost (the server sent the message and marked the card), so the window tries again.
-  expect(loseAnswerOf).toBeNull();
-  // Press it again: the same message and the same send replay.
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-card-start]')?.click());
-  await until(async () => (await cardsTitled('Retry budget'))[0]?.sent !== null, 'the card sent');
+  await press('[data-card-give]', 'Give to an agent');
+  // The choice lands, its answer lost; then the message's.
+  loseAnswerOf = { method: 'POST', path: new RegExp(`^/api/inbox/cards/${carded}$`), op: 'route' };
+  await press(agentRow(session), 'the live agent');
+  await press('[data-card-panel] [data-card-try-again]', 'Try again after the choice');
+  await until(() => !!document.querySelector('[data-card-panel] [data-card-try-again]') || loseAnswerOf === null, 'the choice tried again');
+  await until(async () => (await cardsTitled('Retry budget'))[0]?.sent != null, 'the card given');
   const [card] = await cardsTitled('Retry budget');
-  expect(card!.column).toBe('todo');
+  expect(card!.column).toBe('in_progress');
   expect(card!.sent).toMatchObject({ to: { session }, thread_id: world.stopped });
-  const thread = await get<{ thread: { messages: { author: { kind: string }; body: string; to?: { session: string } | null }[] } }>(`/api/inbox/threads/${world.stopped}`);
-  const mine = thread.thread.messages.filter((m) => m.author.kind === 'person');
-  expect(mine).toHaveLength(1);
-  expect(mine[0]!.body).toContain(`Board card ${carded}`);
-  // The agent's wake: one message, naming the card.
-  const { commands } = (await ask({ poll: { session, body: {} } })) as { commands: { type: string; body: string }[] };
-  expect(commands.filter((c) => c.body.includes(carded))).toHaveLength(1);
-  // History says the Start went into the card's own thread.
-  const { history } = await get<{ history: { kind: string; existing_thread?: boolean }[] }>(`/api/inbox/cards/${carded}`);
-  expect(history.find((h) => h.kind === 'sent')).toMatchObject({ existing_thread: true });
+  const thread = await get<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(`/api/inbox/threads/${world.stopped}`);
+  expect(thread.thread.messages.filter((m) => m.author.kind === 'person' && m.body.includes(carded))).toHaveLength(1);
+  expect(await given(session, carded)).toHaveLength(1);
 });
 
-test.if(hasDom)('New card, Send to an agent: the card first and named in the message; a retry after a lost answer makes no second card or thread', async () => {
+test.if(hasDom)('New card given to an agent, the message’s answer lost: one card, one thread, and it is that agent’s', async () => {
   const session = `ses_a${index - 1}`;
   await ask({ poll: { session, body: {} } });
   await drawBoard(null);
   act(() => document.querySelector<HTMLButtonElement>('[data-board-new]')!.click());
   await until(() => !!document.querySelector('[data-new-card-title]'), 'New card');
-  const title = document.querySelector<HTMLInputElement>('[data-new-card-title]')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Sent from the Board');
-    title.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  // Send to an agent once the window knows the live sessions (choosing Send opens the picker
-  // only then; Bun 1.4.4's loopback answers after the click when the test does not wait).
+  await typeTitle('Given from New card');
   await until(() => sessionsAnswered, 'the live sessions read');
-  await act(async () => document.querySelector<HTMLInputElement>('[data-new-card-mode="send"] input')!.click());
-  await until(() => document.querySelectorAll('[role="option"]').length > 0, 'the live sessions');
-  await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
-  // The thread's answer is lost once.
+  await press('dialog [data-card-give]', 'Give to an agent');
   loseAnswerOf = { method: 'POST', path: /^\/api\/inbox\/messages$/ };
-  const send = () => [...document.querySelectorAll<HTMLButtonElement>('[data-new-card-add]')].at(-1)!;
-  await act(async () => send().click());
-  await until(() => !!document.querySelector('[data-new-card-error]'), 'the error');
-  // One card already, unsent, in Backlog (the message names it when it goes).
-  expect(await cardsTitled('Sent from the Board')).toHaveLength(1);
-  await act(async () => send().click());
+  await press(agentRow(session), 'the live agent');
   await until(() => !document.querySelector('[data-new-card-title]'), 'the dialog closed');
-  const cards = await cardsTitled('Sent from the Board');
+  await until(async () => (await cardsTitled('Given from New card'))[0]?.sent != null, 'the card given');
+  const cards = await cardsTitled('Given from New card');
   expect(cards).toHaveLength(1);
   expect(cards[0]!.sent).toMatchObject({ to: { session } });
-  // One thread to the session, its message naming the card.
-  const { commands } = (await ask({ poll: { session, body: {} } })) as { commands: { type: string; body: string; thread_id: string }[] };
-  const mine = commands.filter((c) => c.body.includes(`card ${cards[0]!.id}`));
-  expect(mine).toHaveLength(1);
-  expect(mine[0]!.thread_id).toBe(cards[0]!.sent!.thread_id);
+  const mine = await given(session, cards[0]!.id);
+  expect(mine.map((c) => c.thread_id)).toEqual([cards[0]!.sent!.thread_id]);
 });
 
 // What regresses: the answer to the create is lost, the person fixes the title, and every retry is

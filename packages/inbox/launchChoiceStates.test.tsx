@@ -83,6 +83,17 @@ test.skipIf(!hasDom)('a short list (no filter) names the default on its Default 
   expect(row.textContent).toBe('Default (big-pickle)opencode');
 });
 
+test.skipIf(!hasDom)('a short list tells two providers\' models of one name apart, on their rows and on the button (#5824)', () => {
+  const t = mount({ models: ['cliproxyapi/gpt-6.3-astra', 'openai/gpt-6.3-astra', 'openai/gpt-5.5'], efforts: [], effort_word: 'Thinking' });
+  t.open();
+  const row = (model: string) => t.menu()!.querySelector<HTMLButtonElement>(`[data-compose-choice-value="${model}"]`)!;
+  expect(row('cliproxyapi/gpt-6.3-astra').querySelector('.ib-cp-lchprov')!.textContent).toBe('cliproxyapi');
+  expect(row('openai/gpt-6.3-astra').querySelector('.ib-cp-lchprov')!.textContent).toBe('openai');
+  expect(row('openai/gpt-5.5').textContent).toBe('gpt-5.5');
+  act(() => row('openai/gpt-6.3-astra').click());
+  expect(t.button()!.textContent).toBe('gpt-6.3-astra · openai');
+});
+
 test.skipIf(!hasDom)('an unknown default reads as before: "Default model" and a plain Default row', () => {
   const t = mount(listed);
   expect(t.button()!.dataset.composeChoice).toBe('Default model');

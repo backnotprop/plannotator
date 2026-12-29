@@ -15,6 +15,7 @@
     "./components/inbox-thread/reply": "./components/inbox-thread/reply/index.ts",
     "./components/ImageAnnotator": "./components/ImageAnnotator/index.tsx",
     "./components/video-marks": "./components/video-marks/index.ts",
+    "./components/video-timeline": "./components/video-timeline/index.ts",
     "./components/html-viewer": "./components/html-viewer/index.ts",
     "./components/chat": "./components/chat/index.ts",
     "./components/frame": "./components/frame/index.ts",

@@ -8,7 +8,7 @@
  *    prompt; a reload does not show it again; the "?" opens it again;
  *  - an empty Board says "No cards yet";
  *  - cards an agent makes and moves through the `card` tool appear live, bold
- *    until opened, in the v2 columns; "You: …" in In review; a card whose
+ *    until opened, in the v2 columns; "Needs you: …" in In review; a card whose
  *    every PR merged ships by itself, one with a PR still open stays;
  *  - an agent's drop shows above the lanes until "Got it";
  *  - the opened card: the panel beside the lanes, its links' live state read
@@ -278,15 +278,14 @@ test("an agent's cards appear live as it makes and moves them, bold until opened
   // A move by the agent shows live: Pricing goes to In review with what the person owes.
   await claude.card({ op: 'move', card_id: ids.pricing, column: 'in_review', you: 'Read the copy, then say go', project_path: projects.plannotator });
   await expect(lane(page, 'in_review').locator(`[data-card-id="${ids.pricing}"]`)).toBeVisible();
-  await expect(card(page, ids.pricing).locator('.ib-bc-line')).toHaveText('You: Read the copy, then say go');
+  await expect(card(page, ids.pricing).locator('.ib-bc-line')).toHaveText('Needs you: Read the copy, then say go');
   // The agent hands Delivery ticks over: In review.
   await claude.card({ op: 'move', card_id: ids.ticks, column: 'in_review', you: 'Look at the screenshots, then merge #14', project_path: projects.plannotator });
   await expect(lane(page, 'in_review').locator(`[data-card-id="${ids.ticks}"]`)).toBeVisible();
   // The card whose every PR merged moves to the Done lane by itself, once its mark is read.
   await expect(lane(page, 'done').locator(`[data-card-id="${ids.icon}"]`)).toBeVisible();
-  // The agent's last word is not on the lane card (approval board-lane-card, r1): its title row alone.
-  await expect(card(page, ids.herdr).locator('.ib-bc-line')).toHaveCount(0);
-  await expect(card(page, ids.herdr)).not.toContainText('Triage the open PRs first');
+  // A card its agent works on says that agent's last word.
+  await expect(card(page, ids.herdr).locator('.ib-bc-line')).toHaveText('Triage the open PRs first');
   // No counts in the header: the lane counts say it.
   await expect(page.locator('[data-board-summary]')).toHaveCount(0);
   // The Done lane holds this week's (both done just now); the header links to every done card.
@@ -389,7 +388,7 @@ test('the opened card: the panel beside the lanes, its links read once it opens,
   await expect(panel).toHaveCount(0);
 });
 
-test("Start: an agent's Todo card goes to its live session, once; the lane card says Sent to", async () => {
+test("Give to an agent: the row picked has the card at once, in In progress; the lane card says Not picked up yet", async () => {
   const { page, ids, dataDir } = world;
   await page.keyboard.press('Escape');
   // The card's session connects (its connection polls the bridge, as the Claude Code mod does): it is live.
@@ -407,16 +406,14 @@ test("Start: an agent's Todo card goes to its live session, once; the lane card 
   await poll();
   await card(page, ids.auto).locator('[data-card-open]').click();
   const panel = page.locator(`[data-card-panel="${ids.auto}"]`);
-  const start = panel.locator('[data-card-start]');
-  await expect(start).toBeEnabled();
-  await blur(page);
-  await both(page, 'open-start-1440');
-  await start.click();
-  // The lane card says who it went to; nothing moved.
-  await expect(card(page, ids.auto)).toHaveAttribute('data-sent', '');
-  await expect(card(page, ids.auto).locator('.ib-bc-sent')).toContainText('Sent to Claude Code');
-  await expect(lane(page, 'todo').locator(`[data-card-id="${ids.auto}"]`)).toBeVisible();
-  await both(page, 'open-sent-1440');
+  await panel.locator('[data-card-give]').click();
+  const row = page.locator(`[data-compose-session="${auto.agent.session}"]`);
+  await expect(row).toBeVisible();
+  await both(page, 'open-give-1440');
+  await row.click();
+  await expect(panel.locator('[data-card-state="waiting"]')).toBeVisible();
+  await expect(lane(page, 'in_progress').locator(`[data-card-id="${ids.auto}"]`)).toContainText('Not picked up yet');
+  await both(page, 'open-given-1440');
   await panel.locator('[data-card-close]').click();
   await expect(panel).toHaveCount(0);
   await blur(page);
@@ -433,7 +430,7 @@ test('dragging a card to another lane moves it', async () => {
   await expect(card(page, ids.herdr)).toHaveAttribute('data-column', 'in_review');
 });
 
-test('"Waiting on you": an agent asks in a thread linked to its card; the card says so and opens it, and stays in its lane', async () => {
+test('"Needs you": an agent asks in a thread linked to its card; the card says so and opens it, and stays in its lane', async () => {
   const { page, claude, projects, ids } = world;
   const asked = await claude.send({
     project_path: projects.plannotator,
@@ -442,8 +439,8 @@ test('"Waiting on you": an agent asks in a thread linked to its card; the card s
     body: ['Two easings rendered.', '', ':::question', 'Which easing for the hero scene?', '', '- [ ] Spring', '- [ ] Ease out', ':::'].join('\n'),
   });
   await claude.card({ op: 'link', card_id: ids.hero, thread_id: asked.thread_id, project_path: projects.plannotator });
-  const link = card(page, ids.hero).locator('[data-card-waiting]');
-  await expect(link).toHaveText(/Waiting on you: Hero easing: which curve/);
+  const link = card(page, ids.hero).locator('[data-card-needs]');
+  await expect(link).toHaveText(/^Needs you: /);
   await expect(card(page, ids.hero)).toHaveAttribute('data-column', 'in_progress');
   await both(page, 'waiting-on-you-1440');
   await link.click();
@@ -521,12 +518,8 @@ test('New card: into Backlog with notes', async () => {
   await expect(dialog).toBeVisible();
   await dialog.locator('[data-new-card-title]').fill('A roadmap page for the site');
   await dialog.locator('[data-new-card-notes]').fill('Maybe one page that lists what is next, from the Board.');
-  // Where it goes: one radio group, Backlog first.
-  await expect(dialog.locator('[role="radiogroup"]')).toHaveAttribute('aria-label', 'Where it goes');
-  await expect(dialog.locator('[data-new-card-mode="backlog"] input')).toBeChecked();
-  // Two places: Backlog or straight to an agent (the Icebox folded into Backlog).
-  await expect(dialog.locator('[data-new-card-mode]')).toHaveCount(2);
-  await expect(dialog.locator('.ib-ncd-acts [data-new-card-add], [data-new-card-add]').last()).toHaveText('Add to Backlog');
+  await expect(dialog.locator('[data-new-card-column="backlog"]')).toHaveText('Backlog');
+  await expect(dialog.locator('[data-new-card-add]')).toHaveText('Add to Backlog');
   await both(page, 'new-card-1440');
   await dialog.locator('[data-new-card-add]').last().click();
   await expect(dialog).toHaveCount(0);
@@ -553,7 +546,7 @@ test('1280: the lanes fit, and an opened card keeps its lane in view', async () 
   await card(page, ids.ticks).locator('[data-card-open]').click();
   const panel = page.locator(`[data-card-panel="${ids.ticks}"]`);
   await expect(panel).toBeVisible();
-  await expect(panel.locator('[data-card-you]')).toContainText('Look at the screenshots, then merge #14');
+  await expect(panel.locator('[data-card-needs-you]')).toContainText('Look at the screenshots, then merge #14');
   await expect(panel.locator('[data-card-ref="acme/widgets#14"]')).toHaveAttribute('data-ref-state', 'open');
   const laneBox = await lane(page, 'in_review').boundingBox();
   const panelBox = await panel.boundingBox();
@@ -562,7 +555,7 @@ test('1280: the lanes fit, and an opened card keeps its lane in view', async () 
   await expectWholeLanes(page);
   await both(page, 'open-1280');
   // A thread of the card opens in the Inbox view with a way back to the card.
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   await shot(page, 'thread-from-card-1280-light.png');
   await page.locator('[data-thread-card]').click();
@@ -579,7 +572,7 @@ test('a thread opened from a card on the Done page goes back to the Done page', 
   await card(page, ids.old).locator('[data-card-open]').click();
   const panel = page.locator(`[data-card-panel="${ids.old}"]`);
   await expect(panel).toBeVisible();
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   await expect(page).toHaveURL(/from=done/);
   await page.locator('[data-thread-card]').click();
@@ -638,9 +631,9 @@ test.describe('iPhone 15 (WebKit)', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
         await page.waitForTimeout(400);
         await page.screenshot({ path: join(shots, `phone-board-${scheme}.png`) });
-        // "You: …" is a tap target of its own (the review of #2240: it was 18.8 px, so a slightly missed tap
+        // "Needs you: …" is a tap target of its own (the review of #2240: it was 18.8 px, so a slightly missed tap
         // opened the card): at least 44 px tall, across the card's bottom row.
-        const youLink = page.locator(`.ib-bcard[data-card-id="${ids.ticks}"] [data-card-you-link]`);
+        const youLink = page.locator(`.ib-bcard[data-card-id="${ids.ticks}"] [data-card-needs]`);
         const youBox = (await youLink.boundingBox())!;
         const cardBox = (await page.locator(`.ib-bcard[data-card-id="${ids.ticks}"]`).boundingBox())!;
         expect(Math.round(youBox.height)).toBeGreaterThanOrEqual(44);

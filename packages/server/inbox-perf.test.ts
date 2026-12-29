@@ -174,14 +174,13 @@ describe("the debug switch, on a real Inbox", () => {
     expect(runningLoopWatches()).toBe(0);
   });
 
-  test("debug on (inboxDebug): the list's answer names its phases, and settings its disk walk", async () => {
+  test("debug on (inboxDebug): the list's answer names its phases", async () => {
     const server = await inbox({ inboxDebug: true });
     expect(await timing(server, "/")).toBeNull();
     const list = (await timing(server, "/api/inbox/threads")) ?? "";
     expect(list).toMatch(/(^|, )rows;dur=[0-9.]+/);
     expect(list).toMatch(/(^|, )json;dur=[0-9.]+/);
     expect(list).toMatch(/(^|, )app;dur=[0-9.]+$/);
-    expect((await timing(server, "/api/inbox/settings")) ?? "").toMatch(/(^|, )disk;dur=/);
   });
 
   test("a debug-on Inbox stopped leaves no timing behind for a debug-off one", async () => {
@@ -212,6 +211,23 @@ test("watchLoopStalls hears a blocked event loop, and stops", async () => {
   busy(450);
   await Bun.sleep(300);
   expect(stalls.length).toBe(seen);
+});
+
+test("a stall carries the CPU the Inbox used over it and its memory", async () => {
+  const stalls: { ms: number; cause: StallCause }[] = [];
+  const stop = watchLoopStalls((ms, cause) => stalls.push({ ms, cause }));
+  try {
+    await Bun.sleep(300);
+    stalls.length = 0;
+    busy(STALL_BUSY_MS);
+    const own = await firstStall(stalls);
+    expect(Number.isFinite(own!.cause.cpu_ms)).toBe(true);
+    expect(own!.cause.cpu_ms!).toBeGreaterThan(STALL_BUSY_MS / 10);
+    expect(own!.cause.heap_mb!).toBeGreaterThan(0);
+    expect(own!.cause.rss_mb!).toBeGreaterThan(0);
+  } finally {
+    stop();
+  }
 });
 
 /**

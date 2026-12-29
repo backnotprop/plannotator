@@ -80,6 +80,17 @@ describe("text the index reads", () => {
     expect(text).not.toMatch(/span|font|style|color|d00000/);
   });
 
+  test("a long run of opening marks is read in one pass, not again from each mark", () => {
+    for (const unit of ["[", "![", "[[", "[[a|", "[a](", "<a ", "<https:", "*a ", "**a ", "__a ", "~~a ", "(*a", ":::question\na\n:::\n"]) {
+      const body = `x ${unit.repeat((unit.startsWith(":::") ? 400_000 : 100_000) / unit.length)}>`;
+      const started = performance.now();
+      inboxSearchBodyText(body);
+      // Each took from 0.3 to 10 seconds; one pass takes a few milliseconds.
+      expect({ unit, slow: performance.now() - started > 200 }).toEqual({ unit, slow: false });
+    }
+    expect(inboxSearchBodyText("[[[a](b) ![c [d](e) [[f|g]] **h *i** ***j*** *k *l* <https://m> <b>n</b> < o")).toBe("a  [[f g h *i *j* k *l  n < o");
+  });
+
   test("a reply: the person's own words, not the generated first line and not the answers section", () => {
     const body = "Answered 2 questions, skipped 1.\n\nAdd jitter, please.\n\n## Answers to your questions\n\n1. Keep the budget? Yes";
     expect(inboxSearchReplyText(body)).toBe("Add jitter, please.");
@@ -559,6 +570,20 @@ describe("filters", () => {
     expect(threadIds(search(w.index, "deploy", { from: "me" }))).toEqual([w.sent.id]);
   });
 
+  test("words a coordinator wrote under the person: named after it, an agent's under From and never the person's", async () => {
+    const w = await world();
+    const start = (key: string, name?: string) =>
+      w.store.startPersonThread({ project_id: w.web.id, idempotency_key: key, to: { host: "pi", session: "ses_p" }, body: "Draft the changelog.", ...(name ? { coordinator_note: { coordinator: "coo_1", name, host: "claude-code", kind: "start" as const } } : {}) }).message.id;
+    const [noted, own] = [start("k-note", "Release desk"), start("k-own")];
+    const by = (from: "me" | "agent", q = "changelog") => {
+      const answer = search(w.index, q, { from });
+      return { messages: answer.groups!.messages.map((row) => [row.id, row.type === "message" ? row.author.name : null]), threads: threadIds(answer) };
+    };
+    expect(by("me")).toEqual({ messages: [[own, "You"]], threads: [own] });
+    expect(by("agent")).toEqual({ messages: [[noted, "Release desk"]], threads: [noted] });
+    expect(by("agent", "release desk").messages).toContainEqual([noted, "Release desk"]);
+  });
+
   test("a filter with Newest: the filtered set, by its latest message", async () => {
     const w = await world();
     const filtered = { project: w.api.id, from: "agent" } as const;
@@ -627,7 +652,7 @@ describe("text in every script", () => {
     store.ensureProject({ name: "api", root: "/home/me/work/api" });
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     const index = await built(store);
-    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["api · personal", "api · work"]);
+    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["personal/api", "work/api"]);
   });
 });
 
@@ -665,7 +690,7 @@ describe("the index follows the store", () => {
     expect(threadIds(search(index, "orders work"))).toEqual([]);
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     expect(threadIds(search(index, "orders work"))).toEqual([thread.id]);
-    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["api · work"]);
+    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["work/api"]);
   });
 
   test("a subject derived from a question follows its replacement", async () => {
@@ -717,3 +742,24 @@ describe("the index follows the store", () => {
   });
 });
 
+
+describe("an idle index", () => {
+  test("goes once idle past the limit, and the next search builds it again with what was written meanwhile", async () => {
+    const store = open();
+    const project = store.ensureProject({ name: "relay", root: "/src/relay" });
+    const first = store.sendMessage({ project_id: project.id, author: CLAUDE, subject: "Mailbox rate limit", body: "Twenty a minute." }).message;
+    let now = 0;
+    const index = new InboxSearchIndex(store, { now: () => now });
+    await index.ensureBuilt();
+    expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
+    now += 59_000;
+    expect(index.dropIfIdle(60_000)).toBe(false);
+    expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
+    now += 61_000;
+    expect(index.dropIfIdle(60_000)).toBe(true);
+    expect(index.ready()).toBe(false);
+    const second = store.sendMessage({ project_id: project.id, author: PI, subject: "Mailbox quota", body: "Sixty a minute." }).message;
+    await index.ensureBuilt();
+    expect(threadIds(search(index, "mailbox")).sort()).toEqual([first.id, second.id].sort());
+  });
+});

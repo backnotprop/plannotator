@@ -10,7 +10,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
@@ -24,6 +24,7 @@ const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as typeof import('../components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { resetScheduledForTests } = (hasDom ? await import('./store') : {}) as typeof import('./store');
+const { adoptSavedRows, resetListLookForTests } = (hasDom ? await import('../listLook') : {}) as typeof import('../listLook');
 
 const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', name: null };
 const RUN1 = '2026-11-24T09:00:00.000Z';
@@ -79,12 +80,21 @@ const routine = (state: 'running' | 'ended', machine?: string) =>
 /** A list read that is not an action, put on screen as the window does (App.tsx `refreshList`, `takeRecordList`). */
 const after = (shown: InboxListSection[], rows: InboxListRow[], open: OpenThread | null = null) => shownAfter(shown, listGroups(model(rows)), { adopt: false, keep: null, open, gone: new Set() });
 
+/** Settings → Rows' "What the agent is doing" on: Running shows on a row only then. */
+beforeEach(() => {
+  if (!hasDom) return;
+  resetListLookForTests();
+  adoptSavedRows(['smallNames', 'agentDoing'], 1);
+});
+
 let root: Root | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = '';
   resetScheduledForTests(null, false);
+  adoptSavedRows(['smallNames'], 2);
+  resetListLookForTests();
 });
 
 function draw(sections: InboxListSection[], phone = false): HTMLElement {
@@ -102,9 +112,8 @@ function draw(sections: InboxListSection[], phone = false): HTMLElement {
   );
   return host;
 }
-const inNew = (el: HTMLElement, id = 'msg_nightly') => el.querySelector(`[data-section-id="new"] [data-thread-id="${id}"]`);
-const badge = (el: HTMLElement) => inNew(el)?.querySelector('[data-scheduled-badge]')?.getAttribute('data-scheduled-badge') ?? null;
-const newCount = (el: HTMLElement) => el.querySelector('[data-section-id="new"] .ib-n')?.textContent ?? null;
+const inList = (el: HTMLElement, id = 'msg_nightly') => el.querySelector(`[data-section-id="list"] [data-thread-id="${id}"]`);
+const badge = (el: HTMLElement) => inList(el)?.querySelector('[data-scheduled-badge]')?.getAttribute('data-scheduled-badge') ?? null;
 const placed = (sections: InboxListSection[], id = 'msg_nightly'): InboxSectionId | string | null => drawnSection(sections, id);
 
 for (const phone of [false, true]) {
@@ -119,10 +128,8 @@ for (const phone of [false, true]) {
     const el = draw(next, phone);
     expect(badge(el)).toBe('running');
     // Not bold: every drawing of its row (the wide and the three-line one) reads as read.
-    const rows = [...el.querySelectorAll('[data-section-id="new"] [data-thread-id="msg_nightly"]')];
+    const rows = [...el.querySelectorAll('[data-section-id="list"] [data-thread-id="msg_nightly"]')];
     expect([rows.length > 0, rows.some((r) => r.classList.contains('ib-u'))]).toEqual([true, false]);
-    // New's header counts the rows in it: the running one is one of them.
-    expect(newCount(el)).toBe('2');
   });
 }
 
@@ -161,7 +168,7 @@ test.skipIf(!hasDom)('the run ends: Running goes, the row keeps its place under 
   expect(placed(held)).toBe('new');
   resetScheduledForTests([routine('ended')], true);
   const el = draw(held);
-  expect(inNew(el)).not.toBeNull();
+  expect(inList(el)).not.toBeNull();
   expect(badge(el)).not.toBe('running');
   expect(placed(settleOwn(held, listGroups(model([ended, news]))))).toBe('quiet');
 });

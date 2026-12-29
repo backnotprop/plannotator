@@ -252,7 +252,7 @@ test('opening a card, then its thread, then the way back lands on the same filte
   await expect(panel).toBeVisible();
   expect(await hashOf(page)).toBe(`#board&project=${project.workspaces}&card=${ids.design}`);
   await expect(page.locator('.ib-blanes .ib-bcard')).toHaveCount(4);
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-project=${project.workspaces}`);
   await page.locator('[data-thread-card]').click();
@@ -327,7 +327,7 @@ test('initiatives: made from the filter, set from a card\'s menu and the opened 
 
   // A card's thread and back: the same filtered Board.
   await cardEl(page, ids.design).locator('[data-card-open]').click();
-  await page.locator(`[data-card-panel="${ids.design}"] [data-card-thread]`).first().click();
+  await page.locator(`[data-card-panel="${ids.design}"] [data-card-open-thread]`).click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-initiative=${design}`);
   await page.locator('[data-thread-card]').click();
@@ -358,7 +358,7 @@ test('initiatives: made from the filter, set from a card\'s menu and the opened 
   await expect(dialog.locator(`[data-initiative-row="${design}"]`)).toHaveCount(0);
   // Focus on the next row's Delete; the toast's Undo, drawn inside the modal, can be pressed and brings it back.
   await expect(deleteOf(onboarding)).toBeFocused();
-  await dialog.locator('.ib-toast [data-toast-undo]').click();
+  await dialog.locator('[data-inbox-toast] [data-toast-undo]').click();
   await expect(dialog.locator(`[data-initiative-row="${design}"]`)).toHaveCount(1);
   await expect.poll(async () => (await cardsRead()).cards.filter((c) => c.initiative === design).length).toBe(2);
   await deleteOf(design).click();
@@ -534,14 +534,14 @@ test.describe('iPhone 15 (WebKit)', () => {
       await page.locator('[data-board-initiative-edit]').tap();
       const dialog = page.locator('[data-dialog="initiatives"]');
       await dialog.locator('[data-initiative-delete]').first().tap();
-      const toast = dialog.locator('.ib-toast');
+      const toast = dialog.locator('[data-inbox-toast]');
       await expect(toast).toBeVisible();
       const done = dialog.locator('[data-initiatives-done]');
       const doneBox = (await done.boundingBox())!;
       expect((await toast.boundingBox())!.y).toBeGreaterThanOrEqual(doneBox.y + doneBox.height);
       await done.tap();
       await expect(dialog).toHaveCount(0);
-      await expect(page.locator('.ib-toast [data-toast-undo]')).toBeVisible();
+      await expect(page.locator('[data-inbox-toast] [data-toast-undo]')).toBeVisible();
     } finally {
       await context.close();
     }

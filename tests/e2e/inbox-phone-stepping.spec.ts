@@ -25,6 +25,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { openInFileViewer } from './option-viewer';
 import { finger, png } from './phone-touch';
 
 const repo = resolve(__dirname, '../..');
@@ -119,6 +120,7 @@ for (const phone of [
       page.on('pageerror', (e) => errors.push(String(e)));
       await page.goto(`${url}#thread=${thread}`);
       await page.locator(`[data-attachment-id="${ids['checkout.png']}"]`).first().click();
+      await openInFileViewer(page);
       await expect(pane(page)).toHaveAttribute('data-attachment-pane', ids['checkout.png']!);
       await expect(pane(page)).toHaveAttribute('data-full-view', '');
 

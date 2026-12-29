@@ -663,9 +663,10 @@ for (const engine of ENGINES) {
         const made = await world.agent.card({ op: 'create', project_path: world.project, title: `The promo field, ${engine.name}` });
         const id = (made.card as { id: string }).id;
         const page = await phone(size);
-        await page.goto(`${world.url}#board`);
-        await page.locator(`[data-card-id="${id}"] [data-card-open]`).filter({ visible: true }).first().tap();
-        await page.locator('[data-card-create-thread]').filter({ visible: true }).first().tap();
+        const draft = `drf_${id.slice(4)}`;
+        expect((await post(`drafts/${draft}`, { body: 'Which field?', base: null, card: { id, title: 'The promo field' } })).ok).toBe(true);
+        await page.goto(`${world.url}#drafts`);
+        await page.locator(`[data-draft-id="${draft}"] .ib-draft-open`).tap();
         const sheet = sheetOf(page);
         const line = sheet.locator(`[data-compose-card="${id}"]`);
         await expect(line).toBeVisible();
@@ -761,7 +762,7 @@ for (const engine of ENGINES) {
 }
 
 test.describe('Chromium at 1440 x 900 (the desktop)', () => {
-  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps Delete draft', async ({ page }) => {
+  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps its trash', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(world.url);

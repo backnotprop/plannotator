@@ -94,6 +94,23 @@ export function setSkillCatalogExportRegistration(on: boolean): void {
   if (!on) setSkillCatalogForExport([]);
 }
 
+// Opt-in host seam: keep composers from fetching the catalog until the field
+// actually holds a `/` or `$` trigger. Default false (today's behavior,
+// unchanged for plan/code review and external hosts).
+let deferFetch = false;
+
+export function setSkillCatalogDeferFetch(on: boolean): void {
+  deferFetch = on;
+}
+
+export function isSkillCatalogFetchDeferred(): boolean {
+  return deferFetch;
+}
+
+export function resetSkillCatalogDeferFetch(): void {
+  deferFetch = false;
+}
+
 let cached: { at: number; skills: SkillCatalogEntry[] } | null = null;
 let inflight: Promise<SkillCatalogEntry[]> | null = null;
 // Bumped by resetSkillCatalogCache. A request that resolves after a reset (or

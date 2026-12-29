@@ -34,7 +34,7 @@ export function keepaliveBody(full: Record<string, unknown>): { body: string; ke
   return { body: lean, keepalive: fits(lean) };
 }
 
-const saveBody = (threadId: string, input: ReplyDraftSaveInput) => replyDraftSaveBody(input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body));
+const saveBody = (threadId: string, input: ReplyDraftSaveInput) => replyDraftSaveBody(input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body), input.tags);
 
 /** Reply drafts on this computer's Inbox. */
 export const httpReplyDraftStore: ReplyDraftStore = {
@@ -46,7 +46,7 @@ export const httpReplyDraftStore: ReplyDraftStore = {
   },
   notLanded: (threadId) => notLandedSeen.get(threadId) ?? null,
   save: async (threadId, input, options) => {
-    if (!options.keepalive) return inboxApi.saveReplyDraft(threadId, input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body));
+    if (!options.keepalive) return inboxApi.saveReplyDraft(threadId, input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body), input.tags);
     // As the page goes: its answer is never read (the window reads the draft back when it comes back). A linked
     // machine's thread goes through the forward, keyed and named as every write there is.
     const session = pageServerSession();

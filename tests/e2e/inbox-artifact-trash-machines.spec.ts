@@ -208,6 +208,11 @@ test("2. Trashed from Studio: kept on Laptop; restored from Laptop's own Trash",
   const where = page.locator(`[data-artifacts-shelf="trash"] [data-wall-machine]`).first();
   await expect(where).toHaveText('Laptop');
   expect(await where.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Hovered, its Restore sits on the name line, clear of size, days and the computer's name.
+  const farTile = page.locator(`[data-artifacts-shelf="trash"] .ib-wall-cell`).filter({ has: page.locator(`[data-artifact-restore="${notes}"]`) });
+  await farTile.hover();
+  const restoreBox = (await farTile.locator('[data-artifact-restore]').boundingBox())!;
+  for (const words of await farTile.locator('.ib-wall-cap-sub').all()) expect((await words.boundingBox())!.y).toBeGreaterThanOrEqual(restoreBox.y + restoreBox.height - 0.5);
   await page.screenshot({ path: join(shots, 'studio-trash-laptop-file.png') });
   // Restore on Laptop's own window.
   const laptopPage = await context.newPage();
@@ -317,7 +322,11 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   const src = (await preview.locator('img').getAttribute('src'))!;
   expect(await page.evaluate((url) => fetch(url).then((r) => r.status), src)).toBe(200);
   await preview.locator('img').click();
-  await expect(page.locator('.ib-docarea img').first()).toBeVisible({ timeout: 15_000 });
+  const viewer = page.locator('[data-image-lightbox]');
+  await expect(viewer.locator('[data-lightbox-image]')).toBeVisible({ timeout: 15_000 });
+  const inPane = await context.newPage();
+  await inPane.goto(`${studio.url}#thread=${far.thread}&file=${board}`);
+  await expect(inPane.locator('.ib-docarea img').first()).toBeVisible({ timeout: 15_000 });
   const other = await context.newPage();
   await other.goto(`${studio.url}#artifacts`);
   const tile = wallTile(other, board);
@@ -328,13 +337,16 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   await other.locator('[data-trash-empty]').click();
   await expect.poll(async () => (await markOn(laptop, board))?.removed !== undefined, { timeout: 15_000 }).toBe(true);
   await other.close();
-  // Not reloaded: the viewer and the frame draw no picture and say Removed; every address of its bytes is refused.
-  await expect(page.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
-  await expect(page.locator('.ib-docarea img')).toHaveCount(0);
+  // Not reloaded: the large viewer closes, the file viewer and the frame say Removed; every address of its bytes is refused.
+  await expect(viewer).toHaveCount(0, { timeout: 20_000 });
+  await expect(inPane.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
+  await expect(inPane.locator('.ib-docarea img')).toHaveCount(0);
+  await inPane.close();
   const line = page.locator(`[data-removed-line][data-attachment-id="${board}"]`);
   await expect(line).toContainText('Removed', { timeout: 20_000 });
   await expect(preview).toHaveCount(0);
-  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u).then((r) => r.status), url)).not.toBe(200);
+  // Asked of the Inbox (this browser may still hold bytes it kept by their hash; the window never names them again).
+  for (const url of [src, src.replace(/\?.*$/, '')]) expect(await page.evaluate((u) => fetch(u, { cache: 'no-store' }).then((r) => r.status), url)).not.toBe(200);
   await page.reload();
   await page.getByText('Plan, board and the probe log.').click();
   await expect(line).toContainText('Removed', { timeout: 20_000 });

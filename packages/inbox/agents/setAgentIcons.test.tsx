@@ -37,6 +37,8 @@ if (hasDom) {
 }
 
 const { AgentMark } = (hasDom ? await import('./AgentMark') : {}) as typeof import('./AgentMark');
+// The dialog is its own chunk in the window (agentIconDialogLazy.tsx): in, as after the window's idle warm.
+if (hasDom) await (await import('./agentIconDialogLazy')).AgentIconDialog.part.preload();
 const icons = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
 const { RowAgents } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ReplyRecipient } = (hasDom ? await import('../components/ReplyRecipient') : {}) as typeof import('../components/ReplyRecipient');
@@ -254,7 +256,7 @@ test.if(hasDom)('a one-colour icon is a mask in the text colour everywhere, neve
     expect({ s, drawn: drawn(at(host, s)) }).toEqual({ s, drawn: '/api/inbox/icon-sets/game-icons/wyvern mono url("/api/inbox/icon-sets/game-icons/wyvern")' });
     const box = at(host, s).querySelector('.ib-set, .am-face:not([hidden]) .am-setart')!;
     // Only the mask's span and the hidden image that says whether it loads: no inlined svg, nothing else.
-    expect({ s, tags: [...box.querySelectorAll('*')].map((el) => `${el.tagName}${(el as HTMLElement).hidden ? ' hidden' : ''}`) }).toEqual({ s, tags: ['SPAN', 'IMG hidden'] });
+    expect({ s, tags: [...box.querySelectorAll('*:not(.ib-mk-hit)')].map((el) => `${el.tagName}${(el as HTMLElement).hidden ? ' hidden' : ''}`) }).toEqual({ s, tags: ['SPAN', 'IMG hidden'] });
   }
   // A face that is not a set icon's id never reaches an icon.
   act(() => faces.hearAgentFacesEvent({ faces: { ses_a: { face: 'set:game-icons/x")};body{background:url(//evil', sessions: [] } }, rev: 999 }));

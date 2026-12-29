@@ -16,7 +16,6 @@ import {
   type InboxMessage,
 } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
-import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createInboxAntigravityWake, unwrapWindowsAgentApiShim, type InboxAntigravityWake } from "./inbox-antigravity-wake";
@@ -106,6 +105,20 @@ describe("an App conversation, through the App's hub file", () => {
     expect(w.fake.sends()).toHaveLength(1);
   });
 
+  test("a command its shell runs wakes it, and a reply to its message that names no host goes in", async () => {
+    const w = world();
+    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+    w.fake.hub("app", 57930, APP_TOKEN);
+    const wake = w.start();
+    // `plannotator inbox call`: its `_meta` names a folder and no conversation.
+    expect(await wake.wakes("antigravity", CONVERSATION, { "ai.plannotator/working-folder": "/work/ledger" })).toBe(true);
+    const asked = w.store.sendMessage({ project_id: w.asked.project_id, author: { kind: "agent", host: null, session: CONVERSATION, name: null }, body: "And the docs?" }).message;
+    const reply = w.store.sendReply(asked.id, { words: "Those too.", idempotency_key: "no-host" }).reply!;
+    await wake.sweep();
+    expect(w.fake.sends()).toHaveLength(1);
+    expect(w.store.message(reply.id)!.delivery).toMatchObject({ host: "antigravity", session: CONVERSATION });
+  });
+
   test("two replies in a row: two sends, each once", async () => {
     const w = world();
     w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
@@ -192,36 +205,6 @@ describe("a send whose outcome is not known", () => {
     expect(w.fake.sends()).toHaveLength(1);
     expect(again.uncertain(CONVERSATION, reply.id)).toBe(true);
     expect(w.store.message(reply.id)!.delivery).toBeFalsy();
-  });
-});
-
-describe("a swarm (ghost thread) message", () => {
-  test("kept claimed, it is not sent twice when the other agent stops polling and comes back", async () => {
-    const w = world();
-    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION], hang: "before" });
-    w.fake.hub("app", 57930, APP_TOKEN);
-    const wake = w.start({ sendTimeoutMs: 1500 });
-    const peer = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
-    w.store.sendMessage({ project_id: w.asked.project_id, author: peer, body: "I took the changelog.", reply_to: w.asked.id });
-    let peerThere = true;
-    setGhostReach(w.store, (session) => session !== peer.session || peerThere);
-    const said = sayInGhost(w.store, w.asked.thread_id, { session: peer.session }, "Check the diff.").message;
-    await wake.sweep();
-    expect(wake.uncertain(CONVERSATION, said.id)).toBe(true);
-    const claim = join(w.store.dir, "antigravity-wake", `${said.id}.${CONVERSATION}`);
-    // The other agent is away past the restart grace: the message is hidden for a moment.
-    peerThere = false;
-    await wake.sweep();
-    expect(existsSync(claim)).toBe(true);
-    peerThere = true;
-    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
-    await wake.sweep();
-    expect(w.fake.sends()).toHaveLength(1);
-    expect(existsSync(claim)).toBe(true);
-    // The agent reads it later: the claim goes.
-    w.store.recordDelivery(said.id, { host: "antigravity", session: CONVERSATION });
-    await wake.sweep();
-    expect(existsSync(claim)).toBe(false);
   });
 });
 

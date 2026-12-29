@@ -180,9 +180,19 @@ async function shot(page: Page, name: string) {
 
 async function showList(page: Page, hash = '') {
   await page.goto(`${world.url}${hash}`);
-  await expect(page.getByText('New since you looked').first().or(page.getByText('Waiting on you').first())).toBeVisible();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   await page.waitForTimeout(600);
 }
+
+/** The rows that name their session: the ones with the agents' tiles. */
+async function saveRows(rows = ['smallNames']) {
+  const { serverSession } = (await (await fetch(`${world.url}/api/inbox/health`)).json()) as { serverSession: string };
+  const res = await fetch(`${world.url}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, serverSession }) });
+  expect(res.ok).toBe(true);
+}
+
+/** A one-line row's agents, in words. */
+const agentsOf = (page: Page, thread: string) => page.locator(`.ib-row[data-thread-id="${thread}"] [data-row-agents]`);
 
 const slotOf = (page: Page, thread: string) => page.locator(`[data-row="${thread}"] .ib-p, .ib-nrow[data-thread-id="${thread}"] .ib-p, .ib-mrow[data-thread-id="${thread}"] .ib-p`).first();
 
@@ -259,34 +269,35 @@ const slotHistory = (page: Page) => page.evaluate(() => (window as unknown as { 
 test('on a poor link: a second session names the rows in every window at once, no row changes height, a rename and a dropped link catch up, and nothing flips back', async ({ browser }) => {
   test.setTimeout(300_000);
   const others = [S.B, S.C, S.D, S.X, S.PI];
-  const wide = await newPage(browser);
+  await saveRows();
+  const list = await newPage(browser, { viewport: { width: 1100, height: 900 } });
   const narrow = await newPage(browser);
   const phone = await newPage(browser, PHONE);
-  const links = await Promise.all([wide, narrow, phone].map((p) => poorLink(p)));
+  const links = await Promise.all([list, narrow, phone].map((p) => poorLink(p)));
   // One live session in plannotator: every row reads the project, as before. These are the heights to keep.
-  await showList(wide);
+  await showList(list);
   await showList(narrow, `#thread=${world.ids.W}`);
   await showList(phone);
-  for (const p of [wide, narrow, phone]) await expect(slotOf(p, world.ids.B!)).toHaveText('plannotator');
-  await recordSlot(wide, world.ids.D!);
+  for (const p of [list, narrow, phone]) await expect(slotOf(p, world.ids.B!)).toHaveText('plannotator');
+  await recordSlot(list, world.ids.D!);
 
   // The others start: every window names every row of the busy project without a reload; workspaces is unchanged.
   for (const s of others) polls.get(s)!.start();
-  for (const p of [wide, narrow, phone]) await expect(slotOf(p, world.ids.B!)).toHaveText('docs sweep', { timeout: 30_000 });
-  for (const [key, text] of Object.entries(EXPECTED)) await expect(slotOf(wide, world.ids[key]!)).toHaveText(text);
+  for (const p of [list, narrow, phone]) await expect(slotOf(p, world.ids.B!)).toHaveText('docs sweep', { timeout: 30_000 });
+  for (const [key, text] of Object.entries(EXPECTED)) await expect(slotOf(list, world.ids[key]!)).toHaveText(text);
   // In each layout, every named row is as tall with its name as with the project, or with a 60-character name.
-  for (const page of [wide, narrow, phone]) {
+  for (const page of [list, narrow, phone]) {
     const rows = await slotSwapHeights(page);
     expect(rows.length).toBeGreaterThan(4);
     for (const row of rows) expect([row.project, row.long]).toEqual([row.named, row.named]);
   }
 
   // A rename reaches two windows on the poor link; one of them meanwhile loses its connection and catches up.
-  await shot(wide, '04-rename-before');
+  await shot(list, '04-rename-before');
   await links[2]!.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   polls.get(S.A)!.label = 'ship 0.28.61 today';
-  await expect(slotOf(wide, world.ids.A!)).toHaveText('ship 0.28.61 today', { timeout: 30_000 });
-  await shot(wide, '05-rename-after');
+  await expect(slotOf(list, world.ids.A!)).toHaveText('ship 0.28.61 today', { timeout: 30_000 });
+  await shot(list, '05-rename-after');
   await new Promise((r) => setTimeout(r, 8_000));
   await links[2]!.send('Network.emulateNetworkConditions', { offline: false, latency: 300, downloadThroughput: 125_000, uploadThroughput: 125_000 });
   await expect(slotOf(phone, world.ids.A!)).toHaveText('ship 0.28.61 today', { timeout: 45_000 });
@@ -295,11 +306,11 @@ test('on a poor link: a second session names the rows in every window at once, n
   // whole time, keep their names. D's row showed the project, then its name, and nothing else.
   for (const s of others) await polls.get(s)!.stop();
   await new Promise((r) => setTimeout(r, 36_000));
-  for (const p of [wide, narrow, phone]) await expect(slotOf(p, world.ids.D!)).toHaveText('plannotator-3f');
-  expect(await slotHistory(wide)).toEqual(['plannotator', 'plannotator-3f']);
+  for (const p of [list, narrow, phone]) await expect(slotOf(p, world.ids.D!)).toHaveText('plannotator-3f');
+  expect(await slotHistory(list)).toEqual(['plannotator', 'plannotator-3f']);
   // And the screen agrees with the server: the list it reads now names the same sessions.
-  const list = (await (await fetch(`${world.url}/api/inbox/threads`)).json()) as { session_labels: Record<string, string> };
-  expect(list.session_labels[S.A]).toBe('ship 0.28.61 today');
+  const read = (await (await fetch(`${world.url}/api/inbox/threads`)).json()) as { session_labels: Record<string, string> };
+  expect(read.session_labels[S.A]).toBe('ship 0.28.61 today');
   for (const s of others) polls.get(s)!.start();
   polls.get(S.A)!.label = 'release 0.28.61';
 });
@@ -309,7 +320,7 @@ test('pictures for the brief (only with ROW_NAMES_SHOTS): light, dark, phone, th
   test.setTimeout(180_000);
   for (const poll of polls.values()) poll.start();
   for (const scheme of ['light', 'dark'] as const) {
-    const page = await newPage(browser, { colorScheme: scheme });
+    const page = await newPage(browser, { colorScheme: scheme, viewport: { width: 1100, height: 900 } });
     await showList(page);
     await expect(slotOf(page, world.ids.A!)).toHaveText('release 0.28.61', { timeout: 30_000 });
     await shot(page, `01-list-${scheme}`);
@@ -326,7 +337,7 @@ test('pictures for the brief (only with ROW_NAMES_SHOTS): light, dark, phone, th
   polls.get(S.D)!.label = 'docs sweep';
   polls.get(S.C)!.label = 'Migrate auth tokens from the legacy cookie store to signed JWTs everywhere';
   await polls.get(S.X)!.stop();
-  const page = await newPage(browser);
+  const page = await newPage(browser, { viewport: { width: 1100, height: 900 } });
   await showList(page);
   await expect(slotOf(page, world.ids.D!)).toHaveText(/^docs sweep \([0-9a-z]{2,}\)$/, { timeout: 30_000 });
   await until('the Codex session to end', async () => {
@@ -338,4 +349,46 @@ test('pictures for the brief (only with ROW_NAMES_SHOTS): light, dark, phone, th
   await slotOf(page, world.ids.C!).hover();
   await expect(page.locator('[data-pn-tooltip]').filter({ hasText: 'legacy cookie store' })).toBeVisible();
   await shot(page, '07-long-name-tooltip');
+});
+
+test("the list's own look, wide: a row keeps its project's name, and says its session with its agents", async ({ browser }) => {
+  for (const poll of polls.values()) poll.start();
+  await saveRows(['smallNames', 'titleFirst', 'projectPicture']);
+  const page = await newPage(browser);
+  await showList(page);
+  await expect(agentsOf(page, world.ids.B!)).toHaveAttribute('aria-label', 'docs sweep (Claude Code)', { timeout: 30_000 });
+  await expect(slotOf(page, world.ids.B!)).toHaveText('plannotator');
+});
+
+test('a saved look, wide: every row reads its session, and a rename reaches it', async ({ browser }) => {
+  test.setTimeout(120_000);
+  for (const poll of polls.values()) poll.start();
+  await saveRows();
+  const page = await newPage(browser);
+  await showList(page);
+  await expect(page.locator(`.ib-row[data-thread-id="${world.ids.B}"]`)).toBeVisible();
+  await expect(agentsOf(page, world.ids.B!)).toHaveAttribute('aria-label', 'docs sweep (Claude Code)', { timeout: 30_000 });
+  for (const [key, text] of Object.entries(EXPECTED)) await expect.soft(slotOf(page, world.ids[key]!), key).toHaveText(text);
+  polls.get(S.A)!.label = 'ship 0.28.61 today';
+  await expect(slotOf(page, world.ids.A!)).toHaveText('ship 0.28.61 today', { timeout: 30_000 });
+  polls.get(S.A)!.label = 'release 0.28.61';
+});
+
+test('"Thread name" first, saved: beside a thread and on a phone a row keeps its agent\'s tile and its session\'s name', async ({ browser }) => {
+  test.setTimeout(240_000);
+  for (const poll of polls.values()) poll.start();
+  // The list's own look without its project's picture, then the same with the preview.
+  for (const rows of [['smallNames', 'hidePreview', 'titleFirst'], ['smallNames', 'titleFirst']]) for (const [at, rowClass, options, hash] of [['beside a thread', 'ib-nrow', {}, `#thread=${world.ids.W}`], ['phone', 'ib-mrow', PHONE, '']] as const) {
+    await saveRows(rows);
+    const where = `${rows.join(' ')}, ${at}`;
+    const page = await newPage(browser, options);
+    await showList(page, hash);
+    await expect(page.locator('.ib-listcol')).toHaveClass(/\bib-lk-tfirst\b/);
+    const row = (key: string) => page.locator(`.ib-lbody .${rowClass}[data-thread-id="${world.ids[key]}"]`);
+    await expect(row('B').locator('[data-row-agents]')).toHaveAttribute('aria-label', 'docs sweep (Claude Code)', { timeout: 30_000 });
+    for (const [key, text] of Object.entries(EXPECTED)) {
+      await expect.soft(row(key).locator('.ib-atile'), `${where}, ${key}: its tile`).toBeVisible({ timeout: 5_000 });
+      await expect.soft(row(key).locator('.ib-p'), `${where}, ${key}: its name`).toHaveText(text, { timeout: 5_000 });
+    }
+  }
 });

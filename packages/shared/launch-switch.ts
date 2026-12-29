@@ -525,11 +525,12 @@ export function createLaunchSwitch(deps: LaunchSwitchDeps): LaunchSwitchService 
         const timer = setTimeout(() => {
           void service
             .refresh()
-            .catch(() => undefined)
-            .then(() => {
+            .catch(() => "off" as const)
+            .then((result) => {
               let next = LAUNCH_SWITCH_OFF_REFRESH_MS;
               try {
-                next = nextWakeMs();
+                // No endpoint stamps no check, so nextWakeMs would say a minute, every minute, for good.
+                if (result !== "off") next = nextWakeMs();
               } catch {
                 // An unreadable data folder: look again in 3 hours.
               }

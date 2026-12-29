@@ -16,18 +16,19 @@
 
 import { INBOX_STEP_STATUSES } from "@plannotator/core/inbox-types";
 import { resolve } from "node:path";
-import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { getConfigPath, loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_REVIEW_OPS } from "@plannotator/shared/inbox/coordinator-review";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_LIST_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorDuration } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
-import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
+import { inboxEnsureFailedWords, inboxStatus, InboxUnreachableError, inboxUnreachable, readBlocked, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
 import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 import { INBOX_COORDINATORS_HELP, INBOX_MACHINES_HELP } from "./inbox-coordinators-help";
+import { readTextFile } from "./text-file";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
@@ -78,6 +79,7 @@ export interface CoordinatorCall {
   threads?: string[];
   remove?: boolean;
   keep?: string;
+  waits_on?: string;
   into?: string;
   check?: boolean;
   unfold?: boolean;
@@ -119,12 +121,12 @@ export interface CoordinatorCall {
 type StdinField = false | "instructions" | "text" | "body" | "words" | "comments" | "details";
 /** `stdin`: the field `-` stands for. */
 /** `each`: the same command for several threads or questions, one request after another; `call` is the first. */
-export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField; file?: string } | { ok: false; error: string };
 
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
   passUp: "coordinator pass-up takes the ids of one or more messages or questions (<message>/<key>); then --why <sentence> if you like. To link a question of yours you already sent: one question's id, then --as <your message>/<key>.",
-  takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
+  takeBack: "coordinator take-back takes the id of a message you sent, or of what you passed up (<message> or <message>/<key>).",
   answer: 'coordinator answer takes one or more questions\' ids (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
@@ -134,7 +136,7 @@ const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everyth
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--to", "--as", "--keep", "--waits-on", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel", "--question"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -148,7 +150,7 @@ export const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--waits-on", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   review: ["--why", "--hold", "--all", "--after"],
   status: [],
@@ -193,8 +195,25 @@ export const TAKES: Record<Verb, string[]> = {
   end: [],
 };
 
-/** `cwd`: where a relative path for `open` starts. */
+const FILE_FIELDS: Partial<Record<string, string | null>> = { start: "--body", send: "--body", create: "--body", ask: "--details", answer: "--words", plan: "--comments", set: "--instructions", tell: null, write: null, restart: null, summary: null };
+
 export function parseCoordinatorCommand(argv: readonly string[], cwd = process.cwd()): ParsedCoordinatorCommand {
+  const at = argv.indexOf("--file");
+  if (at < 0) return parseWords(argv, cwd);
+  const file = argv[at + 1];
+  if (!file?.trim() || file.startsWith("--")) return { ok: false, error: "--file takes a path." };
+  const rest = [...argv.slice(0, at), ...argv.slice(at + 2)];
+  const verb = rest.find((word) => (COORDINATOR_COMMAND_VERBS as readonly string[]).includes(word));
+  const field = verb === undefined ? undefined : FILE_FIELDS[verb];
+  if (field === undefined) return { ok: false, error: `--file is taken by coordinator ${Object.keys(FILE_FIELDS).join(", ")}.` };
+  if (rest.includes("--file") || (field && rest.includes(field))) return { ok: false, error: `coordinator ${verb} takes its text once: ${field ?? "in quotes"}${field ? " <text>" : ""}, or --file <path>.` };
+  const parsed = parseWords([...rest, ...(field ? [field] : []), "-"], cwd);
+  if (!parsed.ok) return parsed;
+  return parsed.stdin ? { ...parsed, file } : { ok: false, error: `coordinator ${verb} takes its text once: in quotes, or --file <path>.` };
+}
+
+/** `cwd`: where a relative path for `open` starts. */
+function parseWords(argv: readonly string[], cwd: string): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
@@ -297,7 +316,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const now = value("--now"), quote = value("--quote"), answer = value("--answer");
       const given = { ...(show !== undefined ? { show } : {}), ...(answer !== undefined ? { answer } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
       const gives = Object.keys(given).length > 0;
-      const keep = value("--keep"), into = value("--into");
+      const keep = value("--keep"), waits_on = value("--waits-on"), into = value("--into");
+      if (waits_on !== undefined && (keep === undefined || !waits_on.trim())) return { ok: false, error: ASK_USAGE };
       if (flags.has("--unfold")) {
         const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--unfold"].includes(flag));
         if (rest.length !== 1 || !alone) return { ok: false, error: ASK_USAGE };
@@ -313,10 +333,10 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       }
       if (keep !== undefined || into !== undefined) {
         // One answer to a goal the Inbox named: keep it with why, or fold it into the goal it repeats. Nothing else with it.
-        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--keep", "--into"].includes(flag)) && !(keep !== undefined && into !== undefined);
+        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--keep", "--waits-on", "--into"].includes(flag)) && !(keep !== undefined && into !== undefined);
         if (rest.length !== 1 || !alone || (keep !== undefined && !keep.trim()) || (into !== undefined && !isAskKey(into))) return { ok: false, error: ASK_USAGE };
         if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-        return done(keep !== undefined ? { key, keep } : { key, into });
+        return done(keep !== undefined ? { key, keep, ...(waits_on !== undefined ? { waits_on: waits_on.trim() } : {}) } : { key, into });
       }
       if (flags.has("--remove")) {
         if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0 || gives) return { ok: false, error: ASK_USAGE };
@@ -552,14 +572,18 @@ export interface CoordinatorCommandDeps {
   fetchRoute?: InboxRouteFetch;
   /** The switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
   coordinatorOn?: () => boolean;
-  /** The Inbox running on this computer now, or null; starts nothing (tests: a stand-in). Default: `inboxStatus`. */
+  /** The Inbox running on this computer now, or null; starts nothing, throws `InboxUnreachableError` when it is out of reach (tests: a stand-in). Default: `inboxStatus`. */
   runningInbox?: () => Promise<InboxRegistryEntry | null>;
 }
 
 const coordinatorOnHere = () => resolveExperimental(loadConfig({ quiet: true }), "coordinator");
 const runningInboxHere = async (): Promise<InboxRegistryEntry | null> => {
-  const status = await inboxStatus(getPlannotatorDataDir());
-  return status.state === "running" ? status.entry : null;
+  const dataDir = getPlannotatorDataDir();
+  const status = await inboxStatus(dataDir);
+  if (status.state === "running") return status.entry;
+  const blocked = (await inboxUnreachable(dataDir, status)) ?? readBlocked(getConfigPath());
+  if (blocked) throw blocked;
+  return null;
 };
 /** The route's plain 404 means off (or an Inbox from before it); while on it answers a GET 405. */
 const isOffAnswer = (status: number, code: unknown) => status === 404 && (code === undefined || code === "not_found");
@@ -644,10 +668,14 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   const routeAt = (entry: InboxRegistryEntry) => deps.fetchRoute ?? localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   // Hidden while off: the help, bad usage and every verb say only that it is off, and a switch that is off never
   // starts an Inbox. Off here can still be on in an Inbox started with it on through its own environment (env wins):
-  // the one running, if any, is asked; none running is off.
+  // the one running, if any, is asked; none running is off, and one out of this process's reach is said to be so.
   let running: InboxRegistryEntry | null = null;
   if (!(deps.coordinatorOn ?? coordinatorOnHere)()) {
-    running = await (deps.runningInbox ?? runningInboxHere)().catch(() => null);
+    try {
+      running = await (deps.runningInbox ?? runningInboxHere)();
+    } catch (error) {
+      if (error instanceof InboxUnreachableError) return refused("inbox_out_of_reach", error.message);
+    }
     const on = running
       ? await routeAt(running)(ROUTE, { method: "GET" }).then(
           async (response) => !isOffAnswer(response.status, ((await response.json().catch(() => null)) as { code?: unknown } | null)?.code),
@@ -688,7 +716,16 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   }
   const body: Record<string, unknown> = { ...parsed.call, ...(from ? { by: { host: from.host, session: from.session, name: from.name } } : {}) };
   if (parsed.stdin) {
-    const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
+    const read = parsed.file === undefined ? { text: await (deps.readStdin ?? (() => Bun.stdin.text()))() } : await readTextFile(parsed.file, process.cwd());
+    if ("error" in read) {
+      err(`usage: ${read.error}\n`);
+      return 2;
+    }
+    const text = read.text.trim();
+    if (!text && parsed.file !== undefined) {
+      err(`usage: --file: ${parsed.file} is empty, so nothing was done.\n`);
+      return 2;
+    }
     if (!text) {
       // Never read as "clear them": a pipe that failed would throw away what the ask has.
       err(parsed.stdin === "details" ? 'usage: coordinator ask --details - read nothing from stdin, so nothing changed. To clear them: --details "".\n' : `usage: coordinator ${parsed.call.verb} - read nothing from stdin.\n`);
@@ -705,7 +742,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     try {
       entry = await deps.ensureRunning();
     } catch (error) {
-      return refused("inbox_not_running", inboxEnsureFailedWords(error));
+      return refused(error instanceof InboxUnreachableError ? "inbox_out_of_reach" : "inbox_not_running", inboxEnsureFailedWords(error));
     }
     route = localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   }

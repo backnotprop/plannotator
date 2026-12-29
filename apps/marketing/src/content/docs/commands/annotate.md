@@ -98,6 +98,17 @@ They open as one review, in the order you gave them. The first file opens right 
 
 Every argument must be an existing file named by its path. If anything else is mixed in (a word, a URL, a folder, or a bare name Plannotator would have to search the project for), the command keeps its usual behavior: one file among plain words opens that file, and several targets are an error that names them. Agents with the `plannotator` tool pass the files as a list in `target`.
 
+## Per-file version history
+
+Opening a non-empty local text file for annotation saves a copy of its content before the UI opens. Reopening the same path compares the current file against the previous saved version ("Show changes") and lists earlier versions in the **Version Browser**. History is keyed by the resolved file path, so a file keeps its versions across edits even when its headings change, and consecutive identical content is deduplicated.
+
+- **What is stored:** Raw local HTML stores the HTML source; with `--markdown`, the converted markdown is stored instead. Eligible local text files include `.md`, `.mdx`, `.txt`, `.html`, `.htm`, config/data formats, diagram sources, AsciiDoc, and configured `markdownExtensions`.
+- **Folders and multi-file reviews:** In a folder session a text file is snapshotted the first time it is opened; a multi-file review snapshots each text file when the review opens. Raw HTML keeps no history in folder or multi-file sessions.
+- **Live edits:** While a single local Markdown/text file is open, an agent edit to it on disk is also saved as a new version after it settles, so the in-session diff updates. The reviewer's own Edit Mode saves are not snapshotted.
+- **Storage and retention:** Copies live under `~/.plannotator/history/` by default, or `history/` inside `PLANNOTATOR_DATA_DIR` when that variable is set. Nothing prunes them; they remain until you delete them manually.
+- **Opting out:** Set `PLANNOTATOR_ANNOTATE_HISTORY=0` (or `false`), or set `"annotateHistory": false` in the active config file — `~/.plannotator/config.json` by default, or `config.json` inside `PLANNOTATOR_DATA_DIR` when set. The environment variable takes precedence. Disabling history keeps annotate sessions from writing file copies, the version diff, and durable submitted-feedback or feedback-archive records; annotation drafts are still saved for crash recovery and are deleted when the review is decided. `.env` files are never annotatable and write nothing to the data directory.
+- **Not included:** URL annotation, live app sessions, and `annotate-last` (the agent's last message) do not use per-file version history.
+
 ## URLs
 
 Fetching a URL converts the page to markdown before opening it in the annotation editor. Loopback `http` URLs are the exception: they open your running app live instead, covered in [Local apps](#local-apps) below.
@@ -305,11 +316,12 @@ The agent receives this and can act on each annotation.
 
 ## Environment variables
 
-The annotate server respects the same environment variables as plan review, plus two specific to URL annotation:
+The annotate server respects the same environment variables as plan review, plus these annotate-specific variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PLANNOTATOR_JINA` | enabled | Set to `0` or `false` to disable Jina Reader for URL annotation. |
 | `JINA_API_KEY` | (none) | Optional Jina Reader API key for higher rate limits (500 RPM vs 20 RPM). |
+| `PLANNOTATOR_ANNOTATE_HISTORY` | enabled | Set to `0` or `false` to disable per-file version history and annotate-session feedback records, keeping annotate sessions stateless. Can also be set via the active `config.json` (`{ "annotateHistory": false }`); the env var takes precedence. See [Per-file version history](#per-file-version-history). |
 
 See the [environment variables reference](/docs/reference/environment-variables/) for all options.

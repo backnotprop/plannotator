@@ -417,6 +417,98 @@ test.skipIf(!hasDom)('returning to a tab resumes the same loops, except under an
   }
 });
 
+test.skipIf(!hasDom)('the window losing the front rests the icons but not a mark that says something, and focus inside the page is not away', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const hasFocus = document.hasFocus;
+  const front = (type: 'blur' | 'focus', focused: boolean) => {
+    document.hasFocus = () => focused;
+    window.dispatchEvent(new Event(type));
+  };
+  const ring = document.createElement('i');
+  let ringOff = false;
+  const unwatch = motion.watchMarkMotion(ring, (off) => void (ringOff = off));
+  try {
+    const [icon] = handSidebar(['pi']) as [HTMLElement];
+    const initial = loops(icon);
+    expect(initial.length).toBeGreaterThan(0);
+    // Focus went into a file's iframe: the window is still in front.
+    front('blur', true);
+    expect(running(icon).length).toBeGreaterThan(0);
+    front('blur', false);
+    expect(running(icon)).toEqual([]);
+    expect(motion.agentPointerActivity()).toMatchObject({ listening: false });
+    expect(ringOff).toBe(false);
+    // One that arrives meanwhile rests too, and coming back plays the same loops on.
+    const [arrived] = handSidebar(['pi']) as [HTMLElement];
+    expect(running(arrived)).toEqual([]);
+    motion.setAgentFaceArt(Object.fromEntries(motion.AGENT_FACES.filter((f) => f !== 'agent').map((f) => [f, '<img class="am-art" alt="">'])) as Parameters<typeof motion.setAgentFaceArt>[0]);
+    // A face changed meanwhile shows at once: a paused swap would leave the old one up until the person is back.
+    const shown = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.am-card > .am-face')].filter((f) => !f.hidden).length;
+    motion.showAgentFace(arrived, 'glass');
+    expect(arrived.dataset.face).toBe('glass');
+    expect(shown(arrived)).toBe(1);
+    front('focus', true);
+    // One under way as the window loses the front plays to its end, never stopped half turned.
+    motion.showAgentFace(arrived, 'agent');
+    expect(shown(arrived)).toBe(2);
+    front('blur', false);
+    expect(running(arrived).some((an) => an.options.iterations !== Infinity)).toBe(true);
+    front('focus', true);
+    expect(loops(icon)[0]).toBe(initial[0]);
+    expect(running(icon).length).toBeGreaterThan(0);
+    expect(running(arrived).length).toBeGreaterThan(0);
+  } finally {
+    unwatch();
+    document.hasFocus = hasFocus;
+  }
+});
+
+// A moving picture ignores a pause: it played on, and drew the page every frame, all day beside other work (#6571).
+test.skipIf(!hasDom)('an uploaded picture stops with its icon, plays again with the window in front, and stays when its still does not load', () => {
+  const hasFocus = document.hasFocus;
+  const RealImage = globalThis.Image;
+  const front = (type: 'blur' | 'focus', focused: boolean) => {
+    document.hasFocus = () => focused;
+    window.dispatchEvent(new Event(type));
+  };
+  const loading: EventTarget[] = [];
+  globalThis.Image = class extends EventTarget {
+    src = '';
+    constructor() {
+      super();
+      loading.push(this);
+    }
+  } as unknown as typeof Image;
+  // With an address, happy-dom loads no picture and fails none by itself.
+  (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
+  const settle = (how: 'load' | 'error') => loading.splice(0).forEach((image) => image.dispatchEvent(new Event(how)));
+  const face = `own:${'a'.repeat(64)}` as const;
+  try {
+    const [icon] = handSidebar(['pi']) as [HTMLElement];
+    const still = () => icon.querySelector(`img[data-own="${face}"]`)?.getAttribute('src')?.endsWith('?still=1');
+    motion.showAgentFace(icon, face, false);
+    front('blur', false);
+    settle('load');
+    expect(still()).toBe(true);
+    front('focus', true);
+    settle('load');
+    expect(still()).toBe(false);
+    front('blur', false);
+    settle('error');
+    expect(icon.dataset.face).toBe(face);
+    expect(still()).toBe(false);
+    front('focus', true);
+    front('blur', false);
+    // Back in front before the still came: it is not put in.
+    front('focus', true);
+    settle('load');
+    expect(still()).toBe(false);
+  } finally {
+    globalThis.Image = RealImage;
+    document.hasFocus = hasFocus;
+  }
+});
+
 test.skipIf(!hasDom)('unmount leaves nothing behind: no animation, no frame, no pointer listener, even in the middle of a lean and a gesture', async () => {
   motion.agentMotionOptions.clock = 6;
   const marks = handSidebar(['claude', 'codex', 'pi', 'opencode', null]);

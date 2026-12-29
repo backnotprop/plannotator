@@ -230,7 +230,7 @@ test("a file that is there but cannot be read turns off sharing, telemetry and J
   const busy = () => {
     throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
   };
-  expect(readManagedSettings([path], "win32", busy)).toEqual({ share: "disabled", telemetry: false, jina: false });
+  expect(readManagedSettings([path], "win32", busy)).toEqual({ share: "disabled", telemetry: false, jina: false, offline: true, guideShare: "disabled" });
   expect(warnings()).toHaveLength(1);
   expect(readManagedSettings([path], "linux", busy)).toEqual({});
   expect(readManagedSettings([join(dir, "missing.json")], "win32", busy)).toEqual({});

@@ -4,7 +4,7 @@
  * (`connection.waits`); this only picks this thread's own out of it.
  */
 import { useLayoutEffect, useRef } from 'react';
-import { isInboxNote, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { DeliveryLine, RecipientConnection } from './deliveryLine';
 import { lastNonNote } from './folding';
 
@@ -14,7 +14,7 @@ import { lastNonNote } from './folding';
  */
 export function waitingWith(messages: readonly InboxMessageWire[], last: InboxMessageWire, connection: RecipientConnection | null | undefined): InboxMessageWire[] {
   const waits = connection?.waits;
-  const waiting = messages.filter((message) => message.author.kind === 'person' && !message.delivery && !message.taken_back_at && !!waits?.[message.id]);
+  const waiting = messages.filter((message) => isPersonAuthor(message.author) && !message.delivery && !message.taken_back_at && !!waits?.[message.id]);
   const alone = (message: InboxMessageWire) => isInboxNote(message) || !!message.reask?.length || (!!message.handoff && !message.handoff.undone_at);
   const at = waiting.findIndex((message) => message.id === last.id);
   if (at < 0 || alone(last)) return [];

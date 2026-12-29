@@ -17,10 +17,11 @@
  * The Inbox puts a reply in with `agentapi send-message <conversation id>
  * <text>`, which needs the conversation's language server
  * (`ANTIGRAVITY_LS_ADDRESS`) and its token (`ANTIGRAVITY_CSRF_TOKEN`). The App
- * and the IDE publish both in `<data folder>/daemon/hub_<port>.json`. The CLI
- * does not: they exist only in the environment of a command the agent runs,
- * so the agent hands them over once per agy launch with
- * `plannotator inbox antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
+ * and the IDE publish both in `<data folder>/daemon/hub_<port>.json`, and the
+ * CLI in `daemon/cli_<port>.json` (seen on agy 1.6.1). An older CLI does not:
+ * there they exist only in the environment of a command the agent runs, so the
+ * agent hands them over once per agy launch with `plannotator inbox
+ * antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
  */
 import { INBOX_RUN_OUTPUT_MAX } from "./inbox-run-steps";
 
@@ -106,6 +107,11 @@ export function antigravityConversationOfCall(meta: unknown): { conversation: st
   const root = record[INBOX_ANTIGRAVITY_ROOT_META_KEY];
   if (root !== undefined && (typeof root !== "string" || root.toLowerCase() !== conversation.toLowerCase())) return null;
   return { conversation, product: antigravityProductOfPath(record[INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY]) };
+}
+
+/** Whether a call's `_meta` names an Antigravity conversation at all, a subagent's too: a command in its shell names none. */
+export function antigravityCallNamesConversation(meta: unknown): boolean {
+  return !!meta && typeof meta === "object" && INBOX_ANTIGRAVITY_CONVERSATION_META_KEY in meta;
 }
 
 /**

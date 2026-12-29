@@ -68,6 +68,7 @@ import { INBOX_PLUGIN_REPORTS_LOADED_SINCE, type InboxReloadRuntime, type InboxS
 import { compareStableVersions, parseStableVersion, CLAUDE_PLUGIN_UPDATE_COMMANDS } from "@plannotator/shared/update-check";
 import { readAgentFile, stripJsonComments } from "./agent-files";
 import { openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
+import { powerShellLiteral, powerShellQuote } from "./inbox-launch-windows";
 
 /**
  * The first Plannotator release whose Claude Code mod reports `plugin` on its
@@ -607,7 +608,8 @@ export function shellFolder(folder: string): string {
 const singleQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** `cd <folder> && claude --resume <session>`: the same Claude Code session again, in its folder. */
-export function claudeRestartCommand(folder: string, session: string): string {
+export function claudeRestartCommand(folder: string, session: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return `cd ${powerShellLiteral(folder.replace(/[[\]]/g, "`$&"))}; if ($?) { claude --resume ${powerShellQuote(session)} }`;
   const id = /^[A-Za-z0-9._-]+$/.test(session) ? session : singleQuote(session);
   return `cd ${shellFolder(folder)} && claude --resume ${id}`;
 }

@@ -41,9 +41,9 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(options: { sessionsNow?: () => number } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-ended-")));
-  roots.push(root);
+async function setup(options: { sessionsNow?: () => number } = {}, again?: string) {
+  const root = again ?? realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-ended-")));
+  if (!again) roots.push(root);
   const project = join(root, "ledger");
   mkdirSync(project, { recursive: true });
   const server = await startInboxServer({ dataDir: join(root, "data"), ...options });
@@ -347,7 +347,7 @@ describe("the wake's tick while a steer waits for the running turn", () => {
 describe("the asking session's grace", () => {
   test("a session is still there for the grace after its last poll; one never heard from reads as there only while the Inbox is younger than the grace", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const done = await live.pollStarted("ses-a", "claude-code", {});
     done();
     expect(live.askerLive("ses-a")).toBe(true);
@@ -363,7 +363,7 @@ describe("the asking session's grace", () => {
 
   test("MCP activity is presence: a tool call counts for the grace", () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
     expect(live.askerLive("ses-mcp")).toBe(false);
     live.seenOverMcp("ses-mcp");
@@ -376,7 +376,7 @@ describe("the asking session's grace", () => {
 
   test("the re-read of the list follows only a session a row can call ended: not a live poller's MCP call, its window running out, or an agent with no connection", async () => {
     let now = 1_000_000;
-    const store = { hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
+    const store = { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] }, hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
     const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const pollOnce = async () => (await live.pollStarted("ses-wakes", "pi", {}))();
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
@@ -404,7 +404,7 @@ describe("the asking session's grace", () => {
 
   test("after an Inbox restart, a live session on its slowest retry (60 s, then a 1 s tick) is never called ended", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += 60_000 + 1_000;
     expect(live.askerLive("ses-retrying")).toBe(true);
     const done = await live.pollStarted("ses-retrying", "claude-code", {});
@@ -480,6 +480,50 @@ describe("a session that has ended: the row's mark, moving a saved reply, and wh
       const back = next();
       await poll(server, "ses-asker", project);
       expect(await back).toEqual({ sessions: true, agents: true });
+    } finally {
+      abort.abort();
+    }
+  }, 40_000);
+
+  test("a card's agent: an open window hears that it ended after an Inbox restart, and that one called ended is at work again, with nothing else happening", async () => {
+    let now = 1_000_000;
+    const before = await setup({ sessionsNow: () => now });
+    const project = before.server.store.ensureProject({ name: "ledger", root: before.project });
+    const cardOf = (session: string) => before.server.store.createCard({ project_id: project.id, by: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, title: session, column: "in_progress" });
+    await before.client.callTool({ name: "send_message", arguments: { body: "On it", project_path: before.project, agent_session: "ses-asker", agent_host: "claude-code", agent_name: "Claude Code" }, _meta: { [INBOX_WAKES_META_KEY]: true } });
+    cardOf("ses-asker");
+    cardOf("ses-quiet");
+    before.server.stop();
+    const { server } = await setup({ sessionsNow: () => now }, roots.at(-1));
+    const reads: string[][] = [];
+    const list = async () => ((await (await fetch(`${base(server)}/api/inbox/threads?machines=1&archived=exclude`)).json()) as { agents: { cards_ended?: string[] }[] }).agents[0]!.cards_ended ?? [];
+    const abort = new AbortController();
+    const stream = await fetch(`${base(server)}/api/inbox/events?deliveries=1`, { signal: abort.signal });
+    void (async () => {
+      for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
+        // What makes a window read its list whatever its rows say (deliveriesReadList).
+        for (const match of new TextDecoder().decode(chunk).matchAll(/event: deliveries\ndata: (.+)\n\n/g)) {
+          const change = JSON.parse(match[1]!) as { sessions?: boolean; agents?: boolean };
+          if (change.sessions || change.agents) reads.push(await list());
+        }
+      }
+    })().catch(() => {});
+    const shows = async (ended: string[]) => {
+      const deadline = Date.now() + 8_000;
+      while (JSON.stringify(reads.at(-1)) !== JSON.stringify(ended) && Date.now() < deadline) await Bun.sleep(50);
+      expect(reads.at(-1)).toEqual(ended);
+    };
+    try {
+      await poll(server, "ses-quiet", before.project);
+      await shows([]);
+      now += INBOX_ASKER_RESTART_GRACE_MS + 1;
+      await shows(["ses-asker", "ses-quiet"]);
+      now += 1_000;
+      const client = new Client({ name: "inbox-ended-card-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${base(server)}/mcp`)));
+      clients.push(client);
+      await client.callTool({ name: "read_thread", arguments: { project_path: before.project, agent_session: "ses-quiet", agent_host: "claude-code" } });
+      await shows(["ses-asker"]);
     } finally {
       abort.abort();
     }

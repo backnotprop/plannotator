@@ -94,7 +94,7 @@ test.skipIf(!hasDom)("a phone's bar short of room gives the switch to the ⋯ sh
   await act(async () => void document.querySelector('[data-thread-menu]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await settle();
   // The bar gave it away (headFit.ts `questions`; happy-dom lays nothing out, so the step is set by hand).
-  head.setAttribute('data-fit', 'tight count questions');
+  head.setAttribute('data-fit', 'tight questions');
   await press(more());
   expect(item()!.getAttribute('role')).toBe('menuitemcheckbox');
   expect(item()!.getAttribute('aria-label')).toBe('Only questions, 2 open');
@@ -108,13 +108,13 @@ test.skipIf(!hasDom)("a phone's bar short of room gives the switch to the ⋯ sh
   expect(view(el)).toBeNull();
 });
 
-test.skipIf(!hasDom)("the view names who asked as the thread does: a session named as its agent is, with a label, is \"name · label\" in both", async () => {
-  // The session's name is the agent's own ("Claude Code"): not a name of its own, so its label follows it.
+test.skipIf(!hasDom)("the view names who asked as the thread does: a session named as its agent is, with a label, is \"label · agent\" in both", async () => {
+  // The session's name is the agent's own ("Claude Code"): not a name of its own, so its label leads.
   setSessionLabels({ [AGENT.session]: 'Release notes' });
   try {
     const el = await render(thread(), false, { speakerNames: new Map([[AGENT.session, 'Claude Code']]) });
     const threadName = body(el).querySelector(`[data-message-article="${M3}"] .ib-fl-nm`)?.textContent;
-    expect(threadName).toBe('Claude Code · Release notes');
+    expect(threadName).toBe('Release notes · Claude Code');
     await toggle(el);
     expect(view(el)!.querySelector(`[data-qo-message="${M3}"] [data-qo-name]`)?.textContent).toBe(threadName);
   } finally {

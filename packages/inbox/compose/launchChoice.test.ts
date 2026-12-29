@@ -29,6 +29,16 @@ describe("the model button names OpenCode's default", () => {
     expect(launchChoiceButton({}, { models: [], efforts: ['low', 'high'], effort_word: 'Thinking' })).toBe('Default thinking');
   });
 
+  test('a name more than one provider lists keeps its provider, picked or as the default; any other name reads as before (#5824)', () => {
+    const shared: InboxLaunchChoices = { ...listed, models: ['cliproxyapi/gpt-6.3-astra', 'openai/gpt-6.3-astra', 'openrouter/openai/gpt-6.3-astra', 'openai/gpt-5.5'] };
+    expect(launchChoiceButton({ model: 'openai/gpt-6.3-astra' }, shared)).toBe('gpt-6.3-astra · openai');
+    expect(launchChoiceButton({ model: 'openrouter/openai/gpt-6.3-astra', effort: 'high' }, shared)).toBe('gpt-6.3-astra · openrouter/openai · high');
+    expect(launchChoiceButton({ model: 'openai/gpt-5.5', effort: 'high' }, shared)).toBe('gpt-5.5 · high');
+    expect(launchChoiceButton({ effort: 'high' }, { ...shared, default_model: 'openai/gpt-6.3-astra' })).toBe('Default (gpt-6.3-astra · openai) · high');
+    // On a narrow line the name gives way before the provider.
+    expect(launchChoiceButtonParts({ model: 'openai/gpt-6.3-astra' }, shared)).toEqual({ lead: '', name: 'gpt-6.3-astra', tail: ' · openai' });
+  });
+
   test('a list being read or not readable still reads "Default model"', () => {
     expect(launchChoiceButton({}, unread('timeout'))).toBe('Default model');
     expect(launchChoiceButton({}, { models: [], efforts: [], effort_word: 'Variant', reading: true })).toBe('Default model');

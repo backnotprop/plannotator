@@ -352,6 +352,7 @@ export interface ReplyMentionsScope {
  * drafts engine's: pairing rule, the part is handed only the scope the same host's engine made.
  */
 export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  /** The thread the reply answers, or with `reader` the draft's own id. */
   threadId: string;
   text: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
@@ -368,6 +369,16 @@ export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMenti
   reach?: 'all' | 'typed';
   /** The box's scope, from the drafts engine's `create`. Absent: the part's own default. */
   scope?: Scope;
+  /** The field's `mentionReader`: the words answer no thread, and go to this agent. */
+  reader?: FieldMentionReader;
+}
+
+/** Who reads words that answer no thread yet (the Inbox's New message): the agent they go to. */
+export interface FieldMentionReader {
+  /** The linked machine it works on; null: this window's own. */
+  machine: string | null;
+  /** The project it works in: "this project" in a thread list, and the one a mention's label leaves out. Null: not known. */
+  project: { id: string | null; name: string | null } | null;
 }
 
 /** What the thread-mentions part gives the field (Inbox `replyMentions.tsx` `useReplyMentions`). */
@@ -422,6 +433,8 @@ export interface FieldTags {
   options: readonly TagOption[];
   /** The sessions the text still tags, in order, every time they change. */
   onChange: (ids: readonly string[]) => void;
+  /** The sessions a kept draft's words tag: tagged again while their `@label` stands in the words. */
+  restore?: readonly string[];
   /** The one line under the field while the text tags an agent that does not own the thread. Absent: the Notes part. */
   note?: (props: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => ReactNode;
 }
@@ -429,6 +442,8 @@ export interface FieldTags {
 /** The `@` picker's pieces (Inbox `tags.ts`, `components/TagPicker.tsx`). The field needs both this part and `tags`. */
 export interface FieldTagsPart {
   people(options: readonly TagOption[]): MentionPerson[];
+  /** The part's own search and order (`MentionSource.match`). With it the first row is active once a letter is typed. Absent: the names that hold what was typed. */
+  match?(options: readonly TagOption[], query: string, tagged: ReadonlySet<string>): TagOption[];
   /** What the live region says when a row is picked. */
   pickedWords(option: TagOption): string;
   /** Said when a row on an older Plannotator is picked. */
@@ -469,6 +484,8 @@ export interface FieldThreadPickerHost {
   threadMentions: FieldThreadMentions;
   /** Enter sends in this field (`enterPicks`): once a letter is typed, a row is active. */
   firstActive?: boolean;
+  /** The field's `mentionReader`: `replyThread` is a draft's id then, and the project is this agent's. */
+  reader?: FieldMentionReader;
 }
 
 /** The thread picker's state for the field: its list (null: closed) and the keys and caret reads it takes. */
@@ -513,8 +530,8 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   /** Around Send (a chat's own Send too): the host's Send later (its hold, its right-click, its picked time). Absent: Send alone. */
   SendWrap?(props: { send: ReactNode; phone: boolean }): ReactNode;
-  /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). `chat`: a coordinator's box. */
-  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; chat?: boolean }): ReactNode;
+  /** `chat`, `compact`: a coordinator's box, where two or more rows stand behind one line that opens them. */
+  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; chat?: boolean }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
   Summary?(props: { skip: FootSkip; dropped: number; comments: ReplyBoxComments | null }): ReactNode;
@@ -714,8 +731,10 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   /** "Draft  Saved 4:51 PM  Discard" (a phone, above the box) or "Not saved …" (a computer, over the row). */
   draftStamp: ReactNode;
   draftAboveRef: RefObject<HTMLDivElement | null>;
-  /** The draft's last save did not land, or its words are longer than a draft holds. */
+  /** The words are longer than a draft holds: `draftStamp` says so. */
   draftNotSaved: boolean;
+  /** The last save did not land and is tried again: marked on the box (`data-draft-failed`), not said. */
+  draftFailed?: boolean;
   // The box.
   dropOver: boolean;
   dropHandlers: ReplyFileDrop['handlers'];
@@ -865,6 +884,8 @@ export interface ReplyBoxWords {
   recipientHandOffThread: string;
   /** The one quiet line the ended rows fold behind ("12 ended"). */
   recipientEndedFold: (count: number) => string;
+  /** The list's line while the reply goes to an agent whose session has ended: it can be sent, and waits for it. */
+  recipientHeld: (name: string) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

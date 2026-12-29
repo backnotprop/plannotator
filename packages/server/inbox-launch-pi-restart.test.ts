@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeOmp } from "../../tests/helpers/fake-omp";
 import { installFakePi, type FakePiConfig } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
@@ -101,9 +102,9 @@ function setup(agent: Agent, options: { full?: boolean } = {}) {
     /** The person's reply, driven in as the Inbox's sweeps would; resolves once the agent took it. */
     const reply = async (rootId: string, words: string) => {
       const id = store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
+      const look = pacedLook(clock, () => launch.sweep(true));
       await until(`"${words}" went in`, () => {
-        clock.ahead += 31_000;
-        launch.sweep(true);
+        look();
         return fake.delivered().includes(id);
       }, 20_000);
       return id;
@@ -299,23 +300,6 @@ describe("an Inbox restart during a Pi turn", () => {
     const [start, again] = [t.fake.starts()[0]!, t.fake.starts().filter((s) => s.argv.includes(one.ref)).at(-1)!];
     expect(flags(start.argv)).toEqual(["--approval-mode", "yolo"]);
     expect(flags(again.argv)).toEqual(flags(start.argv));
-  }, 60_000);
-
-  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
-    const t = setup("pi");
-    const one = await t.send("Cut job.");
-    await t.cut(one, "Cut SLOW work.");
-    const starts = t.fake.starts().length;
-    await t.first.exit();
-    t.set({});
-    const second = t.inbox("win32");
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.goOns(one.ref)]).toEqual([starts, 0]);
-    expect((await second.launch.runOf(one.root.id))?.state).not.toBe("failed");
-    await second.exit();
-    t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.goOns(one.ref)]).toEqual([starts, 0]);
   }, 60_000);
 });
 

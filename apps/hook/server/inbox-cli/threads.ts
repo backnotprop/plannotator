@@ -6,8 +6,9 @@
  */
 
 import { inboxRowArchived } from "@plannotator/core/inbox-list";
-import { checkInboxThreadName, type InboxListRow } from "@plannotator/core/inbox-types";
-import { type Command, type Computer, type Ctx, type Kind, localTime, namesAgent, type Parsed, plainName, refuse, shellWord } from "./commands";
+import { checkInboxThreadName, INBOX_PRIORITY_URGENCIES, type InboxListRow, type InboxPriorityItemInput, type InboxRankedThread } from "@plannotator/core/inbox-types";
+import { INBOX_PRIORITY_NOT_YOURS, priorityLeavesOut, wholePriorityItem } from "@plannotator/shared/inbox/priority";
+import { type Command, type Computer, type Ctx, type Kind, localTime, namesAgent, type Parsed, plainName, refuse, shellWord, updateWords } from "./commands";
 
 /** A thread as the window's list carries it, with its tags by name and its computer. */
 export interface ThreadRef {
@@ -51,7 +52,7 @@ export function threadShape(ref: ThreadRef): ThreadShape {
     project: row.project.name,
     unread: row.unread,
     pinned: !!row.pinned_at,
-    priority: !!row.priority,
+    priority: row.ranked === true,
     snoozed_until: snoozedUntil(row),
     tags: ref.tags,
     questions: (row.questions?.open ?? 0) - (row.questions?.actions ?? 0),
@@ -179,6 +180,54 @@ function change(
 }
 
 const id = (ref: ThreadRef) => ref.row.thread_id;
+
+/** A thread's item on a linked computer, as this Inbox reads its list now (null: none there). Refused when that computer does not say. */
+async function farItem(ref: ThreadRef, ctx: Ctx<ThreadRef>): Promise<InboxRankedThread | null> {
+  const list = ref.row.snoozed ? null : await ctx.tool("read_thread", { priority_list: true }).catch(() => null);
+  const rows = list && Array.isArray(list.priority) ? (list.priority as InboxRankedThread[]) : null;
+  const item = rows?.find((row) => row.thread_id === id(ref)) ?? null;
+  if (!rows || (!item && Array.isArray(list!.not_read) && list!.not_read.includes(ref.computer.id))) refuse("update_needed", updateWords(ref.computer, ctx.again));
+  return item;
+}
+
+const RANK_FLAGS = ["--why", "--urgency", "--blocks", "--blocked-by"];
+
+/** An item in the Priority ranking: ranked for what waits on the person there, or taken back. */
+const PRIORITY: Command<ThreadRef> = {
+  noun: "threads",
+  verb: "priority",
+  args: '<thread> [on|off] [--why <words>] [--urgency <u>] [--blocks "<a>; <b>"] [--blocked-by "<a>; <b>"]',
+  refs: 1,
+  words: "rest",
+  check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null),
+  route: { method: "POST", path: "threads/:id/priority" },
+  flags: RANK_FLAGS,
+  help: `Rank a thread in Priority for what waits on the person there, or take your item back with off. On a thread another agent ranked, what you leave out stays as they wrote it. --urgency: ${INBOX_PRIORITY_URGENCIES.join(", ")}.`,
+  example: 'priority msg_01JZ… on --why "The release waits on this answer" --urgency high --blocks "release 2.4; docs"',
+  run: async (a, ctx) => {
+    const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
+    const list = (name: string) => (flag(name) ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+    const ref = a.refs[0]!;
+    if (!ref.computer.self && !ref.computer.marks?.includes("priority-items")) refuse("update_needed", updateWords(ref.computer, ctx.again));
+    const off = a.words[0] === "off";
+    const why = flag("--why");
+    const urgency = flag("--urgency");
+    let item: InboxPriorityItemInput = { ...(why ? { why } : {}), ...(urgency ? { urgency: urgency as InboxPriorityItemInput["urgency"] } : {}), ...(flag("--blocks") !== null ? { blocks: list("--blocks") } : {}), ...(flag("--blocked-by") !== null ? { blocked_by: list("--blocked-by") } : {}) };
+    if (!ref.computer.self && !ref.computer.marks?.includes("ranking") && (off || priorityLeavesOut(item))) {
+      const was = await farItem(ref, ctx);
+      const owner = was?.by?.session;
+      if (off && owner !== undefined && owner !== ctx.by?.session) refuse("priority_not_yours", INBOX_PRIORITY_NOT_YOURS);
+      item = wholePriorityItem(item, was);
+    }
+    const answer = await ctx.post(ref, { item: true, priority: off ? false : item });
+    return {
+      text: off ? `${answer.had === false ? `You had no item for ${labelOf(ref)} in the Priority list.` : `Took your item for ${labelOf(ref)} out of the Priority list.`}${answer.added === true ? " The person added it, so it stays in." : ""}\n` : `${labelOf(ref)} is in the Priority list.\n`,
+      json: { thread: threadShape(ref), ranked: !off },
+      undo: off ? null : line(ctx, `priority ${id(ref)} off`),
+      subject: nameOf(ref.row),
+    };
+  },
+};
 
 export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
@@ -312,10 +361,10 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   change(
     "read",
     "threads/:id/read",
-    "Mark read: it leaves the top for Quiet. Its questions stay open for the person. --undo moves it back.",
+    "Mark read. Its questions stay open for the person. --undo marks it unread again.",
     "read msg_01JZ…",
     () => ({}),
-    (ref, a) => (a.flags.has("--undo") ? `Moved ${labelOf(ref)} back.` : `Marked ${labelOf(ref)} read.`),
+    (ref, a) => (a.flags.has("--undo") ? `Marked ${labelOf(ref)} unread.` : `Marked ${labelOf(ref)} read.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `read ${id(ref)}`) : line(ctx, `read ${id(ref)} --undo`)),
     (_t, a) => ({ unread: a.flags.has("--undo") }),
     (ref, a) => (a.flags.has("--undo") ? (ref.row.read_at ? null : `${labelOf(ref)} is not marked read.`) : ref.row.read_at ? `${labelOf(ref)} is already marked read.` : null),
@@ -378,18 +427,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (t) => ({ snoozed_until: null, state: t.state === "snoozed" ? "quiet" : t.state }),
     (ref) => (snoozedUntil(ref.row) ? null : `${labelOf(ref)} is not snoozed.`),
   ),
-  change(
-    "priority",
-    "threads/:id/priority",
-    "Add a thread to Priority, or take it out with off.",
-    "priority msg_01JZ… on",
-    (a) => ({ priority: a.words[0] !== "off" }),
-    (ref, a) => (a.words[0] === "off" ? `Took ${labelOf(ref)} out of Priority.` : `Added ${labelOf(ref)} to Priority.`),
-    (ref, a, ctx) => line(ctx, `priority ${id(ref)} ${a.words[0] === "off" ? "on" : "off"}`),
-    (_t, a) => ({ priority: a.words[0] !== "off" }),
-    (ref, a) => (a.words[0] === "off" ? (ref.row.priority ? null : `${labelOf(ref)} is not in Priority.`) : ref.row.priority ? `${labelOf(ref)} is already in Priority.` : null),
-    { args: "<thread> [on|off]", words: "rest", check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null) },
-  ),
+  PRIORITY,
   change(
     "tag",
     "threads/:id/tags",

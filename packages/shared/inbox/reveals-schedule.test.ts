@@ -119,7 +119,7 @@ interface User {
   noRules?: boolean;
   /** No personal agent connected (core/inbox-personal-agents.ts): the personal agents dialog is open. Absent: one is. */
   noPersonalAgent?: boolean;
-  /** Never added a thread to Priority (packages/server/inbox-priority-intro.ts): the Priority dialog is open. Absent: they did. */
+  /** Never added a thread to Priority: the Priority dialog is open. Absent: they did. */
   neverPriority?: boolean;
   /** The day the person's third good day of sends ends (shared/inbox/routines-intro.ts): from then Routines' intro is open. Absent: never. */
   goodDays?: number;

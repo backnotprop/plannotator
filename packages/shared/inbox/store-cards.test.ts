@@ -498,16 +498,16 @@ describe("cards: the Board page's fields (step 2)", () => {
     expect(sent.sent).toMatchObject({ to: { host: "codex", session: "ses_x" }, thread_id: message.thread_id });
     expect(sent.threads).toEqual([message.thread_id]);
     expect(sent.heard_by).toEqual(PERSON);
-    // Sending asks the agent to do it: Todo, moved by the person.
-    expect(sent).toMatchObject({ column: "todo", moved_by: PERSON });
-    // Only through the person's addressed message, and only a Backlog or Todo card.
+    // Given is being worked on: In progress, moved by the person.
+    expect(sent).toMatchObject({ column: "in_progress", moved_by: PERSON });
+    // Only through the person's addressed message, and only a card that is not finished.
     const agents = store.sendMessage({ project_id: project.id, author: AGENT, body: "hi" });
     expect(refusal(() => store.sendCard(card.id, { thread_id: agents.message.id }))).toBe("validation_error");
     // The same send again (a retry after a lost answer) writes nothing.
     const lines = store.cardHistory(card.id).length;
     expect(store.sendCard(card.id, { thread_id: message.id })).toEqual(sent);
     expect(store.cardHistory(card.id)).toHaveLength(lines);
-    store.updateCard(card.id, { by: OTHER, column: "in_progress" });
+    store.updateCard(card.id, { by: OTHER, column: "done" });
     expect(refusal(() => store.sendCard(card.id, { thread_id: message.id }))).toBe("validation_error");
   });
 
@@ -520,7 +520,7 @@ describe("cards: the Board page's fields (step 2)", () => {
     expect(refusal(() => store.createCard({ project_id: project.id, by: AGENT, title: "Agent", send_thread_id: agents.message.id }))).toBe("validation_error");
     const { message } = store.startPersonThread({ project_id: project.id, body: "Go", to: { host: "pi", session: "ses_p" }, idempotency_key: "m" });
     const made = store.createCard({ project_id: project.id, by: PERSON, title: "Go", send_thread_id: message.id, idempotency_key: "k" });
-    expect(made.card).toMatchObject({ column: "todo", agent: { host: "pi", session: "ses_p" }, threads: [message.thread_id] });
+    expect(made.card).toMatchObject({ column: "in_progress", agent: { host: "pi", session: "ses_p" }, threads: [message.thread_id] });
     expect(made.card.sent).toMatchObject({ thread_id: message.thread_id });
     expect(store.cardHistory(made.card.id).map((h) => h.kind)).toEqual(["sent", "created"]);
     const again = store.createCard({ project_id: project.id, by: PERSON, title: "Go", send_thread_id: message.id, idempotency_key: "k" });

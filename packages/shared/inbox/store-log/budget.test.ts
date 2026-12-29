@@ -69,7 +69,8 @@ describe.skipIf(!ON).each(LOGS_UNDER_TEST)("the size budget through the $name lo
       const seedDir = mkdtempSync(join(tmpdir(), "plannotator-budget-seed-"));
       roots.push(seedDir);
       const world = writeInboxWorld({ dataDir: seedDir, seed: 11, steps: Number.POSITIVE_INFINITY, messages: 5_000, growOnly: true });
-      const seedLines = jsonlInboxLog(join(seedDir, "inbox")).read().lines;
+      const seedLines: InboxLine[] = [];
+      jsonlInboxLog(join(seedDir, "inbox")).replay((line) => seedLines.push(line));
       const perCopy = new Set(seedLines.flatMap((l) => (l.kind === "message" ? [l.id] : []))).size;
       const lines = copiedLines(seedLines, Math.ceil(TARGET / perCopy));
 

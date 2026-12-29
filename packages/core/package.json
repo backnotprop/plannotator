@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./agents": "./agents.ts",
+    "./inbox-priority": "./inbox-priority.ts",
     "./usage-metrics": "./usage-metrics.ts",
     "./product-feedback": "./product-feedback.ts",
     "./diff-paths": "./diff-paths.ts",
@@ -61,6 +62,7 @@
     "./inbox-question-alone": "./inbox-question-alone.ts",
     "./inbox-types": "./inbox-types.ts",
     "./inbox-list": "./inbox-list.ts",
+    "./inbox-held-marks": "./inbox-held-marks.ts",
     "./inbox-agent-relay-client": "./inbox-agent-relay-client.ts",
     "./inbox-attachments": "./inbox-attachments.ts",
     "./inbox-push-vectors": "./inbox-push-vectors.ts",
@@ -122,6 +124,7 @@
     "./inbox-git-url": "./inbox-git-url.ts",
     "./inbox-branch-reports": "./inbox-branch-reports.ts",
     "./inbox-permission": "./inbox-permission.ts",
+    "./inbox-session-reopen": "./inbox-session-reopen.ts",
     "./inbox-permission-scope": "./inbox-permission-scope.ts",
     "./inbox-asked-before": "./inbox-asked-before.ts",
     "./inbox-open-questions": "./inbox-open-questions.ts",

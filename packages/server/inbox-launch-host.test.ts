@@ -17,7 +17,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
+import type { InboxLaunchAgent, InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
@@ -45,7 +45,7 @@ function setEnv(name: string, value: string) {
 }
 
 /** `homeDir`: the home folder the engine is given, spelled from the real one (a link to it, a trailing slash). */
-function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
+function setup(options: { homeDir?: (home: string, root: string) => string; agent?: InboxLaunchAgent; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-host-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -60,7 +60,7 @@ function setup(options: { homeDir?: (home: string, root: string) => string; adap
   const clock = { now: Date.parse("2026-10-30T15:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "project", root: folder });
-  const fake = fakeLaunchHost();
+  const fake = fakeLaunchHost({ agent: options.agent });
   options.adapt?.(fake.host);
   /** The login-shell reads the engine made, and the context it gave the hosts. */
   const logins = { count: 0 };
@@ -316,6 +316,7 @@ describe("a second agent behind LaunchHost", () => {
     };
     const { store, project, launch, logins: reads, context } = setup({
       platform: "win32",
+      agent: "pi",
       ownEnv,
       adapt: (host) => {
         const start = host.start.bind(host);
@@ -327,7 +328,7 @@ describe("a second agent behind LaunchHost", () => {
     expect(reads.count).toBe(0);
     expect(read).toEqual({ PATH: "C:\\Windows\\System32;C:\\Users\\me\\.local\\bin", USERPROFILE: "C:\\Users\\me", ANTHROPIC_API_KEY: "not-a-key" });
 
-    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const target = launch.target({ launch: { agent: "pi", project_id: project.id } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
     const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-win", thread_name: "Tidy", launch: prepared.launch }).message;
     launch.begin(root);
@@ -372,6 +373,60 @@ describe("a second agent behind LaunchHost", () => {
     // The person's own Stop: "You stopped …", never the host's note.
     await post(one.launch!.id, "stop");
     expect(await launch.runOf(one.id)).toMatchObject({ state: "stopped", stopped_by_person: true, cause: null });
+  });
+
+  describe("a taken-back reply's agent (`callOffStarts`)", () => {
+    async function begun() {
+      const world = setup();
+      const { store, project, launch } = world;
+      const prepared = await launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "One", body: "One.", resolveProject: async () => project });
+      const { id } = store.startPersonThread({ project_id: project.id, body: "One.", to: prepared.to, idempotency_key: "send-1", launch: prepared.launch }).message;
+      launch.begin(store.message(id)!);
+      await until(() => !!store.message(id)!.launch!.session_ref);
+      const waits = () => store.pendingReplies(store.message(id)!.to!.session).some((m) => m.id === id);
+      return { ...world, id, record: () => store.message(id)!.launch!, waits };
+    }
+    const refusal = (ending: Promise<unknown>) => ending.then(() => null, (error) => error.code);
+
+    test("one that never connected reads failed and may still run: it is stopped, and one that won't stop is kept each time", async () => {
+      const { clock, fake, launch, id, record } = await begun();
+      clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+      expect(await launch.runOf(id)).toMatchObject({ state: "failed" });
+      fake.faults.stopFails = "It would not stop.";
+      for (let press = 0; press < 2; press++) {
+        expect(await refusal(launch.callOffStarts([id]))).toBe("cannot_take_back");
+        expect(record()).toMatchObject({ session_ref: "f1", stop_failed: true });
+        expect([record().deleted_at, record().ending_at]).toEqual([undefined, undefined]);
+      }
+      delete fake.faults.stopFails;
+      await launch.callOffStarts([id]);
+      expect(record().deleted_at).toBeTruthy();
+    });
+
+    test("one whose session is known to have ended is no reason to refuse, though its stop fails", async () => {
+      const { fake, launch, id, record } = await begun();
+      await fake.host.stop("f1");
+      fake.faults.stopFails = "No session f1";
+      await launch.callOffStarts([id]);
+      expect(record().deleted_at).toBeTruthy();
+    });
+
+    test("the Inbox quits during the stop: the next one lists the agent with its Stop, whatever the old stop came to, and ends it when asked again", async () => {
+      const { fake, launch, restart, id, record, waits } = await begun();
+      let release = () => {};
+      fake.faults.gate = new Promise((done) => (release = done));
+      const pressed = refusal(launch.callOffStarts([id]));
+      await until(() => fake.calls.includes("stop f1"));
+      expect([!!record().ending_at, record().deleted_at, waits()]).toEqual([true, undefined, false]);
+      launch.stop();
+      const next = restart();
+      release();
+      fake.faults.gate = null;
+      expect(await pressed).toBe("cannot_take_back");
+      expect([record().ending_at, record().deleted_at, record().stop_failed, waits()]).toEqual([undefined, undefined, true, true]);
+      await next.callOffStarts([id]);
+      expect([fake.calls.filter((call) => call === "stop f1").length, !!record().deleted_at]).toEqual([2, true]);
+    });
   });
 
   describe("a row's Session ended is about the session it names", () => {
@@ -625,21 +680,22 @@ test("the Stop hook's route: the launch's own key only; its list shows on the ro
 
 // The Claude Code mod answers a removal-check prompt itself only when the Inbox's own record says so: env values alone
 // can be set by a repo's settings or an .envrc, and the launch's settings file is the session's own to write.
-test("the skip-rm-prompts route: the launch's own key only; the switch as the launch's record has it, never its settings file", async () => {
+test("the skip-rm-prompts route: only an agent the person started with full permissions, asked by that very session with the launch's own key; the switch as the launch's record has it, never its settings file", async () => {
   const KEY = "k".repeat(64);
   const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
   const { store, project, launch } = t;
   const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
   const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
-  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: { ...prepared.launch, full_permissions: true } }).message;
   const id = prepared.launch.id;
+  const session = prepared.to.session;
   const file = (env: Record<string, string>) => {
     mkdirSync(join(store.dir, "launch", id), { recursive: true });
     writeFileSync(join(store.dir, "launch", id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY, ...env } }));
   };
   const path = `/api/inbox/launch/${id}/skip-rm-prompts`;
-  const ask = async (key: string, at = path, method = "POST", engine = launch) => {
-    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key }) } : {}) }), at);
+  const ask = async (key: string, at = path, method = "POST", engine = launch, from: unknown = session) => {
+    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key, session: from }) } : {}) }), at);
     return response ? { status: response.status, body: await response.json() } : null;
   };
   const OFF = { status: 200, body: { skip_rm_prompts: false } };
@@ -655,6 +711,8 @@ test("the skip-rm-prompts route: the launch's own key only; the switch as the la
   expect(await ask(KEY)).toEqual(ON);
   file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "0" });
   expect(await ask(KEY)).toEqual(ON);
+  // Another session that holds this launch's file and key (one the agent starts itself), or one that does not say who it is.
+  for (const from of ["ses-another", "", null]) expect(await ask(KEY, path, "POST", launch, from)).toEqual(OFF);
   // Kept over an Inbox restart, from the store.
   expect(await ask(KEY, path, "POST", t.restart())).toEqual(ON);
   expect((await ask("x".repeat(64)))!.status).toBe(403);
@@ -667,6 +725,14 @@ test("the skip-rm-prompts route: the launch's own key only; the switch as the la
   t.context().skipRmPrompts!(id, false);
   expect(store.message(root.id)!.launch!.skip_rm_prompts).toBeUndefined();
   expect(await ask(KEY)).toEqual(OFF);
+  // The same switch and the same call for an agent started without full permissions, whatever mode it is in by now.
+  const asked = await launch.prepare(target, { name: "Asks", body: "Asks.", resolveProject: async () => project });
+  store.startPersonThread({ project_id: project.id, body: "Asks.", to: asked.to, idempotency_key: "send-2", thread_name: "Asks", launch: { ...asked.launch, bypass_available: true } });
+  const plain = asked.launch.id;
+  mkdirSync(join(store.dir, "launch", plain), { recursive: true });
+  writeFileSync(join(store.dir, "launch", plain, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  t.context().skipRmPrompts!(plain, true);
+  expect(await ask(KEY, `/api/inbox/launch/${plain}/skip-rm-prompts`, "POST", launch, asked.to.session)).toEqual(OFF);
   // Another launch's id says nothing of this one's record.
   t.context().skipRmPrompts!("lch_01J00000000000000000000001", true);
   expect(await ask(KEY)).toEqual(OFF);

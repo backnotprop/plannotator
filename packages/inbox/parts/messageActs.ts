@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react';
+import type { PrototypeQuestion } from '../prototypes';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxAttachmentState, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
@@ -35,7 +36,7 @@ export interface MessageActs {
   quoteAtPress: (messageId: string) => void;
   setHeaderOpen: (id: string, open: boolean) => void;
   closeHeaderOnEscape: (id: string) => (event: KeyboardEvent) => void;
-  tryPrototype: (messageId: string, key: string) => void;
+  tryPrototype: (messageId: string, key: string, question?: PrototypeQuestion) => void;
   takeBackOf: (message: InboxMessageWire) => (() => void) | null;
   /** A file an agent's message names opens beside the thread, read only (approval "inbox-file-refs-open-viewer"). */
   openFileRef: (messageId: string, ref: FileRef) => void;

@@ -1,6 +1,6 @@
 /**
  * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * To opens on one machine at a time. Running and its count leave coordinator workers for search.
+ * To opens on one machine at a time. Agents and its count leave coordinator workers for search.
  * Typing searches all machines. The Board's New card still lists every session.
  */
 import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
@@ -28,6 +28,8 @@ export interface ToMachine {
   launch: { agents: InboxComposeLaunch['agents']; projects: readonly MachineLaunchProject[] } | null;
   /** Why nothing starts there, in the folder menu's words ("Starting agents is off on Atlas"). */
   notice: string | null;
+  /** The project to start in there (a Board card's), when it is not the one this window looks at. */
+  current?: { id: string | null; root: string | null } | null;
 }
 
 export type ToItem =
@@ -85,6 +87,8 @@ export function openingMachine(machines: readonly ToMachine[], pickedOn: string 
   return machines.find((m) => m.key === pickedOn)?.key ?? machines[0]?.key ?? HERE;
 }
 
+const startsIn = (m: ToMachine, current: ToMachine['current']) => (m.current !== undefined ? m.current : m.self ? current : null) ?? null;
+
 const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 function startRow(m: ToMachine, agent: { agent: string; name: string }, project: MachineLaunchProject): ToItem {
@@ -96,7 +100,7 @@ function startRows(m: ToMachine, kinds: readonly { agent: string; name: string }
   const launch = m.launch;
   if (!launch || launch.agents.length === 0) return [];
   // A linked machine's projects are its own: the project this window looks at is never one of them.
-  const project = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const project = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   if (!project) return [];
   return kinds.map((k) =>
     launch.agents.some((a) => a.agent === k.agent) ? startRow(m, k, project) : { type: 'missing' as const, key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m },
@@ -115,7 +119,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
     return typed.every((w) => hay.includes(w));
   };
   const machineWords = many ? m.name : '';
-  const fallback = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const fallback = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   const out: ToItem[] = [];
   for (const k of kinds) {
     if (!launch.agents.some((a) => a.agent === k.agent)) {
@@ -134,7 +138,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
 /** Whether a machine has a "Start new" part: something starts there, or a line says why nothing does. */
 const startsThere = (m: ToMachine) => (!!m.launch && m.launch.agents.length > 0) || !!m.notice;
 
-/** The list comes in parts ("Running", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
+/** The list comes in parts ("Agents", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
 export const inParts = (machines: readonly ToMachine[]): boolean => machines.length > 1 || machines.some(startsThere);
 
 /**
@@ -162,7 +166,7 @@ export function toItems(input: {
       if (rows.length === 0 && starts.length === 0) continue;
       if (many) out.push({ type: 'head', key: `head:${m.key}`, machine: m });
       if (rows.length) {
-        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
         for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
       }
       if (starts.length) {
@@ -182,7 +186,7 @@ export function toItems(input: {
   if (m.asleep) out.push({ type: 'cap', key: `cap:asleep:${m.key}`, words: `${m.name} ${asleepSince(m)}` });
   else if (rows.length === 0) out.push({ type: 'cap', key: `cap:none:${m.key}`, words: 'Nothing running' });
   if (rows.length) {
-    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
     for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
   }
   if (startsThere(m)) {

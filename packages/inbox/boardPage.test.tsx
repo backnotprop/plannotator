@@ -23,6 +23,8 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
+const { setInboxAgents, setInboxAgentsRead } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
+const { machinesModel } = (hasDom ? await import('./machines') : {}) as typeof import('./machines');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' };
@@ -70,17 +72,18 @@ const CARDS: InboxCardWire[] = [
   card('crd_sqlite', { title: 'Spike: SQLite for the store', column: 'dropped', aside_from: 'in_progress', dropped: { at: NEW, by: CODEX, reason: 'Superseded by the JSONL store', seen_at: null } }),
 ];
 
-/** Cards waiting on the person, for the "You: …" way in: sent in a thread, linked to two threads, linked to none. */
+/** Cards waiting on the person, for the "Needs you: …" way in: sent in a thread, linked to two threads, linked to none. */
 const YOU_CARDS: InboxCardWire[] = [
   card('crd_sent', { title: 'Fixed address', column: 'in_review', you: 'Pick a dialog', threads: ['msg_new', 'msg_sent'], sent: { at: OLD, to: CLAUDE, thread_id: 'msg_sent' } }),
   card('crd_two', { title: 'Caret anywhere', column: 'in_review', you: 'Merge #15', threads: ['msg_new', 'msg_old'] }),
   card('crd_none', { title: 'Settings search', column: 'in_review', you: 'Choose fuzzy or prefix' }),
 ];
-// The lane card's second line (approval board-lane-card, r1): only "You: …" or a pending "Sent to …", never the agent's last word.
 const LINE_CARDS: InboxCardWire[] = [
   card('crd_said', { title: 'Hero scene timers', column: 'in_progress', said: 'Option 3 of 6 rendered' }),
   card('crd_owe', { title: 'Pricing page', column: 'in_review', you: 'Read the copy, then say go', said: 'Copy drafted' }),
-  card('crd_wait', { title: 'Auto-update', column: 'todo', agent: null, said: 'Not started', sent: { at: NEW, to: CODEX, thread_id: 'msg_wait' } }),
+  card('crd_wait', { title: 'Auto-update', column: 'in_progress', agent: CODEX, sent: { at: NEW, to: CODEX, thread_id: 'msg_wait' }, moved_at: NEW, moved_by: PERSON, heard_by: PERSON, heard_at: NEW }),
+  card('crd_nobody', { title: 'Footer', column: 'in_progress', agent: null, created_by: PERSON, heard_by: PERSON }),
+  card('crd_todo', { title: 'Later', column: 'todo' }),
 ];
 const YOU_LAST: Record<string, string> = { msg_new: '2026-10-21T09:00:00.000Z', msg_old: '2026-10-20T09:00:00.000Z', msg_sent: '2026-10-19T09:00:00.000Z' };
 const youRow = (id: string) => (YOU_LAST[id] ? ({ thread_id: id, subject: id, project: { id: 'prj_1', name: 'web' }, last_at: YOU_LAST[id] } as unknown as InboxListRow) : null);
@@ -124,7 +127,7 @@ function scriptFetch(sessions: unknown[] = []) {
       // The agent's last word is in the opened card's history.
       return json({ card: found, history: [...(found?.said ? [{ kind: 'said', at: NEW, by: CLAUDE, text: found.said }] : []), { kind: 'created', at: OLD, by: CLAUDE }] });
     }
-    if (one && method === 'POST') return json({ card: { ...[...CARDS, ...YOU_CARDS].find((c) => c.id === one[1])!, sent: body?.op === 'send' ? { at: NEW, to: CLAUDE, thread_id: body.thread_id } : null } });
+    if (one && method === 'POST') return json({ card: { ...[...CARDS, ...YOU_CARDS].find((c) => c.id === one[1])!, sent: body?.op === 'send' ? { at: NEW, to: CLAUDE, thread_id: body.thread_id } : null, ...(body?.op === 'route' ? { route: { key: 'k1', at: NEW, to: (body.route as { to: unknown }).to } } : {}) } });
     if (url.pathname === '/api/inbox/cards') return json({ card: card('crd_new', { title: String(body?.title), agent: null, notes: (body?.notes as string) ?? null }) });
     if (/^\/api\/inbox\/threads\/[^/]+\/message$/.test(url.pathname)) return json({ message: { id: 'msg_start' }, replayed: false });
     return json({ error: 'not scripted' }, 404);
@@ -175,7 +178,6 @@ function draw(over: Partial<BoardPageProps> = {}): Drawn {
       drawn.seen += 1;
     },
     onOpenThread: () => {},
-    onCreateThread: () => {},
     ...over,
   };
   const render = () => act(() => root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>));
@@ -208,10 +210,9 @@ test.if(hasDom)('the lanes in order, the title row, bold while unread, no "on yo
   expect($('[data-board-link="done"]')!.textContent).toBe('All done');
   expect($('[data-board-link="cancelled"]')!.textContent).toBe('Cancelled 1');
   expect($('[data-board-link="icebox"]')).toBeNull();
-  expect(cardEl('crd_price')!.querySelector('.ib-bc-line')!.textContent).toBe('You: Read the copy, then say go');
+  expect(cardEl('crd_price')!.querySelector('.ib-bc-line')!.textContent).toBe('Needs you: Read the copy, then say go');
   // The marks and the age sit in the title row, in this order; a card with nothing owed or pending is that row alone.
   expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-top .ib-bc-meta > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-mark', 'ib-bc-who', 'ib-bc-age']);
-  expect(cardEl('crd_vite')!.querySelector('.ib-bc-bot')).toBeNull();
   // Heard after the look: bold. Before it: not.
   expect(cardEl('crd_auto')!.hasAttribute('data-unread')).toBe(true);
   expect(cardEl('crd_hero')!.hasAttribute('data-unread')).toBe(false);
@@ -224,19 +225,18 @@ test.if(hasDom)('the lanes in order, the title row, bold while unread, no "on yo
   expect(calls.some((c) => c.path.startsWith('/api/inbox/cards/'))).toBe(false);
 });
 
-test.if(hasDom)('a second line only when the person owes something or a send is pending; the agent’s last word only in the opened card', async () => {
+test.if(hasDom)('a card says in one line how it stands, and In progress puts first what waits on the person', async () => {
   scriptFetch();
-  draw({ model: { serverSession: 's', cursor: 1, cards: LINE_CARDS, dropped_unseen: 0, seen_seq: LOOK }, openCard: 'crd_said' });
+  draw({ model: { serverSession: 's', cursor: 1, cards: LINE_CARDS, dropped_unseen: 0, seen_seq: LOOK } });
   await settle();
-  const second = (id: string) => cardEl(id)!.querySelector('.ib-bc-bot .ib-bc-line')?.textContent ?? null;
-  expect(second('crd_owe')).toBe('You: Read the copy, then say go');
-  expect(second('crd_wait')).toBe('Sent to Codex');
-  expect(second('crd_said')).toBeNull();
-  // Never the agent's word on a lane card, whether or not it has a second line.
-  for (const c of LINE_CARDS) expect(cardEl(c.id)!.textContent).not.toContain(c.said!);
-  // The opened card has it.
-  await settle();
-  expect($('[data-card-panel="crd_said"]')!.textContent).toContain('Option 3 of 6 rendered');
+  const line = (id: string) => cardEl(id)!.querySelector('.ib-bc-line')?.textContent ?? null;
+  expect(line('crd_owe')).toBe('Needs you: Read the copy, then say go');
+  expect(line('crd_wait')).toBe('Not picked up yet');
+  expect(line('crd_said')).toBe('Option 3 of 6 rendered');
+  expect(line('crd_nobody')).toBe('No agentGive to…');
+  expect(line('crd_todo')).toBeNull();
+  expect($$('[data-lane="in_progress"] [data-card-id]').map((el) => el.dataset.cardId)[0]).toBe('crd_nobody');
+  expect($$('[data-lane="in_progress"] .ib-lane-n').map((el) => el.textContent)).toEqual(['3']);
 });
 
 // Review of #2248: the title is inline, so its own box never reads as cut; the clamp is on the title button.
@@ -257,7 +257,7 @@ test.if(hasDom)('a lane card title cut by its clamp opens the full title in a to
   expect(await tooltipOf(title('crd_owe'))).toBeNull();
 });
 
-test.if(hasDom)('"You: …" opens the thread where the person makes the call, a target apart from opening the card', async () => {
+test.if(hasDom)('"Needs you: …" opens the thread where the person makes the call, a target apart from opening the card', async () => {
   scriptFetch();
   const threads: { card: string; thread: string }[] = [];
   const drawn = draw({
@@ -266,8 +266,8 @@ test.if(hasDom)('"You: …" opens the thread where the person makes the call, a 
     onOpenThread: (target, thread) => threads.push({ card: target.id, thread }),
   });
   await settle();
-  const link = (id: string) => cardEl(id)!.querySelector<HTMLButtonElement>('[data-card-you-link]')!;
-  // Two buttons on each card: the title opens the card, "You: …" its thread.
+  const link = (id: string) => cardEl(id)!.querySelector<HTMLButtonElement>('[data-card-needs]')!;
+  // Two buttons on each card: the title opens the card, "Needs you: …" its thread.
   expect(cardEl('crd_two')!.querySelectorAll('button').length).toBe(2);
   // Its name holds the words it shows (WCAG 2.5.3), so a voice user can say what they see.
   for (const id of ['crd_two', 'crd_sent']) expect(link(id).getAttribute('aria-label')!.startsWith(link(id).textContent!)).toBe(true);
@@ -279,8 +279,8 @@ test.if(hasDom)('"You: …" opens the thread where the person makes the call, a 
     { card: 'crd_two', thread: 'msg_new' },
   ]);
   expect(drawn.opened).toEqual([]);
-  // No thread linked: "You: …" is plain words, no second tab stop; a click on them opens the card.
-  expect(cardEl('crd_none')!.querySelector('[data-card-you-link]')).toBeNull();
+  // No thread linked: "Needs you: …" is plain words, no second tab stop; a click on them opens the card.
+  expect(cardEl('crd_none')!.querySelector('[data-card-needs]')).toBeNull();
   expect(cardEl('crd_none')!.querySelectorAll('button').length).toBe(1);
   act(() => cardEl('crd_none')!.querySelector<HTMLElement>('.ib-bc-youw')!.click());
   expect(drawn.opened).toEqual(['crd_none']);
@@ -291,48 +291,19 @@ test.if(hasDom)('"You: …" opens the thread where the person makes the call, a 
   expect(threads.length).toBe(2);
 });
 
-test.if(hasDom)('the opened card: New thread under Threads and Create thread both open compose to the card’s live agent', async () => {
-  scriptFetch([{ project: { id: 'prj_1', name: 'web', root: '/Users/ada/src/web' }, sessions: [{ session: 'ses_claude', host: 'claude-code', started_at: OLD, last_seen_at: NEW, busy: false, idle_since: NEW, last_thread: null }] }]);
-  const threads: { card: string; thread: string }[] = [];
-  const created: { card: string; session: string | null }[] = [];
-  const drawn = draw({
-    model: { serverSession: 's', cursor: 1, cards: YOU_CARDS, dropped_unseen: 0, seen_seq: LOOK },
-    rowOf: youRow,
-    openCard: 'crd_two',
-    onOpenThread: (target, thread) => threads.push({ card: target.id, thread }),
-    onCreateThread: (target, session) => created.push({ card: target.id, session }),
-  });
+test.if(hasDom)('the opened card: Answer and Open thread go where the person makes the call; a card with no thread has neither', async () => {
+  scriptFetch();
+  const threads: string[] = [];
+  const drawn = draw({ model: { serverSession: 's', cursor: 1, cards: YOU_CARDS, dropped_unseen: 0, seen_seq: LOOK }, rowOf: youRow, openCard: 'crd_two', onOpenThread: (_card, thread) => threads.push(thread) });
   await settle();
-  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
-  expect(newThread.textContent).toBe('New thread');
-  act(() => newThread.click());
-  expect(created).toEqual([{ card: 'crd_two', session: 'ses_claude' }]);
-  const open = $('[data-card-panel] .ib-crdp-top [data-card-open-thread]') as HTMLButtonElement;
-  // Named by its own words (no aria-label to drift from them), described by what the person owes.
-  expect(open.hasAttribute('aria-label')).toBe(false);
-  expect(document.getElementById(open.getAttribute('aria-describedby')!)!.textContent).toContain('Merge #15');
-  expect($('[data-card-create-thread]')).toBeNull();
-  act(() => open.click());
-  expect(threads).toEqual([{ card: 'crd_two', thread: 'msg_new' }]);
-  // Ask for an update: by History, never beside the agent.
-  expect($('[data-card-panel] .ib-crdp-hhead [data-card-ask]')!.textContent).toBe('Ask for an update');
-  expect($('[data-card-panel] .ib-crdp-who [data-card-ask]')).toBeNull();
-  // No thread linked: no Open thread; Create thread goes to the card’s live agent.
+  act(() => $('[data-card-panel] [data-card-answer]')!.click());
+  act(() => $('[data-card-panel] [data-card-open-thread]')!.click());
+  expect(threads).toEqual(['msg_new', 'msg_new']);
   drawn.rerender({ openCard: 'crd_none' });
   await settle();
+  expect($('[data-card-panel] [data-card-needs-you]')!.textContent).toContain('Choose fuzzy or prefix');
+  expect($('[data-card-answer]')).toBeNull();
   expect($('[data-card-open-thread]')).toBeNull();
-  // No thread: Create thread covers it, so no New thread and no empty Threads section.
-  expect($('[data-card-panel] [data-card-new-thread]')).toBeNull();
-  expect($('[data-card-panel] section[aria-label="Threads"]')).toBeNull();
-  const create = $('[data-card-panel] .ib-crdp-top [data-card-create-thread]') as HTMLButtonElement;
-  expect(create.textContent).toBe('Create thread');
-  expect(create.disabled).toBe(false);
-  act(() => create.click());
-  expect(created).toEqual([
-    { card: 'crd_two', session: 'ses_claude' },
-    { card: 'crd_none', session: 'ses_claude' },
-  ]);
-  expect(threads.length).toBe(1);
 });
 
 test.if(hasDom)('the agents’ drops show above the lanes with their reason; Got it says the person looked', async () => {
@@ -381,38 +352,6 @@ test.if(hasDom)('the opened card: its history and links read now, then Mark done
   expect(drawn.opened).toContain(null);
 });
 
-test.if(hasDom)('Start on an agent’s Todo card tells its live agent in the card’s thread and marks the card sent; it never moves it', async () => {
-  scriptFetch([{ project: { id: 'prj_1', name: 'web', root: '/Users/ada/src/web' }, sessions: [{ session: 'ses_claude', host: 'claude-code', started_at: OLD, last_seen_at: NEW, busy: false, idle_since: NEW, last_thread: null }] }]);
-  const drawn = draw({ openCard: 'crd_auto' });
-  await settle();
-  const start = $('[data-card-start]') as HTMLButtonElement;
-  expect(start).not.toBeNull();
-  expect(start.disabled).toBe(false);
-  await act(async () => start.click());
-  await settle();
-  const message = calls.find((c) => c.path === '/api/inbox/threads/msg_auto/message')!;
-  expect(message.body).toMatchObject({ session: 'ses_claude' });
-  expect(String(message.body!.body)).toContain('Auto-update for users');
-  expect(calls.find((c) => c.path === '/api/inbox/cards/crd_auto' && c.method === 'POST')!.body).toMatchObject({ op: 'send', thread_id: 'msg_start' });
-  expect(drawn.moves).toEqual([]);
-  expect(drawn.changed).toBe(1);
-});
-
-test.if(hasDom)('a card the person made gets Send to an agent, not Start; no live agent leaves Start off', async () => {
-  scriptFetch();
-  draw({ openCard: 'crd_auto' });
-  await settle();
-  expect(($('[data-card-start]') as HTMLButtonElement).disabled).toBe(true);
-  act(() => root?.unmount());
-  root = null;
-  document.body.innerHTML = '';
-  draw({ openCard: 'crd_poly' });
-  await settle();
-  // The person's own Backlog idea: Send to an agent, no Start.
-  expect($('[data-card-start]')).toBeNull();
-  expect($('[data-card-panel="crd_poly"] [data-card-send]')).not.toBeNull();
-});
-
 test.if(hasDom)('New card into Backlog with its notes', async () => {
   scriptFetch();
   const drawn = draw();
@@ -431,7 +370,7 @@ test.if(hasDom)('New card into Backlog with its notes', async () => {
   expect(add.textContent).toContain('Add to Backlog');
   await act(async () => add.click());
   await settle();
-  expect(calls.find((c) => c.path === '/api/inbox/cards' && c.method === 'POST')!.body).toMatchObject({ project: 'prj_1', title: 'A roadmap page', notes: 'One page of what is next.', column: 'backlog' });
+  expect(calls.find((c) => c.path === '/api/inbox/cards' && c.method === 'POST')!.body).toMatchObject({ id: expect.stringMatching(/^crd_/), project: 'prj_1', title: 'A roadmap page', notes: 'One page of what is next.', column: 'backlog' });
   expect(drawn.changed).toBe(1);
   expect($('[data-board-live]')!.textContent).toBe('Added “A roadmap page” to Backlog.');
 });
@@ -498,7 +437,7 @@ test.if(hasDom)('the Done lane: cards done in the last seven days, the rest behi
   expect(drawn.moves).toEqual([{ id: 'crd_fresh', move: { op: 'move', column: 'in_progress' } }]);
 });
 
-test.if(hasDom)('"Waiting on you": a card before In review whose thread waits on the person says so and opens it; it never moves', async () => {
+test.if(hasDom)('"Needs you": a card before In review whose thread waits on the person says so and opens it; it never moves', async () => {
   scriptFetch();
   const threads: { card: string; thread: string }[] = [];
   const cards = [
@@ -520,20 +459,91 @@ test.if(hasDom)('"Waiting on you": a card before In review whose thread waits on
   });
   await settle();
   const second = (id: string) => cardEl(id)!.querySelector('.ib-bc-bot .ib-bc-line')?.textContent ?? null;
-  expect(second('crd_q')).toBe('Waiting on you: Page numbers in pager');
-  // In review keeps its own "You: …"; nothing waiting, or done: no line.
-  expect(second('crd_r')).toBe('You: Merge #42');
+  expect(second('crd_q')).toBe('Needs you: Page numbers in pager');
+  // In review says what the card itself asks; nothing waiting, or done: no line.
+  expect(second('crd_r')).toBe('Needs you: Merge #42');
   expect(second('crd_n')).toBeNull();
   expect(second('crd_s')).toBeNull();
   // The card stays in its lane; the header counts nothing.
   expect($('[data-board-summary]')).toBeNull();
   expect(cardEl('crd_q')!.closest('[data-lane]')!.getAttribute('data-lane')).toBe('in_progress');
-  const link = cardEl('crd_q')!.querySelector<HTMLButtonElement>('[data-card-waiting]')!;
+  const link = cardEl('crd_q')!.querySelector<HTMLButtonElement>('[data-card-needs]')!;
   expect(link.getAttribute('aria-label')!.startsWith(link.textContent!)).toBe(true);
   act(() => link.click());
   expect(threads).toEqual([{ card: 'crd_q', thread: 'msg_ask' }]);
   expect(drawn.opened).toEqual([]);
   expect(drawn.moves).toEqual([]);
+});
+
+/** The list and the machines as the server sends them while no computer is linked: both name this one. */
+const HERE = { id: 'ibx_here', name: 'Here', self: true, state: 'online', since: OLD, reason: null, version: null, address: null, both_ways: true };
+const LAUNCH = { id: 'lch_1', thread_id: 'msg_1', started: true, run: null, scratch: null };
+const TAKEN = { column: 'in_progress', agent: CODEX, sent: { at: OLD, to: CODEX, thread_id: 'msg_1' }, threads: ['msg_1'], picked_up: true } as Partial<InboxCardWire>;
+const LIVE = { state: 'idle', launch: LAUNCH };
+const WORKS = { state: 'working', launch: { ...LAUNCH, run: 'working' } };
+/** The card's line, its sign, whether Give to… stands on it, and how many cards count as working. */
+const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, [string | null, string | null, boolean, number]][] = [
+  ['not picked up', { ...TAKEN, picked_up: false }, LIVE, ['Not picked up yet', null, false, 0]],
+  ['working', TAKEN, WORKS, ['Picked up', 'working', false, 1]],
+  ['its turn over', { ...TAKEN, said: 'Halfway' }, LIVE, ['Halfway', 'resting', false, 0]],
+  ['a session that reports no turns', TAKEN, { state: 'idle', turns_unknown: true }, ['Picked up', 'resting', false, 0]],
+  ['idle after a restart', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped' } }, ['Picked up', 'resting', false, 0]],
+  ['stopped by the person', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'you' } }, ['You stopped Codex', null, true, 0]],
+  ['stopped by another', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'other' } }, ['Codex stopped', null, true, 0]],
+  ['ended, no word', TAKEN, { state: 'ended' }, ['Its agent ended', 'resting', true, 0]],
+  ['ended after its last word', { ...TAKEN, said: 'Merged' }, null, ['Merged', 'resting', false, 0]],
+  ['heard only through its tools, no word', TAKEN, { state: 'ended', session: 'ses_codex', unheard: true }, ['Picked up', 'resting', false, 0]],
+  ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, LIVE, ['Could not be sent', null, false, 0]],
+  ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, ['No agent', 'none', true, 0]],
+  ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, ['Needs you: Merge it', null, false, 0]],
+  ['done, its agent gone', { ...TAKEN, column: 'done', said: 'Shipped', moved_at: new Date().toISOString() }, null, [null, null, false, 0]],
+];
+const listed = (agent: object | null) => {
+  const agents = agent ? [{ id: 'lch_1', session: 'ses_codex', host: 'codex', waiting: 0, live: true, ...agent }] : [];
+  const of = agent as { state?: string; unheard?: boolean } | null;
+  const ended = of && (of.state !== 'ended' || of.unheard) ? [] : ['ses_codex'];
+  act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents, cards_ended: ended }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
+};
+const onOneComputer = (cards: InboxCardWire[], view: BoardPageProps['view'] = 'lanes') =>
+  draw({ view, machines: machinesModel([HERE] as unknown as Parameters<typeof machinesModel>[0]), model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
+const standing = () => {
+  const el = document.querySelector('.ib-bcard')!;
+  return [el.querySelector('.ib-bc-line')?.querySelector('.ib-cst-t')?.textContent ?? el.querySelector('.ib-bc-line')?.textContent ?? null, el.querySelector<HTMLElement>('.ib-cst-dot')?.dataset.dot ?? null, !!el.querySelector('[data-card-give-to]'), Number(document.querySelector<HTMLElement>('[data-lane-working]')?.dataset.laneWorking ?? 0)];
+};
+for (const [name, over, agent, shows] of ONE_COMPUTER) {
+  test.skipIf(!hasDom)(`no computer linked: ${name}`, () => {
+    scriptFetch();
+    listed(agent);
+    try {
+      onOneComputer([card('crd_1', over)]);
+      expect(standing()).toEqual(shows);
+    } finally {
+      act(() => setInboxAgents(null));
+    }
+  });
+}
+
+test.skipIf(!hasDom)('an ended agent: its card keeps its icon, its dot and its name say it ended, and it is itself again once the agent is back', () => {
+  scriptFetch();
+  listed(WORKS);
+  try {
+    onOneComputer([card('crd_1', { ...TAKEN, said: 'Merged' })]);
+    const name = () => document.querySelector('.ib-bcard [data-card-open]')!.getAttribute('aria-label')!;
+    const sign = () => document.querySelector('.ib-bcard [role="img"][aria-label="Its agent ended"]');
+    expect([standing(), !!sign()]).toEqual([['Merged', 'working', false, 1], false]);
+    listed(null);
+    expect([standing(), !!sign()]).toEqual([['Merged', 'resting', false, 0], true]);
+    expect(name()).toContain('Merged. Its agent ended');
+    expect(document.querySelector('.ib-bcard .ib-bc-who')).not.toBeNull();
+    listed(WORKS);
+    expect([standing(), !!sign()]).toEqual([['Merged', 'working', false, 1], false]);
+    expect(name()).not.toContain('ended');
+    listed({ state: 'ended', unheard: true });
+    expect([standing(), !!sign()]).toEqual([['Merged', 'resting', false, 0], false]);
+    expect(name()).not.toContain('ended');
+  } finally {
+    act(() => setInboxAgents(null));
+  }
 });
 
 /** An IntersectionObserver that sees every card it is given (happy-dom never scrolls). */
@@ -776,14 +786,4 @@ test.if(hasDom)('New card: a lost answer (a 503) is replayed under its key; that
   expect(replay).toEqual(first!);
   expect(fixed).toMatchObject({ title: 'Check refs', refs: [] });
   expect(drawn.changed).toBe(1);
-});
-
-test.if(hasDom)('the opened card: a person’s card with a thread and no live session still shows New thread, disabled', async () => {
-  scriptFetch();
-  const cards = [card('crd_mine', { title: 'My idea', column: 'todo', agent: null, created_by: PERSON, heard_by: PERSON, threads: ['msg_new'] })];
-  draw({ openCard: 'crd_mine', model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
-  await settle();
-  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
-  expect(newThread).not.toBeNull();
-  expect(newThread.disabled).toBe(true);
 });

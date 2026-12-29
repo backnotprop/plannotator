@@ -6,6 +6,7 @@
  * waits on the person). Server: packages/server/inbox-ship-it.ts. Every word an agent reads: inbox-ship-words.ts.
  * Pure, for the server, the window and the tests.
  */
+import { isPersonAuthor } from "./inbox-author";
 import { inboxSectionWaitsOnPerson, inboxRowArchived, isInboxNote, type InboxListRow, type InboxMessage, type InboxSectionId, type InboxShipIt } from "./inbox-types";
 
 /**
@@ -35,7 +36,7 @@ type Said = Pick<InboxMessage, "author" | "created_at"> & Parameters<typeof isIn
 export function shipItWaiting(shipIt: InboxShipIt | null | undefined, messages: readonly Said[]): boolean {
   const stuck = shipItOn(shipIt) ? shipIt.stuck : null;
   if (!stuck) return false;
-  return !messages.some((m) => m.author.kind === "person" && !isInboxNote(m) && m.created_at > stuck.at);
+  return !messages.some((m) => isPersonAuthor(m.author) && !isInboxNote(m) && m.created_at > stuck.at);
 }
 
 /**

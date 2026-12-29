@@ -11,7 +11,7 @@
  * may go again, as on Grid). The press has Grid's key parts (grid-nudge-key.ts), so a press from the list and one from
  * Grid in the same stretch are one write. Pure.
  */
-import { inboxRowArchived, type InboxListRow } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxWordsMessage, inboxWordsRecipient, isPersonAuthor, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { GRID_MIN, GRID_STALE_MS, type GridAction } from "./grid";
 
 export type GridNudgePress = Extract<GridAction, { kind: "nudge" }>;
@@ -49,4 +49,27 @@ export function rowNudgeOf(row: InboxListRow, facts: RowNudgeFacts): GridNudgePr
   if (Number.isFinite(lastAt) && lastAt >= quietFrom && facts.now - lastAt < GRID_STALE_MS) return null;
   const turn = Math.max(0, Math.floor((facts.now - quietFrom) / GRID_STALE_MS));
   return { kind: "nudge", thread: row.thread_id, to: nudge.to, seq: nudge.seq, quietFrom, turn, taken: nudge.taken ?? 0, agent: agent.name };
+}
+
+/** One thread's `grid_nudge`, read from all its messages. */
+export function gridNudgeOfThread(store: { threadMessageIds(threadId: string): readonly string[]; message(id: string): InboxMessage | null; messageCursor(id: string): number | null }, threadId: string): InboxGridNudgeRow | undefined {
+  const ids = store.threadMessageIds(threadId);
+  if (ids.length === 0) return undefined;
+  const all = ids.flatMap((id) => store.message(id) ?? []);
+  const messages = all.filter((message) => !message.taken_back_at);
+  const target = inboxWordsMessage(messages, () => false);
+  if (!target) return undefined;
+  let last: InboxGridNudgeRow["last"] = null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (!isPersonAuthor(message.author) || !message.nudge) continue;
+    const answer = messages.slice(i + 1).find((later) => later.author.kind === "agent");
+    last = { at: message.created_at, quiet_from: message.nudge.quiet_from, answered_at: answer?.created_at ?? null };
+    break;
+  }
+  const taken = all.filter((message) => message.nudge && message.taken_back_at).length;
+  // What the person saw of the thread when the row was read: a nudge carries it (`seen_through_seq`), so one the agent
+  // has moved past since is refused (409 thread_moved_on), here and on a linked computer (Rule 11).
+  const seq = store.messageCursor(ids.at(-1)!) ?? 0;
+  return { to: target.id, seq, agent: inboxWordsRecipient(target), taken, last };
 }

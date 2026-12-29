@@ -82,12 +82,14 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(68);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
-    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
-    expect(home).toHaveLength(3);
-    expect([home[0], home[2]]).toEqual(['Inbox', 'Inbox']);
+    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), the
+    // Inbox section (src/components/landing/InboxSection.astro), Footer.
+    expect(home).toHaveLength(4);
+    expect([home[0], home[3]]).toEqual(['Inbox', 'Inbox']);
     expect(home[1]).toContain('See the Inbox');
+    expect(home[2]).toContain('See the Inbox');
     const inbox = await read(dist.on, 'inbox/index.html');
     expect(inboxLinks(inbox)[0]).toContain('text-foreground font-medium');
     expect(inbox).toContain('<title>Plannotator Inbox: a decision inbox for your coding agents</title>');
@@ -252,12 +254,14 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
-  // OpenClaw's mascot and Cline's bot are the vendors' own files on the site
+  // OpenClaw's mascot, Kiro's icon and Cline's bot are the vendors' own files on the site
   // and the same artwork in the app.
-  test('the OpenClaw and Cline marks are the Inbox app\'s', async () => {
+  test('the OpenClaw, Kiro and Cline marks are the Inbox app\'s', async () => {
     const assets = join(marketingRoot, 'public/assets');
     const { OPENCLAW_MARK_DATA_URI } = await import('../../packages/ui/components/icons/openclawMark');
     expect((await readFile(join(assets, 'icon-openclaw-mascot.svg'))).toString('base64')).toBe(OPENCLAW_MARK_DATA_URI.split(',')[1]);
+    const { KIRO_MARK_DATA_URI } = await import('../../packages/ui/components/icons/kiroMark');
+    expect((await readFile(join(assets, 'icon-kiro.svg'))).toString('base64')).toBe(KIRO_MARK_DATA_URI.split(',')[1]);
     const { CLINE_BOT_PATHS } = await import('../../packages/ui/components/icons/clineMark');
     for (const file of ['icon-cline-bot-light.svg', 'icon-cline-bot-dark.svg']) {
       const svg = await readFile(join(assets, file), 'utf8');

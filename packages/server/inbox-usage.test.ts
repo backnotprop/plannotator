@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsageReport, USAGE_KEEPING_UP_FACTS, usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
 import { __setManagedSettingsPathForTest } from "@plannotator/shared/config";
+import { usageDayInputOf } from "@plannotator/shared/inbox/usage-days";
 import { buildUsageReport, checkUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
@@ -177,12 +178,11 @@ describe("the window's writes", () => {
 function countingStore(clock: { t: number }) {
   const reads = { n: 0 };
   const store = {
-    decisionDataInput: () => {
+    usageDayInput: () => {
       reads.n++;
       clock.t += 100;
-      return { messages: [], byId: new Map(), questions: [], headOf: (id: string) => id, closedByArchive: () => false };
+      return usageDayInputOf({ messages: [], byId: new Map(), questions: [], headOf: (id: string) => id, closedByArchive: () => false, reaskListedIds: () => new Set() } as any, []);
     },
-    launchedRoots: () => [],
     initiatives: () => [],
     threadTagMarkList: () => [],
     scheduledThreads: () => [],

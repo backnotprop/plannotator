@@ -17,14 +17,6 @@ export interface ComposeRequest extends ComposeProjectRequest {
   /** A session to put in To (the palette's "Message <host> in <project>"). */
   session?: string | null;
   /**
-   * A Board card with no thread (its opened card's "Create thread"): the
-   * message starts with the card's title, so the thread's subject is the
-   * title, and the window links the sent thread to the card (`ComposeSent.cardId`).
-   * Saved as a draft, the draft keeps the card (`InboxDraft.card`), so sending
-   * it later from Drafts still links the thread.
-   */
-  card?: { id: string; title: string } | null;
-  /**
    * Pull requests' Launch an agent: the PRs (a stack's open layers) the new thread is for, with the hand-off's words
    * in `body`. The window keeps the sent thread as their agent's (`ComposeSent.pullKeys`). Not kept with a draft.
    */

@@ -15,8 +15,8 @@ import path from 'node:path';
 import { LAZY_CHUNKS } from './lazyImports';
 
 const BUDGETS = {
-  // 592 KB gz when set (2026-12-11, was 1,412 KB before the split), plus a small margin.
-  jsGzipBytes: 611 * 1024,
+  // 592 KB gz when set (2026-12-11, was 1,412 KB before the split); 611.3 KB on 2026-12-25, after unsent words survive a lost server.
+  jsGzipBytes: 615 * 1024,
   cssGzipBytes: 60 * 1024,
 };
 

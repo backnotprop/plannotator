@@ -1,6 +1,6 @@
 /**
  * The list's own "N new" pill (components/ListNewPill.tsx; the owner's pick "A · Pill") and the held bar's words
- * for a screen reader, on the window's own InboxList fed as App feeds it (held.ts `heldNotice`, `showLandsIn`; Show
+ * for a screen reader, on the window's own InboxList fed as App feeds it (held.ts `heldNotice`; Show
  * adopts the latest read). The rule is listNewState.ts (the owner, 2026-11-17). What is proved:
  *  - held news never shows the pill, wherever the reader is scrolled: the bar is its sign, and Show asks for no move;
  *  - after Show, the rows it brought in that are out of view are counted; a press goes there;
@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxListGroupId, InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { UnseenRow } from './showLight';
 import { expectFocusNotOn } from '../../tests/helpers/focus';
 
@@ -25,9 +25,8 @@ const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListNewPill, LIST_NEW_PILL_MS, LIST_NEW_PILL_FADE_MS, LIST_NEW_PILL_STAYS } = (hasDom ? await import('./components/ListNewPill') : {}) as typeof import('./components/ListNewPill');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { LIST_GROUPS_COOKIE } = await import('./listGroups');
 const { writeListView } = await import('./listView');
-const { heldNotice, showLandsIn } = await import('./held');
+const { heldNotice } = await import('./held');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
 let root: Root | null = null;
@@ -58,7 +57,7 @@ afterEach(() => {
   jest.useRealTimers();
   window.matchMedia = realMatchMedia!;
   delete (document as unknown as Record<string, unknown>).visibilityState;
-  writeListView('grouped');
+  writeListView('list');
   resetStorageBackend();
 });
 
@@ -136,7 +135,7 @@ function HeldList() {
           filtered={false}
           narrow={false}
           selectedThreadId={null}
-          notice={held.text ? { count: held.count, project: held.project ?? null, lands: showLandsIn(shown, latest) } : null}
+          notice={held.text ? { count: held.count, project: held.project ?? null } : null}
           covered={covered}
           onShowNew={() => {
             shows.push('show');
@@ -168,7 +167,6 @@ const edge = () => pill().parentElement!.getAttribute('data-edge');
 const said = () => host!.querySelector('[data-list-new-said]')!.textContent;
 const line = () => host!.querySelector<HTMLButtonElement>('[data-inbox-notice]');
 const pass = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
-const isOpen = (id: InboxListGroupId) => host!.querySelector(`[data-section-id="${id}"] > .ib-band`)!.getAttribute('aria-expanded') === 'true';
 const drawn = (threadId: string) => host!.querySelector(`[data-thread-id="${threadId}"]`) !== null;
 const heard = () => host!.querySelector('[data-held-said]')!.textContent;
 const point = (type: 'pointerenter' | 'pointerleave') => act(() => void pill().dispatchEvent(new PointerEvent(type === 'pointerenter' ? 'pointerover' : 'pointerout', { bubbles: true, pointerType: 'mouse' })));
@@ -220,11 +218,8 @@ test.skipIf(!hasDom)('Tab order: the pill, then the bar, then the rows; the bar 
   expect(host!.querySelector('[data-held-bar]')!.parentElement!.classList.contains('ib-lbody')).toBe(true);
 });
 
-test.skipIf(!hasDom)('Show draws the rows and opens the folded group they land in, and asks for no move; the pill comes only for rows that landed out of view', () => {
-  // The person closed New since you looked.
-  stored.set(LIST_GROUPS_COOKIE, 'new:1762400000000');
+test.skipIf(!hasDom)('Show draws the rows and asks for no move; the pill comes only for rows that landed out of view', () => {
   draw();
-  expect(isOpen('new')).toBe(false);
   arrive(row('t_a', 'new', later()));
   expect(pillOn()).toBe(false);
 
@@ -232,7 +227,6 @@ test.skipIf(!hasDom)('Show draws the rows and opens the folded group they land i
   expect(shows).toEqual(['show']);
   expect(goes).toEqual([]);
   expect(line()).toBeNull();
-  expect(isOpen('new')).toBe(true);
   expect(drawn('t_a')).toBe(true);
   // Landed in view: nothing to point at.
   expect(pillOn()).toBe(false);

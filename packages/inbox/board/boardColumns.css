@@ -19,6 +19,7 @@
    still cut shows whole in the heading's tooltip (BoardLanes.tsx). */
 .ib-lane-top > .ib-lane-h { min-width: 0; }
 .ib-lane-h > .ib-smark, .ib-lane-h > .ib-lane-n, .ib-lane-top > .ib-blane-box { flex: none; }
+.ib-lane-h > .ib-lane-w { flex: 0 99999 auto; }
 .ib-lane-h > .ib-lane-l { flex: 0 1 auto; min-width: 0; }
 .ib-lane-top > .ib-blane-box + .ib-lane-h { padding-right: 8px; gap: 6px; }
 
@@ -63,7 +64,6 @@
 .ib-bcols-foot { display: flex; align-items: center; margin-top: 16px; }
 .pn-inbox .ib-bcols-foot .ib-lnk { margin-top: 0; }
 .pn-inbox .ib-bcols-foot .ib-lnk:disabled { color: var(--muted-foreground); opacity: 0.6; cursor: default; }
-.ib-bcols .ib-toast { position: fixed; }
 
 /* A phone (the dialog nearly the screen's width): each row is two lines, the name the whole width on the first, the
    order, colour, Counts as and delete under it, every one a 44 px reach. Nothing is cut. The colour button already

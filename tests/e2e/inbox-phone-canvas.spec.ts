@@ -77,7 +77,7 @@ test.afterAll(async () => {
   }
 });
 
-/** Computed backgrounds: html, body, the given surface, and what --background resolves to at the root. */
+/** Computed backgrounds: html, body, the colour seen on the given surface (its own, or what it is clear over), and what --background resolves to at the root. */
 async function paints(page: Page, surface: string): Promise<{ html: string; body: string; surface: string; background: string }> {
   return page.evaluate((surface) => {
     const bg = (el: Element) => getComputedStyle(el).backgroundColor;
@@ -86,7 +86,9 @@ async function paints(page: Page, surface: string): Promise<{ html: string; body
     document.documentElement.append(probe);
     const background = bg(probe);
     probe.remove();
-    return { html: bg(document.documentElement), body: bg(document.body), surface: bg(document.querySelector(surface)!), background };
+    let seen: Element = document.querySelector(surface)!;
+    while (seen !== document.body && bg(seen) === 'rgba(0, 0, 0, 0)') seen = seen.parentElement!;
+    return { html: bg(document.documentElement), body: bg(document.body), surface: bg(seen), background };
   }, surface);
 }
 
@@ -174,7 +176,7 @@ for (const engine of ENGINES) {
       await page.goto(world.url);
       await page.locator('.ib-lhead [data-open-compose]').click();
       const sheet = page.locator('dialog[data-compose]');
-      await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
+      await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
       await sheet.getByRole('textbox', { name: 'Message' }).fill('Other agents conduct the same analysis to see what instructions they get.');
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });

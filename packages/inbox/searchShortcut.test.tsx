@@ -169,16 +169,14 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
       </SidebarProvider>,
     ),
   );
-  const entry = host.querySelector<HTMLButtonElement>('.ib-sp-entry')!;
+  const entry = host.querySelector<HTMLButtonElement>('.ib-side [data-open-search]')!;
   // The chord, and `/` (an extra, on).
   expect(entry.getAttribute('aria-keyshortcuts')).toBe(`${shortcut.openSearchAriaKeys()} /`);
-  // Show keys on buttons is off by default: no keycap until it is turned on.
-  expect(entry.querySelector('[data-shortcut-hint]')).toBeNull();
+  expect(entry.getAttribute('aria-label')).toBe('Search');
+  // An icon: its keys are in its tip, never a keycap beside it, even with Show keys on buttons on.
   act(() => prefs.setKeyHints(true));
   try {
-    const hint = entry.querySelector('[data-shortcut-hint="inbox-search.openSearch"]')!;
-    expect(hint.getAttribute('data-keycap')).toBe(shortcut.openSearchHint());
-    expect(hint.getAttribute('aria-hidden')).toBe('true');
+    expect(entry.querySelector('[data-shortcut-hint]')).toBeNull();
   } finally {
     act(() => prefs.setKeyHints(false));
   }

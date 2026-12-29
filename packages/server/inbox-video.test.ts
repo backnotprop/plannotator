@@ -159,14 +159,18 @@ test("a client that goes away mid-answer leaves no file handle open: cancel clos
   }
   expect(await until(() => openHandlesUnder(root), (n) => n <= baseline)).toBe(baseline);
 
-  // A client gone before the answer starts: no cancel reaches the stream; the idle watchdog closes it.
-  for (let i = 0; i < 6; i++) {
-    await askAndVanish(server.port, `/api/inbox/attachments/${film.id}/video`, "bytes=0-");
-    await askAndVanish(server.port, `/api/inbox/attachments/${film.id}/download`);
-    await askAndVanish(server.port, `/api/inbox/attachments/${poster.id}/image`);
+  // A client gone before the answer starts: no cancel reaches the stream; the idle watchdog closes it. Bun may still
+  // notice some of them in time, so clients keep vanishing until one file is left open.
+  let left = baseline;
+  for (let round = 0; round < 6 && left <= baseline; round++) {
+    for (let i = 0; i < 6; i++) {
+      await askAndVanish(server.port, `/api/inbox/attachments/${film.id}/video`, "bytes=0-");
+      await askAndVanish(server.port, `/api/inbox/attachments/${film.id}/download`);
+      await askAndVanish(server.port, `/api/inbox/attachments/${poster.id}/image`);
+    }
+    left = await until(() => openHandlesUnder(root), (n) => n > baseline, 1500);
   }
-  // They are left open until the watchdog runs...
-  expect(await until(() => openHandlesUnder(root), (n) => n > baseline, 1500)).toBeGreaterThan(baseline);
+  expect(left).toBeGreaterThan(baseline);
   // ...and it closes them.
   expect(await until(() => openHandlesUnder(root), (n) => n <= baseline, 8000)).toBe(baseline);
 
@@ -348,6 +352,9 @@ test("comments on a video are kept at a moment; a malformed one is refused, and 
   expect(((await marked.json()) as Json).annotation.annotation.inboxVideo).toEqual({ time: 102.4, mark });
   const offFrame = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-7", inboxVideo: { time: 102.4, mark: { shape: "pin", x: 1.2, y: 0 } } } });
   expect(offFrame.status).toBe(422);
+  const stretch = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-8", inboxVideo: { time: 102.4, end: 110 } } });
+  expect(((await stretch.json()) as Json).annotation.annotation.inboxVideo).toEqual({ time: 102.4, end: 110 });
+  expect((await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-9", inboxVideo: { time: 102.4, end: 90 } } })).status).toBe(422);
   const noTime = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-2", inboxVideo: { time: -1 } } });
   expect(noTime.status).toBe(422);
   const wrongBlock = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-3", blockId: "image" } });

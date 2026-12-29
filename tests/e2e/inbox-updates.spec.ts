@@ -128,7 +128,7 @@ test('a closed sidebar puts a dot on its toggle while an update waits; open, it 
     }),
   });
   expect(sent.status).toBe(200);
-  const trigger = page.locator('.ib-lhead [data-sidebar="trigger"]').first();
+  const trigger = page.locator('[data-window-strip] [data-sidebar="trigger"]').first();
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 1280, height: 800 });

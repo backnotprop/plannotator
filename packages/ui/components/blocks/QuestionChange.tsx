@@ -171,7 +171,7 @@ export interface QuestionPictureSet {
 /** A question's pictures in the order the card draws them: its places, each choice's places and picture, then what it is based on. */
 export function questionPictureSteps(question: Pick<ParsedQuestion, 'change' | 'choices' | 'looks'>, pictureSrc: (src: string) => string | null): QuestionPictureStep[] {
   const out: QuestionPictureStep[] = [];
-  const plain = (where: string | undefined) => (where ? questionChangePlainText(where).replace(/[.\s]+$/, '') : '');
+  const plain = (where: string | undefined) => (where ? questionChangePlainText(where).replace(/(?<![.\s])[.\s]+$/, '') : '');
   const add = (group: QuestionChangeGroup, where: string | undefined, choice: number, place: number) => {
     const at = { where: plain(where), choice, place };
     const [before, after] = [group.before, group.after].map((value) => {
@@ -389,7 +389,7 @@ function spoken(parts: { where?: string; now?: QuestionChangeValue; after?: Ques
   const say = (value: QuestionChangeValue | undefined): string =>
     !value ? '' : value.kind === 'none' ? 'nothing there' : value.kind === 'image' ? `picture: ${value.alt || 'no description'}.${value.caption ? ` ${value.caption}` : ''}` : questionChangePlainText(value.text);
   const out: string[] = [];
-  if (parts.where) out.push(`Where: ${parts.where.replace(/[.\s]*$/, '')}.`);
+  if (parts.where) out.push(`Where: ${parts.where.replace(/(?<![.\s])[.\s]*$/, '')}.`);
   if (parts.now) out.push(`Now: ${say(parts.now)}`);
   if (parts.after) out.push(`${parts.afterLabel ?? 'After'}: ${parts.after.kind === 'none' ? 'removed.' : say(parts.after)}`);
   if (parts.rows) {
