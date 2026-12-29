@@ -464,6 +464,36 @@ async function searchOpen(words: string, open: '/' | 'ControlOrMeta+k' = '/'): P
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
 }
 
+test('Escape, then O while the thread is still springing back: the thread keeps its place', async () => {
+  const { rollout } = world.threads;
+  await load(`#thread=${rollout}`);
+  await openEveryMessage(page.locator('section.ib-pane'));
+  await expect.poll(foldedCount).toBe(0);
+  const settled = async () => { await page.waitForTimeout(1500); };
+  for (const where of ['message 7', 'the foot'] as const) {
+    await moveTo(headOf(7));
+    if (where === 'the foot') await page.evaluate((sel) => { const body = document.querySelector<HTMLElement>(sel)!; body.scrollTop = body.scrollHeight; }, BODY);
+    await settled();
+    const before = await placeOf(headOf(7));
+    const moved: Record<number, number> = {};
+    for (const gap of [20, 50, 80, 120, 180]) {
+      await page.keyboard.press('o');
+      await expect(pane()).toHaveCount(1);
+      await settled();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(gap);
+      await page.keyboard.press('o');
+      await settled();
+      await expect(pane()).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(pane()).toHaveCount(0);
+      await settled();
+      moved[gap] = Math.round((await placeOf(headOf(7))) - before);
+    }
+    expect(Object.values(moved).filter((by) => Math.abs(by) > 2), `${where}, moved by (ms between the keys: px) ${JSON.stringify(moved)}`).toEqual([]);
+  }
+});
+
 test('S2: a morning of triage across the whole Inbox', async () => {
   const { stopped, holding, refund, checkout } = world.threads;
   await load();

@@ -144,6 +144,24 @@ describe.skipIf(!hasDom)('the Refresh tip', () => {
     }
   });
 
+  test('the sidebar closes while it is up: it moves to the view that is on, and says that name', async () => {
+    const views = document.createElement('div');
+    views.dataset.viewBar = '';
+    views.innerHTML = '<button aria-pressed="true">All</button>';
+    document.body.appendChild(views);
+    try {
+      await readAndLeave();
+      await until(() => card() !== null);
+      expect(card()?.textContent).toContain('Click Inbox to refresh the list.');
+      act(() => root!.render(<Harness thread={null} sidebar={false} />));
+      act(() => void window.dispatchEvent(new Event('resize')));
+      expect(card()?.getAttribute('data-side')).toBe('below');
+      expect(card()?.textContent).toContain('Click All to refresh the list.');
+    } finally {
+      views.remove();
+    }
+  });
+
   test('shows once at the sidebar Inbox row; Got it says seen; never drawn again on the load', async () => {
     await readAndLeave();
     await until(() => card() !== null);
