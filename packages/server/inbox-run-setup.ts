@@ -223,7 +223,7 @@ export function createInboxRunSetup(options: {
     openTerminal: async (folder, session) => {
       const tab = await options.herdr.openTab(placeOf(session), folder);
       if (tab === "none") return openRunTerminal(options.openInLauncher, folder);
-      return tab === "opened" ? { ok: true, app: "Herdr" } : { ok: false, error: "Herdr did not open a tab." };
+      return tab === "opened" ? { ok: true, app: "a Herdr tab" } : { ok: false, error: "Herdr did not open a tab", herdr: true };
     },
     changed: options.changed,
   });

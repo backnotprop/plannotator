@@ -84,7 +84,7 @@ export interface InboxRunRoutesOptions {
   /** Whether a terminal can open for a message of this agent session (a Linux server has none, unless its agent runs in Herdr): the card offers it only then. */
   hasTerminal: (session: string | null) => Promise<boolean>;
   /** A Herdr tab beside that agent when it runs there, else the person's own terminal, opened in a folder; the app's name, or why not. */
-  openTerminal: (folder: string, session: string | null) => Promise<{ ok: true; app: string } | { ok: false; error: string }>;
+  openTerminal: (folder: string, session: string | null) => Promise<{ ok: true; app: string } | { ok: false; error: string; herdr?: boolean }>;
   /** A message's run state changed (null: every message): windows read those cards again. */
   changed?: (messageIds: readonly string[] | null) => void;
 }
@@ -363,7 +363,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     if (op === "terminal") {
       const opened = await options.openTerminal(folder, sessionOf(message));
       // The launcher's own words name an app the person never chose ("Ghostty not found"): one plain sentence instead.
-      if (!opened.ok) return json({ error: `No terminal app could be opened on ${options.computer(viaDoor)}.`, code: "terminal_failed" }, 409);
+      if (!opened.ok) return json({ error: `${opened.herdr ? "Herdr didn't open a tab" : "No terminal app could be opened"} on ${options.computer(viaDoor)}.`, code: "terminal_failed" }, 409);
       // The command goes on this computer's clipboard, where the terminal opened, whichever device pressed.
       const copied = await options.copyToClipboard(block.command).catch(() => false);
       return json({ ok: true, terminal: opened.app, copied });
