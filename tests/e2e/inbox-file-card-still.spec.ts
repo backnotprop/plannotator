@@ -89,7 +89,7 @@ test('a letter that is there stands still on a desktop, at 1x and 2x', async ({ 
 });
 
 test('and on a phone (WebKit)', async () => {
-  const browser = await webkit.launch();
+  const browser = await webkit.launch({ args: [] });
   try {
     const context = await browser.newContext({ ...devices['iPhone 15'] });
     await lettersStandStill(context, '# Night plan\n\nThe quay closes at midnight.\n');
