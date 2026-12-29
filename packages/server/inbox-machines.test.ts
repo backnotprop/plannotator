@@ -1899,6 +1899,10 @@ describe("an agent's rename_thread of a linked machine's thread", () => {
       const refused = await call(client, { thread_id: thread, name: "Tide table" });
       expect(refused.isError).toBe(true);
       expect(refused.content[0]!.text).toBe("machine_needs_update: Update Plannotator on Mini 1: it cannot rename threads for agents yet. Nothing changed.");
+      // Nor may it move one to Done: that machine would archive it, unread or not.
+      const done = (await client.callTool({ name: "resolve_message", arguments: { message_id: thread, agent_session: "ses_a" } })) as { isError?: boolean; content: { text: string }[] };
+      expect([done.isError, done.content[0]!.text]).toEqual([true, "machine_needs_update: Update Plannotator on Mini 1: agents cannot move its threads to Done yet. Nothing changed."]);
+      expect(seen.some((line) => line.endsWith("/resolve"))).toBe(false);
       expect(seen.some((line) => line.endsWith("/name"))).toBe(false);
       expect(await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/outbox`)).json()).toMatchObject({ waiting: [], notices: [] });
     } finally {

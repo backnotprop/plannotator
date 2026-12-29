@@ -308,6 +308,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/priority$/, window: (m) => `/api/inbox/threads/${m[1]}/priority` },
   // Done, Not done and their Undo (inbox-done-route.ts): a phone's, and a linked machine's for this Inbox's threads.
   { method: "POST", route: /^threads\/([^/]+)\/done$/, window: (m) => `/api/inbox/threads/${m[1]}/done` },
+  { method: "POST", route: /^threads\/([^/]+)\/agent-done$/, window: (m) => `/api/inbox/threads/${m[1]}/agent-done` },
   // An agent's face or given name (approval "inbox-linked-marks"): a linked machine's window sets them for this Inbox's agents.
   { method: "POST", route: /^agent-faces$/, window: () => "/api/inbox/agent-faces", machineOnly: true },
   // A thread's tags, and a tag's rename, delete and Undo (approval "inbox-thread-tags"): a linked machine's window

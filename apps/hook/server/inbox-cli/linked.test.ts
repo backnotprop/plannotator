@@ -264,8 +264,13 @@ describe("threads and projects by command, on two linked computers", () => {
       expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);
       const resolved = await call("resolve_message", { message_id: reply });
       expect(resolved.isError ? resolved.content[0]!.text : "ok").toBe("ok");
-      await waitFor("the archive on B", () => b.store.message(onB.thread)?.resolved_at, 20_000);
-      // An agent's archive keeps the snooze, as it does on this computer.
+      expect(resolved.content[0]!.text).toContain("moves to the person's Done list");
+      expect(b.store.agentDone(onB.thread)).toMatchObject({ session: "ses_a" });
+      expect(b.store.message(onB.thread)?.resolved_at).toBeNull();
+      const back = await call("resolve_message", { message_id: reply, resolved: false });
+      expect(back.isError ? back.content[0]!.text : "ok").toBe("ok");
+      expect(b.store.agentDone(onB.thread)).toBeNull();
+      // An agent's Done keeps the snooze.
       expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);
       expect(a.store.message(onB.thread)).toBeNull();
     } finally {

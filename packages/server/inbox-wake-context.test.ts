@@ -13,6 +13,7 @@ import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent
 import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_CLOSING_LINE,
   INBOX_WAKE_INSTRUCTION,
   INBOX_WAKES_META_KEY,
@@ -100,6 +101,8 @@ describe("the details line", () => {
       `[Thread ${sent.thread_id}: 2 messages, nothing open. Your last message was just now]`,
       "",
       "Check the cache.",
+      "",
+      INBOX_DONE_WAKE_LINE,
       "",
       INBOX_WAKE_CLOSING_LINE,
     ]);
@@ -436,7 +439,7 @@ describe("every host", () => {
     expect(text).toContain("answer in the same thread: send_message with reply_to");
     expect(text).not.toContain("plannotator_inbox");
     expect(text).not.toContain("still open");
-    expect(text.endsWith(`\n\nNot yet.\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(text.endsWith(`\n\nNot yet.\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
   });
 
   test("a reply too long for Codex is cut, and the lines stay", async () => {

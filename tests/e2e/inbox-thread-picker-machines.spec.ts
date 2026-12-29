@@ -145,7 +145,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   macbookThread = (await asked(macbook, 'Refund webhook on the MacBook.')).thread;
   const old = await asked(macbook, 'Retry budget from last week.');
   macbookArchived = old.thread;
-  await old.agent.resolve(old.message);
+  await fetch(`${base(macbook)}/api/inbox/messages/${old.message}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolved: true }) });
   // Each window has read the other machine's list.
   for (const [viewer, other] of [[studio, macbook], [macbook, studio]] as const) {
     await expect.poll(async () => (await read<{ machines: { id: string; list_cursor?: number | null }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.list_cursor ?? null, { timeout: 30_000 }).not.toBeNull();

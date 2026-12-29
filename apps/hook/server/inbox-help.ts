@@ -182,8 +182,8 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   resolve_message: {
     args: ["message_id", "resolved", "moved_to"],
     lines: [
-      "Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (`moved_to`). `message_id` is any message in the thread, or the thread id; `resolved: false` reopens it. Its questions then read as closed. Nothing is written in the thread and the person is not notified.",
-      `- \`moved_to\`: ${INBOX_MOVED_TO_FIELD_DESCRIPTION} It needs your session (\`agent_session\`, filled as on send_message; over HTTP, pass the one you sent with), and that thread must hold a question your session asked there. Any other thread, or no session, is refused with \`validation_error: moved_to: …\` (an archived one with \`thread_resolved\`), and nothing is archived. If that thread's agent writes in it again later, it comes back to the person as any archived thread does.`,
+      "Put the thread a message belongs to in the person's Done list: its work is over, with or without a pull request, and nothing in it is left to do, to wait for or to ask. Do it right after your last message there. What they have not read yet stays new for them. A question you ask there later brings it back; `resolved: false` does too. Also when you moved its questions to another thread (`moved_to`). `message_id` is any message in the thread, or the thread id. Nothing is written in the thread and the person is not notified. While a question or action item there is still open, or another agent is at work in it, nothing moves and the answer says why.",
+      `- \`moved_to\`: ${INBOX_MOVED_TO_FIELD_DESCRIPTION} It needs your session (\`agent_session\`, filled as on send_message; over HTTP, pass the one you sent with), and that thread must hold a question your session asked there. Any other thread, or no session, is refused with \`validation_error: moved_to: …\` (an archived one with \`thread_resolved\`), and nothing is archived; accepted, the old thread is archived and its questions read as closed. If that thread's agent writes in it again later, it comes back to the person as any archived thread does.`,
     ],
   },
   snooze_thread: {
@@ -509,7 +509,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     `2. \`thread\` (a name, 1 to ${INBOX_THREAD_NAME_MAX} characters, one line): the newest open thread of that name in this project, from any session. With none open, a new thread under that name. Names compare without case, spacing or invisible characters.`,
     "3. Neither: a new thread. To add to a thread, reply_to its latest message, or use the same `thread` name.",
     "",
-    "Resolved means done: a send with a resolved thread's name starts a new thread, while `reply_to` still reaches it. A thread keeps its first message's subject. Use `thread` to keep one stream of work together, across sessions. A thread the person started takes the name an agent gives it (send_message, \"Name a thread the person started\"); from then on a send with that name joins it. A name another open thread of the project already has is refused, so naming never moves another thread's sends into this one.",
+    "A thread in Done is still open: a send with its name joins it. An archived one is closed: a send with its name starts a new thread, while `reply_to` still reaches it. A thread keeps its first message's subject. Use `thread` to keep one stream of work together, across sessions. A thread the person started takes the name an agent gives it (send_message, \"Name a thread the person started\"); from then on a send with that name joins it. A name another open thread of the project already has is refused, so naming never moves another thread's sends into this one.",
     "",
     "## Where replies go",
     "",

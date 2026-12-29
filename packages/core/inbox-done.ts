@@ -1,7 +1,8 @@
 /**
  * Plannotator Inbox: the Done list. A thread is done when its work ended: every pull request on it is merged or
  * closed, and no step of its checklist is left; or the person moved it there (`InboxDoneMark`). A finished checklist
- * alone never ends a thread: agents tick theirs as a turn ends, while the person still has something to say. A dropped
+ * alone never ends a thread: agents tick theirs as a turn ends, while the person still has something to say. An agent
+ * says it is over with its own Done (`InboxAgentDone`), which takes the thread out only once all of it is read. A dropped
  * step holds nothing back. Never by age. Either way it comes back with the next message: the person's, or an agent's
  * while they have not read it (its closing words, `INBOX_DONE_WRAP_UP_MS`, are part of the work). The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the Done list, and
@@ -26,6 +27,8 @@ export interface InboxRowDone {
   how: { kind: "pulls"; merged: string[]; closed: string[] } | { kind: "steps"; done: number; total: number };
   /** When the person moved it to Done. A field of its own, not a `how`: a window before it reads a `how` it does not know as pull requests. */
   marked_at?: string;
+  /** An agent said the work is over (`InboxAgentDone`), then. */
+  agent_at?: string;
   /** The answer to the person's last reply is unread (`inboxDoneAnswerUnread`). Absent otherwise. */
   answer_unread?: true;
   /** `at` is when it really ended. Absent when no forge said (a record from 0.29.60 not read again yet, a linked computer that old): `at` can be hours late then. */
@@ -36,6 +39,31 @@ export interface InboxRowDone {
 export interface InboxDoneMark {
   done: boolean;
   at: string;
+}
+
+/** An agent's Done on a thread (its `resolve_message`): the session it is from, null when it gave none. */
+export interface InboxAgentDone {
+  at: string;
+  session: string | null;
+  host: string | null;
+}
+
+/** What happened in the thread, as an agent's Done reads it: who, when, and whether an agent's message asks something. */
+export interface InboxAgentDoneEntry {
+  by: "agent" | "person";
+  session: string | null;
+  at: string;
+  asks: boolean;
+}
+
+/**
+ * The agent's Done still counts: since then the person has not written, no agent has asked, no other session has
+ * written, and no agent, this one included, has gone on with a checklist. The person's Not done wins over it until an agent writes again.
+ */
+export function inboxAgentDoneStands(mark: InboxAgentDone, person: InboxDoneMark | null, log: readonly InboxAgentDoneEntry[], lists: readonly { at: string; left: boolean }[] = []): boolean {
+  if (person && !person.done && (mark.at <= person.at || !log.some((entry) => entry.by === "agent" && entry.at > person.at))) return false;
+  if (log.some((entry) => entry.at > mark.at && (entry.by === "person" || entry.asks || entry.session !== mark.session))) return false;
+  return !lists.some((list) => list.left && list.at > mark.at);
 }
 
 /** A message as the rule reads it: who wrote it and when (the Inbox's own notes left out). */
@@ -90,10 +118,17 @@ function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[
 }
 
 /**
- * The row's `done`: how and when the thread's work ended, or when the person moved it to Done; null otherwise. Their
- * Done stands until the next message in the thread (`log`); then only the work's own end counts.
+ * The row's `done`: how and when the thread's work ended, or when the person or an agent (`agent`, one that still
+ * stands) moved it to Done; null otherwise. The person's stands until the next message in the thread (`log`).
  */
-export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, mark: InboxDoneMark | null = null, log: readonly InboxDoneLogEntry[] = []): InboxRowDone | null {
+export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, mark: InboxDoneMark | null = null, log: readonly InboxDoneLogEntry[] = [], agent: InboxAgentDone | null = null): InboxRowDone | null {
+  const own = personOrWorkDone(pulls, steps, mark, log);
+  if (!agent || own?.marked_at !== undefined) return own;
+  // With no end of the work's own there is no `end_known`: anything unread keeps the thread out, in every window.
+  return own ? { ...own, agent_at: agent.at } : { at: agent.at, how: { kind: "pulls", merged: [], closed: [] }, agent_at: agent.at };
+}
+
+function personOrWorkDone(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, mark: InboxDoneMark | null, log: readonly InboxDoneLogEntry[]): InboxRowDone | null {
   const work = workEnd(pulls, steps);
   if (!mark) return work;
   if (!mark.done) return work && work.at > mark.at ? work : null;
@@ -105,8 +140,9 @@ export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly Inb
  * The person's last word is not answered: their reply or message is the thread's last (`sent`, the Re-ask note), or
  * the delivery of one is not through yet. They asked something and no agent wrote since.
  */
-function personAwaitsAnswer(row: Pick<InboxListRow, "sent" | "reask_pending" | "delivery">): boolean {
-  if (row.sent != null || row.reask_pending === true) return true;
+function personAwaitsAnswer(row: Pick<InboxListRow, "done" | "sent" | "reask_pending" | "delivery">): boolean {
+  // An agent's Done after their last word is its answer to it: it is refused while another agent owes one (store `agentOwing`).
+  if ((row.sent != null && row.done?.agent_at === undefined) || row.reask_pending === true) return true;
   return row.delivery != null && row.delivery.kind !== "ack" && row.delivery.state !== "delivered";
 }
 

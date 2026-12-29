@@ -9368,6 +9368,9 @@
         "marked_at": {
           "type": "string"
         },
+        "agent_at": {
+          "type": "string"
+        },
         "answer_unread": {
           "type": "boolean",
           "const": true
