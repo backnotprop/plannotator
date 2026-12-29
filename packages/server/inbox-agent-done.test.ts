@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { inboxAgentDoneStands, type InboxAgentDoneEntry } from "../core/inbox-done";
 import { inboxRowInDone, type InboxListRow, type InboxListSection } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_DONE_WAKE_LINE, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -186,3 +187,34 @@ test("another agent at work holds it: its open steps while it runs, and what it 
   write();
   expect(store.agentDone(id)).toBeNull();
 }, 20_000);
+
+test("a later word of the person's, an agent's question or another session's work voids the mark; its own later message does not", () => {
+  const mark = { at: "2026-01-02T00:00:00.000Z", session: "ses_a", host: null };
+  const later = "2026-01-03T00:00:00.000Z";
+  const entry = (over: Partial<InboxAgentDoneEntry>): InboxAgentDoneEntry => ({ by: "agent", session: "ses_a", at: later, asks: false, ...over });
+  expect(inboxAgentDoneStands(mark, null, [entry({})])).toBe(true);
+  expect(inboxAgentDoneStands(mark, null, [entry({ by: "person", session: null }), entry({})])).toBe(false);
+  expect(inboxAgentDoneStands({ ...mark, session: null }, null, [entry({ by: "person", session: null })])).toBe(false);
+  expect(inboxAgentDoneStands(mark, null, [entry({ asks: true })])).toBe(false);
+  expect(inboxAgentDoneStands(mark, null, [], [{ session: "ses_b", at: later, left: true }])).toBe(false);
+  expect(inboxAgentDoneStands(mark, null, [], [{ session: "ses_b", at: "2026-01-01T00:00:00.000Z", left: true }])).toBe(true);
+});
+
+test("a step that waits for the person, a plan, and a reply no agent has got hold it", () => {
+  const root = scratch();
+  const store = InboxStore.open(root);
+  const project = store.ensureProject({ name: "docs", root }).id;
+  const author = { kind: "agent" as const, host: "claude-code", session: "ses_a", name: "Claude Code" };
+  const done = (id: string) => agentDone(store, id, { session: "ses_a", host: "claude-code" }, () => true);
+
+  const stepped = store.sendMessage({ project_id: project, author, body: "The index is built." }).message.id;
+  store.setThreadSteps({ thread_id: stepped, agent: author, steps: [{ step: "Sign in", status: "waiting" }] } as never);
+  expect(done(stepped)).toEqual({ moved: false, text: expect.stringContaining("checklist step") });
+
+  const planned = store.sendMessage({ project_id: project, author, body: ":::plan\nSplit the index.\nGoal: One file per language.\n1. Write both files\n2. Load the reader's\n:::" }).message.id;
+  expect(done(planned)).toEqual({ moved: false, text: expect.stringContaining("a plan here") });
+
+  const replied = store.sendMessage({ project_id: project, author, body: "The index is built." }).message.id;
+  store.sendReply(replied, { idempotency_key: "k1", words: "One more thing.", questions: [] });
+  expect(done(replied)).toEqual({ moved: false, text: expect.stringContaining("has not got it") });
+});
