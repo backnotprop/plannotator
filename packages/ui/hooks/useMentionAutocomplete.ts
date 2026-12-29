@@ -71,15 +71,6 @@ export interface UseMentionAutocompleteResult {
  * typing `@` then ArrowDown is how the host's own reply box already behaves.
  * Escape closes the menu whenever it is visible, for the same reason.
  */
-/** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
-function nextMentionRow(items: readonly MentionPerson[], active: number | null, down: boolean): number {
-  const line = items.findIndex((person) => person.inline);
-  const rows = line === -1 ? items.length : line + 1;
-  const at = active === null ? null : Math.min(active, rows - 1);
-  if (at === null) return down ? 0 : rows - 1;
-  return (at + (down ? 1 : -1) + rows) % rows;
-}
-
 const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_PEOPLE: readonly MentionPerson[] = Object.freeze([]);
 
@@ -327,4 +318,13 @@ export function useMentionAutocomplete(options: {
     mentionIds,
     mentions,
   };
+}
+
+/** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
+function nextMentionRow(items: readonly MentionPerson[], active: number | null, down: boolean): number {
+  const line = items.findIndex((person) => person.inline);
+  const rows = line === -1 ? items.length : line + 1;
+  const at = active === null ? null : Math.min(active, rows - 1);
+  if (at === null) return down ? 0 : rows - 1;
+  return (at + (down ? 1 : -1) + rows) % rows;
 }
