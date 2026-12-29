@@ -56,7 +56,7 @@ import type { InboxSubagentEnd } from "./inbox-subagents";
 export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
 
 /** The commands that act on a thread where its agent runs. */
-export const LINKED_VERBS = ["steps", "start", "tell", "stop", "restart", "close", "answer", "plan", "take-back"] as const;
+export const LINKED_VERBS = ["steps", "start", "tell", "stop", "restart", "close", "answer", "plan", "take-back", "hand"] as const;
 export type LinkedVerb = (typeof LINKED_VERBS)[number];
 /** How long the asker waits for one answer (inbox-machines.ts `askCoordinatorLinked`), and so how long a pass is good. */
 export const COORDINATOR_LINKED_WAIT_MS = 25_000;
@@ -137,6 +137,12 @@ export interface LinkedDoorDeps {
   command: (ask: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null) => Promise<Record<string, unknown>>;
   /** The subagents that ended here. Absent: none. */
   subagentEnds?: Pick<SubagentEnds, "after">;
+  /** Threads here that joined a coordinator of a linked computer (inbox-coordinator-handed.ts). Absent: none, and `hand` is refused. */
+  handed?: { has: (thread: string, machine: string, coordinator: string) => boolean; add: (thread: string, machine: string, coordinator: string) => void };
+  /** Another coordinator on a linked computer than this one that holds the thread now, by name. */
+  holderThere?: (root: InboxMessage, machine: string, coordinator: string) => Promise<string | null>;
+  /** Whether the thread is a live coordinator's chat here. */
+  isChat?: (threadId: string) => boolean;
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
@@ -175,14 +181,14 @@ export function createLinkedComputers(deps: {
 }
 
 /** A stand-in record for one call: the coordinator lives on the other computer, which keeps its own. */
-function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean): { store: InboxCoordinatorStore; c: InboxCoordinator } {
+function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean, how: InboxCoordinatorThread["how"] = "started"): { store: InboxCoordinatorStore; c: InboxCoordinator } {
   const at = new Date().toISOString();
   const c: InboxCoordinator = {
     id: who.id,
     // No thread here is its chat.
     thread_id: "",
     name: who.name,
-    managed: threads.map((thread_id) => ({ thread_id, how: "started", from_message_id: null, added_at: at, ...(done ? { done_at: at } : {}) })),
+    managed: threads.map((thread_id) => ({ thread_id, how, from_message_id: null, added_at: at, ...(done ? { done_at: at } : {}) })),
     created_at: at,
   };
   const add: InboxCoordinatorStore["add"] = (_id, input) => {
@@ -208,7 +214,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const pass = randomUUID();
       passes.set(pass, { machine, until: now() + COORDINATOR_LINKED_WAIT_MS });
       // `only`: a start here keeps to the ticked projects it carries. A build that does not say so is never sent one.
-      return { pass, only: true, steps: true, takeBack: !!deps.unread };
+      return { pass, only: true, steps: true, takeBack: !!deps.unread, ...(deps.handed ? { hand: true } : {}) };
     }
     if (body.op === "cancel") {
       // One already being done stays: it came in time.
@@ -235,7 +241,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };
-    const mine = (id: unknown): id is string => typeof id === "string" && THREAD_ID.test(id) && startedByLinked(deps.root(id), machine, who.id);
+    const mine = (id: unknown): id is string => typeof id === "string" && THREAD_ID.test(id) && (startedByLinked(deps.root(id), machine, who.id) || deps.handed?.has(id, machine, who.id) === true);
     if (body.op === "read") {
       const known = body.threads && typeof body.threads === "object" && !Array.isArray(body.threads) ? (body.threads as Record<string, unknown>) : {};
       const follow = new Set(Array.isArray(body.follow) ? body.follow.filter((id) => typeof id === "string" && THREAD_ID.test(id) && deps.root(id)?.thread_id === id) : []);
@@ -277,6 +283,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
     // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
     if (body.verb === "start" && !deps.launchOn()) throw launchOff();
+    if (body.verb === "hand") return hand(machine, who, body);
     if (body.verb === "take-back") {
       const message = textOr(body.message);
       const threadId = message ? deps.threadOfMessage(message) : textOr(body.thread);
@@ -299,14 +306,15 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     ask.asker = textsOf(body.asker);
     if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
-    // Marked done there, then taken on by a coordinator here: theirs now.
-    const holder = ask.verb !== "start" && (body.done === true || body.verb === "steps") ? deps.holderHere(ask.thread!) : null;
+    // Marked done there, then taken on by another coordinator, here or on any linked computer: theirs now.
+    const theirs = ask.verb !== "start" && (body.done === true || body.verb === "steps");
+    const holder = theirs ? deps.holderHere(ask.thread!) ?? (await deps.holderThere?.(deps.root(ask.thread!)!, machine, who.id)) : null;
     if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
     if (body.verb === "steps") {
       const { steps, as, why, to } = body;
       return deps.checklists.run(ask.thread!, who.name ?? who.id, { steps, as, why, to });
     }
-    const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
+    const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true, ask.verb === "start" || startedByLinked(deps.root(ask.thread!), machine, who.id) ? "started" : "adopted");
     // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
     if (ask.verb === "start" && body.only !== undefined) {
       const patch = settingsPatchOf({ looks_after: body.only });
@@ -314,6 +322,22 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       c.settings = { ...COORDINATOR_DEFAULT_SETTINGS, ...patch };
     }
     return { ...(await deps.run(store, who.host, { machine, name: deps.machineName(machine) ?? "a linked computer" })(ask, c, "")) };
+  }
+
+  /** A thread here joins that computer's coordinator, which reaches it from now on as one it started here. */
+  async function hand(machine: string, who: LinkedCoordinator, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const threadId = typeof body.thread === "string" && THREAD_ID.test(body.thread) ? body.thread : null;
+    const root = threadId ? deps.root(threadId) : null;
+    if (!deps.handed) throw bad("verb", `one of ${LINKED_VERBS.filter((v) => v !== "hand").join(", ")}.`);
+    if (!threadId || !root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `${threadId ?? "That"} is not a thread on this computer.`);
+    if (root.ghost_of) throw new InboxError("ghost_thread", `${threadId} is another agent's copy of a thread (Swarm), not a thread of its own.`);
+    if (deps.isChat?.(threadId)) throw new InboxError("already_coordinator", "That thread is a coordinator's own chat.");
+    const holder = deps.holderHere(threadId) ?? (await deps.holderThere?.(root, machine, who.id));
+    if (holder) throw new InboxError("thread_held", `${holder} looks after that thread. The person can ask it to release the thread.`);
+    if (Array.isArray(body.only) && !body.only.includes(root.project_id)) throw new InboxError("not_looked_after", `That thread's project is not one this coordinator looks after.`);
+    deps.handed.add(threadId, machine, who.id);
+    const name = root.thread_name ?? root.subject ?? threadId;
+    return { text: `Handed ${name}.`, json: { thread: threadId, name } };
   }
 }
 
