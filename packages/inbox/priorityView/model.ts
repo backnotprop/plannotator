@@ -49,8 +49,9 @@ export function prioritySections(sections: readonly InboxListSection[], now: Pri
   const done = new Set(doneRowsOf(sections));
   for (const section of sections) {
     const threads = section.threads.filter((row) => inPriority(row, now, held) && (!done.has(row) || ((now.get(row.thread_id) ?? held.get(row.thread_id))?.added ?? '') > (row.done?.marked_at ?? '')));
+    // One ranked since the last sort is behind "N new", not here.
     const taken = new Set(threads);
-    waits.push(...section.threads.filter((row) => !taken.has(row) && !done.has(row) && waitsHere(row)));
+    waits.push(...section.threads.filter((row) => !taken.has(row) && !now.has(row.thread_id) && !done.has(row) && waitsHere(row)));
     if (foldedBand(section.id)) folded.push(...threads);
     else out.push({ ...section, threads });
   }
