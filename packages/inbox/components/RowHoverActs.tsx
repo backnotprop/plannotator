@@ -5,7 +5,7 @@
  * while the row is pointed at or has focus, so a long list holds none. Each button's name is its words and the row's
  * name; its tooltip is the project's `Tip` (through `RowTip`), with no key in it: E, Shift+E and H act on the row the
  * keyboard is on, else the open thread, never on the row the pointer is on. Only the row's own action is a Tab stop, as
- * its one pill was, so Tab costs a row what it did; Done and Snooze are the pointer's (keys: Shift+E, H and the row menu).
+ * its one pill was, so Tab costs a row what it did; Done and Snooze are the pointer's (keys: H for Snooze, and the row menu).
  *
  * Mark unread uses Pierre's envelope (`@pierre/icons` 0.9.0, Apache-2.0). Mark read's open envelope, Done's check (the
  * Done tab's own mark), Snooze, Send now and Unarchive are the Inbox's outlines (icons.tsx), the ones its menus use:

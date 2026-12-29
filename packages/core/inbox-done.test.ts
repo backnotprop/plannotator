@@ -77,8 +77,11 @@ describe("inboxRowInDone", () => {
     expect(inboxRowInDone(row({ sent: null, last_agent_at: at(2) }))).toBe(true);
   });
 
-  test("read or unread, and whatever an agent wrote after the end", () => {
-    expect(inboxRowInDone(row({ section: "new", unread: true, unseen: 3, last_agent_at: at(60 * 24) }))).toBe(true);
+  test("what an agent wrote after the end brings it back until it is read; an unread message from before the end does not", () => {
+    const wrote = { section: "new" as const, unread: true, unseen: 1 };
+    expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(5) }))).toBe(false);
+    expect(inboxRowInDone(row({ last_agent_at: at(5) }))).toBe(true);
+    expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(-5) }))).toBe(true);
     expect(inboxRowInDone(row({ done: undefined }))).toBe(false);
   });
 
@@ -138,9 +141,10 @@ describe("the person's own Done", () => {
   const none = { kind: "pulls" as const, merged: [], closed: [] };
   const marked = { done: { at: T, how: none, marked_at: T } };
 
-  test("ends a thread with no work ended, whatever an agent writes after; the person writing after it does not", () => {
+  test("ends a thread with no work ended, until the next message, the person's or an agent's", () => {
     expect(inboxDoneOf([], null, mark)).toEqual({ at: T, how: none, marked_at: T });
-    expect(inboxDoneOf([pull(1, "open")], null, mark, [{ by: "person", at: at(-1) }, { by: "agent", at: at(5) }])?.marked_at).toBe(T);
+    expect(inboxDoneOf([pull(1, "open")], null, mark, [{ by: "person", at: at(-2) }, { by: "agent", at: at(-1) }])?.marked_at).toBe(T);
+    expect(inboxDoneOf([pull(1, "open")], null, mark, [{ by: "agent", at: at(5) }])).toBeNull();
     expect(inboxDoneOf([], null, mark, [{ by: "person", at: at(5) }])).toBeNull();
     expect(inboxDoneOf([pull(1, "merged")], null, mark, [{ by: "person", at: at(5) }])).toEqual({ at: T, how: { kind: "pulls", merged: ["github.com/acme/harbor#1"], closed: [] } });
   });

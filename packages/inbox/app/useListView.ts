@@ -12,7 +12,7 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilterAt } from '../listFilter';
-import { allSections, doneAt, doneRowsOf, doneSections, filterSections, foldedBand, outsideDone, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
+import { doneAt, doneRowsOf, doneSections, filterSections, foldedBand, outsideDone, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -169,7 +169,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     if (priority) return priority.sections(kept, live);
     // The age reaches back from the clock now, so a row whose act has aged past the hours is gone at the next redraw;
     // only the rows' places hold to the last whole sort, so none moves under the pointer (listFilterRecent.ts).
-    return recent.held ? recentViewSections(listed, outsideDone(kept), recent.held, Date.now()) : listFilterApplied.notSeen ? outsideDone(kept) : allSections(kept);
+    // The Done band goes along undrawn: the title filter finds its rows (components/TitleFilter.tsx).
+    return recent.held ? recentViewSections(listed, outsideDone(kept), recent.held, Date.now()) : kept;
   };
   /** The list as the person reads it: `filterList`, then the filter. "N new" and the rows read this. */
   const filterRows = useCallback(

@@ -86,8 +86,6 @@ export interface RowSwipeActions {
   lead: SwipeLead | null;
   /** The left swipe: Done, Not done on a row in Done, or none. */
   trail: DoneAction | null;
-  /** The row keeps its place in this list (All): it springs back instead of sliding away. */
-  stays?: boolean;
 }
 
 /**
@@ -487,11 +485,6 @@ export function attachRowSwipe(body: HTMLElement, layer: HTMLElement, options: R
     const action = c.actions.trail;
     if (!action) return close(velocity, !tap);
     setOpen(false);
-    if (c.actions.stays) {
-      c.spring.to(0, velocity, { bounce: !tap, done: () => rest(c) });
-      options.onAction(c.id, action);
-      return;
-    }
     const face = c.face;
     const written = Promise.resolve()
       .then(() => options.onAction(c.id, action))

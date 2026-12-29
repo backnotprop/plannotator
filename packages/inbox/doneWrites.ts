@@ -1,6 +1,6 @@
 /**
- * Done and Not done on one thread, with Undo: its row's button, menu and swipe, the thread's ⋯ and foot, Shift+E. The
- * row takes its place at once, in Done or back out of it, and stays where it is in All; the write goes to the thread's
+ * Done and Not done on one thread, with Undo: its row's button, menu and swipe, the thread's ⋯ and foot. The row takes
+ * its place at once, in Done or back out of it, so it leaves the list on screen as an archived one does; the write goes to the thread's
  * own machine. Done closes the open thread, as Archive does. Undo takes back this press whole (`press`,
  * server inbox-done-route.ts): questions, unread, Priority and snooze. A machine that is away holds the write and its
  * Undo; one too old to know Done is said so, and nothing changes.

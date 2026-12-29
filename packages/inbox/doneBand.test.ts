@@ -1,6 +1,6 @@
 /**
  * The Done list in the window (held.ts, listView.ts): a done row, read or unread, leaves every other list for it, the
- * latest to end first; it moves at once with no thread open and stays put under one that is; it is never "N new".
+ * latest to end first; it moves at once with no thread open and stays put under one that is; an agent's next message brings it back.
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxRowDone } from '@plannotator/core/inbox-types';
@@ -73,23 +73,27 @@ describe("Simple list's run", () => {
 describe('the Done list and every other', () => {
   const unread = (id: string, extra: Partial<InboxListRow> = {}) => row(id, 'new', { unread: true, unseen: 1, last_agent_at: at(5), ...extra });
   test('its rows are in it alone, each still in its own section there, read by when they ended', () => {
-    const groups = listGroups(model([unread('u', { done: merged(1, at(-9)) }), row('q', 'quiet', { done: merged(2) }), unread('n')]));
+    const groups = listGroups(model([unread('u', { last_agent_at: at(-20), done: merged(1, at(-9)) }), row('q', 'quiet', { done: merged(2) }), unread('n')]));
     expect(doneRowsOf(groups).map((r) => r.thread_id)).toEqual(['q', 'u']);
     expect(ids(doneSections(groups), 'new')).toEqual(['u']);
     expect(outsideDone(groups).flatMap((g) => g.threads).map((r) => r.thread_id)).toEqual(['n']);
     expect(flatRows(doneSections(groups), null, { epoch: 0, keep: null, by: doneAt }).rows.map((r) => r.row.thread_id)).toEqual(['q', 'u']);
   });
 
-  test('an agent writing in one is no news: no "N new", not in the tab\'s count', () => {
-    const before = listGroups(model([row('a', 'quiet', { done: merged(1) })]));
-    const after = model([unread('a', { done: merged(1) }), unread('n')]);
-    expect(heldNotice(before, listGroups(model([unread('a', { done: merged(1) })]))).text).toBeNull();
-    expect(inboxTabCount(after.sections)).toBe(1);
+  test('an agent writing in one brings it back as any news: behind "N new", in the tab\'s count, then in its own place by its time', () => {
+    const before = listGroups(model([row('a', 'quiet', { done: merged(1) }), row('q', 'quiet')]));
+    const after = listGroups(model([unread('a', { done: merged(1) }), row('q', 'quiet')]));
+    expect(ids(outsideDone(before), 'quiet')).toEqual(['q']);
+    expect(heldNotice(before, after).count).toBe(1);
+    expect(inboxTabCount(model([unread('a', { done: merged(1) })]).sections)).toBe(1);
+    const shown = shownAfter(before, after, { adopt: true, keep: null, open: null, gone: new Set() });
+    expect(ids(shown, 'new')).toEqual(['a']);
+    expect(doneRowsOf(shown)).toEqual([]);
   });
 
   test('one that ends leaves the list at once with no thread open, and stays put while one is; the rest keep their places', () => {
     const shown = listGroups(model([unread('a'), unread('b'), unread('c')]));
-    const latest = listGroups(model([unread('a', { last_agent_at: at(9) }), unread('b', { done: merged(1) }), unread('c')]));
+    const latest = listGroups(model([unread('a', { last_agent_at: at(9) }), unread('b', { last_agent_at: at(-5), done: merged(1) }), unread('c')]));
     const how = { adopt: false, keep: null, gone: new Set<string>() };
     const next = shownAfter(shown, latest, { ...how, open: null });
     expect(ids(next, 'new')).toEqual(['a', 'c']);

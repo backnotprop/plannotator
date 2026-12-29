@@ -49,16 +49,16 @@ const rowOf = async (server: InboxServer, id: string): Promise<InboxListRow> =>
   ((await (await fetch(url(server, "/api/inbox/threads?archived=include"))).json()) as { sections: InboxListSection[] }).sections.flatMap((s) => s.threads).find((r) => r.thread_id === id)!;
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
-test("Done sets the question aside and holds over an agent's plain message; a new question brings it back, and so does the person's reply", async () => {
+test("Done sets the question aside; an agent's next message brings the thread back, and so does the person's reply", async () => {
   const { server, send } = await setup();
   const { thread_id: id } = await send(ASK, "ses_a");
   expect((await press(server, id, { done: true, press: "press-0001", seen_at: (await rowOf(server, id)).last_at })).status).toBe(200);
   expect(await rowOf(server, id)).toMatchObject({ questions: { open: 0 }, unread: false });
   expect(inboxRowInDone(await rowOf(server, id))).toBe(true);
 
+  await Bun.sleep(5);
   await send("The index is built.", "ses_a", id);
-  expect(inboxRowInDone(await rowOf(server, id))).toBe(true);
-  await send(ASK.replace("Which index?", "Ship it now?"), "ses_a", id);
+  expect(await rowOf(server, id)).toMatchObject({ unread: true, questions: { open: 0 } });
   expect(inboxRowInDone(await rowOf(server, id))).toBe(false);
 
   await press(server, id, { done: true, press: "press-0002" });

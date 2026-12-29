@@ -219,7 +219,7 @@ import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
 import { bringsBack } from './broughtBack';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
-import { archiveWrites } from './archiveWrites'; import { doneWrites } from './doneWrites'; import { rowInDone } from './doneMenu';
+import { archiveWrites } from './archiveWrites'; import { doneWrites } from './doneWrites';
 import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad, useFirstRows } from './settingsAtLoad';
@@ -3067,9 +3067,9 @@ function Inbox() {
     const rowEl = target?.closest('.ib-listcol [data-row]') ?? null;
     const rowId = rowEl && target && keyboardFocused(target) ? rowEl.getAttribute('data-row') : null;
     if (key === 'archive') {
-      // Shift+E (approval "inbox-keyboard-keys-2026-11-07", item 2): Done, or Not done on a thread in Done, Z undoing it.
+      // Shift+E (approval "inbox-keyboard-keys-2026-11-07", item 2): Archive, as the menus' item, Z undoing it.
       const to = archiveTarget({ keyRow: rowId, open, routeThread: routeRef.current.thread, resolvedOf: (id) => rowOf(id)?.resolved_at });
-      return to ? () => void moveDone(to.threadId, !rowInDone(rowOf(to.threadId))) : null;
+      return to ? () => void archive(to.threadId, to.messageId, true) : null;
     }
     const threadId = rowId ?? (open && open.thread_id === routeRef.current.thread ? open.thread_id : null);
     if (!threadId) return null;

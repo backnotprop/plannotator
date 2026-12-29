@@ -65,7 +65,7 @@ export function useRowSwipe(bodyRef: RefObject<HTMLElement | null>, latest: RefO
         const found = find(threadId);
         if (!found) return null;
         const can = { markRead: latest.current.onMarkRead !== undefined, markUnread: latest.current.onMarkUnread !== undefined };
-        return { ...rowSwipeActions(found.row, found.drawn, can), stays: latest.current.sort?.whole === true, title: titleOf(found.row) };
+        return { ...rowSwipeActions(found.row, found.drawn, can), title: titleOf(found.row) };
       },
       onAction: (threadId, action) => {
         const found = find(threadId);
