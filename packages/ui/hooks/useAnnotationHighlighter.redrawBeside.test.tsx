@@ -121,7 +121,7 @@ for (const name of ['useAnnotationHighlighter', 'useAnnotationHighlighterTouchOf
     test.skipIf(!hasDom)('one of two highlights on the same words taken off leaves the other, and a link drawn again keeps the line', async () => {
       const { line, render, mark, unmark, marked } = await draw(name);
       await mark('ships once that');
-      const second = await mark('and ships', 'one');
+      const second = await mark(' and ', 'one is');
       await unmark(second);
       expect(marked()).toBe('ships once that');
       await render(true);

@@ -160,6 +160,8 @@ const keepingMine = new Map<string, string>();
  * that goes meanwhile (Reload anyway, a tab ended) would otherwise lose them.
  */
 const onTheirWay = new Map<string, QueuedSave>();
+/** Per thread: its newest save, until it ends; a pane that opens the thread reads the draft after it. */
+const ending = new Map<string, Promise<void>>();
 /** Per thread: what this page keeps in the browser for it now (replyWordsKept.ts). */
 const keptHere = new Map<string, KeptWords>();
 /** Threads whose words an earlier page kept in the browser were looked for (once per thread, as it first opens). */
@@ -247,7 +249,7 @@ function replyDraftUnsaved(): boolean {
  * on their way are left to end (their counts are theirs); this page's localStorage is the test's to keep or clear.
  */
 function resetReplyDraftPageForTests(): void {
-  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, remoteWords, baseKnown, keepingMine, onTheirWay, keptHere]) kept.clear();
+  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, remoteWords, baseKnown, keepingMine, onTheirWay, ending, keptHere]) kept.clear();
   landings.clear();
   tooLongThreads.clear();
   refusedThreads.clear();
@@ -785,9 +787,12 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
         lastSaveEnded = Date.now();
         // Answered: its words are saved, or kept above as not saved or a conflict's. A newer save keeps its own.
         if (onTheirWay.get(target) === save) onTheirWay.delete(target);
+        if (ending.get(target) === ended) ending.delete(target);
         unsavedChanged();
       }
     });
+    const ended = chain.current;
+    ending.set(target, ended);
   }, []);
 
   /** Save what waits now (leaving the thread, the page going away). */
@@ -852,7 +857,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     // opened meanwhile holds them, so a key typed there goes after them, never in their place.
     holdFailed(threadId);
     setState({ loadedFor: null, draft: null, conflict: null, tooLong: tooLongThreads.has(threadId), failed: refusedThreads.has(threadId), unsaved: conflicts.current.get(threadId) ?? unsavedOf(threadId) });
-    void chain.current.then(async () => {
+    void chain.current.then(() => ending.get(threadId)).then(async () => {
       let tookBack = false;
       try {
         // Words an earlier page of this browser kept for the thread (a tab the browser ended) are this page's again, and

@@ -108,7 +108,8 @@ async function open(page: Page): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(`${error.name}: ${error.message}`));
   await page.goto(`${studio.url}#thread=${thread}`);
-  await expect(messageOf(page, COUNT)).toBeVisible({ timeout: 60_000 });
+  // The messages an earlier test sent are new: the older ones may be folded away behind them.
+  await expect(page.locator('.ib-pbody [data-message-article]').last()).toBeVisible({ timeout: 60_000 });
   await page.locator('[data-expand-all]').first().click();
   await expect.poll(() => page.locator('.ib-pbody [data-message-article] .ib-body').count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(COUNT);
   await scrollTo(page, 1);
