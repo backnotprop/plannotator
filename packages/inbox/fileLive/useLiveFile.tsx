@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { flushSync } from 'react-dom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { Block } from '@plannotator/ui/types';
-import type { AttachmentView } from '../api';
+import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentBlocks } from '../attachments';
 import { attachmentDrawReady } from '../threadDrawReady';
 import { watchFile, type FileNews } from '../data/fileNews';
@@ -39,6 +39,8 @@ interface Options {
   area: RefObject<HTMLElement | null>;
   /** `kept`: its blocks, when it goes into the document as drawn. */
   show(view: AttachmentView, kept: Block[] | null): void;
+  /** A read of newer text failed with this; null: the last one was answered. */
+  failed(cause: unknown): void;
   announce(text: string): void;
   holding(): boolean;
 }
@@ -71,13 +73,13 @@ const plain = (line: string) => line.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/u, '')
  * An open document that an agent edits on disk: newer text goes in where it stands, its changed words as dots that
  * become letters, with the reader's place held. Before the save, the part an agent says it is editing is marked.
  */
-export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, show, announce, holding }: Options): { refresh(): void; layer: ReactNode } {
+export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, show, failed, announce, holding }: Options): { refresh(): void; layer: ReactNode } {
   const source = useInboxFileSource();
   const layerRef = useRef<HTMLDivElement>(null);
   const presenceRef = useRef<HTMLDivElement>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
-  const now = useRef({ attachment, view, kind, blocks, scroll, show, announce, holding, source });
-  now.current = { attachment, view, kind, blocks, scroll, show, announce, holding, source };
+  const now = useRef({ attachment, view, kind, blocks, scroll, show, failed, announce, holding, source });
+  now.current = { attachment, view, kind, blocks, scroll, show, failed, announce, holding, source };
   const machine = machineOf(attachment.id);
   const live = useRef<{ news(news: FileNews): void; refresh(): void; landed(): void } | null>(null);
 
@@ -85,7 +87,12 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     if (!on || !scroll) return;
     let gone = false;
     let read: AbortController | null = null;
+    /** The hash the file was last said to have; undefined: not said. */
+    let wanted: string | undefined;
+    let again = false;
     let next: { view: AttachmentView } | null = null;
+    /** The file grew too large to show: the document goes once nothing holds it. */
+    let refused: InboxApiError | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let freeSince = 0;
     let landedAt = -Infinity;
@@ -295,6 +302,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     const showWaiting = () => {
       const spot = place();
       if (!next || !spot) return;
+      const begins = waiting === null;
       waiting?.dispose();
       const after = attachmentBlocks(now.current.kind, next.view.text, now.current.attachment.name);
       const [was, is] = [spot.blocks.map((b) => b.content), after.map((b) => b.content)];
@@ -309,12 +317,12 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
         if (el) targets.add(el);
       });
       waiting = markBlocks(spot, [...targets], { wait: true });
-      now.current.announce(`${now.current.attachment.name} has newer text. It goes in when you are done here.`);
+      if (begins) now.current.announce(`${now.current.attachment.name} has newer text. It goes in when you are done here.`);
     };
 
     const settle = () => {
       timer = null;
-      if (!next || gone) return;
+      if ((!next && !refused) || gone) return;
       const t = performance.now();
       const held = pressed || heldBy(scroll) || now.current.holding();
       if (held) {
@@ -327,32 +335,51 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
         if (!freeSince) freeSince = t;
         if (t - freeSince < DONE_MS) return void (timer = setTimeout(settle, 100));
       }
+      if (refused) return now.current.failed(refused);
       const early = landedAt + DECODE_MS - t;
       if (early > 0) return void (timer = setTimeout(settle, early));
       land();
     };
 
-    const fetchNow = () => {
-      read?.abort();
+    // One read at a time: a save during one reads once more after it, so frequent saves on a slow line still land.
+    const fetchNow = (sha: string | undefined) => {
+      wanted = sha;
+      if (read) return void (again = true);
+      again = false;
+      let got: string | undefined;
       const mine = (read = new AbortController());
       const { attachment, source, kind } = now.current;
       void source
         .view(attachment, 'current', mine.signal)
         .then(async (given) => {
           await attachmentDrawReady(kind as 'markdown', attachment.name, given);
-          if (mine.signal.aborted || gone) return;
+          if (gone) return;
+          got = given.content_sha256;
+          refused = null;
+          now.current.failed(null);
           if (given.content_sha256 === now.current.view?.content_sha256) {
             next = null;
             waiting?.dispose();
             waiting = null;
             return;
           }
-          const again = waiting !== null;
           next = { view: given };
-          if (again) showWaiting();
+          if (waiting) showWaiting();
           if (!timer) settle();
         })
-        .catch(() => {});
+        .catch((cause) => {
+          if (gone) return;
+          if (!(cause instanceof InboxApiError && cause.code === 'attachment_too_large')) return now.current.failed(cause);
+          refused = cause;
+          next = null;
+          waiting?.dispose();
+          waiting = null;
+          if (!timer) settle();
+        })
+        .finally(() => {
+          read = null;
+          if (!gone && again && (got === undefined || got !== wanted)) fetchNow(wanted);
+        });
     };
 
     const onDown = () => void (pressed = true);
@@ -366,7 +393,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
     scroll.addEventListener('scroll', onScroll, { passive: true });
 
     live.current = {
-      refresh: fetchNow,
+      refresh: () => fetchNow(now.current.attachment.current?.sha256),
       landed,
       news: (news) => {
         if (news.state === 'still') return endWork();
@@ -379,7 +406,7 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
         }
         if (news.left) onWork(news.agent ?? null, news.left);
         else if (!news.first) endWork();
-        if (news.sha256 !== now.current.view?.content_sha256 || next) fetchNow();
+        if (news.sha256 !== now.current.view?.content_sha256 || next || refused) fetchNow(news.sha256);
       },
     };
     const unwatch = watchFile(attachment.id, machine, (news) => live.current?.news(news));

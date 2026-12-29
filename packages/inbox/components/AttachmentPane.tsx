@@ -337,7 +337,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const stage = useFileStage(source);
   const {
     view, kind, effectiveVersion, currentUnavailable, readsText,
-    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored, showNewer, refreshRef,
+    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored, showNewer, failed, refreshRef,
   } = useAttachmentView(stage, attachment, version);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
@@ -1448,7 +1448,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [isCode, view, annotations]);
 
   const liveLayer = useDrawnLive({
-    drawn, attachment, view, kind, scroll: scrollViewport, area: docAreaRef, annotations, viewerRef, lost: unanchored, showNewer, refreshRef,
+    drawn, attachment, view, kind, scroll: scrollViewport, area: docAreaRef, annotations, viewerRef, lost: unanchored, showNewer, failed, refreshRef,
     paints: !isHtml && !isCode, on: view !== null && isText && effectiveVersion === 'current' && !linkedTop && !away,
     announce, holding: () => unsavedComposer(sectionRef.current, savedTextRef.current) !== null,
   });

@@ -107,12 +107,13 @@ export function createFileLive(deps: {
     const next = Math.min(...[...work.values()].flatMap(({ by }) => [...by.values()].map((one) => one.until)));
     timer = Number.isFinite(next) ? setTimeout(() => drop((_by, one) => one.until <= Date.now()), Math.max(0, next - Date.now()) + 5) : null;
   };
-  const drop = (over: (by: string | null, one: { until: number }) => boolean): string[] => {
+  const drop = (over: (by: string | null, one: { until: number }, all: ReadonlySet<string | null>) => boolean): string[] => {
     const paths: string[] = [];
     for (const [path, { by }] of work) {
       const before = lastOn(path);
       let gone = false;
-      for (const [key, one] of by) if (over(key, one)) gone = by.delete(key);
+      const all = new Set(by.keys());
+      for (const [key, one] of by) if (over(key, one, all)) gone = by.delete(key);
       if (!gone) continue;
       paths.push(path);
       if (by.size === 0) work.delete(path);
@@ -162,7 +163,7 @@ export function createFileLive(deps: {
     const at = touched ?? 0;
     if (at > (ended.get(path) ?? -Infinity) + AUTHOR_MS) {
       const on = work.get(path)?.by;
-      const known = author && at >= author.since - AUTHOR_MS && at <= author.until ? author.by : ([...(on?.keys() ?? [])].at(-1) ?? null);
+      const known = author && at >= author.since - AUTHOR_MS && at <= author.until ? author.by : ([...(on ?? [])].findLast(([, one]) => !one.reads)?.[0] ?? null);
       if (known !== null || !deps.resting(entry.id)) sign(path, known, on?.get(known)?.agent ?? (known === author?.by ? author?.agent : undefined));
     }
     const { left, agent } = workingOn(path) ?? {};
@@ -245,7 +246,8 @@ export function createFileLive(deps: {
     },
     /** Its turn ended, or it was stopped: it works on nothing. */
     over(by: string): void {
-      for (const path of drop((key) => key === by)) if (!work.has(path)) ended.set(path, Date.now());
+      // A save nobody named beside it ends with it.
+      for (const path of drop((key, _one, all) => key === by || (key === null && all.has(by)))) if (!work.has(path)) ended.set(path, Date.now());
       for (const [path, at] of ended) if (Date.now() - at > BUSY_MS + DOUBT_MS * 2) ended.delete(path);
     },
     subscribe(listener: (frame: FileLiveFrame) => void, wants?: (id: string) => boolean): () => void {

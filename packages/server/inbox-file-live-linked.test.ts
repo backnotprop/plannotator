@@ -144,12 +144,19 @@ test("a window here and one on the linked computer hear each save once it is who
 
     await steps(there, { kind: "tool", id: "toolu_2", name: "Read", input: { file_path: there.file } });
     await waitFor("a read counts", async () => window.files.some((f) => f.state === "working" && f.old === undefined));
+    // It only read the file: a save in the same turn may be the person's own, and names nobody.
+    for (const [i, name] of ["Berth 1", "Berth 2"].entries()) {
+      writeFileSync(there.file, FULL.replace(`${name} is free`, `${name} is taken`));
+      await waitFor("a save beside a read", async () => window.saves().length === 2 + i);
+      expect(window.saves()[1 + i]!.agent).toBeUndefined();
+      expect(window.saves()[1 + i]!.left).toBeGreaterThan(30_000);
+    }
     await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy: false, idle_since: Date.now() });
     await waitFor("stopped: over at once", async () => window.files.at(-1)!.state === "still");
     // The agent rests: a save nobody named is the person's.
     writeFileSync(there.file, FULL);
-    await waitFor("the person's save", async () => window.saves().length === 2);
-    expect(window.saves()[1]!.left).toBeUndefined();
+    await waitFor("the person's save", async () => window.saves().length === 4);
+    expect(window.saves()[3]!.left).toBeUndefined();
 
     window.close();
     await waitFor("it is asked no more with no window", async () => !(await asked(there)));
