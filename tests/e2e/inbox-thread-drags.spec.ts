@@ -142,7 +142,7 @@ test('the list edges: shown only while a row is carried; Archive and Mark read e
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
 
-  // Done lights only under the pointer; the row stays in All, and Undo takes it out of Done.
+  // Done lights only under the pointer; the row leaves All, and Undo brings it back.
   await pickUp(page, third);
   await carryTo(page, centre(await settledBox(place(page, 'done'))));
   await expect(place(page, 'done')).toHaveAttribute('data-hot', '');
@@ -150,6 +150,7 @@ test('the list edges: shown only while a row is carried; Archive and Mark read e
   await page.mouse.up();
   await expect(toast(page)).toContainText('Moved to Done');
   await expect.poll(() => markedDone(page, off, third)).toBe(true);
+  await expect(row(page, third)).toHaveCount(0);
   await toast(page).locator('[data-toast-undo]').click();
   await expect.poll(() => markedDone(page, off, third)).toBe(false);
   await expect(row(page, third)).toBeVisible();

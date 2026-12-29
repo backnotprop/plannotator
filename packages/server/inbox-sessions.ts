@@ -548,6 +548,8 @@ export function createInboxLiveSessions(options: {
   pollsItself?: (session: string) => boolean;
   /** A session this Inbox started and wakes itself though it never polls: a tag wakes it. */
   started?: (session: string) => boolean;
+  /** The host of a session `started` names that has written nothing yet, so nothing else here knows it; null for any other. */
+  startedUnheard?: (session: string) => string | null;
   /** Such a session, here or on a linked computer, tagged in a thread not its own, that can't be started now: the tag waits until it is back. */
   tagWaitsForStart?: (threadId: string, session: string) => boolean;
   /** Such a session the person deleted, not heard since `lastAt`: a tag does not reach it. */
@@ -1521,6 +1523,11 @@ export function createInboxLiveSessions(options: {
       if (agent && !ended) {
         const deleted = keepEnded && isPlainTag(item) && options.deleted?.(session, agent.last_at) === true;
         out.push({ host: agent.host, session, ...(agent.name ? { name: agent.name } : {}), ...labeled, wakes: options.started?.(session) === true, ...(deleted ? { ended: true } : {}) });
+        continue;
+      }
+      const unheard = agent ? null : (options.startedUnheard?.(session) ?? null);
+      if (unheard && (host === undefined || host === null || host === unheard)) {
+        out.push({ host: unheard, session, ...labeled, wakes: true });
         continue;
       }
       // Known, but as another agent than the tag names: say that, not "not live".

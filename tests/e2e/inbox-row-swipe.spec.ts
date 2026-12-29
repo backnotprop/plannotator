@@ -203,7 +203,7 @@ for (const phone of [
       await expect(layer(page)).not.toHaveAttribute('data-side', /./);
       expect(await offset(page, plain[12]!)).toBe('');
 
-      // A short slow swipe left rests open on Done; its tap moves the thread there, the row staying in All, and Undo takes it back.
+      // A short slow swipe left rests open on Done; its tap moves the thread there, out of All, and Undo takes it back.
       await swipe(plain[12]!, -100);
       await expect(layer(page)).toHaveAttribute('data-side', 'trail');
       await expect.poll(() => offset(page, plain[12]!)).toMatch(/^translate3d\(-96(\.\d+)?px/);
@@ -213,8 +213,7 @@ for (const phone of [
       const shown = (await done.boundingBox())!;
       await done.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
       await expect(toast(page)).toContainText('Done');
-      await expect(row(page, plain[12]!)).toBeVisible();
-      await expect.poll(() => offset(page, plain[12]!)).toBe('');
+      await expect(row(page, plain[12]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);
@@ -224,7 +223,7 @@ for (const phone of [
       // A long swipe left is Done at once.
       await swipe(plain[11]!, -(width * 0.7));
       await expect(toast(page)).toContainText('Done');
-      await expect(row(page, plain[11]!)).toBeVisible();
+      await expect(row(page, plain[11]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);

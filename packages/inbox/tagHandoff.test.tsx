@@ -197,7 +197,6 @@ async function tagPi(el: HTMLElement, words: string): Promise<HTMLTextAreaElemen
   const box = await openReply(el);
   await type(box, `${words} @pi`);
   await until(() => picker() !== null, 'the picker');
-  await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await type(box, `${box.value}can you take this?`);
   await until(() => modeLine(el) !== null, 'the line');
@@ -282,7 +281,6 @@ test.skipIf(!hasDom)('two agents tagged: Add only, no Hand off; an agent that is
   const box = await tagPi(el, 'Two of you.');
   await type(box, `${box.value} @opencode`);
   await until(() => picker() !== null, 'the picker');
-  await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await until(() => modeWords(el) === 'Asks Pi and OpenCode', 'two names');
   expect(modeLinks(el)).toEqual(['Add instead']);

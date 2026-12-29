@@ -162,13 +162,14 @@ const tagged = async () => {
   await scrollTo(1_200);
 };
 const news = () => Promise.all([1, 2, 3].map((n) => agent.send({ project_path: project, subject: `News ${n}`, body: `Ready.\n\n${QUESTION}` })));
-interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; toDone?: true; picking?: true; from?: () => Promise<void> }
+interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; picking?: true; from?: () => Promise<void> }
 const plain = async () => (await load(), await middle());
 const ways: Way[] = [
   { at: 'the menu’s Archive', places: [5], act: ([id]) => menu(id!, 'archive') },
-  { at: 'Shift+E in Priority', places: [5], from: inPriority, toDone: true, act: async ([id]) => (await rowOf(id!).focus(), await page.keyboard.press('Shift+E')) },
+  { at: 'Shift+E in Priority', places: [5], from: inPriority, act: async ([id]) => (await rowOf(id!).focus(), await page.keyboard.press('Shift+E')) },
   { at: 'Snooze', places: [5], act: async ([id]) => (await menu(id!, 'snooze'), await page.locator('[data-snooze-choice="tomorrow"]').click()) },
-  { at: 'several picked in Priority', places: [4, 7, 8], from: inPriority, toDone: true, act: async (ids) => (await pick(ids), await page.locator('[data-pick-bar] [aria-label="Done"]').click()) },
+  { at: 'Done on the row', places: [5], act: async ([id]) => (await rowOf(id!).hover(), await body().locator(`.ib-group [data-row="${id}"] [data-row-done]`).click()) },
+  { at: 'several picked, Done', places: [4, 7, 8], act: async (ids) => (await pick(ids), await page.locator('[data-pick-bar] [aria-label="Done"]').click()) },
   { at: 'the first row in view', places: [0], act: ([id]) => menu(id!, 'archive') },
   { at: 'its tag taken off in the tag’s list', places: [5], from: tagged, act: async ([id]) => (await rowOf(id!).click({ button: 'right' }), await page.locator('[data-tag-remove]').click()) },
   { at: 'Archive as news comes straight in', places: [5], act: async ([id]) => {
@@ -227,7 +228,7 @@ test('Shift+E in a thread open from Priority: the list comes back with the next 
     const was = (await seen()).find((row) => row.id === id)!.top;
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Shift+E');
-    await expect.poll(() => moved([id]), { timeout: 15_000 }).toEqual([id]);
+    await expect.poll(() => archived([id]), { timeout: 15_000 }).toEqual([id]);
     await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(600);
     const next = (await seen()).find((row) => row.id === before[place + 1]!.id);

@@ -488,6 +488,8 @@ export interface InboxReplyInput {
   took_over?: boolean;
   /** The new session this reply starts (`to` is its placeholder, `{ agent, launch:<id> }`); the server's `prepare` made it. */
   launch?: InboxLaunchRecord;
+  /** It carries another reply's words to a new agent (`InboxMessage.started_with`): never from a request's body. */
+  started_with?: InboxMessage["started_with"];
   /**
    * The person's annotations on the thread's attachments, as Plannotator's
    * feedback text (the window exports them), appended after the answers.
@@ -9564,6 +9566,7 @@ export class InboxStore {
       ...(to ? { to: { host: to.host, session: to.session, ...(to.machine ? { machine: to.machine } : {}) } } : {}),
       ...(to && input.took_over ? { took_over: true } : {}),
       ...(input.to && input.launch ? { launch: input.launch } : {}),
+      ...(input.started_with ? { started_with: input.started_with } : {}),
       ...(attachments.length > 0 ? { attachments: attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       ...recipientTagOf([input.recipient_tag, ...(Array.isArray(input.tags) ? input.tags : [])], [to ?? (message.author.kind === "agent" ? message.author : null), handoff?.from]),
@@ -9599,7 +9602,8 @@ export class InboxStore {
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
     // send the thread back past a reply the new owner already has. A coordinator's answer is not the person acting:
     // it leaves their hand-off's Undo window, their snooze and their Board tags as they are.
-    const byPerson = !input.coordinator_note;
+    // Nor is a new agent's copy of the reply that may carry the hand-off itself.
+    const byPerson = !input.coordinator_note && !input.started_with;
     if (byPerson) this.settleHandoffsIn(message.thread_id);
     try {
       for (const record of [...updated, ...actionsSent]) this.appendQuestion(record, at);
@@ -11964,7 +11968,7 @@ export class InboxStore {
     // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
     if (handoffHeld(message) || message.taken_back_at || message.passed_on || (message.page_actions && !message.page_actions.settled_at)) return false;
     // A session removed before it took the message it was started with gets nothing while it is being ended.
-    if (message.launch?.deleted_at && inboxLaunchedSession(message) === session) return false;
+    if ((message.launch?.deleted_at || message.launch?.ending_at) && inboxLaunchedSession(message) === session) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.
@@ -12463,6 +12467,9 @@ export class InboxStore {
     if (message.taken_back_at) return message;
     const blocked = refused === undefined ? this.takeBackBlock(message) : refused;
     if (blocked) throw blocked;
+    const starts = this.startedBy(message.id);
+    if (starts.some((start) => !start.launch?.deleted_at)) throw new InboxError("cannot_take_back", "It started an agent that is still running.");
+    for (const start of starts) this.appendMessage({ ...start, taken_back_at: this.stamp() }, this.stamp());
     // The same answers as they went to the workers' agents, first: the cards open again on both sides.
     for (const { reply, held } of this.passedOnBy(message.id)) {
       if (reply) this.takeBack(reply);
@@ -12500,11 +12507,22 @@ export class InboxStore {
     return taken;
   }
 
+  /** The messages that carry this reply's words to the new agents it started. */
+  startedBy(replyId: string): InboxMessage[] {
+    const reply = this.messages.get(replyId);
+    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId) : [];
+  }
+
   /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
   private takeBackBlock(message: InboxMessage): InboxError | null {
     const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
     if (refusal) return new InboxError("cannot_take_back", refusal);
-    const holder = this.holderOf(message);
+    let holder = this.holderOf(message);
+    for (const start of holder ? [] : this.startedBy(message.id)) {
+      // T3 Code and Orca are given the words as they start it.
+      const app = !!start.launch && (inboxLaunchInT3(start.launch) || inboxLaunchInOrca(start.launch)) && !(start.launch.deleted_at && !start.launch.session_ref);
+      holder ??= this.holderOf(start) ?? (app ? { by: "handed", session: start.to?.session ?? null, host: start.to?.host ?? null } : null);
+    }
     for (const { reply, held } of holder ? [] : this.passedOnBy(message.id)) {
       const sent = reply ? this.messages.get(reply) : undefined;
       const blocked = sent && !sent.taken_back_at ? this.takeBackBlock(sent) : null;
@@ -13230,6 +13248,8 @@ export class InboxStore {
       | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
+      | { ending_at: string }
+      | { deleted_at: null; error: InboxLaunchError | null; stop_failed?: true; ended?: true }
       | { also_folders: string[] }
       | { skip_rm_prompts: boolean }
       | { clone: InboxLaunchClone; made_inode?: string | null }
@@ -13239,6 +13259,19 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message?.launch) throw new InboxError("message_not_found", `No launched thread ${messageId}.`);
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
+    // A start called off for a take-back that did not happen: its line is back.
+    // `ended`: its session is gone, so there is none to stop, and Try again starts a new one.
+    if ("deleted_at" in outcome && outcome.deleted_at === null) {
+      const { deleted_at: _deleted, ending_at: _ending, stop_failed: _failed, ...launch } = message.launch;
+      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error, ...(outcome.ended ? { session_ref: null } : {}), ...(outcome.stop_failed ? { stop_failed: true } : {}) } };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
+    if ("ending_at" in outcome) {
+      const next: InboxMessage = { ...message, launch: { ...message.launch, ending_at: outcome.ending_at } };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
     if ("also_folders" in outcome) {
       const next: InboxMessage = { ...message, launch: { ...message.launch, also_folders: outcome.also_folders } };
       this.appendMessage(next, this.stamp());
@@ -13261,7 +13294,8 @@ export class InboxStore {
       return next;
     }
     if ("stopped" in outcome) {
-      const { stopped_by_person_at: _at, stopped_by_coordinator_at: _byCoordinator, stopped_by_command: _byCommand, held_reply: _held, ...rest } = message.launch;
+      const { stopped_by_person_at: _at, stopped_by_coordinator_at: _byCoordinator, stopped_by_command: _byCommand, held_reply: _held, ...was } = message.launch;
+      const { stop_failed: _failed, ...rest } = was;
       const stop = outcome.stopped;
       if (stop && rest.limit_pause) rest.limit_pause = { ...rest.limit_pause, phase: "cancelled" };
       const at = stop ? (stop.by === "person" ? { stopped_by_person_at: stop.at } : { stopped_by_coordinator_at: stop.at, ...(stop.by === "command" ? { stopped_by_command: true as const } : {}) }) : null;
@@ -13272,12 +13306,13 @@ export class InboxStore {
     // A clone's folder: a new identity when the Inbox made it again, or none (`null`) once it is gone or no longer
     // the Inbox's, so a later Cancel never removes a folder made at that path since.
     const { made_folder: _madeFolder, made_inode: _madeInode, ...unmade } = message.launch;
+    const { ending_at: _ending, ...kept } = message.launch;
     const next: InboxMessage =
       "clone" in outcome
         ? { ...message, launch: { ...(outcome.made_inode === null ? unmade : message.launch), clone: outcome.clone, ...(outcome.made_inode ? { made_folder: true as const, made_inode: outcome.made_inode } : {}) } }
         : "error" in outcome
           ? { ...message, launch: { ...message.launch, error: outcome.error, ...withPicks(message.launch, outcome) } }
-          : { ...message, launch: { ...message.launch, deleted_at: outcome.deleted_at } };
+          : { ...message, launch: { ...kept, deleted_at: outcome.deleted_at } };
     this.appendMessage(next, this.stamp());
     return next;
   }

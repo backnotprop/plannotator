@@ -96,8 +96,8 @@ afterAll(async () => {
 
 interface Agent { server: InboxServer; host: string; session: string; launch: string; ref: string; thread: string; name: string }
 
-/** An agent started from New message on `server`, in harbor, that answered once and is at rest. */
-async function started(server: InboxServer, name: string, host = "antigravity"): Promise<Agent> {
+/** An agent started from New message on `server`, in harbor, that answered once (unless told not to) and is at rest. */
+async function started(server: InboxServer, name: string, host = "antigravity", answers = true): Promise<Agent> {
   const project = server.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
   const sent = (await (await post(server, "/api/inbox/messages", { to: { launch: { agent: host, project_id: project.id } }, body: `First job, ${name}.`, thread_name: name, idempotency_key: `start-${name}` })).json()) as Json;
   if (!sent.thread_id) throw new Error(`${name} did not start: ${JSON.stringify(sent)}`);
@@ -105,6 +105,7 @@ async function started(server: InboxServer, name: string, host = "antigravity"):
   await waitFor(`${name}: started`, async () => !!(await first()).delivery, 30_000);
   const { to, launch } = await first();
   const agent = { server, host, session: to!.session, launch: launch!.id, ref: launch!.session_ref!, thread: sent.thread_id as string, name };
+  if (!answers) return agent;
   if (host === "antigravity") await say(server, { project_path: join(root, "harbor"), reply_to: agent.thread, body: "Done.", agent_session: agent.session, agent_host: host });
   else await waitFor(`${name}: answered`, async () => (await thread(server, agent.thread)).messages.length > 1, 30_000);
   return agent;
@@ -220,3 +221,55 @@ test("a Claude Code the Inbox started that stopped polling is offered and starte
   expect(await inTo(other, "own")).toEqual([]);
   expect((await post(b, "/api/inbox/messages", { to: { host: other.host, session: other.session }, body: "Still there?", idempotency_key: "deleted-1" })).status).toBe(409);
 }, 300_000);
+
+test("an agent the Inbox started that has written nothing yet is in the @ list, and a tag wakes it once, here and from a linked computer", async () => {
+  for (const place of PLACES) {
+    const other = await started(place === "own" ? b : a, `Asks ${place}`);
+    const agent = await started(b, `Silent ${place}`, "antigravity", false);
+    const { server } = other;
+    const rows = async () => ((await getJson(server, `/api/inbox/threads/${other.thread}/taggable`)).sessions as Json[]).filter((row) => row.session === agent.session);
+    await waitFor(`${place}: listed`, async () => (await rows()).length > 0, 60_000);
+    expect(await rows()).toMatchObject([{ kind: "live", host: "antigravity", label: agent.name, started: true, taggable: true, ...(place === "own" ? {} : { machine: B }) }]);
+    const words = `Look at this too, ${place}.`;
+    const last = (await thread(server, other.thread)).messages.at(-1) as InboxMessage;
+    const sent = await post(server, `/api/inbox/messages/${last.id}/reply`, { words, tags: [{ host: agent.host, session: agent.session, ...(place === "own" ? {} : { machine: B }) }], idempotency_key: words });
+    expect([place, sent.status, sent.status === 200 ? null : await sent.text()]).toEqual([place, 200, null]);
+    await waitFor(`${place}: its turn`, () => turnsOf(agent, words).length > 0, 90_000);
+    await Bun.sleep(1_500);
+    expect(turnsOf(agent, words).length).toBe(1);
+  }
+}, 400_000);
+
+test("a reply that starts two agents starts each once with its files when the Send is repeated, and one refused start sends nothing, here and from a linked computer", async () => {
+  for (const place of PLACES) {
+    const asker = await started(b, `Starts ${place}`);
+    const { server, at } = from(asker, place);
+    const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+    const last = (await thread(b, asker.thread)).messages.at(-1) as InboxMessage;
+    const { upload } = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&idempotency_key=${crypto.randomUUID()}&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
+    const start = (label: string, project_id = project.id) => ({ label, launch: { agent: "antigravity", project_id } });
+    const send = (key: string, starts: Json[]) =>
+      post(server, `${at}/messages/${last.id}/reply`, { words: `Two more, ${place}.`, uploads: [upload.upload_id], starts, idempotency_key: key, seen_through_seq: Number.MAX_SAFE_INTEGER });
+    const made = () => agy.rpc("session/new").length;
+    const [messages, sessions] = [(await thread(b, asker.thread)).messages.length, made()];
+
+    const refused = await send(`refused-${place}`, [start("New Antigravity"), start("New Antigravity (gone)", "prj_gone")]);
+    expect([place, ((await refused.json()) as Json).code]).toEqual([place, "project_not_found"]);
+    await Bun.sleep(1_000);
+    expect([(await thread(b, asker.thread)).messages.length, made()]).toEqual([messages, sessions]);
+
+    const both = [start("New Antigravity"), start("New Antigravity 2")];
+    const sent = await send(`two-${place}`, both);
+    expect([place, sent.status, sent.status === 200 ? null : await sent.text()]).toEqual([place, 200, null]);
+    const own = async () => ((await thread(b, asker.thread)).messages as InboxMessage[]).filter((m) => m.started_with);
+    await waitFor(`${place}: both started`, async () => (await own()).filter((m) => m.delivery).length === 2, 90_000);
+    expect((await send(`two-${place}`, both)).status).toBe(200);
+    await Bun.sleep(1_500);
+    expect([(await own()).length, made()]).toEqual([2, sessions + 2]);
+    for (const message of await own()) {
+      const turns = turnsOf({ ...asker, ref: message.launch!.session_ref! }, `Two more, ${place}.`);
+      expect(turns.length).toBe(1);
+      expect(turns[0]).toContain("Attached: chart.txt");
+    }
+  }
+}, 400_000);

@@ -43,6 +43,9 @@ type Fixture = {
   speech: string[];
 };
 
+/** The clock of every line here: a real one would change the file on each run. */
+const NOW = Date.parse('2026-11-23T10:05:00.000Z');
+
 /** The time words, marked: the phone's own go where `T(…)` stands. */
 const time = (iso: string) => `T(${iso})`;
 
@@ -51,7 +54,7 @@ const person = (label: string): MentionPerson => ({ id: label, kind: 'agent', la
 export function writingVectors(about: string): unknown {
   const fixture = JSON.parse(readRepoText(WRITING_FIXTURE)) as Fixture;
   const taggable = fixture.taggable.map((input) => {
-    const options = tagOptions(input.model, input.owner, input.project, time);
+    const options = tagOptions(input.model, input.owner, input.project, time, NOW);
     // Each row tagged in turn, the owner among them: the reply's tags leave the owner out, in the order typed; it goes as `recipient_tag`.
     const owner = input.owner ?? input.model.owner?.session ?? null;
     const send = tagsToSend([...options.map((o) => o.id)].reverse(), options, owner);
@@ -68,7 +71,7 @@ export function writingVectors(about: string): unknown {
     const line = tagDeliveryLine(input.tag, input.name, undefined, time);
     return { ...input, line: { state: line.state, text: line.text } };
   });
-  const acks = fixture.acks.map((input) => ({ ...input, line: ackPillLine(input.ack, input.agent, input.wakes, time, undefined, Date.parse('2026-11-23T10:05:00.000Z'), input.shipping) }));
+  const acks = fixture.acks.map((input) => ({ ...input, line: ackPillLine(input.ack, input.agent, input.wakes, time, undefined, NOW, input.shipping) }));
   const takeBack = fixture.takeBack.map((input) => {
     const messages = input.threads.map(([kind, extra], i) => ({ id: `msg_T${i}`, thread_id: 'msg_T0', author: kind === 'person' ? { kind: 'person' } : { kind: 'agent', host: 'pi', session: 'ses_a' }, body: 'words', ...(extra ?? {}) }) as unknown as InboxMessageWire);
     return { ...input, offered: takeBackOffered(messages[input.at]!, messages.length === 1) };

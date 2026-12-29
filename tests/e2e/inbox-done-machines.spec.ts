@@ -134,12 +134,12 @@ async function hoverAct(page: Page, id: string, action: 'done' | 'not-done'): Pr
   await row(page, id).first().hover();
   await page.locator(`.ib-rw[data-row="${id}"] [data-row-${action}]`).click();
 }
-/** In the Done list, or not; back on All after. */
+/** In the Done list and out of All, or the other way round; back on All after. */
 async function inDone(page: Page, id: string, is: boolean): Promise<void> {
   await view(page, 'done');
   await expect(row(page, id)).toHaveCount(is ? 1 : 0, { timeout: 15_000 });
   await all(page);
-  await expect(row(page, id)).toHaveCount(1);
+  await expect(row(page, id)).toHaveCount(is ? 0 : 1);
 }
 const openQuestions = async (m: Machine, id: string) =>
   (await read<{ sections: { threads: { thread_id: string; questions: { open: number } }[] }[] }>(m, '/api/inbox/threads')).sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.questions.open;
@@ -162,6 +162,7 @@ async function roundTrip(page: Page, viewer: Machine, home: Machine, agent: SimA
 
   await hoverAct(page, id, 'done');
   await inDone(page, id, true);
+  await view(page, 'done');
   await hoverAct(page, id, 'not-done');
   await expect.poll(() => openQuestions(home, id)).toBe(1);
   await inDone(page, id, false);
@@ -170,18 +171,7 @@ async function roundTrip(page: Page, viewer: Machine, home: Machine, agent: SimA
   await inDone(page, id, true);
   await agent.send({ project_path, reply_to: id, body: 'The retry budget changed.' });
   await onScreen(page, viewer, id);
-  await inDone(page, id, true);
-  await agent.send({ project_path, reply_to: id, body: asks('Raise the budget too?') });
-  await expect.poll(() => openQuestions(viewer, id).then((n) => n ?? openQuestions(home, id))).toBe(1);
-  await page.reload();
-  await expect(row(page, id).first()).toBeVisible();
-  await expect.poll(async () => {
-    await page.reload();
-    await view(page, 'done');
-    await page.waitForTimeout(800);
-    return row(page, id).count();
-  }, { timeout: 30_000 }).toBe(0);
-  await all(page);
+  await inDone(page, id, false);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -269,7 +259,7 @@ test('4. Laptop away: the press waits for it, the row is in Done here, and it la
   await start(laptop);
   await expect.poll(() => stateOf(studio, laptop), { timeout: 45_000 }).toBe('online');
   await expect.poll(() => doneOn(laptop).includes(id), { timeout: 45_000 }).toBe(true);
-  await onScreen(onStudio, studio, id);
+  await onStudio.reload();
   await inDone(onStudio, id, true);
   expect(errors).toEqual([]);
 });
