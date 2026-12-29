@@ -2644,8 +2644,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-att-text:has(.ib-card-words) { flex: 1 1 auto; }
 :is(.ib-kd, .ib-ch, .ib-art-kd):has(> .ib-card-words) { position: relative; color: transparent; }
 .ib-card-words { position: absolute; inset: 0; overflow: hidden; color: var(--primary); }
-.ib-card-words > span { display: block; }
-.ib-card-words > span > span { display: block; height: 1lh; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ib-card-words > span, .ib-card-words > span > span { display: block; height: 100%; overflow: hidden; }
+.ib-card-words > span > span { text-overflow: ellipsis; white-space: pre; }
+.ib-card-words > canvas { position: absolute; top: 0; left: 0; }
 .ib-card-build { position: absolute; inset: 0; opacity: 0; color: var(--primary); pointer-events: none; }
 .ib-card-build canvas { display: block; }
 .ib-live-presence { position: absolute; top: 0; left: 0; width: 8px; opacity: 0; transition: opacity 150ms ease-out; }

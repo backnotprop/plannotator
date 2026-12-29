@@ -11,7 +11,7 @@ const PITCH = 4.2;
 /** The words are built over the first steps, then stand whole for the rest. */
 const WORD_STEPS = 22;
 const WORD_BUILT = 14;
-const BRAILLE = '⠁⠃⠇⠋⠏⠟⠿⠷⠾⠽⠵⠞⠗⠕⠎⠍⠊⠑⠙⠛';
+const LETTER_PITCH = 3.1;
 const FADE = { duration: 200, easing: 'ease-out', fill: 'forwards' } as const;
 const BUILD = { duration: 600, easing: 'cubic-bezier(0.77, 0, 0.175, 1)' } as const;
 
@@ -148,27 +148,70 @@ export function CardDots({ card: { working } }: { card: FileCard }) {
   );
 }
 
-/** Inside the line under a file's name, over its own words while the file is worked on: who does it, or those words when nobody is named, built from dots again and again. */
+/** Dots in the place of each letter not there yet, one picture a step, the first at the bottom (`moveDots`). `letters`: where each stands in the line. */
+function drawLetters(pen: CanvasRenderingContext2D, color: string, height: number, letters: readonly { x: number; w: number }[], there: (step: number) => number): void {
+  pen.fillStyle = color;
+  pen.beginPath();
+  for (let step = 0; step < WORD_BUILT; step += 1)
+    for (const { x, w } of letters.slice(there(step))) {
+      if (w === 0) continue;
+      const cols = Math.max(1, Math.round(w / LETTER_PITCH));
+      for (let i = 0; i < cols * 3; i += 1) {
+        if (Math.random() < 0.45) continue;
+        dot(pen, x + w / 2 + ((i % cols) - (cols - 1) / 2) * LETTER_PITCH, (WORD_STEPS - step + 0.5) * height + 0.5 + (Math.floor(i / cols) - 1) * LETTER_PITCH, 0.75);
+      }
+    }
+  pen.fill();
+}
+
+/**
+ * Inside the line under a file's name, over its own words while the file is worked on: who does it, or those words when
+ * nobody is named, built from dots again and again. The text is laid out once and stands still: a window over it opens
+ * letter by letter (it and the text move against each other), and the dots are a canvas of their own.
+ */
 export function CardWords({ card: { working, agent, reads }, own }: { card: FileCard; own: string }) {
-  const strip = useRef<HTMLSpanElement>(null);
+  const root = useRef<HTMLSpanElement>(null);
   const text = agent ? `${agent.name} · ${reads ? 'reading' : 'editing'}` : own;
-  const rows = useMemo(
-    () => (!working ? [] : reduced() ? [text] : Array.from({ length: WORD_STEPS }, (_, step) => Array.from(text, (letter, i) => (letter === ' ' || i < (step / WORD_BUILT) * text.length ? letter : BRAILLE[Math.floor(Math.random() * BRAILLE.length)])).join(''))),
-    [working, text],
-  );
   useLayoutEffect(() => {
-    if (rows.length < 2) return;
-    const moving = strip.current?.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }], { duration: STEP_MS * rows.length, iterations: Infinity, easing: `steps(${rows.length})` });
-    return () => moving?.cancel();
-  }, [rows]);
+    const el = root.current;
+    const [open, canvas] = [el?.firstElementChild, el?.querySelector('canvas')];
+    const words = open?.firstElementChild;
+    if (!el || !open || !canvas || !(words?.firstChild instanceof Text) || reduced()) return;
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    const all = [...text.matchAll(/./gsu)].map(({ 0: letter, index }) => {
+      range.setStart(words.firstChild!, index);
+      range.setEnd(words.firstChild!, index + letter.length);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left - box.left, w: letter === ' ' || rect.right > box.right ? 0 : rect.width };
+    });
+    const there = (step: number) => Math.ceil((step / WORD_BUILT) * all.length);
+    const whole = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio;
+    const height = Math.ceil(box.height * devicePixelRatio) / devicePixelRatio;
+    const dots = moveDots(canvas, { width: box.width, height, by: height, steps: WORD_STEPS }, (pen) =>
+      drawLetters(pen, getComputedStyle(canvas).color, height, all, there),
+    );
+    const width = whole(box.width);
+    const steps = (way: 1 | -1) =>
+      Array.from({ length: WORD_STEPS + 1 }, (_, step) => {
+        const next = all[there(step)];
+        return { transform: `translateX(${way * (step < WORD_BUILT && next ? whole(next.x) - width : 0)}px)`, easing: 'step-end' };
+      });
+    const timing = { duration: STEP_MS * WORD_STEPS, iterations: Infinity };
+    const running = [dots, open.animate(steps(1), timing), words.animate(steps(-1), timing)];
+    const now = document.timeline.currentTime;
+    for (const each of running) if (each) each.startTime = now;
+    return () => {
+      for (const each of running) each?.cancel();
+    };
+  }, [working, text]);
   if (!working) return null;
   return (
-    <span className="ib-card-words" aria-hidden="true">
-      <span ref={strip}>
-        {rows.map((row, i) => (
-          <span key={i}>{row}</span>
-        ))}
+    <span ref={root} className="ib-card-words" aria-hidden="true">
+      <span>
+        <span>{text}</span>
       </span>
+      {!reduced() && <canvas />}
     </span>
   );
 }
