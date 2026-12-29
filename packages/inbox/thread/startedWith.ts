@@ -24,7 +24,7 @@ export function threadWithStarts(thread: InboxThread): ThreadWithStarts {
   const here = new Set(thread.messages.map((m) => m.id));
   for (const message of thread.messages) {
     if (!message.started_with) continue;
-    const under = here.has(message.started_with.reply) ? message.started_with.reply : message.id;
+    const under = !message.started_with.own && here.has(message.started_with.reply) ? message.started_with.reply : message.id;
     if (under !== message.id) replyOf.set(message.id, under);
     starts.set(under, [...(starts.get(under) ?? []), message]);
   }

@@ -716,7 +716,7 @@ for (const width of [1440, 390]) {
       await compose.goto(studio.url);
       const band = compose.getByRole('region', { name: 'Desktop notifications' }).getByRole('button', { name: 'Hide' });
       if (await band.isVisible().catch(() => false)) await band.click();
-      await compose.locator(`${width < 768 ? '.ib-lhead' : '.ib-side'} [data-open-compose]`).first().click();
+      await compose.locator(`${width < 768 ? '.ib-lhead' : '[data-window-strip]'} [data-open-compose]`).first().click();
       const dialog = compose.locator('dialog[data-compose]');
       await dialog.locator('[data-compose-attach]').setInputFiles([
         file('hero-direction-long-name.jpg', jpeg(329 * kb), 'image/jpeg'),

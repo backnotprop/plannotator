@@ -4,8 +4,8 @@ import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import type { TagMode } from '../api';
 import type { TagOption } from '../tags';
-import type { SwarmAddLink } from '../swarm/MakeSwarm';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
+import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddOffer, type SwarmAddLink } from '../swarm/MakeSwarm';
 import { RunLine } from './RunLine';
 import { TagModeNote } from './TagPicker';
 
@@ -19,15 +19,17 @@ export function ReplyTagNote({ id, tagged, mode, onMode, focusField, swarm }: { 
   return (
     <div id={id}>
       <TagModeNote tagged={tagged.filter((t) => !isNewAgent(t))} mode={mode} swarm={swarm} onMode={switchTo} />
-      <StartNote tagged={tagged} />
+      <StartNote tagged={tagged} swarm={swarm} />
     </div>
   );
 }
 
 /** Under the box: what Send starts. "Starts Claude Code and Codex in ledger when you send". */
-function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
+function StartNote({ tagged, swarm }: { tagged: readonly TagOption[]; swarm?: SwarmAddLink }) {
   const starts = tagged.filter(isNewAgent);
   if (starts.length === 0) return null;
+  // With only new agents named, their line offers what the add line does (swarm/MakeSwarm.tsx).
+  const offer = tagged.length === starts.length ? swarmAddOffer(swarm, tagged, 'ask') : null;
   const folders = new Map<string, NewAgent[]>();
   for (const one of starts) folders.set(one.start.folder.name, [...(folders.get(one.start.folder.name) ?? []), one]);
   const parts = [...folders].map(([folder, list]) => {
@@ -47,18 +49,46 @@ function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
           </span>
         ))}{' '}
         {starts[0]!.start.asleep ? "when its computer is back" : 'when you send'}
+        {offer?.armed && SWARM_ADD_AFTER}
       </span>
+      {offer && (
+        <span className="ib-tg-mode-opt">
+          <span className="ib-tg-mode-sep" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="ib-tg-mode-link" data-tag-make-swarm={offer.armed ? 'on' : 'off'} onClick={offer.toggle}>
+            {offer.armed ? 'Just start' : MAKE_SWARM_WORDS}
+          </button>
+        </span>
+      )}
     </p>
   );
 }
 
-/** Under a sent reply (`of`): each agent it started, while it is the last message or one still waits. Its start and a start that failed read as any launch's run line. */
+/** Under the reply that asked for it: the thread was not made a swarm. Its words and its agents went all the same. */
+function NoSwarm({ why }: { why: NonNullable<NonNullable<InboxMessageWire['started_with']>['no_swarm']> }) {
+  return (
+    <li className="ib-tg-noswarm" data-no-swarm={why} role="status">
+      <Icon name="warn" size={14} />
+      <span className="ib-dl-text">{why === 'too_few_agents' ? 'Not made a swarm: no other agent here is running' : 'Not made a swarm'}</span>
+    </li>
+  );
+}
+
+/**
+ * Under a sent reply (`of`): each agent it started. Its start and a start that failed read as any launch's run line. Gone once
+ * a later message is sent and all have started, but for a swarm that was refused.
+ */
 export function StartedLines({ of, starts: all, last, machine, machineName, onChanged }: { of: string; starts: ReadonlyMap<string, readonly InboxMessageWire[]>; last: boolean; machine: string | null; machineName: string | null; onChanged: () => void }) {
-  const starts = all.get(of);
-  if (!starts || !(last || starts.some((m) => !m.delivery))) return null;
+  const starts = all.get(of) ?? [];
+  const noSwarm = starts[0]?.started_with?.no_swarm;
+  // A start with no reply above it (`own`) is a message itself: once delivered, its own line says so.
+  const lines = (last && !starts[0]?.started_with?.own) || starts.some((m) => !m.delivery) ? starts : [];
+  if (!noSwarm && lines.length === 0) return null;
   return (
     <ul className="ib-tg-dl" data-started-lines="">
-      {starts.map((message) => {
+      {noSwarm && <NoSwarm why={noSwarm} />}
+      {lines.map((message) => {
         const run = message.start_run;
         const name = message.started_with!.label.replace(/^New /, '');
         const ending = !message.delivery && !!message.launch?.ending_at;

@@ -7,11 +7,13 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { standingReplyDraftTags } from '@plannotator/core/inbox-reply-draft';
 import { setWriteIdleForTests } from './apiWrite';
+import { adoptSwarmOn } from './swarm/swarmOn';
 import { LIMIT, THREAD, ThreadPane, busy, hasDom, inbox, leave, mount, pressSend, replyPosts, settle, startInbox, state, stopInbox, stored, threadNow, until } from './sendAlwaysEnds.fixtures';
 
 const realInterval = globalThis.setInterval;
 let agents: { agent: string; name: string }[];
-let sent: { words: string; starts?: { label: string }[] }[];
+let sent: { words: string; starts?: { label: string }[]; swarm?: true; tags?: { session: string }[] }[];
+let made: number;
 let hold: Promise<void> | null;
 let tags: unknown;
 
@@ -23,6 +25,7 @@ beforeEach(() => {
   setWriteIdleForTests(null);
   agents = [{ agent: 'codex', name: 'Codex' }];
   sent = [];
+  made = 0;
   hold = null;
   tags = [];
   // The launch block is read again every 30 s.
@@ -35,7 +38,8 @@ beforeEach(() => {
       sent.push(JSON.parse(String(init!.body)));
       if (hold) await hold;
     }
-    if (path.endsWith('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_a' }, sessions: [{ session: 'ses_a', host: 'claude-code', kind: 'live', name: null, project: { id: 'prj_1', name: 'harbor', root: '/work/harbor' }, started_at: null, last_at: '2026-11-27T10:02:00.000Z', busy: false, idle_since: null, taggable: true, owner: true, wrote_thread: true }] });
+    if (path.endsWith('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_a' }, sessions: [{ session: 'ses_a', host: 'claude-code', kind: 'live', name: null, project: { id: 'prj_1', name: 'harbor', root: '/work/harbor' }, started_at: null, last_at: '2026-11-27T10:02:00.000Z', busy: false, idle_since: null, taggable: true, owner: true, wrote_thread: true }, { session: 'ses_pi', host: 'pi', kind: 'live', name: null, project: { id: 'prj_1', name: 'harbor', root: '/work/harbor' }, started_at: null, last_at: '2026-11-27T10:02:00.000Z', busy: false, idle_since: null, taggable: true, wakes: true }] });
+    if (path.endsWith('/swarm/start')) made += 1;
     if (path.endsWith('/draft') && post) tags = JSON.parse(String(init!.body)).tags ?? tags;
     const answer = await inner(input, init);
     if (path.endsWith('/draft')) {
@@ -165,6 +169,36 @@ test.skipIf(!hasDom)('a refused Send whose box was opened for the next words mea
   await pressSend(el);
   await until(() => sent.length === 2, LIMIT * 8);
   expect([sent[1]?.words, labels(1)]).toEqual(['Please @New Codex write the notes.', ['New Codex']]);
+});
+
+test.skipIf(!hasDom)('Send makes a swarm only while the line under the box says so: not once an asked agent took the offer away', async () => {
+  adoptSwarmOn(true);
+  try {
+    const el = await openBox();
+    const offer = () => document.querySelector<HTMLButtonElement>('[data-tag-make-swarm]');
+    await pick(el, 'Please');
+    act(() => offer()!.click());
+    expect(offer()!.dataset.tagMakeSwarm).toBe('on');
+    await write(el, `${field(el).value} @pi`);
+    await until(() => !!document.querySelector('[data-tag-option="ses_pi"]'), 3000);
+    await act(async () => void document.querySelector('[data-tag-option="ses_pi"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    await act(async () => void document.querySelector<HTMLElement>('[data-tag-option="ses_pi"]')?.click());
+    await until(() => !!document.querySelector('[data-tag-mode="ask"]'), 3000);
+    expect(offer()).toBeNull();
+    await pressSend(el);
+    await until(() => sent.length === 1, LIMIT * 8);
+    await settle(6);
+    expect([labels(0), sent[0]!.tags?.map((t) => t.session), sent[0]!.swarm ?? null, made]).toEqual([['New Codex'], ['ses_pi'], null, 0]);
+
+    await replyAgain(el);
+    await pick(el, 'Then');
+    if (offer()!.dataset.tagMakeSwarm === 'off') act(() => offer()!.click());
+    await pressSend(el);
+    await until(() => sent.length === 2, LIMIT * 8);
+    expect([labels(1), sent[1]!.swarm]).toEqual([['New Codex'], true]);
+  } finally {
+    adoptSwarmOn(false);
+  }
 });
 
 test.skipIf(!hasDom)('a reply taken back brings its start back into the box, and the next Send starts it', async () => {

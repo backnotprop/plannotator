@@ -24,6 +24,7 @@ export function inboxSwarmContext(deps: {
   /** This computer's connection of `session` wakes it with the person's reply. */
   wakes?: (session: string) => boolean;
   tagOf?: SwarmRouteContext["tagOf"];
+  startNew?: SwarmRouteContext["startNew"];
   serverSession?: string;
 }): SwarmRouteContext {
   const { store } = deps;
@@ -41,6 +42,7 @@ export function inboxSwarmContext(deps: {
     ownSession: deps.ownSession,
     wakes: deps.wakes,
     tagOf: deps.tagOf,
+    startNew: deps.startNew,
     serverSession: deps.serverSession,
     far: {
       placeOf: async (ref) => {

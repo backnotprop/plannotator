@@ -674,7 +674,7 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
     await target.click();
     await expect(filtered.locator(`section.ib-pane[data-thread-id="${teams[1].task}"]`).first()).toBeVisible();
     await filtered.close();
-    await desktop.locator('.ib-side [data-open-compose]').click();
+    await desktop.locator('[data-window-strip] [data-open-compose]').click();
     await desktop.locator('dialog[data-compose] [data-compose-to]').first().click();
     await expect(desktop.locator(`[data-compose-session="${teams[0].worker}"]`)).toBeVisible();
     for (const team of teams) {

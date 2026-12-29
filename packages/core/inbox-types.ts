@@ -1268,9 +1268,10 @@ export interface InboxMessage {
   /**
    * On the message that carries a reply's words to a new agent it started (`@New Claude Code` in the reply box): the
    * reply, the label its words name the agent by, and its row in the `@` list (`id`), which a draft tags it by. The
-   * window draws it as that agent's line under the reply.
+   * window draws it as that agent's line under the reply. `own`: no reply came with it (a swarm's Add an agent): it is
+   * drawn as a message. `no_swarm`: the reply asked to make the thread a swarm and it was not made one, with why.
    */
-  started_with?: { reply: string; label: string; id?: string };
+  started_with?: { reply: string; label: string; id?: string; own?: true; no_swarm?: "too_few_agents" | "failed" };
   /** On the wire only: how a `started_with` agent's start stands. */
   start_run?: InboxRun | null;
   /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
@@ -5083,8 +5084,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * one the agent's computer says Delivered at once, or the reply could be taken back there and still be read.
  * `done-marks`: it takes Done and Not done on its threads (server inbox-done-route.ts).
  * `reply-starts`: it starts the new agents a reply names (`starts`). An older one would drop them without a word.
+ * `swarm-starts`: it starts new agents as members of a swarm: `starts` on a new thread, `launch` on `swarm/add`, `swarm`
+ * on a reply. An older one refuses the first two and drops the third.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "reply-starts", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks", "wakes-together", "done-marks"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "reply-starts", "swarm-starts", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks", "wakes-together", "done-marks"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

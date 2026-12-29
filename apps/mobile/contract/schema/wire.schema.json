@@ -7185,6 +7185,18 @@
             },
             "id": {
               "type": "string"
+            },
+            "own": {
+              "type": "boolean",
+              "const": true
+            },
+            "no_swarm": {
+              "type": "string",
+              "enum": [
+                "failed",
+                "too_few_agents"
+              ],
+              "x-open": true
             }
           },
           "required": [
@@ -10635,6 +10647,10 @@
         },
         "joined": {
           "type": "boolean"
+        },
+        "not_started": {
+          "type": "boolean",
+          "const": true
         },
         "state": {
           "anyOf": [

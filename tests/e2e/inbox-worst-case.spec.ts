@@ -304,7 +304,7 @@ test('things that grow: the reply chooser with 50 sessions, the compose To picke
   // button is off since approval "inbox-acknowledge"): the list starts inside the window and scrolls.
   const { context, page } = await open(browser, WIDTHS[2]!, `thread=${world.seed.threads.kitchen}`);
   try {
-    await page.locator('.ib-side [data-open-compose]').click();
+    await page.locator('[data-window-strip] [data-open-compose]').click();
     const dialog = page.locator('dialog[data-compose]');
     const to = dialog.locator('.ib-cp-tobtn');
     await expect(to).not.toHaveAttribute('data-loading', '', { timeout: 20_000 });

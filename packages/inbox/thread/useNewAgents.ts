@@ -8,10 +8,10 @@ import { isStartRow } from './replyStart';
 
 /**
  * The thread's computer's launch block, read while its reply box can start agents or the asked session ended. `on`: the
- * box offers new agents, which an older Inbox there, a swarm and a coordinator's chat do not take.
+ * box offers new agents, which an older Inbox there and a coordinator's chat do not take.
  */
 export function useThreadLaunches(thread: InboxThread, machine: MachineView | null, at: { resolved: boolean; ended: boolean; open: boolean; off: boolean; draft: readonly { session: string }[] | undefined }) {
-  const on = !at.resolved && !at.off && !thread.swarm && (!machine || (machine.marks ?? []).includes('reply-starts'));
+  const on = !at.resolved && !at.off && (!machine || (machine.marks ?? []).includes(thread.swarm ? 'swarm-starts' : 'reply-starts'));
   const block = useReplyLaunchBlock(!at.resolved && (at.ended || (on && (at.open || !!at.draft?.some((tag) => isStartRow(tag.session))))), machine);
   return { block, on, asleep: !!machine && machine.state !== 'online' };
 }

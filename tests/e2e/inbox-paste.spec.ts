@@ -166,7 +166,7 @@ test('compose: a pasted screenshot attaches with a dated name and rides the Send
   await page.goto(world.url);
   await expect(page.locator(`[data-thread-id="${world.threadId}"]`).first()).toBeVisible();
   const picture = await screenshotBytes(page, { x: 0, y: 0, width: 760, height: 420 });
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const dialog = page.locator('dialog[data-compose]');
   // A plain New message opens with To empty and focus on To: pick the session; focus moves to the message.
   const to = dialog.locator('.ib-cp-tobtn');

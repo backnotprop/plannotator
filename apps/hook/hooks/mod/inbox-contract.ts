@@ -2329,13 +2329,23 @@ export interface InboxHerdrPlace {
 }
 
 /** Where a session lives, as its connection says (INBOX_PLACE_POLL_FIELD). */
-export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string }
+export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string; hc?: InboxHcTerminal }
+
+/**
+ * A terminal that herdr-core (`hc`) runs, by its HC_TERMINAL_ID on the core at HC_TERMINAL_SOCKET. It rides on the
+ * terminal's own name, not as a kind of its own: an older Inbox still reads that name.
+ */
+export interface InboxHcTerminal {
+  terminal: string
+  socket: string
+}
 
 const REX_ID_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REX_SESSION_ID = new RegExp(`^session:${REX_ID_UUID}$`)
 const REX_BLOCK_ID = new RegExp(`^block:${REX_ID_UUID}$`)
 const HERDR_PANE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
 const HERDR_SOCKET = /^\/[^\u0000-\u001f\u007f]{1,1000}$/
+const HC_TERMINAL = /^t[0-9]{1,10}$/
 const TERMINAL_APP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/
 
 /** A place as a poll carried it, by its kind's own fields and nothing else; else null. */
@@ -2347,7 +2357,12 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
     return { kind: 'herdr', pane: place.pane, ...(typeof place.socket === 'string' && HERDR_SOCKET.test(place.socket) ? { socket: place.socket } : {}) }
   }
   if (place.kind === 'conductor') return { kind: 'conductor' }
-  if (place.kind === 'terminal') return typeof place.app === 'string' && TERMINAL_APP.test(place.app) ? { kind: 'terminal', app: place.app } : null
+  if (place.kind === 'terminal') {
+    if (typeof place.app !== 'string' || !TERMINAL_APP.test(place.app)) return null
+    const hc = place.hc as { terminal?: unknown; socket?: unknown } | null | undefined
+    const known = typeof hc?.terminal === 'string' && HC_TERMINAL.test(hc.terminal) && typeof hc.socket === 'string' && HERDR_SOCKET.test(hc.socket)
+    return { kind: 'terminal', app: place.app, ...(known ? { hc: { terminal: hc.terminal as string, socket: hc.socket as string } } : {}) }
+  }
   if (place.kind !== 'rex' || typeof place.block !== 'string' || !REX_BLOCK_ID.test(place.block)) return null
   if (place.session === undefined) return { kind: 'rex', block: place.block }
   return typeof place.session === 'string' && REX_SESSION_ID.test(place.session) ? { kind: 'rex', session: place.session, block: place.block } : null
@@ -2360,7 +2375,8 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
  * directly (TERM_PROGRAM is `rex`; REX_SERVER is never read). A tmux inside
  * either sets its own TERM_PROGRAM, and then it is that terminal, never their
  * pane: closing the pane would not end what runs in tmux. Then Conductor, and
- * any other terminal by the name it gives itself. Null when nothing says, and
+ * any other terminal by the name it gives itself, with its herdr-core id when
+ * that runs it (never inside a tmux there). Null when nothing says, and
  * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test run
  * from a pane never sends the person's pane.
  */
@@ -2371,6 +2387,8 @@ export function inboxPlaceFromEnv(env: {
   HERDR_ENV?: string | undefined
   HERDR_PANE_ID?: string | undefined
   HERDR_SOCKET_PATH?: string | undefined
+  HC_TERMINAL_ID?: string | undefined
+  HC_TERMINAL_SOCKET?: string | undefined
   CONDUCTOR_WORKSPACE_ID?: string | undefined
   NODE_ENV?: string | undefined
   PLANNOTATOR_TEST_SANDBOX?: string | undefined
@@ -2380,7 +2398,7 @@ export function inboxPlaceFromEnv(env: {
   if (app !== 'tmux' && env.HERDR_ENV === '1' && env.HERDR_PANE_ID) return parseInboxPlace({ kind: 'herdr', pane: env.HERDR_PANE_ID, socket: env.HERDR_SOCKET_PATH })
   if (app === 'rex') return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
   if (env.CONDUCTOR_WORKSPACE_ID) return { kind: 'conductor' }
-  return parseInboxPlace({ kind: 'terminal', app })
+  return parseInboxPlace({ kind: 'terminal', app, ...(app !== 'tmux' && env.HC_TERMINAL_ID ? { hc: { terminal: env.HC_TERMINAL_ID, socket: env.HC_TERMINAL_SOCKET } } : {}) })
 }
 
 /**
