@@ -3840,34 +3840,34 @@ export class InboxStore {
   }
 
   /**
-   * An agent that owes the person something in the thread, so `session`'s Done would lose it: one that has not got words
-   * of theirs yet (`session` too), or another one they wrote to that has not written since: one they tagged, or whom
-   * their last word went to.
+   * An agent that keeps `session` from moving the thread to Done: per message of the person's and each session it was
+   * for (its owner, its tags), one that never got the words, or another one that has not answered them (written since,
+   * or its own Done): while it runs, and once it ended only until any agent has written since. One the person removed
+   * after the message holds nothing.
    */
-  agentOwing(threadId: string, session: string | null): { session: string; name: string | null; got: boolean } | null {
-    const wrote = new Set<string>();
+  agentOwing(threadId: string, session: string | null, live: (session: string) => boolean): { session: string; name: string | null; got: boolean } | null {
+    const answered = new Set<string>();
     const messages = this.threadMessages(threadId);
-    let last = true;
+    const removed = this.removedFrom(threadId);
+    const mark = this.agentDoneMark(threadId);
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;
       if (m.author.kind === "agent") {
-        if (m.author.session) wrote.add(m.author.session);
-        last = false;
+        answered.add(m.author.session ?? "");
         continue;
       }
       if (!isInboxPersonSend(m) || m.taken_back_at || m.passed_on) continue;
-      const owner = m.to?.session ?? this.askedSession(m);
-      if (owner) {
-        const got = !this.pendingFor(m, owner, {});
-        const asked = m.to ?? (m.reply_to ? this.messages.get(m.reply_to)?.author : undefined);
-        if (!got || (last && owner !== session)) return { session: owner, name: asked && "host" in asked ? (("name" in asked ? asked.name : null) ?? asked.host ?? null) : null, got };
+      const author = m.reply_to ? this.messages.get(m.reply_to)?.author : undefined;
+      const asked = author?.kind === "agent" ? author : null;
+      const owner = m.to ?? (asked?.session ? { session: asked.session, host: asked.host, name: asked.name } : null);
+      const tags = (m.tags ?? []).filter((tag) => tag.session !== owner?.session && !tag.handed_away);
+      for (const one of owner ? [owner, ...tags] : tags) {
+        const removal = removed.get(one.session);
+        if (removal && removal.at >= m.created_at) continue;
+        const got = !this.pendingFor(m, one.session, {}) || this.hadBy(m.id, one.session) || !!tagOf(m, one.session)?.read_at;
+        const settled = one.session === session || answered.has(one.session) || (mark?.session === one.session && mark.at > m.created_at) || (!live(one.session) && answered.size > 0);
+        if (!got || !settled) return { session: one.session, name: ("name" in one ? one.name : null) ?? (one.host && (INBOX_HOST_NAMES[one.host] ?? one.host)), got };
       }
-      for (const tag of m.tags ?? []) {
-        if (tag.session === owner || tag.handed_away) continue;
-        const got = !!tag.read_at || !this.pendingFor(m, tag.session, {});
-        if (!got || (tag.session !== session && !wrote.has(tag.session))) return { session: tag.session, name: tag.name ?? tag.host, got };
-      }
-      last = false;
     }
     return null;
   }

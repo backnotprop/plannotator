@@ -211,18 +211,19 @@ function thread() {
   const agent = (session: string) => ({ kind: "agent" as const, host: session === "ses_b" ? "codex" : "claude-code", session, name: session === "ses_b" ? "Codex" : "Claude Code" });
   const say = (session: string, body: string, reply_to?: string) => store.sendMessage({ project_id: project, author: agent(session), body, wakes: true, ...(reply_to ? { reply_to } : {}) }).message.id;
   const id = say("ses_a", "The index is built.");
-  const reply = (words: string, tagged = false) =>
-    store.sendReply(id, { idempotency_key: crypto.randomUUID(), words, questions: [], ...(tagged ? { tags: [{ host: "codex", session: "ses_b", name: "Codex", wakes: true }] } : {}) }).reply.id;
+  const live = new Set(["ses_a", "ses_b"]);
+  const reply = (words: string, tagged = false, on = id) =>
+    store.sendReply(on, { idempotency_key: crypto.randomUUID(), words, questions: [], ...(tagged ? { tags: [{ host: "codex", session: "ses_b", name: "Codex", wakes: true }] } : {}) }).reply.id;
   const got = (message: string, session: string) => store.recordDelivery(message, { host: agent(session).host, session });
   const done = (session = "ses_a") => {
     Bun.sleepSync(2);
-    return agentDone(store, id, { session, host: null }, () => false);
+    return agentDone(store, id, { session, host: null }, (one) => live.has(one));
   };
   const inDone = () => {
     store.markRead(id, true);
     return inboxRowInDone(doneRowDecorator([], null, undefined, undefined, undefined, (thread) => store.agentDone(thread))(store.listRow(id)!));
   };
-  return { store, id, agent, say, reply, got, done, inDone };
+  return { store, id, live, agent, say, reply, got, done, inDone };
 }
 
 test("a reply still on its way holds it, also when the agent wrote after it without having got it", () => {
@@ -241,12 +242,12 @@ test("a tagged agent holds it until it has got the words and written since, also
   const asked = w.reply("Thanks. @Codex, does the French page need it?", true);
   w.got(asked, "ses_a");
   w.say("ses_b", "The French page is up.", w.id);
-  expect(w.done()).toEqual({ moved: false, text: expect.stringContaining("Codex has not got it yet") });
+  expect(w.done()).toEqual({ moved: false, text: "Not moved: the person wrote here and Codex has not got it yet. Leave the thread as it is." });
   const again = w.reply("@Codex, and the German one?", true);
   w.got(asked, "ses_b");
   w.got(again, "ses_a");
   w.got(again, "ses_b");
-  expect(w.done()).toEqual({ moved: false, text: "Not moved: the person asked Codex here, and it has not answered yet." });
+  expect(w.done()).toEqual({ moved: false, text: "Not moved: the person asked Codex here, and it has not answered yet. Leave the thread as it is." });
   w.say("ses_a", "Done on my side.", w.id);
   expect(w.done().moved).toBe(false);
   expect(w.inDone()).toBe(false);
@@ -262,6 +263,63 @@ test("the tagged agent's Done does not answer for the one the person wrote to", 
   w.got(asked, "ses_b");
   expect(w.done("ses_b").moved).toBe(false);
   expect(w.inDone()).toBe(false);
+});
+
+/** The person's words to ses_b, as a reply to its message or by its tag; ses_a writes after them. */
+function toOther(tagged: boolean, received = true) {
+  const w = thread();
+  const theirs = w.say("ses_b", "The French page is up.", w.id);
+  const asked = tagged ? w.reply("@Codex, the German one too.", true) : w.reply("The German one too.", false, theirs);
+  if (tagged) w.got(asked, "ses_a");
+  if (received) w.got(asked, "ses_b");
+  w.say("ses_a", "The index is done.", w.id);
+  return { ...w, asked };
+}
+
+for (const tagged of [false, true]) {
+  const how = tagged ? "tagged" : "replied to";
+  test(`an agent the person ${how} holds it while it runs, whoever writes after, until it writes`, () => {
+    const w = toOther(tagged);
+    expect(w.done()).toEqual({ moved: false, text: "Not moved: the person asked Codex here, and it has not answered yet. Leave the thread as it is." });
+    w.say("ses_b", "The German page is up.", w.id);
+    expect(w.done().moved).toBe(true);
+    expect(w.inDone()).toBe(true);
+  });
+
+  test(`one ${how} that ended holds it no more once an agent wrote since, but always with words it never got`, () => {
+    const w = toOther(tagged);
+    w.live.delete("ses_b");
+    expect(w.done().moved).toBe(true);
+    const last = thread();
+    last.live.delete("ses_b");
+    last.got(tagged ? last.reply("@Codex, the German one too.", true) : last.reply("The German one too.", false, last.say("ses_b", "The French page is up.", last.id)), "ses_b");
+    expect(last.done().moved).toBe(false);
+    const lost = toOther(tagged, false);
+    lost.live.delete("ses_b");
+    expect(lost.done()).toEqual({ moved: false, text: "Not moved: the person wrote here and Codex has not got it yet. Leave the thread as it is." });
+  });
+
+  test(`one ${how} and then removed from the thread by the person holds nothing`, () => {
+    const w = toOther(tagged, false);
+    w.store.removeFromThread(w.id, "ses_b");
+    expect(w.done().moved).toBe(true);
+  });
+
+  test(`one ${how} that read the words has them, with its wake still to come`, () => {
+    const w = toOther(tagged, false);
+    w.store.recordAgentRead([w.asked], "ses_b");
+    expect(w.done().text).toContain("has not answered yet");
+    expect(w.done("ses_b").moved).toBe(true);
+  });
+}
+
+test("an agent's own Done answers what the person wrote to it: another's later one is not held by it", () => {
+  const w = thread();
+  const thanks = w.reply("Thanks.");
+  w.got(thanks, "ses_a");
+  expect(w.done().moved).toBe(true);
+  w.say("ses_b", "The French page is up too.", w.id);
+  expect(w.done("ses_b").moved).toBe(true);
 });
 
 test("a checklist the same agent goes on with after its Done ends it", () => {
