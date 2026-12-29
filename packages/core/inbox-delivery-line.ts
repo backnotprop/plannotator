@@ -505,6 +505,7 @@ export function sentRowLine(name: string, wakes: boolean | undefined): string {
  */
 export function reaskRowLine(name: string, checkedAt: string | null, wakes: boolean | undefined): string {
   if (checkedAt) return `Asked ${name} to re-ask; waiting for its message.`;
+  if (name === INBOX_SCRIPT_AUTHOR_NAME) return INBOX_SCRIPT_SAVED_TEXT;
   return wakes === true ? `Re-ask queued for ${name}; it gets this as its next turn.` : `Re-ask saved for ${name}. It sees it when it next reads this thread.`;
 }
 
