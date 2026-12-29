@@ -13037,6 +13037,7 @@ button.ib-lp-line:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-ctxn-line[data-open] .ib-ctxn-row::after { content: ''; position: absolute; inset: 0 0 0 auto; width: 34px; }
 .ib-ctxn-line[data-open] .ib-ctxn-h { display: inline; font-size: var(--ib-fs-13, 13px); line-height: 20px; overflow-wrap: anywhere; }
 .ib-ctxn-line[data-open] .ib-ctxn-h > svg { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.ib-ctxn-line[data-open] .ib-ctxn-h > .ib-mk { vertical-align: -3px; margin-right: 6px; }
 .ib-ctxn-line[data-open] .ib-ctxn-h > .ib-ctxn-risk { display: inline-flex; margin-left: 6px; vertical-align: 1px; }
 .ib-ctxn-line[data-open] .ib-ctxn-chev { position: absolute; top: 11px; right: 10px; }
 .ib-ctxn-line[data-open] :is(.ib-ctxn-open, .ib-ctxn-t) { display: inline; }
