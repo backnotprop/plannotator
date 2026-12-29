@@ -3,6 +3,7 @@ import type React from 'react';
 import {
   applyMentionPick,
   mentionMatches,
+  mentionToken,
   mentionTrigger,
   survivingMentions,
   type MentionPerson,
@@ -105,8 +106,11 @@ export function useMentionAutocomplete(options: {
 
   const trigger: MentionTrigger | null = useMemo(() => {
     if (!enabled || caret === null) return null;
-    return mentionTrigger(text, caret, source?.names ?? false);
-  }, [enabled, text, caret, source?.names]);
+    const found = mentionTrigger(text, caret, source?.names ?? false);
+    if (!found || !source?.match) return found;
+    const typed = text.slice(found.from, caret);
+    return /^@\s/u.test(typed) || tagged.some((person) => typed.startsWith(`${mentionToken(person)} `)) ? null : found;
+  }, [enabled, text, caret, source?.names, source?.match, tagged]);
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
@@ -145,6 +149,7 @@ export function useMentionAutocomplete(options: {
 
   const items = useMemo(() => {
     if (!source || !trigger) return [];
+    if (source.match) return source.match(trigger.query, taggedIds);
     const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true, source.names ?? false);
     const extra = source.offer?.(trigger.query, found);
     return extra ? [...found, extra] : found;

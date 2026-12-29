@@ -252,6 +252,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
             people,
             kinds: ['agent'],
             matchDetail: false,
+            ...(tagsPart.match ? { match: (query: string, tagged: ReadonlySet<string>) => tagsPart.people(tagsPart.match!(options, query, tagged)) } : {}),
             // Only a bare `@` with nobody to offer says so; a query nobody matches closes the picker (prose after a tag).
             emptyNotice: options.length === 0 ? tagsNone : null,
             tokenClassName: TAG_TOKEN_CLASS,
@@ -263,7 +264,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         : undefined,
     [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks || !!tagsPart?.match });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
   const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });

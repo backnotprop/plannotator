@@ -194,6 +194,9 @@ import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
+import { isNewAgent, newAgents, startsToSend } from '../thread/newAgents';
+import { threadWithStarts } from '../thread/startedWith';
+import { StartedLines, StartNote } from './StartedLines';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
 import { useReplyLaunchBlock } from '../data/replyLaunch'; import { GoneWords } from '../thread/ThreadGone'; import { useGoneUntilLive } from '../thread/goneUntilLive'; import { heldEnded, sendChecksLive } from '../thread/sendChecksLive';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
@@ -276,6 +279,7 @@ import { useSideCommand } from '../ask/sideCommand';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
+import { useInboxAgentsWho } from '../agentsList';
 import { namedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
 import { measureOpenPlaces } from '../thread/openPlaces';
 import { takeMergedFiles as takeMergedFilesInto, takeOffered, takeTheirWords as takeTheirWordsInto } from '../thread/draftTakes';
@@ -303,7 +307,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
     keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
   }
-  const thread = useWithoutPromptPicks(keptRead.current.thread, runLine !== undefined);
+  const { thread: threadDrawn, starts: startedWith } = threadWithStarts(keptRead.current.thread); // the agents a reply started: lines under it, not messages
+  const thread = useWithoutPromptPicks(threadDrawn, runLine !== undefined);
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // The person answered since a list (a reply or a 👍): that list no longer waits, by the row's rule (`steps_waiting`).
@@ -548,7 +553,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const [typedTags, setTaggedIds] = useState<readonly string[]>([]);
   // What Send does with the agents tagged in the words (approval "inbox-tag-handoff", A2): an Ask until a link says otherwise.
   const [typedMode, setTagMode] = useState<TagMode>('ask');
-  const handPick = useHandOffPick(typedTags, typedMode); const { taggedIds, tagMode } = handPick; // "Hand off" in the "to" list (thread/handOffPick.ts)
+  const handPick = useHandOffPick(useMemo(() => typedTags.filter((id) => !isStartRow(id)), [typedTags]), typedMode); const { taggedIds, tagMode } = handPick; // "Hand off" in the "to" list (thread/handOffPick.ts)
   const onTagsChange = useCallback((ids: readonly string[]) => {
     setTaggedIds(tagSeam ? [] : ids); // a coordinator's chat: a tag is the agent's name in the words, never a recipient
     if (ids.length === 0) setTagMode('ask');
@@ -1095,7 +1100,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The session the ended note and the choice are about: the words', else another this Send answers that ended. */
   const asking = endedOther ?? wordsAsking;
   const askerEnded = wordsEnded || endedOther !== null;
-  const { start: replyStart, resume: replyResume } = replyStartsOf(useReplyLaunchBlock(!resolved && askerEnded, machine), thread, asking, !!machine && machine.state !== 'online');
+  const startsHere = !thread.swarm && !tagSeam && (!machine || (machine.marks ?? []).includes('reply-starts')); // `@New Claude Code` (thread/newAgents.ts)
+  const launchBlock = useReplyLaunchBlock(!resolved && (askerEnded || (startsHere && (box.open || !!replyDraft.draft?.tags?.some((tag) => isStartRow(tag.session))))), machine);
+  const { start: replyStart, resume: replyResume } = replyStartsOf(launchBlock, thread, asking, !!machine && machine.state !== 'online');
   /** Each session whose replies the choice sends on: every one of this Send's sessions that ended. */
   const endedSends = new Set([...(wordsEnded && wordsAsking ? [wordsAsking.session] : []), ...otherSessions.filter((s) => !resolved && endedOthers.has(s.session)).map((s) => s.session)]);
   // Tags (approval "inbox-tag-agents"): who the person can tag with `@`, read while the reply box is open. In a
@@ -1109,14 +1116,22 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const tagOwner = handedTo(thread) ?? wordsAsking?.session ?? taggable?.owner?.session ?? null; // handed off: the new owner, before it writes too
   const agentNames = useAgentNames();
   const authors = useThreadAuthors({ participants, thread, live, taggable, labels: sessionLabels, givenNameOf: (session) => givenName(agentNames, session), sessions, machine, renameHost: { machine, onToast, announce }, newMessage: onMessageAgent }); // who wrote each message, as the "to" list names them
-  const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames)), [taggable, tagOwner, thread.project.id, agentNames, tagSeam]); // a coordinator's chat: its own list
+  const agentsHere = useInboxAgentsWho(box.open);
+  const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames, agentsHere)), [taggable, tagOwner, thread.project.id, agentNames, agentsHere, tagSeam]); // a coordinator's chat: its own list
   // Until the list is read (or from an older Inbox) `@` is plain text.
   const swarmAdd = useSwarmAddLink(thread, participants, onChanged, (error) => onToast?.({ icon: 'warn', lead: 'Not made a swarm', detail: error })); // Swarm on: the add line's Make this a swarm
   // A kept draft keeps its tags (InboxReplyDraft.tags): the box tags them again while their `@label` stands, and each save names the box's own.
   const draftTagKey = replyDraft.draft?.tags?.map((tag) => tag.session).join('\n') ?? '';
   const draftTagIds = useMemo(() => (draftTagKey ? draftTagKey.split('\n') : undefined), [draftTagKey]);
   const tagsNamed = useRef(false);
-  const seenTags = useSeenTags(tagOpts);
+  const startHost = tagOpts.find((o) => o.owner)?.host ?? null;
+  const startOpts = useMemo(
+    () => (startsHere && !resolved ? newAgents(launchBlock, thread.project, startHost, [...typedTags, ...(draftTagIds ?? [])], !!machine && machine.state !== 'online') : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [startsHere, resolved, launchBlock, thread.project.id, startHost, typedTags, draftTagIds, machine?.state],
+  );
+  const listOpts = useMemo(() => (startOpts.length ? [...tagOpts, ...startOpts] : tagOpts), [tagOpts, startOpts]);
+  const seenTags = useSeenTags(listOpts);
   useEffect(() => {
     tagsNamed.current = false;
   }, [thread.thread_id]);
@@ -1131,22 +1146,25 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     () =>
       taggable
         ? {
-            options: tagOpts,
+            options: listOpts,
             onChange: onTagsChange,
             ...(draftTagIds && !tagSeam ? { restore: draftTagIds } : {}),
             // One line under the box (approval "inbox-tag-handoff", A2): "Asks X · Add instead · Hand off instead".
             note: tagSeam ? undefined : ({ id, tagged, focusField }: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => (
-              <TagModeNote id={id} tagged={tagged} mode={tagMode} swarm={swarmAdd.link}
+              <div id={id}>
+              <TagModeNote tagged={tagged.filter((t) => !isNewAgent(t))} mode={tagMode} swarm={swarmAdd.link}
                 onMode={(mode) => {
                   setTagMode(mode);
                   // The link pressed is gone once the line switches: focus goes back to the field, so Mod+Enter still sends.
                   focusField();
                 }}
               />
+              <StartNote tagged={tagged} />
+              </div>
             ),
           }
         : undefined,
-    [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link, draftTagIds, tagSeam],
+    [taggable, listOpts, onTagsChange, tagMode, swarmAdd.link, draftTagIds, tagSeam],
   );
   // The mode a Send of the words uses now, who it hands the thread to, and who the thread was handed to before.
   const { sendMode, handingTo, handedOff, replyName } = replyHandoff(thread, taggedIds, tagOpts, tagMode);
@@ -3195,6 +3213,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         sendMode,
         addedIds(pillExtra, rcptAgents), // picked under "Add an agent": added, as "Add instead" adds
       );
+      // The new agents the words name, on the reply that carries them: started once it is written, or nothing is sent.
+      const startIds = box.open ? typedTags.filter(isStartRow) : (draftTags ?? []).map((tag) => tag.session).filter(isStartRow);
+      const starts = startsToSend(startIds, [...listOpts, ...seenTags.values()]);
+      if (starts.length < startIds.length) return fail('A new agent in your words can’t be started here now. Remove it, or try again in a moment.');
       // The line under the sent reply names the pill's recipients as the pill does ("Claude Code (plannotator)").
       // A typed `@` keeps its own label: the words carry it, and the sent reply paints it from the label.
       const pillNamed = new Set(pillExtra.filter((id) => !taggedIds.includes(id)));
@@ -3211,7 +3233,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // A retry whose words, files or annotations changed, or that carries a pick or skip the last try did
       // not: each reply carrying them is a new one (a replay of the old key would drop the new answer). A pick
       // that went with the last try and is now sent only leaves the list, which keeps the key.
-      const contents = sendContentsOf(parts, (p) => (p.key === lastKey ? [words, uploads, sendTags.get(lastKey) ?? [], p.wordsTo ?? null, sendQuote ?? null] : null), (p) => (p.key === planKey ? planMark : undefined));
+      const contents = sendContentsOf(parts, (p) => (p.key === lastKey ? [words, uploads, sendTags.get(lastKey) ?? [], p.wordsTo ?? null, sendQuote ?? null, ...(starts.length ? [starts] : [])] : null), (p) => (p.key === planKey ? planMark : undefined));
       for (const id of replyKeysToRenew(kept ? kept.contents : sendContents.current, contents)) keys.set(id, id === lastKey ? preview.key : newUuid());
       if (here()) [sendKeys.current, sendContents.current] = [keys, contents];
       sentKeys = { keys, contents };
@@ -3242,7 +3264,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}),
+          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}), ...(last && starts.length > 0 ? { starts } : {}),
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}), ...(last && shipping !== null ? { ship_it: true as const } : {}),
@@ -4426,7 +4448,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
-    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...tagOpts, ...seenTags.values()], mode: sendMode, typedTags,
+    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...tagOpts, ...seenTags.values()], mode: sendMode, typedTags, starts: startsToSend(typedTags, listOpts),
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onSentThere, onChanged, hasSend, outbox, setError, emptied: () => void (!coordinatorChat && !boxAway.hide() && !replyText.get().trim() && setBox({ open: false, text: '' })),
     blocked: voice.busy || voice.others.busy || questionUploading(thread.thread_id),
@@ -5086,6 +5108,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                       </li>
                     ))}
                   </ul>
+                )}
+                {startedWith.has(message.id) && (message === last || startedWith.get(message.id)!.some((m) => !m.delivery)) && (
+                  <StartedLines starts={startedWith.get(message.id)!} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => { onRunChanged?.(); void onChanged(); }} />
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}

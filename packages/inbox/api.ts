@@ -5,6 +5,7 @@
  * writing into a store it did not read.
  */
 
+import type { StartToSend } from './thread/newAgents';
 import type { InboxAskFailure } from './ask/askFailure';
 import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
 import type { StartThreadInput } from './compose/startThreadInput';
@@ -534,6 +535,9 @@ export interface TaggableSession {
   started?: true;
   owner: boolean;
   wrote_thread: boolean;
+  /** The thread it last wrote in, by name; `started_thread`: the one the Inbox started it for. Absent from an older Inbox. */
+  thread?: string;
+  started_thread?: string;
 }
 
 export interface TaggableModel {
@@ -1353,6 +1357,8 @@ export const inboxApi = {
       uploads?: string[];
       /** The sessions the person tagged with `@` (approval "inbox-tag-agents"): each one gets this reply too. */
       tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[]; recipient_tag?: InboxRecipientTag;
+      /** The new agents its words name (thread/newAgents.ts): started once the reply is written, or nothing is sent. */
+      starts?: StartToSend[];
       /**
        * This reply carries the reply box's words: their draft goes (approval "inbox-reply-drafts"),
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these

@@ -113,6 +113,11 @@ export interface MentionSource {
    * of any word of their name. Absent → today's trigger and matching.
    */
   readonly names?: boolean;
+  /**
+   * The host's own search: what `query` offers, in its order, less the ids tagged already. With it a query starts right
+   * after the `@` ("@ noon" is words), and a tag already in the words is never searched again. Absent → the rules above.
+   */
+  readonly match?: (query: string, tagged: ReadonlySet<string>) => readonly MentionPerson[];
   /** One extra row after the matches, for what was typed, or null for none. Absent → no extra row. */
   readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }

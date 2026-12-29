@@ -55,6 +55,12 @@ export interface TagOption {
   project: string | null;
   /** A session on another linked computer (packages/server/inbox-far-tags.ts): that computer's Inbox id, sent with the tag. */
   machine?: string;
+  /** For the `@` list's order and rows (atList.ts): when it last worked, whether it is in this thread, its computer when it is not the thread's, its thread. */
+  used?: number;
+  here?: boolean;
+  computer?: string;
+  thread?: string;
+  busy?: boolean;
 }
 
 /**
@@ -142,11 +148,20 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
       const inner = label.endsWith(')') ? label.slice(label.lastIndexOf('(') + 1, -1) : null;
       label = inner === null ? `${agent} (another session)` : inner === 'another session' ? `${agent} (another session ${seen + 1})` : `${agent} (${inner}, another session)`;
     }
+    const far = s as FarTaggable;
+    const title = own ? sanitizeMentionLabel(s.label as string) + label.slice(own.length) : null;
     return {
       id: s.session,
       host: s.host,
       label,
-      full: own ? sanitizeMentionLabel(s.label as string) + label.slice(own.length) : null,
+      // One the Inbox started, with no name of its own: its thread's name, as the sidebar's Agents name it.
+      ...(!own && !s.name && s.kind === 'live' && s.started_thread ? { name: s.started_thread } : {}),
+      used: s.busy ? Date.now() : Math.max(Date.parse(s.idle_since ?? '') || 0, Date.parse(s.started_at ?? '') || 0) || Date.parse(s.last_at) || 0,
+      ...(s.busy ? { busy: true } : {}),
+      ...(s.session === owner || s.wrote_thread ? { here: true } : {}),
+      ...(far.machine && far.machine_name ? { computer: far.machine_name } : {}),
+      ...(s.thread ? { thread: s.thread } : {}),
+      full: title,
       agent,
       detail: stateWords(s, time, computerOf(farModel, s)),
       group: groupOf(s),
