@@ -1754,6 +1754,8 @@ export function createInboxLaunch(options: {
 
   /** Launches whose start is running now: Try again waits, and Delete leaves the new session to `run` to remove. */
   const starting = new Set<string>();
+  /** Launches a take-back ends once their start is over (`callOffStarts`): their start records its session as any does. */
+  const calledOff = new Set<string>();
   /** Background runs (`startEphemeral`) by launch id: their sessions are no place for a person's message. */
   const ephemeral = new Map<string, { session: string; assistant: boolean }>();
   /** A Delete under way, by launch id: a second one (a double click) waits for it and answers the same. */
@@ -2056,7 +2058,7 @@ export function createInboxLaunch(options: {
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
       // In the cloud also when its whole thread went: no one could reach its machine or workspace any more.
       const left = store.message(root.id);
-      if (left?.launch?.deleted_at || ((launch.boat || used.threadsGone) && !left)) {
+      if ((left?.launch?.deleted_at && !calledOff.has(launch.id)) || ((launch.boat || used.threadsGone) && !left)) {
         if (result.ok && viaRex === null) {
           const stop = await used.stop(result.ref);
           // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
@@ -4363,8 +4365,8 @@ ${result.text}`);
     },
 
     /**
-     * The agents a reply started, as it is taken back: all are called off in this step and ended, or it throws and
-     * each has its line again, an ended one with Try again. Answers how to undo it, for a take-back refused after all.
+     * The agents a reply started, as it is taken back: all are called off in this step (none gets a message from then
+     * on) and ended, one still starting once it has, or it throws and each has its line again, an ended one with Try again. Answers how to undo it, for a take-back refused after all.
      */
     async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
@@ -4377,15 +4379,23 @@ ${result.text}`);
         return [{ root, host, mustEnd }];
       });
       const at = new Date(now()).toISOString();
-      for (const { root } of starts) store.settleLaunch(root.id, { deleted_at: at });
+      for (const { root } of starts) {
+        calledOff.add(root.launch!.id);
+        store.settleLaunch(root.id, { deleted_at: at });
+      }
       options.onChange();
       const ended = await Promise.allSettled(
-        starts.map(async ({ root, host, mustEnd }) => {
+        starts.map(async ({ root: { id }, host, mustEnd }) => {
+          while (starting.has(store.message(id)!.launch!.id) && !clones.has(store.message(id)!.launch!.id) && !closed) await new Promise((r) => setTimeout(r, 20));
+          const root = store.message(id)!;
+          // Conductor's cloud is given the words with the start.
+          if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
           if (mustEnd && root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
           await deleteLaunch(root, host, mustEnd);
         }),
       );
+      for (const { root } of starts) calledOff.delete(root.launch!.id);
       const restore = () => {
         starts.forEach(({ root }, i) => store.settleLaunch(root.id, { deleted_at: null, error: ended[i]!.status === "fulfilled" ? { code: "failed", text: "Take back stopped it.", at } : (root.launch!.error ?? null) }));
         options.onChange();
@@ -4394,6 +4404,7 @@ ${result.text}`);
       if (failed) {
         log(`Inbox: a take-back's new agent was not ended: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`);
         restore();
+        if (failed.reason instanceof InboxError && failed.reason.code === "agent_has_it") throw failed.reason;
         throw new InboxError("cannot_take_back", "A new agent it started could not be stopped, so nothing was taken back. Try again.");
       }
       return restore;
