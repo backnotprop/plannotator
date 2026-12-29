@@ -48,7 +48,7 @@ import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habi
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import { inboxCardStartTitle } from "@plannotator/core/inbox-types";
 import type { InboxQuestionRecord, InboxStepsPresence } from "@plannotator/core/inbox-types";
-import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxRowInDone, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -575,6 +575,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
+import { createInboxDoneRemind } from "./inbox-done-remind";
 import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
@@ -8446,6 +8447,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
   shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
   shipIt.resume();
+  const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: (session) => live.isSessionLive(session) || farTags.lists(session), stepsOn: agentStepsOn });
+  doneRemind.start();
   /** A coordinator's held threads that are stuck now, each with why (set below, once its threads can be read). `list`: one read to share. */
   let stuckThreads: (c: InboxCoordinator, list?: { rows: InboxListRow[]; agents: InboxAgent[] }) => Record<string, string | null> = () => ({});
   // The coordinator list's stopped and failed agents (`stopped_threads`, `failed_threads` on the record's
@@ -14116,6 +14119,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       phones: phonesOn,
       // The push's badge and `time_sensitive` (push version 2): the rows as the window places them, a session on a prompt in Stopped on you.
       rows: () => store.listRows().map(launch.rowDecorator()),
+      inDone: (threadId) => coordinatorList(new Set([threadId])).rows.some(inboxRowInDone),
       agents: {
         apply: (deviceId, request, commandId) => agentDoor.asAgent(deviceId, request, commandId),
         signalsFor: (line) => agentSignalsFor(line),
@@ -14292,6 +14296,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRiskAuto?.stop();
     shipWatch.close();
     shipIt.close();
+    doneRemind.close();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
     unsubscribePlanLimits();

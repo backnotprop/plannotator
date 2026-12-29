@@ -244,7 +244,7 @@ export function createInboxCloudWake(options: {
       // The note that a session's questions moved never starts a run: it is for a session that comes on its own. Nor do
       // Ship's stop and closed lines (`ship_note` `stop`): a run started only to be told to stop would act on the PR.
       // Ship's update note (`watch`) wakes a shipping cloud agent as any reply would.
-      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && !inboxCloudWakeSettled(wakeNow(item)));
+      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && item.ship_note?.kind !== "done" && !inboxCloudWakeSettled(wakeNow(item)));
       const byThread = new Map<string, InboxMessage[]>();
       for (const item of open) (byThread.get(item.thread_id) ?? byThread.set(item.thread_id, []).get(item.thread_id)!).push(item);
       for (const [threadId, items] of byThread) {

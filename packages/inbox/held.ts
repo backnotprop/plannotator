@@ -35,7 +35,22 @@ function groupOf(row: InboxListRow): InboxListGroupId {
   return row.section;
 }
 
-/** A folded band under the groups (Snoozed, Simple list's Shipping, Done): Simple list and Agents draw it as the groups do, and it holds nothing the person reads in place. */
+/** The rows in the Done list alone. */
+export const doneRowsOf = (sections: readonly InboxListSection[]): readonly InboxListRow[] => sections.find((section) => section.id === INBOX_DONE_BAND.id)?.threads ?? [];
+
+/** Every list but Done: the sections without its rows, the same sections when it holds none. */
+export const outsideDone = (sections: InboxListSection[]): InboxListSection[] => (doneRowsOf(sections).length > 0 ? sections.filter((section) => section.id !== INBOX_DONE_BAND.id) : sections);
+
+/** The Done list: its rows alone, each in its own section, so what a row offers there is what it offers anywhere. */
+export function doneSections(sections: readonly InboxListSection[]): InboxListSection[] {
+  const rows = doneRowsOf(sections);
+  return sections.filter((section) => !foldedBand(section.id)).map((section) => ({ ...section, threads: rows.filter((row) => row.section === section.id) }));
+}
+
+/** The Done list's order (listView.ts `ListSort.by`): when each ended. */
+export const doneAt = (row: InboxListRow): string => row.done?.at ?? '';
+
+/** Not one of the list's own rows (Snoozed, Simple list's Shipping, Done): the folded bands under it, and the Done list's. */
 export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_SHIPPING_BAND.id | typeof INBOX_DONE_BAND.id {
   return id === INBOX_SNOOZED_BAND.id || id === INBOX_SHIPPING_BAND.id || id === INBOX_DONE_BAND.id;
 }
@@ -86,10 +101,11 @@ function lastAgentAt(row: InboxListRow): string | null {
  * exempt: this tab has not shown it, so it stays news here. A snoozed thread
  * is never news, whatever an agent wrote there (approval "inbox-snooze"), and
  * its return is: a row that comes to the top by the clock waits behind "N new"
- * as an agent's message does, so the list never moves under the reader.
+ * as an agent's message does, so the list never moves under the reader. Nor is
+ * a done one, until it needs the person (`inboxRowInDone`).
  */
 function hasNewAgentActivity(old: InboxListRow | undefined, row: InboxListRow, openedHere?: ReadonlySet<string>): boolean {
-  if (row.snoozed) return false;
+  if (row.snoozed || inboxRowInDone(row)) return false;
   if (row.snooze_back && row.snooze_back !== old?.snooze_back) return true;
   const at = lastAgentAt(row);
   // The person's own reply came after the agent's last message (`sent` reads
@@ -290,9 +306,9 @@ export function createLeftRows() {
   };
 }
 
-/** Rows the person reads in place: the folded Snoozed band alone holds nothing still, so a read is adopted whole. */
+/** Rows the person reads in place, the Done list's too: a folded band alone holds nothing still, so a read is adopted whole. */
 export function hasRows(sections: readonly InboxListSection[] | null): boolean {
-  return !!sections && sections.some((s) => !foldedBand(s.id) && s.threads.length > 0);
+  return !!sections && sections.some((s) => (!foldedBand(s.id) || s.id === INBOX_DONE_BAND.id) && s.threads.length > 0);
 }
 
 /** The list on screen without these rows; nothing else moves. */
@@ -616,7 +632,15 @@ export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSe
   if (shown === null || !hasRows(shown)) return latest;
   if (how.adopt) return how.keep ? adoptKeepingOpen(shown, latest, how.keep) : latest;
   const kept = withoutRows(refreshHeldRows(shown, latest, how.open), how.gone);
-  return laterRowsFollow(routineRunsEnter(how.back?.length ? addOwnThreads(kept, latest, how.back) : kept, latest, how.open), latest);
+  return laterRowsFollow(routineRunsEnter(doneRowsEnter(how.back?.length ? addOwnThreads(kept, latest, how.back) : kept, latest, how.open), latest, how.open), latest);
+}
+
+/** A thread whose work ended goes to Done at once, as one archived elsewhere leaves; never while a thread is open. */
+export function doneRowsEnter(shown: readonly InboxListSection[], latest: readonly InboxListSection[], open?: OpenThread | null): InboxListSection[] {
+  if (open) return shown as InboxListSection[];
+  const there = new Set(doneRowsOf(shown).map((row) => row.thread_id));
+  const entering = new Set(doneRowsOf(latest).filter((row) => !there.has(row.thread_id)).map((row) => row.thread_id));
+  return entering.size === 0 ? (shown as InboxListSection[]) : addOwnThreads(withoutRows(shown, entering), latest, [...entering]);
 }
 
 /**

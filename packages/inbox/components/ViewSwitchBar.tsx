@@ -1,7 +1,7 @@
 /**
  * The views' row (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): quiet words directly above the
  * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Priority
- * (only while something is in it, or it is on), Recent and Not seen, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
+ * (only while something is in it, or it is on), Recent, Not seen and Done, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
  * one on has full ink and its bold; pressing it again refreshes the list, and New gives back the plain one. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
@@ -30,6 +30,7 @@ const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
   priority: 'agents ranked for you',
+  done: 'with every pull request merged or closed',
   sent: 'you sent in, by your last message',
 };
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
@@ -71,7 +72,8 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
     ...(offered ? [{ key: 'priority' as const, label: PRIORITY_LABEL, count: null }] : []),
     { key: 'recent', label: LIST_VIEWS[0]!.short, count: null },
     { key: 'notSeen', label: LIST_VIEWS[1]!.short, count: unseen },
-    ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[2]!.label, count: null }] : []),
+    { key: 'done', label: LIST_VIEWS[2]!.short, count: null },
+    ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[3]!.label, count: null }] : []),
   ];
   const plain = !anyViewOn(on);
   const pick = (key: ListViewKey | null) => {

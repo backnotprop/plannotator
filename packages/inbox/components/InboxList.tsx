@@ -8,7 +8,6 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxL
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
-import { BandCount } from './DoneEnd';
 import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { Icon } from '../icons';
@@ -28,6 +27,7 @@ import { rowStatus } from './RowStatus';
 import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
+import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
 import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
@@ -54,10 +54,10 @@ import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
 import { QuietBand } from '../super/QuietBand';
-import { bandMenuOf, listMarkAllRows } from '../markAllRead';
+import { bandMenuOf, listArchiveAllRows, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsMark, StepsWords } from './RowSteps';
+import { liveCount, useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsMark, StepsWords } from './RowSteps';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -964,7 +964,7 @@ export function InboxList(props: InboxListProps) {
             view={props.rememberLook !== false ? { value: view, onChange: setView } : undefined}
             starredAbove={props.rememberLook !== false && props.starred ? { on: starredAbove, onChange: setStarredAbove } : undefined}
             onSelect={pick.start} selectTag={pick.selectTag}
-            markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
+            markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined} archiveAll={props.bulk && props.listFilter?.filter.done ? { disabled: listArchiveAllRows(sections).length === 0, onClick: () => void props.bulk!.archiveAll(listArchiveAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
             folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
@@ -1054,7 +1054,7 @@ export function InboxList(props: InboxListProps) {
                 >
                   {section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
-                    <BandCount section={section} flat={asList} />
+                    {formatCount(liveCount(section.threads))}
                     {fresh && <span className="ib-sr">, new since closed</span>}
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}

@@ -390,7 +390,7 @@ export function isInboxNoGoalStart(message: { reply_to?: string | null; author: 
   return !message.reply_to && message.author.kind === "person" && message.own_words === "";
 }
 
-type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
+type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; ship_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
 
 /** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
 export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean {
@@ -398,11 +398,12 @@ export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean
 }
 
 /**
- * A note in a coordinator's chat that no window draws: the one that wakes it (`watch`), or a switch that moved nothing.
+ * A note that no window draws: the one that wakes a coordinator (`watch`), a switch that moved nothing, or the Done
+ * list's reminder to an agent (`ship_note` `done`).
  * The thread pane leaves it out, and the list reads past it: it never moves the row, nor ends a Mark read.
  */
 export function isInboxUndrawnNote(message: CoordinatorNoteMessage): boolean {
-  return message.coordinator_note?.kind === "watch" || isInboxUnsettledSwitch(message);
+  return message.coordinator_note?.kind === "watch" || message.ship_note?.kind === "done" || isInboxUnsettledSwitch(message);
 }
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
@@ -835,9 +836,10 @@ export interface InboxMessage {
   set_aside?: string[];
   /**
    * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
-   * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
+   * line. Stored as the person's message, addressed to that session, so it wakes it like any reply. `done`: the Done
+   * list's reminder (server inbox-done-remind.ts), which starts no agent that stopped.
    */
-  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
+  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" | "done" };
   /**
    * On a root: Ship it (core inbox-ship-it.ts). The person sent `/ship` in the thread, or started it with `/ship` in
    * New message: the agent ships it, reminded until it says it shipped. Null once the person turned it off.

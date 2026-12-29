@@ -34,6 +34,10 @@ export const shipWakeLines = {
  */
 export const SHIP_NOTE_WAKE_INSTRUCTION = "This is a note from Plannotator Inbox about the pull request you are shipping, not a reply from the person. Act on it; it needs no answer here.";
 
+/** The Done list's reminder (server inbox-done-remind.ts): its wake's first line, and what it says. */
+export const DONE_NOTE_WAKE_INSTRUCTION = "This is a note from Plannotator Inbox about your checklist in this thread, not a reply from the person. Act on it; it needs no answer here.";
+export const DONE_REMINDER = "Every pull request in this thread is merged or closed, but its checklist still has open steps. Update the checklist now: mark the finished steps done, drop the ones no longer needed, and keep a step open only if work is left, with a note that says what.";
+
 /**
  * Ship it on a thread (inbox-ship-it.ts): every line an agent reads for it. Its reminder wakes as the Inbox's notice
  * (INBOX_MOVED_WAKE_INSTRUCTION's first line), so it adds no wake line of its own. The person's rules reach the agent on

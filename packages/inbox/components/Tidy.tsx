@@ -243,6 +243,7 @@ export function TidyMenu({
   onSelect,
   selectTag,
   markAllRead,
+  archiveAll,
   showArchived,
   tagColours,
   onEditColumns,
@@ -275,6 +276,8 @@ export function TidyMenu({
    * project menu's item. Greyed while none does. Absent (the Board, the tour): no item.
    */
   markAllRead?: { disabled: boolean; onClick: () => void };
+  /** "Archive all", after it: every row the Done list shows. Absent (any other list): no item. */
+  archiveAll?: { disabled: boolean; onClick: () => void };
   /** "Show archived" (approval "inbox-archived-group"), after it: the Archived group under the list. Absent: no item. */
   showArchived?: { on: boolean; onChange: (on: boolean) => void };
   /**
@@ -376,6 +379,12 @@ export function TidyMenu({
                   <Menu.Item className="ib-pmi" label="Mark all as read" disabled={markAllRead.disabled} data-list-mark-all-read="" onClick={markAllRead.onClick}>
                     <Icon name="checkCircle" size={15} />
                     Mark all as read
+                  </Menu.Item>
+                )}
+                {archiveAll && (
+                  <Menu.Item className="ib-pmi" label="Archive all" disabled={archiveAll.disabled} data-list-archive-all="" onClick={archiveAll.onClick}>
+                    <Icon name="archive" size={15} />
+                    Archive all
                   </Menu.Item>
                 )}
                 <Menu.Item className="ib-pmi" label="Refresh" data-tidy-refresh="" onClick={onRefresh} aria-keyshortcuts={refreshKeys}>

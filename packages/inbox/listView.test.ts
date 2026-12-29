@@ -13,7 +13,6 @@ import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/st
 import { listGroups, refreshHeldRows, settleOwn } from './held';
 import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, shippingPile, writeListView, type ListPlaces } from './listView';
 import { countWords } from './components/rowParts';
-import { doneBandWords } from './components/DoneEnd';
 
 function row(id: string, last_at: string, section: InboxListRow['section'], extra: Partial<InboxListRow> = {}): InboxListRow {
   return { thread_id: id, project: { id: 'prj_a', name: 'a' }, last_at, last_agent_at: last_at, last_author: 'agent', sent: null, section, ...extra } as InboxListRow;
@@ -145,12 +144,9 @@ describe('Ship it in List', () => {
     expect(band(world(null), 'shipping')).toBeUndefined();
   });
 
-  test('the Done pile holds and counts only finished threads while something ships', () => {
-    const now = new Date(T(9));
-    const before = plain(null).find((s) => s.id === 'done')!;
+  test('the Done rows hold only finished threads while something ships', () => {
     const after = world(shipping('ship', T(8))).find((s) => s.id === 'done')!;
     expect(after.threads.map((r) => r.thread_id)).toEqual(['ended']);
-    expect(doneBandWords(after.threads, true, now)).toBe(doneBandWords(before.threads, true, now));
   });
 });
 

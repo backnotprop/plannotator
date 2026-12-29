@@ -4,7 +4,7 @@
  * comes from a fact on the row or from what an agent wrote. Pure.
  */
 import { inboxRowArchived, inboxSectionWaitsOnPerson, isInboxId, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
-import { foldedBand } from '../held';
+import { doneRowsOf, foldedBand } from '../held';
 
 export type PriorityEntries = ReadonlyMap<string, InboxRankedThread>;
 
@@ -33,12 +33,16 @@ export function withOwnAdds(held: PriorityEntries, now: PriorityEntries): Priori
   return new Map(order);
 }
 
-/** The sections with only Priority's rows. A folded band's row is drawn in its own section: this view has no bands. */
+/**
+ * The sections with only Priority's rows. A folded band's row is drawn in its own section: this view has no bands.
+ * A done thread is not in it, unless the person added it.
+ */
 export function prioritySections(sections: readonly InboxListSection[], now: PriorityEntries, held: PriorityEntries): InboxListSection[] {
   const out: InboxListSection[] = [];
   const folded: InboxListRow[] = [];
+  const done = new Set(doneRowsOf(sections));
   for (const section of sections) {
-    const threads = section.threads.filter((row) => inPriority(row, now, held));
+    const threads = section.threads.filter((row) => inPriority(row, now, held) && (!done.has(row) || (now.get(row.thread_id) ?? held.get(row.thread_id))?.added !== undefined));
     if (foldedBand(section.id)) folded.push(...threads);
     else out.push({ ...section, threads });
   }
