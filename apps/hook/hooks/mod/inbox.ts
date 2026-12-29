@@ -157,8 +157,8 @@ import { INBOX_TAKEN_NO_TURN_MS, namesReply, type TakenReply, type TakenWake } f
  */
 export const SESSION_APPEND_MIN_ENGINE = '2.1.301'
 
-/** The first engine that takes a person's words into the running turn (measured: 2.1.332 kept them for a turn of their own). */
-export const PERSONS_WORDS_MIN_ENGINE = '2.1.333'
+/** The first engine whose `$.prompt.submit` with `wait: false` joins the running turn (measured: 2.1.332 kept it for a turn of its own). */
+export const TURN_JOIN_MIN_ENGINE = '2.1.333'
 
 export const SESSION_USAGE_MIN_ENGINE = '2.1.322'
 
@@ -2760,7 +2760,7 @@ export class InboxLink {
   }
 
   private async takesPersonsWords(): Promise<boolean> {
-    if (this.personsWordsOk === null) this.personsWordsOk = !!this.host.submitPersonsWords && ((await this.host.personsWordsAvailable?.().catch(() => false)) ?? false)
+    if (this.personsWordsOk === null) this.personsWordsOk = !!this.host.submitPersonsWords && ((await this.host.joinsTurnAvailable?.().catch(() => false)) ?? false)
     return this.personsWordsOk
   }
 

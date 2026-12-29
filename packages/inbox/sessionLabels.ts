@@ -76,6 +76,11 @@ function subscribe(listener: () => void): () => void {
 
 const snapshot = () => current;
 
+/** Its label is only the title its host made up: no name it chose or was given. */
+export function titledOnly(session: string): boolean {
+  return Object.hasOwn(sessionTitlesNow(), session) && !Object.hasOwn(polled, session) && !agentNamesNow().has(session);
+}
+
 /** The labels now, outside React. */
 export function sessionLabelsNow(): SessionLabels {
   return current;

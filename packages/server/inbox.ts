@@ -1102,7 +1102,7 @@ export interface InboxServerOptions {
    * Codex CLI besides `agentEnvironment`'s PATH (default: the ChatGPT app's,
    * never under the test sandbox), and how often to look for replies to queue.
    */
-  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number };
+  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number; cutLookMs?: number; cutWaitMs?: number };
   /** Tests: how often a hand-started Codex session's rollout is looked at for its turn's end, and how long it must be still. */
   codexTurnWords?: { tickMs?: number; quietMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
@@ -2818,6 +2818,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     resolveOnMachine: async (id, resolved, agent) => (machines ? machines.resolveThread(await farThreadIdOf(id), resolved, agent) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
+    noteReadOnMachine: (session, machine, ids) => farWakes.noteRead(session, machine, ids),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     heldFarReplies: (ids, session) => (machines ? heldFarReplies(machines.agentAnswers(), machines.nameOf, ids, session) : []),
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
@@ -7028,6 +7029,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const t3ThreadStates = createT3ThreadStates({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     farStuck: (session, itemId) => farTags.stuck(session, itemId),
+    wakeLost: (session, itemId) => codexWake.lost(session, itemId),
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     reloadsOnlyWhenWritten: (session) =>
       reloadsOnlyWhenWritten([session, ...live.continuesOf(session)], {
@@ -7157,6 +7159,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
     ...(options.codexWake?.queueTimeoutMs ? { queueTimeoutMs: options.codexWake.queueTimeoutMs } : {}),
     ...(options.codexWake?.wholeReadLookMs ? { wholeReadLookMs: options.codexWake.wholeReadLookMs } : {}),
+    ...(options.codexWake?.cutLookMs ? { cutLookMs: options.codexWake.cutLookMs } : {}),
+    ...(options.codexWake?.cutWaitMs ? { cutWaitMs: options.codexWake.cutWaitMs } : {}),
   });
   const codexReach = codexReachable(store, codexWake, live.clock);
   // At start, every Codex thread a reply reaches is listed (last heard when it last wrote), not only after its next call.
@@ -7680,6 +7684,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!machines) return;
     for (const far of farWakes.waiting()) {
       const stuck = live.stuck(far.session, far.command.id);
+      if (far.read && (stuck || far.stuck)) {
+        const taken = farWakes.delivered(far.session, far.command.id);
+        if (taken) tellFarDelivered(taken, far.session);
+        continue;
+      }
       if (!far.stuck) {
         if (!stuck || !machines.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
         farWakes.holds.giveBack(far.command.id, far.session);
