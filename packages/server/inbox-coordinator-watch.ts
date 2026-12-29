@@ -36,7 +36,7 @@
  * The recap (`recap`): under the newest of the person's own words in a coordinator's chat, its threads counted.
  */
 import { INBOX_STEPS_STALE_MS, isInboxActionReport, isInboxNote, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
-import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorEvent, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
 import { activePulls, ageWords, chatPersonOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
@@ -48,7 +48,7 @@ import { itemRows } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { COORDINATOR_TOLD_NEW, coordinatorCrashed, coordinatorCrashRepeats, coordinatorEndKey, coordinatorEventsSince, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
 import { COORDINATOR_SLIP_MS, coordinatorAsksLine, coordinatorSlipLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine, coordinatorOldPluginLine } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
-import type { CoordinatorTold, InboxCoordinatorStore, InboxCoordinatorThread } from "./inbox-coordinators";
+import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
 import { coordinatorHandedItem, coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
