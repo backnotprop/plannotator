@@ -68,6 +68,8 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
   value: string;
   /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
   wordsAway?: boolean;
+  /** Which text this is, for a field that swaps between two (`useMentionAutocomplete`). */
+  textKey?: object;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -153,6 +155,7 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
   wordsAway = false,
+  textKey,
   onChange,
   onKeyDown,
   enterPicks = false,
@@ -264,7 +267,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         : undefined,
     [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks || !!tagsPart?.match });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, textKey, firstActive: enterPicks || !!tagsPart?.match });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
   const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });

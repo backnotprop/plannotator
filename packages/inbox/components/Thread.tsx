@@ -2870,8 +2870,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     setBox({ open: later || wanted, text: '' });
     if (wanted) focusSent.current = false;
     if (carriedWords && quoteRef.current === quote) forgetQuote();
-    setTaggedIds([]);
-    setTagMode('ask'); handPick.set(null);
+    if (!wanted) { setTaggedIds([]); setTagMode('ask'); } // else they are the next words' own, as the field reported them
+    handPick.set(null);
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
     rcptAim.forget();
     rcptAsked.current = false;
