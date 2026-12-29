@@ -338,11 +338,34 @@ test("Add an agent starts a new one in the swarm once per press, here and from a
   try {
     expect((await post(b, `/api/inbox/threads/${id}/swarm/add`, { ...startOf("antigravity", harborOf(b)), idempotency_key: "fails" })).status).toBe(200);
     await waitFor("the failed start is told", async () => (await startedIn(b, id))[own]?.start_run?.state === "failed", 60_000);
-    expect((await startedIn(b, id))[own]!.delivery ?? null).toBeNull();
+    const failed = (await startedIn(b, id))[own]!;
+    expect(failed.delivery ?? null).toBeNull();
+    const row = async (session: string) => ((await thread(b, id)).swarm.members as Json[]).find((m) => m.session === session);
+    expect(await row(failed.to!.session)).toMatchObject({ joined: false, not_started: true });
   } finally {
     agy.set({ title: null });
   }
 }, 400_000);
+
+test("Remove on a new swarm agent that has not started yet calls its start off: it never gets the words and is not listed again, here and from a linked computer", async () => {
+  const lead = await started(b, "Pilot lead");
+  for (const place of PLACES) {
+    const { server, at } = from(lead, place);
+    const words = `Pilot the ferry, ${place}.`;
+    const sent = await post(b, "/api/inbox/messages", { to: { host: lead.host, session: lead.session }, starts: [startOf("antigravity", harborOf(b))], body: `${words}\n\n${SWARM_BLOCK}`, idempotency_key: words });
+    const { thread_id: id } = (await sent.json()) as Json;
+    const own = (await startedIn(b, id))[0]!;
+    const placeholder = `launch:${own.launch!.id}`;
+    const remove = () => post(server, `${at}/threads/${id}/remove-agent`, { session: placeholder });
+    const removed = await remove();
+    expect([place, removed.status, await removed.json()]).toMatchObject([place, 200, { called_off: true }]);
+    expect((await remove()).status).toBe(200);
+    await Bun.sleep(4_000);
+    expect((await startedIn(b, id))[0]!.delivery ?? null).toBeNull();
+    expect(agy.rpc("session/prompt").filter((call) => JSON.stringify(call.params).includes(words) && call.params.sessionId !== lead.ref)).toEqual([]);
+    expect(((await thread(b, id)).swarm.members as Json[]).map((m) => m.session)).toEqual([lead.session]);
+  }
+}, 200_000);
 
 test("a reply's new agent and Make this a swarm: both agents are asked to join once; with nobody else running the reply and its agent still go, marked as not made a swarm", async () => {
   for (const place of PLACES) {

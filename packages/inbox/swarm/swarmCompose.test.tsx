@@ -29,6 +29,8 @@ let revealShows = false;
 /** The sessions running now (a test ends one), and whether To can start a new Claude Code session. */
 let running = ['ses_claude', 'ses_codex', 'ses_pi'];
 let canStart = false;
+/** Pi in another project, its id (null: a folder that is no project of the Inbox's); undefined: none. */
+let elsewhere: string | null | undefined;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -36,6 +38,7 @@ beforeEach(() => {
   revealShows = false;
   running = ['ses_claude', 'ses_codex', 'ses_pi'];
   canStart = false;
+  elsewhere = undefined;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -50,8 +53,8 @@ beforeEach(() => {
       return Response.json({
         serverSession: 's',
         home: '/home/charlie',
-        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }],
-        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }] } } : {}),
+        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }, ...(elsewhere === undefined ? [] : [{ project: { id: elsewhere, name: 'billing', root: '/work/billing' }, sessions: [live('ses_far', 'pi')] }])],
+        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }, { id: 'prj_2', name: 'billing', root: '/work/billing', exists: true }] } } : {}),
       });
     }
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
@@ -356,6 +359,42 @@ test.skipIf(!hasDom)("a computer, a new session in To and other agents: the name
   expect(field()).not.toBeNull();
   expect(field()!.compareDocumentPosition(stack!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(stack!.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+});
+
+/** A new Claude Code in To and a second beside it, then To changed to the Pi in billing. */
+async function newOnesThenElsewhere() {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open({ session: null });
+  click(inDialog('[data-compose-to]'));
+  await until(() => document.querySelector('[data-compose-start="claude-code"]') !== null, 'the start row');
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  await until(() => inDialog('[data-compose-add-agent]') !== null, 'Add an agent');
+  click(inDialog('[data-compose-add-agent]'));
+  click([...document.querySelectorAll('[data-compose-start="claude-code"]')].at(-1)!);
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('.ib-cp-tobtn'));
+  await until(() => document.querySelector('[data-compose-session="ses_far"]') !== null, 'the Pi in billing');
+  click(document.querySelector('[data-compose-session="ses_far"]'));
+  await until(() => inDialog('[data-compose-to="ses_far"]') !== null, 'To changed');
+}
+
+test.skipIf(!hasDom)('To changed to another project: a new agent picked before stays, and starts there', async () => {
+  elsewhere = 'prj_2';
+  await newOnesThenElsewhere();
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  type(words(), 'Split the refunds work between you.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body).toMatchObject({ to: { session: 'ses_far' }, starts: [{ label: 'New Claude Code', launch: { agent: 'claude-code', project_id: 'prj_2' } }] });
+});
+
+test.skipIf(!hasDom)('To changed to where nothing can start: the new agent picked before leaves To, and the window says so', async () => {
+  elsewhere = null;
+  await newOnesThenElsewhere();
+  await until(() => inDialog('[role="alert"]') !== null, 'the line');
+  expect(inDialog('[role="alert"]')?.textContent).toBe("New Claude Code 2 can't start there, so it was taken out of To.");
+  expect(inDialog('[data-swarm-to-count]')).toBeNull();
 });
 
 test.skipIf(!hasDom)("a computer's one button for several opens their list checked; taking out To's first makes the next one To, and one left is To's own button again", async () => {

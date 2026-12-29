@@ -81,6 +81,8 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 let served: InboxThreadSwarm = SWARM;
+/** Holds Add an agent's answers back until the test lets them go. */
+let addWaits: Promise<void> | null = null;
 let toasts: { lead: string; name?: string; onUndo?: () => void }[] = [];
 let thread: InboxThread;
 
@@ -90,15 +92,18 @@ beforeEach(() => {
   posts = [];
   toasts = [];
   served = SWARM;
+  addWaits = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ path, body });
       if (path.includes(`/threads/${ROOT_ID}/swarm/add`)) {
+        if (addWaits) await addWaits;
         served = { ...served, members: [...served.members, { session: String(body.session), host: String(body.host), name: 'Qwen Code', machine_name: 'Mac mini', joined: false, state: null, doing: null }] };
         return Response.json({ swarm: served, ghost: [] });
       }
+      if (path.includes(`/threads/${ROOT_ID}/remove-agent`) && String(body.session).startsWith('launch:')) return Response.json({ thread_id: ROOT_ID, called_off: true });
       if (path.includes(`/threads/${ROOT_ID}/remove-agent`)) return Response.json({ thread_id: ROOT_ID, removal: { host: 'codex', session: body.session, at: '', after: ROOT_ID } });
       return Response.json({});
     }
@@ -214,6 +219,30 @@ test.skipIf(!hasDom)('Add an agent offers a new one of each kind the computer st
   await pick(kinds[0]!, 2);
   const asked = posts.filter((p) => p.path.includes('/swarm/add'));
   expect(asked.map((p) => p.body)).toMatchObject([{ launch: { agent: 'codex', project_id: PROJECT.id } }]);
+});
+
+test.skipIf(!hasDom)('Add an agent opened again while the first is still being added: the second one picked is asked for too', async () => {
+  adoptSwarmOn(true);
+  await render(SWARM);
+  let letGo = () => {};
+  addWaits = new Promise((resolve) => (letGo = resolve));
+  await press(q('[data-swarm-toggle]'));
+  await press(q('[data-swarm-add]'));
+  await pick(document.querySelectorAll('.ib-swarm-addlist [data-tag-start]')[0]!);
+  await press(q('[data-swarm-add]'));
+  await pick(document.querySelectorAll('.ib-swarm-addlist [data-tag-start]')[1]!);
+  letGo();
+  await settle();
+  expect(posts.filter((p) => p.path.includes('/swarm/add')).map((p) => (p.body.launch as { agent: string }).agent)).toEqual(['codex', 'claude-code']);
+});
+
+test.skipIf(!hasDom)("a new agent that didn't start says so in the list; Remove on it offers no Undo, as there is nothing to bring back", async () => {
+  adoptSwarmOn(true);
+  await render({ ...SWARM, members: [...SWARM.members, { session: 'launch:lch_1', host: 'antigravity', name: 'Antigravity', joined: false, not_started: true, state: null, doing: null }] });
+  await press(q('[data-swarm-toggle]'));
+  expect(members().at(-1)).toEqual(['launch:lch_1', "didn't start"]);
+  await press(q('[data-swarm-remove="launch:lch_1"]'));
+  expect(toasts.map((t) => [t.lead, t.name, typeof t.onUndo])).toEqual([['Removed', 'Antigravity', 'undefined']]);
 });
 
 test.skipIf(!hasDom)('a reply whose swarm was refused says so under it, after later messages too', async () => {
