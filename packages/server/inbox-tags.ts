@@ -115,7 +115,7 @@ export function createInboxTagsRoute(options: {
 
   type Wakeable = ReturnType<typeof live.allLive>[number] & { started?: true; resting?: true; name?: string | null };
   const startedNow = () => new Map(options.startedAgents?.().map((agent) => [agent.session, agent]));
-  /** The live sessions, and the agents this Inbox started that never poll: a tag wakes each. With `all` it started: also the ones `resting`. */
+  /** The live sessions, and the agents this Inbox started that never poll: a tag wakes each. Given `all` of those agents, the `resting` ones too. */
   const wakeable = (all?: ReturnType<typeof startedNow>): Wakeable[] => {
     const now = live.allLive();
     const listed = new Set(now.map((entry) => entry.session));
