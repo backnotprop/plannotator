@@ -233,7 +233,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 
   // The person's New message to Claude Code with Swarm pressed: the swarm's thread, on Studio.
   await page.goto(studio.url);
-  await page.locator('.ib-side [data-open-compose]').first().click();
+  await page.locator('[data-window-strip] [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn').first();
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });

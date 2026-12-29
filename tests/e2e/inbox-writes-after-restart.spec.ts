@@ -223,7 +223,7 @@ test('a New message to the Inbox assistant while the page still reads the restar
       body: JSON.stringify({ session: 'ses_restart_live', host: 'claude-code', waitMs: 100, project_path: world.path, started_at: Date.now() - 60_000, busy: false, idle_since: Date.now() - 60_000 }),
     });
     await page.goto(world.inbox);
-    await page.locator('.ib-side [data-open-compose]').first().click();
+    await page.locator('[data-window-strip] [data-open-compose]').first().click();
     const dialog = page.locator('dialog[data-compose]');
     await dialog.locator('button[data-compose-to]').click();
     await page.locator('[data-compose-assistant]').click();

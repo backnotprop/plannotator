@@ -146,7 +146,7 @@ const dialog = () => page.locator('dialog[data-compose]');
 
 async function startTo(agent: 'claude-code' | 'opencode'): Promise<void> {
   await page.goto(macbook.url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   await dialog().locator('[data-compose-to]').click();
   await dialog().locator(`[data-compose-start="${agent}"]`).first().click();
 }

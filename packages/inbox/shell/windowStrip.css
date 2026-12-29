@@ -1,16 +1,9 @@
-/* ─────────────── The window strip (shell/WindowStrip.tsx; inbox-window.md "The window strip") ───────────────
-   At the window's top-left on a computer, on the heads' line: the sidebar button, then Back and Forward at the
-   sidebar's right edge while it is open; closed or peeking, the three together. A browser draws it on a computer only
-   (a phone keeps the headers' own button); Plannotator Desktop draws it beside its window's buttons (`data-desktop` on
-   the root; the person, 2026-12-14, "the Codex way"). */
-.ib-drail {
-  position: fixed; z-index: 11; top: 0; left: 0; display: none; align-items: center; gap: 2px; box-sizing: border-box;
-  width: var(--ib-drail-w, 0px); min-width: max-content; height: var(--ib-host-head-h, 46px);
-  padding: 0 10px 0 max(10px, var(--pn-window-controls-width, 0px));
-}
-.ib-drail-sp { flex: 1 1 0; min-width: 0; }
-/* The heading hidden in Customize: its Search and New message, before Back and Forward (SidebarHeading.tsx). */
-.ib-drail-acts { display: flex; flex: none; gap: 2px; margin-right: 6px; }
+/* ─────────────── The window's bar (shell/WindowStrip.tsx; inbox-window.md "The window strip") ───────────────
+   Across the top of the window on a computer: the sidebar button, Back and Forward at the left, Search and New thread at the
+   right. It is the same whatever is open under it. Plannotator Desktop draws it beside its window's buttons (`data-desktop` on the root); at a
+   phone's width Desktop keeps only the three buttons, and a browser draws none. */
+.ib-drail { position: fixed; z-index: 11; top: 0; left: 0; display: none; align-items: center; box-sizing: border-box; height: var(--ib-host-head-h, 46px); }
+.ib-drail-nav { display: flex; gap: 2px; padding-left: max(8px, var(--pn-window-controls-width, 0px)); }
 /* The header buttons' own look (the sidebar button's), a size down. */
 :root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger) {
   position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;
@@ -19,24 +12,46 @@
 :root .ib-drail .ib-drail-btn:disabled { opacity: 0.4; cursor: default; }
 :root .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
+.pn-inbox .ib-bar-search {
+  container-type: inline-size; flex: 0 1 224px; margin-left: auto; display: flex; align-items: center; gap: 7px; min-width: 32px; height: 30px; padding: 0 6px 0 10px; border: 0; border-radius: 8px;
+  background: color-mix(in oklab, var(--foreground) 4.5%, var(--look-ground)); color: var(--look-quiet); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
+}
+.ib-bar-search > .ib-bar-w { flex: 1; min-width: 0; }
+.ib-bar-keys { flex: none; padding: 0 4px; font-size: var(--ib-fs-11-5, 11.5px); }
+/* The field gives way before New thread does; with no room for its word it is the icon. */
+@container (max-width: 90px) { .ib-bar-search > :is(.ib-bar-w, .ib-bar-keys) { display: none; } }
+.pn-inbox .ib-bar-new {
+  flex: none; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 9px; border: 0; border-radius: 8px; white-space: nowrap; cursor: pointer;
+  background: var(--primary); color: var(--look-on-primary); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 550;
+}
+.pn-inbox :is(.ib-bar-search, .ib-bar-new) svg.ib-ic { flex: none; width: 16px; height: 16px; }
+.pn-inbox :is(.ib-bar-search, .ib-bar-new):focus-visible { outline: 2px solid var(--look-ring); outline-offset: 2px; }
+@media (hover: hover) {
+  .pn-inbox .ib-bar-search:hover { color: var(--look-ink); background: color-mix(in oklab, var(--foreground) 7.5%, var(--look-ground)); }
+  .pn-inbox .ib-bar-new:hover { background: var(--ib-bt-pri-hover-s); }
+}
+
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  html:not([data-desktop]) .ib-drail { display: flex; z-index: 21; }
-  /* Closed, the column against the window's edge clears the strip: 10 px, three buttons and their gaps, 8 px (past a
-     host's window buttons, `--pn-window-controls-width`). Every head's lead then starts 4 px after it (112), and 26 px
-     into the pane while the sidebar is open. */
-  html:not([data-desktop]) .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 108px); }
-  /* Open, the sidebar's heading sits under the strip, the sprite at Desktop's size. */
-  html:not([data-desktop]) .ib-side { padding-top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
-  html:not([data-desktop]) .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
+  html:root[data-desktop] { --pn-window-controls-height: 44px; }
+  /* Never less than what a host's window buttons take. */
+  html:root { --ib-bar-h: max(44px, var(--pn-window-controls-height, 0px)); }
+  html:root .ib-drail.ib-drail { display: flex; gap: 10px; width: 100%; height: var(--ib-bar-h); padding: 0 8px; }
+  html:root .ib-drail-nav { flex: none; padding-left: max(0px, var(--pn-window-controls-width, 0px) - 8px); }
+  html:not([data-desktop]) .ib-drail { z-index: 21; }
+  /* The tour's own bar is above it, and holds a host's window buttons. */
+  html:root .pn-inbox[data-tour] .ib-drail { top: var(--ib-tour-bar-h); }
+  html:root .pn-inbox[data-tour] .ib-drail-nav { padding-left: 0; }
+  /* `--ib-bar-took`: what the bar takes of the panel's height, for what is sized from the window's. */
+  html:root .pn-inbox .ib-main { --ib-controls-left: 0px; --ib-bar-took: calc(var(--ib-bar-h) - 8px); }
+  /* The heading is on the line of the panel's heads. */
+  html:root .pn-inbox .ib-side { padding-top: calc(var(--ib-bar-h) + 8px); }
   html:not([data-desktop]) .ib-brand { min-height: 30px; padding-bottom: 8px; gap: 8px; }
   html:not([data-desktop]) .ib-brand .ib-tater { zoom: 0.6; }
-  /* Peeking, the panel's edge starts under the strip, and the strip stays put over the panel's empty top row. */
-  html:not([data-desktop]) .ib-peek-strip { top: max(var(--ib-host-head-h, 46px), var(--pn-window-controls-height, 0px)); }
-  /* A layer over the column (a review) starts at the window's top too: its bar clears the strip like a head. */
-  html:not([data-desktop]) .ib-wlayer { --ib-controls-left: inherit; }
-  html:not([data-desktop]) .ib-wlayer > .ib-vhead { padding-left: max(16px, var(--ib-controls-left, 0px)); }
-  /* Settings' centred column, once the window is too narrow to centre it clear of the strip: its "‹ Inbox" on the edge. */
-  html:not([data-desktop]) .ib-sframe-in { padding-left: max(40px, calc(var(--ib-controls-left, 0px) + 10px - max(0px, (100% - 1000px) / 2))); }
+  /* Peeking, the panel's edge starts under the bar, and the bar stays put over the panel's empty top row. */
+  html:root .ib-peek-strip { top: calc(var(--ib-tour-bar-h, 0px) + var(--ib-bar-h)); }
+  /* What lies in the panel is under the bar already. */
+  html:root .pn-inbox .ib-main :is(.ib-sframe, .ib-prreview) { border-top-width: 0; }
+  html:root .ib-main .ib-prreview > .ib-vhead::before { content: none; }
 }
 
 /* Desktop is the window-controls host (inbox-window.md "Window controls"), set here so the first paint is right: on a Mac
@@ -44,10 +59,10 @@
    (Desktop sets `data-fullscreen`). */
 html[data-desktop] { --pn-window-controls-width: 0px; --pn-window-controls-height: var(--ib-host-head-h, 46px); }
 html[data-desktop="mac"]:not([data-fullscreen]) { --pn-window-controls-width: 84px; }
-html[data-desktop] .ib-drail { display: flex; padding: 0 8px 0 max(8px, var(--pn-window-controls-width, 0px)); }
+html[data-desktop] .ib-drail { display: flex; }
 /* At a phone's width Desktop keeps its strip: the headers' own copies go. */
-html[data-desktop] .ib-sb-trigger:not(.ib-drail > *) { display: none; }
-/* Closed, the column against the window's edge clears the strip too (its three buttons and their gaps). */
+html[data-desktop] .ib-sb-trigger:not(.ib-drail *) { display: none; }
+/* At a phone's width the column against the window's edge clears the strip (its three buttons and their gaps). */
 html[data-desktop] .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 96px); }
 /* The heading: the sprite at the line's height, "Plannotator Desktop" on one line, easing down to the narrowest sidebar. */
 html[data-desktop] .ib-brand { min-height: 40px; padding-bottom: 6px; gap: 8px; container-type: inline-size; }
@@ -65,5 +80,6 @@ html[data-desktop] .ib-brand .ib-brand-desk {
      | the peek (50) | the strip while peeking (51, `data-sidebar-peeking`): over the panel's empty top row
      | sheets, menus and tooltips (60 and up) and dialogs (the top layer).
    Last in the file: these win over the rules above that place the strip. */
-html[data-sidebar-peeking] .ib-drail { z-index: 51; }
+html[data-sidebar-peeking] .ib-drail { z-index: 51; pointer-events: none; }
+html[data-sidebar-peeking] .ib-drail > * { pointer-events: auto; }
 html[data-ib-strip-covered] .ib-drail { visibility: hidden; }

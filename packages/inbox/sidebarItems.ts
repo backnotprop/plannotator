@@ -1,7 +1,7 @@
 /**
  * The window's side of the sidebar's items (the registry is core `INBOX_SIDEBAR_ITEMS`): each item's icon in the
  * menu and the Customize panel, and which items this Inbox draws now. An item it does not draw (Board with the
- * Board off, Search, New message and Connect agent on a phone) is left out of the menu and
+ * Board off, Connect agent on a phone, Search and New thread everywhere) is left out of the menu and
  * the panel, and keeps its place in the layout for when it comes back. A capability's row (Reviews with Code review
  * off) is the exception: listed with its switch off (sidebarShow.ts `sidebarListedItems`).
  * Agents and Tags have no icon here: the panel draws the sections' own marks (the goggles, the tag's `#`).
@@ -41,9 +41,6 @@ export interface SidebarFeatures {
   scheduled?: boolean;
   reviews: boolean;
   usage: boolean;
-  /** Search and New message (absent in a sidebar drawn without them). */
-  search?: boolean;
-  compose?: boolean;
   drafts?: boolean;
   /** Artifacts (approval "inbox-artifact-stars"): absent in a sidebar drawn without it. */
   artifacts?: boolean;
@@ -87,9 +84,8 @@ export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxS
   if (features.scheduled !== true) off.add('scheduled');
   if (!features.reviews) off.add('reviews');
   if (!features.usage) off.add('usage');
-  // A phone's sheet holds neither (approval "inbox-phone-sidebar-sheet"): both are in the list's header there.
-  if (features.phone || features.search === false) off.add('search');
-  if (features.phone || features.compose === false) off.add('new-message');
+  // Never in the sidebar: the window's bar holds both on a computer, the list's header on a phone.
+  off.add('search').add('new-message');
   if (features.help === false) off.add('help');
   if (features.drafts === false) off.add('drafts');
   if (features.artifacts === false) off.add('artifacts');

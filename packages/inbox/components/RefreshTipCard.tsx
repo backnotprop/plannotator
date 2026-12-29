@@ -37,12 +37,13 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
   const textId = useId();
   const latest = useRef(props);
   latest.current = props;
-  const words = props.phone ? REFRESH_TIP_WORDS.tap : REFRESH_TIP_WORDS.click;
-  const [before, after] = words.split('Inbox');
+  const [name] = useState(() => refreshTipAnchor(props.sidebar)?.name ?? 'Inbox');
+  const words = (props.phone ? REFRESH_TIP_WORDS.tap : REFRESH_TIP_WORDS.click)(name);
+  const [before, after] = words.split(name);
   const line = (
     <span>
       {before}
-      <b>Inbox</b>
+      <b>{name}</b>
       {after}
     </span>
   );

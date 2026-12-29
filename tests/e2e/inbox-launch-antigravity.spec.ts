@@ -59,7 +59,7 @@ async function agentWrites(project: string): Promise<void> {
 
 async function startRow(): Promise<ReturnType<Page['locator']>> {
   await page.goto(url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const d = dialog(page);
   await d.locator('[data-compose-to]').click();
   return d.locator('[data-compose-start="antigravity"]').first();

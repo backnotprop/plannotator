@@ -1,13 +1,8 @@
 /**
- * New thread in the list header while the main sidebar is closed (the
- * owner: "If I had the sidebar closed, I need to be able to write a new
- * message. It should appear in the far right of inbox, but only when the main
- * sidebar is closed."). The whole window (InboxApp) over a REAL Inbox server
- * in a temp data dir (tests/helpers/inbox-dom-server.ts). What this catches:
- * the header button showing beside an open sidebar (two New messages), going
- * missing when the sidebar is closed (no way to write a message, with or
- * without a thread open), not following the sidebar toggle, not opening
- * compose, and focus not coming back to it when compose closes.
+ * Search and New thread in the window's bar on a computer. The whole window (InboxApp) over a REAL Inbox server in a
+ * temp data dir (tests/helpers/inbox-dom-server.ts). What this catches: either going missing, or a second pair in the
+ * list's header, with the sidebar open, closed or a thread open; one that opens nothing after the sidebar was drawn
+ * again; and focus not coming back to it when compose closes.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -134,41 +129,45 @@ async function renderApp(hash = '') {
   return host;
 }
 
-const headerCompose = (el: ParentNode) => el.querySelector<HTMLButtonElement>('.ib-lhead [data-open-compose]');
-const headerSearch = (el: ParentNode) => el.querySelector<HTMLButtonElement>('.ib-lhead [data-open-search]');
+const barCompose = (el: ParentNode) => el.querySelector<HTMLButtonElement>('[data-window-strip] [data-open-compose]');
+const barSearch = (el: ParentNode) => el.querySelector<HTMLButtonElement>('[data-window-strip] [data-open-search]');
 const searchDialog = () => document.querySelector('[role="dialog"][aria-label="Search the Inbox"]');
 const sidebarState = (el: ParentNode) => el.querySelector('[data-collapsible]')?.getAttribute('data-state') ?? null;
 const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement | null;
+const onePair = (el: ParentNode) => {
+  expect(el.querySelectorAll('[data-open-search]')).toHaveLength(1);
+  expect(el.querySelectorAll('[data-open-compose]')).toHaveLength(1);
+  expect(barSearch(el)).not.toBeNull();
+  expect(barCompose(el)).not.toBeNull();
+};
+const toggle = (el: ParentNode) => act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
 
-test.skipIf(!hasDom)('the sidebar open: no New thread in the list header (the sidebar has it); closing it brings the header one, opening it takes it away', async () => {
+test.skipIf(!hasDom)('one Search and one New thread, the same buttons in the bar with the sidebar open, closed and open again', async () => {
   const el = await renderApp();
   expect(sidebarState(el)).toBe('expanded');
-  expect(el.querySelector('.ib-side [data-open-compose]')).not.toBeNull();
-  expect(headerCompose(el)).toBeNull();
-
-  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
+  onePair(el);
+  const [search, compose] = [barSearch(el), barCompose(el)];
+  toggle(el);
   await until(() => sidebarState(el) === 'collapsed', 'the sidebar closed');
-  expect(headerCompose(el)).not.toBeNull();
-  // The header's right end: New thread, then Tidy's ⋮ (the approved Tidy frames).
-  expect(headerCompose(el)!.nextElementSibling).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
-  expect(el.querySelector('.ib-lhead')!.lastElementChild).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
-
-  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
+  onePair(el);
+  toggle(el);
   await until(() => sidebarState(el) === 'expanded', 'the sidebar open');
-  expect(headerCompose(el)).toBeNull();
+  onePair(el);
+  expect(barSearch(el)).toBe(search);
+  expect(barCompose(el)).toBe(compose);
+  // The header's right end is Tidy's ⋮.
+  expect(el.querySelector('.ib-lhead')!.lastElementChild).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
 });
 
-test.skipIf(!hasDom)('the sidebar closed, no thread open: the header New thread opens compose, and focus comes back to it', async () => {
+test.skipIf(!hasDom)('the sidebar closed: New thread opens compose, and focus comes back to it; Search opens the search', async () => {
   storage.setItem(SIDEBAR_COOKIE, 'false');
   const el = await renderApp();
   expect(sidebarState(el)).toBe('collapsed');
-  const button = headerCompose(el)!;
-  expect(button).not.toBeNull();
+  const button = barCompose(el)!;
   expect(button.getAttribute('aria-label')).toBe('New thread');
   expect(button.getAttribute('aria-haspopup')).toBe('dialog');
   // The component tooltip, never the browser's native one.
   expect(button.hasAttribute('title')).toBe(false);
-
   act(() => button.focus());
   act(() => button.click());
   await until(() => !!dialog()?.querySelector('[data-compose-to]'), 'compose');
@@ -177,48 +176,20 @@ test.skipIf(!hasDom)('the sidebar closed, no thread open: the header New thread 
     (dialog()!.querySelector('textarea') ?? dialog()!).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   await until(() => dialog() === null, 'compose closed');
-  await until(() => document.activeElement === headerCompose(el), 'focus back on the header New thread');
+  await until(() => document.activeElement === barCompose(el), 'focus back on New thread');
+
+  const search = barSearch(el)!;
+  expect(search.getAttribute('aria-label')).toBe('Search');
+  expect(search.getAttribute('aria-haspopup')).toBe('dialog');
+  act(() => search.click());
+  await until(() => searchDialog() !== null, 'search');
 });
 
-test.skipIf(!hasDom)('the sidebar closed, a thread open beside the list: the header New thread is still there and opens compose', async () => {
+test.skipIf(!hasDom)('a thread open beside the list: New thread is still there and opens compose', async () => {
   storage.setItem(SIDEBAR_COOKIE, 'false');
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => !!el.querySelector('.ib-listcol.ib-narrow'), 'the list beside the thread');
-  expect(sidebarState(el)).toBe('collapsed');
-  const button = headerCompose(el)!;
-  expect(button).not.toBeNull();
-  act(() => button.click());
+  onePair(el);
+  act(() => barCompose(el)!.click());
   await until(() => !!dialog()?.querySelector('[data-compose-to]'), 'compose');
-});
-
-test.skipIf(!hasDom)('Search in the list header: only while the sidebar is closed, before New thread, and it opens the same search as the sidebar', async () => {
-  const el = await renderApp();
-  expect(sidebarState(el)).toBe('expanded');
-  expect(el.querySelector('.ib-side [data-open-search]')).not.toBeNull();
-  expect(headerSearch(el)).toBeNull();
-
-  act(() => (el.querySelector('[data-window-strip] [data-sidebar="trigger"]') as HTMLButtonElement).click());
-  await until(() => sidebarState(el) === 'collapsed', 'the sidebar closed');
-  const search = headerSearch(el)!;
-  expect(search).not.toBeNull();
-  expect(search.getAttribute('aria-label')).toBe('Search');
-  expect(search.getAttribute('aria-haspopup')).toBe('dialog');
-  expect(search.hasAttribute('title')).toBe(false);
-  // The sidebar's Search names the same shortcut.
-  expect(search.getAttribute('aria-keyshortcuts')).toBe(el.querySelector('.ib-side [data-open-search]')!.getAttribute('aria-keyshortcuts'));
-  // Search, then New thread, then Tidy's menu (the phone header's order).
-  expect(search.nextElementSibling).toBe(headerCompose(el));
-  expect(headerCompose(el)!.nextElementSibling).toBe(el.querySelector('.ib-lhead [data-tidy-menu]'));
-
-  act(() => search.click());
-  await until(() => searchDialog() !== null, 'search');
-
-  act(() => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  storage.setItem(SIDEBAR_COOKIE, 'true');
-  const reopened = await renderApp();
-  expect(sidebarState(reopened)).toBe('expanded');
-  expect(headerSearch(reopened)).toBeNull();
 });

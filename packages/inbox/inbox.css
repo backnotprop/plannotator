@@ -3292,7 +3292,7 @@ pre code.pn-code {
   .ib-peek, .ib-peek[data-visible] { transition: none; }
 }
 /* The edge: click to collapse, drag to resize, a separator for the keyboard. */
-.ib-shell > .ib-edge-pos { position: fixed; top: 0; bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
+.ib-shell > .ib-edge-pos { position: fixed; top: calc(var(--ib-tour-bar-h, 0px) + var(--ib-bar-h, 0px)); bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
 .ib-edge { position: relative; display: flex; width: 0; flex-shrink: 0; outline: none; }
 .ib-handle { position: relative; z-index: 10; width: 0; flex-shrink: 0; cursor: col-resize; }
 .ib-handle-track { position: absolute; top: 0; bottom: 0; left: -2px; right: -2px; transition: background-color 150ms; }
@@ -4932,13 +4932,6 @@ label.ib-anote-r:hover { background: color-mix(in oklab, var(--muted) 40%, trans
 }
 
 /* ───────────── Search (the approved "inbox-search" design; the palette after Workspaces' ui/command.tsx) ───────────── */
-/* The sidebar's Search entry: field-shaped, under the Tater mark, above Inbox. No key hint (no key opens it). */
-.pn-inbox .ib-sp-entry { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 0 8px; padding: 0 9px; width: 100%; flex: none; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); text-align: left; }
-.pn-inbox .ib-sp-entry:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
-.pn-inbox .ib-sp-entry .ib-kbd { border-color: var(--ib-kbd-line-s, var(--border)); background: var(--ib-kbd-bg-s, transparent); border-radius: var(--ib-r5-s, 4px); }
-.pn-inbox .ib-sp-entry svg.ib-ic { width: 15px; height: 15px; }
-/* ⌘K / Ctrl K, the one Inbox shortcut, at the entry's end. */
-.pn-inbox .ib-sp-entry .ib-sp-hint { margin-left: auto; }
 /* A phone's list header: the search icon beside the sidebar toggle (decision D3). The desktop header has none (D2). */
 .pn-inbox .ib-lhead-search { display: none; }
 
@@ -5161,22 +5154,8 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 }
 
 /* ───────────── Compose: a new message to a connected agent (approval record "inbox-compose-to-agent") ───────────── */
-/* The sidebar's Search entry and, at its right, the compose icon (32 px): one row, the entry keeps its look. */
-.ib-sp-entryrow { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; flex: none; }
-.pn-inbox .ib-sp-entryrow .ib-sp-entry { margin: 0; flex: 1; min-width: 0; width: auto; }
-.pn-inbox .ib-compose-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); }
-.pn-inbox .ib-compose-btn:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
-.pn-inbox .ib-compose-btn svg.ib-ic { width: 16px; height: 16px; }
 /* A phone's list header (and the Drafts page): the compose icon beside search. */
 .pn-inbox .ib-lhead-compose { display: none; }
-/* A wider window with the main sidebar closed: the list header's New message at its far right, drawn as the
-   header's other icon buttons (the sidebar toggle, the thread's close). Never on a phone (InboxList sets the
-   attribute only off a phone), so the phone's rules below keep their look. */
-.pn-inbox .ib-lhead-compose[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed] + .ib-lhead-compose[data-sidebar-closed] { margin-left: 0; }
-.pn-inbox .ib-lhead-compose[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 
 /* The dialog: pinned to the upper part of the window like the search palette, 680 px wide. */
 .pn-inbox dialog.ib-cp, dialog.ib-cp {
@@ -9318,7 +9297,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 /* The ⋮ dots' ink ends on the rows' content edge, above the dates' right edge (its box reaches 15 px past them); the
    negative margin pulls every right-hand icon (filter, and Search and New message with the sidebar closed) along. */
 .ib-lhead .ib-lhead-more { margin-left: auto; margin-right: -15px; }
-.ib-lhead :is(.ib-lhead-search, .ib-lhead-compose)[data-sidebar-closed] ~ .ib-lhead-more { margin-left: 0; }
 .ib-bhead .ib-bhead-more { margin-left: 0; }
 .ib-pmi .ib-pmi-n { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* A menu item's keycap (the ⋮ Refresh's ⇧R): at the item's far right, as a count sits. */

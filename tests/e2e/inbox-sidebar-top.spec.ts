@@ -1,10 +1,9 @@
 /**
- * The sidebar's heading row (sidebarTop.css): the mark, "Plannotator", "Inbox", then Search and New thread as icons.
- * At every sidebar width from the minimum to the maximum and at the smallest, default and largest text size, the words
- * are whole or gone (never cut, never under an icon), the mark stays, the icons keep 28 px. The icons carry the product's
- * tips; the chord still opens search; Escape gives focus back to the icon that opened it. Closed or peeking, one pair
- * shows (the list header's); a phone's sheet has none and its list header's pair works by tap. Layout, so a real
- * browser against the built binary (see inbox.spec.ts).
+ * The sidebar's heading row (sidebarTop.css): the mark, "Plannotator", "Inbox". At every sidebar width from the minimum to
+ * the maximum and at the smallest, default and largest text size, the words are whole or gone (never cut), the mark stays.
+ * Search and New thread are in the window's bar, one pair with the sidebar open, closed or peeking: their names and tips,
+ * the chord still opens search, Escape gives focus back to the button that opened it. A phone's sheet has none and its
+ * list header's pair works by tap. Layout, so a real browser against the built binary (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -54,7 +53,7 @@ async function computer(browser: Browser, url: string, width: number, open = tru
   return page;
 }
 
-/** The row as drawn: each word shown (on the name's one line) and whole, the mark, the icons, the sidebar's inner edge. */
+/** The row as drawn: each word shown (on the name's one line) and whole, the mark, the sidebar's inner edge. */
 const row = (page: Page, scope: string) =>
   page.locator(`${scope} .ib-brand`).first().evaluate((el) => {
     const name = el.querySelector<HTMLElement>('.ib-brand-name')!.getBoundingClientRect();
@@ -69,7 +68,6 @@ const row = (page: Page, scope: string) =>
       plannotator: word('b'),
       inbox: word('span'),
       mark: mark.width,
-      icons: [...el.querySelectorAll<HTMLElement>('.ib-head-act')].map((b) => b.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, width: r.width, height: r.height })),
       edge: side.getBoundingClientRect().right - parseFloat(getComputedStyle(side).borderRightWidth),
       sidebar: document.querySelector('.ib-sb-inner')?.getBoundingClientRect().width ?? 0,
     };
@@ -77,15 +75,9 @@ const row = (page: Page, scope: string) =>
 
 function expectFits(got: Awaited<ReturnType<typeof row>>, where: string) {
   expect(got.mark, `${where}: the mark`).toBeGreaterThan(0);
-  expect(got.icons.length, `${where}: Search and New thread`).toBe(2);
-  for (const icon of got.icons) {
-    expect([icon.width, icon.height], `${where}: an icon under 28 px`).toEqual([28, 28]);
-    expect(icon.right, `${where}: an icon past the sidebar's edge`).toBeLessThanOrEqual(got.edge + 0.5);
-  }
-  const first = Math.min(...got.icons.map((i) => i.left));
   for (const [label, word] of [['Plannotator', got.plannotator], ['Inbox', got.inbox]] as const) {
     expect(word.whole, `${where}: "${label}" is cut`).toBe(true);
-    if (word.shown) expect(word.right, `${where}: "${label}" runs under the icons`).toBeLessThanOrEqual(first);
+    if (word.shown) expect(word.right, `${where}: "${label}" runs past the sidebar`).toBeLessThanOrEqual(got.edge);
   }
   if (got.inbox.shown) expect(got.plannotator.shown, `${where}: "Inbox" without "Plannotator"`).toBe(true);
 }
@@ -175,86 +167,72 @@ for (const textSize of [12, 14, 15]) {
   });
 }
 
-test('the icons: tips, names, the chord, focus back after Escape, New thread', async ({ browser }: { browser: Browser }) => {
+test('Search and New thread in the bar: names, tips, the chord, focus back after Escape', async ({ browser }: { browser: Browser }) => {
   const url = inbox(14);
   const page = await computer(browser, url, 231);
-  const search = page.locator('.ib-sb-inner .ib-brand [data-open-search]');
-  const compose = page.locator('.ib-sb-inner .ib-brand [data-open-compose]');
+  const search = page.locator('[data-window-strip] [data-open-search]');
+  const compose = page.locator('[data-window-strip] [data-open-compose]');
   await expect(search).toHaveAccessibleName('Search');
   await expect(compose).toHaveAccessibleName('New thread');
   await expect(search).not.toHaveAttribute('title', /./);
   await expect(compose).not.toHaveAttribute('title', /./);
   await search.hover();
-  await expect(tooltip(page, 'Search')).toBeVisible();
   await expect(tooltip(page, 'Search').locator('[data-shortcut-hint="inbox-search.openSearch"]')).toHaveText(/^(⌘|Ctrl)K$/);
   await page.mouse.move(950, 500);
   await compose.hover();
   await expect(tooltip(page, 'New thread')).toBeVisible();
   await page.mouse.move(950, 500);
   const palette = page.locator('dialog[data-search-palette]');
-  for (const how of ['click', 'Enter'] as const) {
+  for (const how of ['click', 'Enter', 'chord'] as const) {
     if (how === 'click') await search.click();
     else {
       await search.focus();
-      await page.keyboard.press('Enter');
+      await page.keyboard.press(how === 'Enter' ? 'Enter' : 'ControlOrMeta+k');
     }
     await expect(palette).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(palette).toBeHidden();
-    await expect(search, `focus back on the icon after a ${how}`).toBeFocused();
+    await expect(search, `focus back after ${how}`).toBeFocused();
   }
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press('ControlOrMeta+k');
-  await expect(palette).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(palette).toBeHidden();
-  await compose.click();
+  await compose.focus();
+  await page.keyboard.press('Enter');
   await expect(page.locator('dialog[data-compose]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[data-compose]')).toHaveCount(0);
+  await expect(compose).toBeFocused();
 });
 
-test('closed and peeking: one Search and one New thread, the list header\'s', async ({ browser }: { browser: Browser }) => {
+test('open, closed and peeking: one Search and one New thread, at one place', async ({ browser }: { browser: Browser }) => {
   const url = inbox(14);
-  const page = await computer(browser, url, 231, false);
-  await expect(page.locator('.ib-lhead [data-open-search][data-sidebar-closed]')).toBeVisible();
-  expect(await visibleCount(page, '[data-open-search]')).toBe(1);
-  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
+  const page = await computer(browser, url, 231);
+  const at = async () => {
+    expect([await visibleCount(page, '[data-open-search]'), await visibleCount(page, '[data-open-compose]')]).toEqual([1, 1]);
+    return page.evaluate(() => ['[data-open-search]', '[data-open-compose]'].map((s) => { const r = document.querySelector(`[data-window-strip] ${s}`)!.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }));
+  };
+  const open = await at();
+  await page.locator('[data-window-strip] .ib-sb-trigger').click();
+  await page.waitForTimeout(400);
+  expect(await at()).toEqual(open);
   await page.mouse.move(5, 300);
   await page.locator('[data-sidebar-peek][data-visible]').waitFor();
   await page.waitForTimeout(400);
   await expect(page.locator('[data-sidebar-peek] .ib-brand-name b')).toBeVisible();
-  expect(await visibleCount(page, '[data-open-search]')).toBe(1);
-  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
-  await page.locator('.ib-lhead [data-open-search]').click();
+  expect(await at()).toEqual(open);
+  await page.locator('[data-window-strip] [data-open-search]').click();
   await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
 });
 
-test('the heading hidden in Customize: Search and New thread are the same icons on the strip\'s row, before Back; no boxed row', async ({ browser }: { browser: Browser }) => {
-  const url = inbox(14, { inboxSidebar: inboxSidebarForStore({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['logo'] }) });
+test('a Customize saved before the bar (the heading, Search and New thread hidden, one of them moved): the bar has both, the sidebar neither', async ({ browser }: { browser: Browser }) => {
+  const top = INBOX_SIDEBAR_DEFAULT.top.filter((item) => item !== 'search');
+  const url = inbox(14, { inboxSidebar: inboxSidebarForStore({ ...INBOX_SIDEBAR_DEFAULT, top, bottom: ['search', ...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['logo', 'search', 'new-message'] }) });
   const page = await computer(browser, url, 200);
   await expect(page.locator('.ib-side .ib-brand')).toHaveCount(0);
-  await expect(page.locator('.ib-side :is(.ib-sp-entryrow, .ib-compose-btn, [data-open-search], [data-open-compose])')).toHaveCount(0);
-  const acts = page.locator('[data-window-strip] .ib-drail-acts .ib-head-act');
-  await expect(acts).toHaveCount(2);
-  expect(await visibleCount(page, '[data-open-search]')).toBe(1);
-  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
-  const boxes = await page.evaluate(() => {
-    const r = (sel: string) => document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
-    return { search: r('[data-window-strip] [data-open-search]'), compose: r('[data-window-strip] [data-open-compose]'), back: r('[data-window-strip] [data-history-back]'), forward: r('[data-window-strip] [data-history-forward]'), side: r('.ib-sb-inner') };
-  });
-  for (const icon of [boxes.search, boxes.compose]) expect([icon.width, icon.height]).toEqual([28, 28]);
-  expect(boxes.compose.right).toBeLessThanOrEqual(boxes.back.left);
-  expect(boxes.forward.right).toBeLessThanOrEqual(boxes.side.right + 0.5);
+  await expect(page.locator('.ib-side :is([data-open-search], [data-open-compose])')).toHaveCount(0);
+  const first = await page.locator('.ib-side [data-sidebar-item] :is(button, a)').first().evaluate((el) => el.getBoundingClientRect().top);
+  expect(first).toBeGreaterThanOrEqual(44);
   await page.locator('[data-window-strip] [data-open-search]').click();
   await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-window-strip] [data-open-search]')).toBeFocused();
   await page.locator('[data-window-strip] [data-open-compose]').click();
   await expect(page.locator('dialog[data-compose]')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('dialog[data-compose]')).toHaveCount(0);
-  // Closed: the list header's pair, the strip's goes.
-  await page.locator('[data-window-strip] .ib-sb-trigger').click();
-  await expect(page.locator('[data-window-strip] .ib-head-act')).toHaveCount(0);
-  await expect(page.locator('.ib-lhead [data-open-search][data-sidebar-closed]')).toBeVisible();
-  expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
 });
