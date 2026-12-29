@@ -102,7 +102,7 @@ function stateWords(session: TaggableSession, time: (iso: string) => string, com
  * read the Inbox only. `ownerSession` is the session the reply goes to anyway
  * (the window's own answer, else the server's).
  */
-export function tagOptions(model: TaggableModel | null, ownerSession: string | null, threadProjectId: string | null, time: (iso: string) => string): TagOption[] {
+export function tagOptions(model: TaggableModel | null, ownerSession: string | null, threadProjectId: string | null, time: (iso: string) => string, now = Date.now()): TagOption[] {
   if (!model || !Array.isArray(model.sessions)) return [];
   const farModel: FarTaggableModel = model;
   const owner = ownerSession ?? model.owner?.session ?? null;
@@ -158,7 +158,7 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
       label,
       // One the Inbox started, with no name of its own: its thread's name, as the sidebar's Agents name it.
       ...(!own && !s.name && s.kind === 'live' && s.started_thread ? { name: s.started_thread } : {}),
-      used: s.busy ? Date.now() : Math.max(Date.parse(s.idle_since ?? '') || 0, Date.parse(s.started_at ?? '') || 0) || Date.parse(s.last_at) || 0,
+      used: s.busy ? now : Math.max(Date.parse(s.idle_since ?? '') || 0, Date.parse(s.started_at ?? '') || 0) || Date.parse(s.last_at) || 0,
       ...(s.busy ? { busy: true } : {}),
       ...(s.session === owner || s.wrote_thread ? { here: true } : {}),
       ...(far.machine && far.machine_name ? { computer: far.machine_name } : {}),

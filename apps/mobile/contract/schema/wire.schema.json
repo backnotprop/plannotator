@@ -5077,6 +5077,13 @@
         "deleted_at": {
           "type": "string"
         },
+        "ending_at": {
+          "type": "string"
+        },
+        "stop_failed": {
+          "type": "boolean",
+          "const": true
+        },
         "from": {
           "$ref": "#/$defs/InboxLaunchFrom"
         },
@@ -7166,6 +7173,69 @@
         },
         "launch": {
           "$ref": "#/$defs/InboxLaunchRecord"
+        },
+        "started_with": {
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "label"
+          ],
+          "additionalProperties": true
+        },
+        "start_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "host": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "session": {
+                "type": "string"
+              },
+              "has": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "label",
+              "host",
+              "session"
+            ],
+            "additionalProperties": true
+          }
         },
         "scheduled_run": {
           "$ref": "#/$defs/InboxScheduledRun"
