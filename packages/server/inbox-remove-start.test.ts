@@ -69,7 +69,7 @@ async function starting(place: Place) {
   const message = async () => ((await getJson(b, `/api/inbox/threads/${asked.thread_id}`)).thread.messages as InboxMessageWire[]).find((m) => m.started_with)!;
   const remove = async (session?: string) => post(server, `${at}/threads/${asked.thread_id}/remove-agent`, { session: session ?? (await message()).to!.session, idempotency_key: crypto.randomUUID() });
   const removed = () => [...b.store.removedFrom(asked.thread_id).keys()];
-  return { message, remove, removed };
+  return { thread: asked.thread_id, message, remove, removed };
 }
 
 test("an agent that would not stop stays in the thread and Remove says so; pressed again once it stops, it is stopped and gone, here and from a linked computer", async () => {
@@ -119,5 +119,15 @@ test("an agent started here that has the words and wrote nothing yet can be remo
     b.store.recordDelivery(id, { host: to!.host, session: to!.session });
     expect(await remove()).toMatchObject({ status: 200, removal: { session: to!.session } });
     expect([place, removed()]).toEqual([place, [to!.session]]);
+  }
+}, 60_000);
+
+test("another agent that read the thread since is not the new one: Remove on the new agent still stops it", async () => {
+  for (const place of PLACES) {
+    const { thread, message, remove } = await starting(place);
+    await waitFor(`${place}: started`, async () => !!(await message()).launch?.session_ref, 30_000);
+    b.store.markAgentChecked(thread);
+    expect(await remove()).toMatchObject({ status: 200, called_off: true });
+    expect((await message()).launch!.deleted_at).toBeTruthy();
   }
 }, 60_000);
