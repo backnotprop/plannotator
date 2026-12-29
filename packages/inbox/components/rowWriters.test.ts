@@ -43,6 +43,8 @@ test('each kind of agent has one logo, the last to write first, three at most', 
   expect(hosts({ participants: swarm, last_agent: { host: 'pi', session: 'f' } })).toEqual(['pi', 'claude-code', 'antigravity']);
   // An older Inbox names the last writer's host alone, here one of three sessions of it.
   expect(hosts({ participants: [swarm[4]!, ...swarm.slice(0, 4)], last_agent: { host: 'claude-code' } })).toEqual(['claude-code', 'codex', 'antigravity']);
+  // The last writer's conversation went on under an id the row does not list.
+  expect(hosts({ participants: swarm, last_agent: { host: 'codex', session: 'new' } })).toEqual(['codex', 'claude-code', 'antigravity']);
   expect(hosts({ participants: [swarm[5]!] }, new Set(['f']))).toEqual(['oh-my-pi']);
   expect(hosts({ author: { kind: 'agent', host: 'pi', session: 'f', name: 'Oh My Pi' } })).toEqual(['oh-my-pi']);
 });

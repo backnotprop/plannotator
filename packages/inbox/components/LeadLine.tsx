@@ -15,14 +15,15 @@ import { RowSlot } from './RowSlot';
 /** Hosts that share one logo are one kind. */
 export const kindOf = (host: string) => host.replace(/^cloud-(?=(claude|hermes|openclaw|muse|devin)$)/, '').replace(/^claude-(code|app)$/, 'claude');
 
-/** A row's agents: the last to write first, then in the order they joined. An older Inbox says only the last writer's host: then every agent of that kind first. */
+/** A row's agents: the last to write first, then in the order they joined. With only the last writer's host (an older Inbox), or a session not among them, every agent of that kind first. */
 export function writersOf(row: InboxListRow) {
   const one = rowAgent(row);
   const agents = row.participants?.length ? row.participants : one.kind === 'agent' && one.host ? [{ host: one.host, session: one.session ?? '', name: one.name }] : [];
   const last = row.last_agent;
   if (!last || agents.length < 2) return agents;
   const kind = (agent: { host: string | null; name?: string | null }) => kindOf(inboxMarkHost(agent.host, undefined, agent.name) ?? '');
-  const wrote = (agent: (typeof agents)[number]) => (last.session ? agent.session === last.session : kind(agent) === kind(last));
+  const known = !!last.session && agents.some((agent) => agent.session === last.session);
+  const wrote = (agent: (typeof agents)[number]) => (known ? agent.session === last.session : kind(agent) === kind(last));
   return [...agents.filter(wrote), ...agents.filter((agent) => !wrote(agent))];
 }
 
