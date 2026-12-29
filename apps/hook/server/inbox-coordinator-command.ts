@@ -707,7 +707,7 @@ async function runJoin(
     thread = (JSON.parse(sent) as { thread_id: string }).thread_id;
   }
   const joined = await send({ of, thread });
-  if ("code" in joined) return refused(joined.code, `${joined.message}${call.thread === undefined ? ` Your thread ${thread} is open in the Inbox, but not under that coordinator. To try again: plannotator inbox coordinators join ${of} --thread ${thread}` : ""}`);
+  if ("code" in joined) return refused(joined.code, `${joined.message}${call.thread === undefined ? ` Your thread ${thread} is open in the Inbox. To finish joining: plannotator inbox coordinators join ${of} --thread ${thread}` : ""}`);
   await deps.out(who.json ? `${JSON.stringify(joined.json)}\n` : `${joined.text}\n`);
   return 0;
 }

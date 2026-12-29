@@ -48,8 +48,8 @@ import { itemRows } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { COORDINATOR_TOLD_NEW, coordinatorCrashed, coordinatorCrashRepeats, coordinatorEndKey, coordinatorEventsSince, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
 import { COORDINATOR_SLIP_MS, coordinatorAsksLine, coordinatorSlipLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine, coordinatorOldPluginLine } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
-import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
-import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
+import type { CoordinatorTold, InboxCoordinatorStore, InboxCoordinatorThread } from "./inbox-coordinators";
+import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
 import { coordinatorHandedItem, coordinatorIdleItem, coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
@@ -301,6 +301,8 @@ const eventId = (thread: string, hit: CoordinatorEventHit) => `${thread} ${hit.e
 export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): CoordinatorWatch {
   const now = deps.now ?? Date.now;
   const startedAt = now();
+  /** One that joined is the coordinator's whoever its agent is: the person said so after any take-over. */
+  const takenOver = (entry: InboxCoordinatorThread) => !entry.handed_at && deps.takenOver(entry.thread_id);
   const clock = deps.clock ?? coordinatorSinceWords;
   const setTimer =
     deps.setTimer ??
@@ -782,15 +784,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const read = readOf(t);
       for (const item of open.get(id) ?? []) if (coordinatorItemSettled(item, t, read)) settled.push(item.n);
       const from = follows.get(id);
-      if (from === undefined && deps.takenOver(id)) continue;
+      if (from === undefined && takenOver(t.entry)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
-      if (t.entry.handed_at && from === undefined && !items.has(c.id, id, "handed", t.entry.handed_at)) found.push(coordinatorHandedItem(t));
+      if (t.entry.handed_at && from === undefined && at - Date.parse(t.entry.handed_at) < COORDINATOR_ITEM_KEEP_MS && !items.has(c.id, id, "handed", t.entry.handed_at)) found.push(coordinatorHandedItem(t));
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
     }
     // Done, its agent still running: only whether that agent sits idle is news now.
     for (const t of done) {
       const id = t.entry.thread_id;
-      if (held.has(id) || deps.takenOver(id)) continue;
+      if (held.has(id) || takenOver(t.entry)) continue;
       const read = readOf(t);
       for (const item of open.get(id) ?? []) if (item.kind === "idle" && coordinatorItemSettled(item, t, read)) settled.push(item.n);
       const idle = coordinatorIdleItem(t, at);
@@ -798,7 +800,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     }
     // Its own answer is kept for the record, already handled: it is no news to the one who gave it.
     items.add(c.id, found, (item) => (item.by === "you" || item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
-    const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !deps.takenOver(t.entry.thread_id)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });
+    const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !takenOver(t.entry)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });
     items.add(c.id, limits.add);
     items.mark(c.id, [...settled, ...limits.settled], "handled", at);
     // A snooze whose time has come is an event of its own, so it comes with the next batch and is never lost.
@@ -904,7 +906,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (held.has(id)) continue;
       if (was && coordinatorCrashRepeats(t, read, was)) repeats.add(id);
       // An adopted thread's first read, a thread the person took over, or a start with nothing wrong: no news to tell.
-      if (!was || deps.takenOver(id) ? !was || was.seen !== read.fingerprint : was === COORDINATOR_TOLD_NEW && !unheard.has(id)) seed.push(told(c, t, read, was === COORDINATOR_TOLD_NEW ? null : was, at));
+      if (!was || takenOver(t.entry) ? !was || was.seen !== read.fingerprint : was === COORDINATOR_TOLD_NEW && !unheard.has(id)) seed.push(told(c, t, read, was === COORDINATOR_TOLD_NEW ? null : was, at));
     }
     setTold(c, seed, at);
     const news = newsOf(c, repeats);
@@ -1075,7 +1077,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     setWatched(c, { digest_at: new Date(at).toISOString(), pace });
     deps.items.mark(c.id, made.shown, "seen", at);
     deps.items.read(c.id);
-    const moved = threads.filter((t) => !deps.takenOver(t.entry.thread_id) && wasOf(c, t)?.seen !== readOf(t).fingerprint);
+    const moved = threads.filter((t) => !takenOver(t.entry) && wasOf(c, t)?.seen !== readOf(t).fingerprint);
     setTold(c, moved.map((t) => told(c, t, readOf(t), wasOf(c, t), at)), at);
     // What it showed, a wait does not return again; what it only counted, a wait that asked for it still does.
     heard(c, threads, new Map(made.threads.map((id) => [id, "all" as const])), at, eventsOf);

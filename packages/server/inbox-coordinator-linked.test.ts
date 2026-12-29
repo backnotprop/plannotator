@@ -1195,6 +1195,8 @@ describe("a coordinator's agents on a linked computer", () => {
         // Another coordinator, wherever it is, is told whose it is.
         const other = await joins(from, session, there.coordinator, "--thread", thread);
         expect([other.exit, other.err.split(":")[0]]).toEqual([1, "thread_held"]);
+        // The person's own agent: looked after, never stopped or started again by it, on either computer.
+        for (const verb of ["stop", "restart"]) expect([verb, (await command(here, { verb, thread, text: "Go on." })).code]).toEqual([verb, "not_started_by_you"]);
         expect((await command(here, { verb: "release", thread })).status).toBe(200);
         expect((await joins(from, session, there.coordinator, "--thread", thread)).err).toBe("");
         expect(((await command(there, { verb: "list" })).json.threads as Json[]).map((one) => one.id)).toContain(thread);
@@ -1202,6 +1204,13 @@ describe("a coordinator's agents on a linked computer", () => {
         expect([back.exit, back.err.split(":")[0]]).toEqual([1, "thread_held"]);
         expect((await command(there, { verb: "release", thread })).status).toBe(200);
       }
+      // Started there, marked done, then joined to another: the first one no longer closes it.
+      const { thread: begun } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Done, then joined", body: "Go." })).json;
+      expect((await command(here, { verb: "done", thread: begun })).status).toBe(200);
+      const second = (await command(here, { verb: "create", name: "Second desk", agent: "claude-code", body: "Look after the docs.", project: here.project.id }, "ses-outside")).json.id as string;
+      expect((await joins(there, "ses-begun", second, "--thread", begun)).err).toBe("");
+      expect((await command(here, { verb: "close", thread: begun })).code).toBe("thread_held");
+      expect((await command(here, { verb: "end", of: second }, "ses-outside")).status).toBe(200);
       // Refused before a thread is opened: outside "Looks after", and no such coordinator.
       await settings(here, { looks_after: [here.project.id], linked: [] });
       const outside = await joins(there, "ses-outside", here.coordinator, "Not mine to do");

@@ -181,14 +181,14 @@ export function createLinkedComputers(deps: {
 }
 
 /** A stand-in record for one call: the coordinator lives on the other computer, which keeps its own. */
-function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean): { store: InboxCoordinatorStore; c: InboxCoordinator } {
+function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean, how: InboxCoordinatorThread["how"] = "started"): { store: InboxCoordinatorStore; c: InboxCoordinator } {
   const at = new Date().toISOString();
   const c: InboxCoordinator = {
     id: who.id,
     // No thread here is its chat.
     thread_id: "",
     name: who.name,
-    managed: threads.map((thread_id) => ({ thread_id, how: "started", from_message_id: null, added_at: at, ...(done ? { done_at: at } : {}) })),
+    managed: threads.map((thread_id) => ({ thread_id, how, from_message_id: null, added_at: at, ...(done ? { done_at: at } : {}) })),
     created_at: at,
   };
   const add: InboxCoordinatorStore["add"] = (_id, input) => {
@@ -306,14 +306,15 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     ask.asker = textsOf(body.asker);
     if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
-    // Marked done there, then taken on by a coordinator here: theirs now.
-    const holder = ask.verb !== "start" && (body.done === true || body.verb === "steps") ? deps.holderHere(ask.thread!) : null;
+    // Marked done there, then taken on by another coordinator, here or on any linked computer: theirs now.
+    const theirs = ask.verb !== "start" && (body.done === true || body.verb === "steps");
+    const holder = theirs ? deps.holderHere(ask.thread!) ?? (await deps.holderThere?.(deps.root(ask.thread!)!, machine, who.id)) : null;
     if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
     if (body.verb === "steps") {
       const { steps, as, why, to } = body;
       return deps.checklists.run(ask.thread!, who.name ?? who.id, { steps, as, why, to });
     }
-    const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
+    const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true, ask.verb === "start" || startedByLinked(deps.root(ask.thread!), machine, who.id) ? "started" : "adopted");
     // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
     if (ask.verb === "start" && body.only !== undefined) {
       const patch = settingsPatchOf({ looks_after: body.only });
