@@ -685,3 +685,11 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     expect(second.stage.getAttribute('data-lightbox-stage')).toBe('fit');
   });
 });
+
+// Inbox's Markdown-only mode never mixes a question picture into the document's stepping sequence.
+test.skipIf(!hasDom)('document-only collection excludes question card pictures but preserves the existing collector', () => {
+  const article = document.createElement('article');
+  article.innerHTML = `<img class="cursor-zoom-in" data-image-src="one.png" src="one.png"><div data-question-key="q1"><img data-question-picture data-zoomable data-image-src="choice.png" src="choice.png"><img class="cursor-zoom-in" data-image-src="inside.png" src="inside.png"></div><img class="cursor-zoom-in" data-image-src="two.png" src="two.png">`;
+  expect(lightboxModule!.collectDocumentImages(article, true).map(i => i.src)).toEqual(['one.png', 'two.png']);
+  expect(lightboxModule!.collectDocumentImages(article).map(i => i.src)).toEqual(['one.png', 'choice.png', 'inside.png', 'two.png']);
+});

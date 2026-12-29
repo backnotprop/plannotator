@@ -318,9 +318,9 @@ export interface ViewerProps {
   /**
    * The lightbox steps through every image the document shows (← →, the
    * peek; approval "inbox-image-viewer": plan review and annotate's light
-   * version). Absent or false: the single image overlay, as always.
+   * version). 'markdown' limits stepping to the document's own pictures and remembers whole-picture fit within this Viewer. Absent or false: the single image overlay, as always.
    */
-  imageLightboxStepping?: boolean;
+  imageLightboxStepping?: boolean | 'markdown';
   /**
    * Comments on part of an image (#2100, approval "image-region-comments"):
    * the lightbox gets a Comment tool for each markdown image, a click pins
@@ -1171,8 +1171,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [lightbox, setLightboxState] = useState<{ src: string; alt: string; images?: LightboxImage[]; focusId?: string | null } | null>(null);
   // The document's images for the lightbox: with region comments each knows
   // its src as written, block and line.
+  const documentWholeFit = useRef({ whole: false }).current;
   const documentImages = (): LightboxImage[] =>
-    collectDocumentImages(containerRef.current).map((image) => {
+    collectDocumentImages(containerRef.current, imageLightboxStepping === 'markdown').map((image) => {
       if (!imageRegionComments || !image.writtenSrc || !image.blockId) return image;
       const block = blocks.find((b) => b.id === image.blockId);
       return { ...image, line: block ? imageSourceLine(block, image.writtenSrc) : null };
@@ -1184,7 +1185,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       hostImageClick(image.src, image.alt);
       return;
     }
-    setLightboxState(imageLightboxStepping || imageRegionComments ? { ...image, images: documentImages() } : image);
+    const images = imageLightboxStepping || imageRegionComments ? documentImages() : undefined;
+    // A question card or other separate viewer must not open the first document image instead.
+    setLightboxState(images && (imageLightboxStepping !== 'markdown' || images.some(value => value.src === image.src)) ? { ...image, images } : image);
   };
   const setLightboxRef = useRef(setLightbox);
   setLightboxRef.current = setLightbox;
@@ -2790,6 +2793,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           src={lightbox.src}
           alt={lightbox.alt}
           images={lightbox.images}
+          wholeFitPreference={imageLightboxStepping === 'markdown' && lightbox.images ? documentWholeFit : undefined}
           regions={regionHost}
           onClose={closeLightbox}
         />,

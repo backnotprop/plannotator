@@ -218,6 +218,8 @@ export const ImageLightbox: React.FC<{
   onClose: () => void;
   /** The document's images in order; with two or more the lightbox steps through them. Additive: absent keeps the single image overlay. */
   images?: readonly LightboxImage[];
+  /** Optional document-scoped preference for whole-picture fit, not a stored percentage. */
+  wholeFitPreference?: { whole: boolean };
   /** Comments on part of an image (#2100). Additive: absent, no region tools. */
   regions?: LightboxRegionComments;
   /**
@@ -243,7 +245,7 @@ export const ImageLightbox: React.FC<{
    * screen becomes so, once no comment is being written on it. Additive: absent, none does.
    */
   isAway?: (image: LightboxImage) => boolean;
-}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside, singleKeys, isAway }) => {
+}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside, singleKeys, isAway, wholeFitPreference }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -268,7 +270,11 @@ export const ImageLightbox: React.FC<{
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [scale, setScale] = useState<number | null>(null);
   /** A very tall or very wide picture shown whole, by the zoom control, instead of the way it reads. */
-  const [whole, setWhole] = useState(false);
+  const [whole, setWhole] = useState(() => wholeFitPreference?.whole ?? false);
+  const chooseWhole = (on: boolean) => {
+    setWhole(on);
+    if (wholeFitPreference) wholeFitPreference.whole = on;
+  };
   const [peekOpen, setPeekOpen] = useState(false);
   const [endNote, setEndNote] = useState<string | null>(null);
   const [announced, setAnnounced] = useState('');
@@ -632,7 +638,7 @@ export const ImageLightbox: React.FC<{
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
     setOpenKey(keys[next]!);
     setStays(false);
-    setWhole(false);
+    setWhole(wholeFitPreference?.whole ?? false);
     setZoomMode('fit');
     setScale(null);
     setDims(null);
@@ -1025,7 +1031,7 @@ export const ImageLightbox: React.FC<{
   const fitAxis = whole ? 'contain' : reads;
   const shownWhole = zoomMode === 'fit' && fitAxis === 'contain';
   const fitWhole = () => {
-    setWhole(true);
+    chooseWhole(true);
     setZoomMode('fit');
   };
   const besideCloses = (!stepping || closeBeside) && !drawing && !hasPending;
@@ -1202,7 +1208,7 @@ export const ImageLightbox: React.FC<{
           <span className="flex-1" />
           <div className="pointer-events-auto flex flex-none items-center gap-2">
             {scale !== null && !film && (!shownWhole || reads !== 'contain') && (
-              <button type="button" className={`${round()} px-3.5`} onClick={shownWhole ? () => setWhole(false) : fitWhole} aria-label={`Zoom ${Math.round(scale * 100)}%, ${shownWhole ? 'back to reading size' : 'fit the whole picture'}`} data-lightbox-zoom="">
+              <button type="button" className={`${round()} px-3.5`} onClick={shownWhole ? () => chooseWhole(false) : fitWhole} aria-label={`Zoom ${Math.round(scale * 100)}%, ${shownWhole ? 'back to reading size' : 'fit the whole picture'}`} data-lightbox-zoom="">
                 {Math.round(scale * 100)}%
               </button>
             )}

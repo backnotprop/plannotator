@@ -56,7 +56,7 @@ const STEPS: AttachmentStep[] = FILES.map((attachment) => ({ attachment, sender:
 const words = (a: InboxAttachmentState) => `Words of ${a.name}`;
 
 /** The Inbox's view route, counted per file; a file in `held` answers only when released. */
-function inbox() {
+function inbox(textFor: (a: InboxAttachmentState) => string = a => `# ${a.name}\n\n${words(a)}\n`) {
   const reads = new Map<string, number>();
   const signals = new Map<string, AbortSignal>();
   const held = new Map<string, () => void>();
@@ -68,7 +68,7 @@ function inbox() {
     if (!attachment) return new Response('{}', { status: 404 });
     reads.set(attachment.name, (reads.get(attachment.name) ?? 0) + 1);
     if (init?.signal) signals.set(attachment.name, init.signal);
-    const answer = () => Response.json({ serverSession: 's', attachment, version: 'current', text: `# ${attachment.name}\n\n${words(attachment)}\n`, html: null });
+    const answer = () => Response.json({ serverSession: 's', attachment, version: 'current', text: textFor(attachment), html: null });
     if (holding.has(attachment.name)) {
       return new Promise<Response>((resolve, reject) => {
         held.set(attachment.name, () => resolve(answer()));
@@ -195,4 +195,25 @@ test.skipIf(!hasDom)('closing the pane stops a read ahead still in flight', asyn
   act(() => root!.unmount());
   root = null;
   expect(signal.aborted).toBe(true);
+});
+
+// The overlay's keys belong to the document pictures, not the file stepper behind it.
+test.skipIf(!hasDom)('the Markdown attachment lightbox steps through document images without switching files', async () => {
+  const image = (n: number) => `data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='200'%20height='${800+n}'%3E%3C/svg%3E`;
+  const pictures = `## Screens\n\n![First](${image(1)}) ![Second](${image(2)}) ![Third](${image(3)})\n`;
+  inbox(a => `# ${a.name}\n\n${words(a)}\n\n${a.id === intro.id ? pictures : ''}`);
+  await render(intro);
+  await settle();
+  const middle = host!.querySelector<HTMLImageElement>('img[alt="Second"]')!;
+  expect(middle).not.toBeNull();
+  await act(async () => middle.click());
+  const box = () => document.querySelector<HTMLElement>('[data-image-lightbox]')!;
+  expect(box().querySelector('[data-lightbox-count]')?.textContent).toBe('2 of 3');
+  await act(async () => box().dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true })));
+  expect(box().querySelector('[data-lightbox-count]')?.textContent).toBe('3 of 3');
+  await act(async () => box().querySelector<HTMLButtonElement>('[data-lightbox-prev]')!.click());
+  expect(box().querySelector('[data-lightbox-count]')?.textContent).toBe('2 of 3');
+  await act(async () => box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.querySelector('[data-image-lightbox]')).toBeNull();
+  expect(pane().getAttribute('data-attachment-pane')).toBe(intro.id);
 });
