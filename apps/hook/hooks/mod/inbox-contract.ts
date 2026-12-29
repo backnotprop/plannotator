@@ -3063,9 +3063,9 @@ export function inboxWakeDetailsLine(threadId: unknown, context: unknown, option
   const questions = wakeCount(open_questions)
   const actions = wakeCount(open_actions)
   if (count === null || questions === null || actions === null) return ''
-  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes`}` : ''
+  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled ${questions === 1 ? 'it' : 'one'}, or it no longer matters, take it back: put its id in supersedes on your next message here`}` : ''
   const acting = actions > 0 ? `${wakePlural(actions, 'action item')} open` : ''
-  // The action count goes first: after "so its card closes" it would read as what closing the card leaves.
+  // The action count goes first: after the sentences it would read as part of them.
   const state = (options.reask ? [asked, acting] : [acting, asked]).filter(Boolean).join(', ') || (options.queued ? '' : 'nothing open')
   const ago = inboxWakeAgo(last_agent_at, options.now)
   return `[Thread ${thread}: ${wakePlural(count, 'message')}${state ? `, ${state}` : ''}${ago ? `. Your last message was ${ago}` : ''}]`

@@ -10,7 +10,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
-import { INBOX_ASSISTANT_WAITING_HOST, inboxRowBackFromDone, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
@@ -160,12 +160,6 @@ export function RowTime({ row, relative = false, sentWords = false }: { row: Inb
       {row.snooze_back && (
         <span className="ib-zback" data-snooze-back-mark="" role="img" aria-label="Back from snooze">
           <Icon name="clock" size={13} />
-        </span>
-      )}
-      {/* Back from the Done pile (core inbox-done.ts): the return's small arrow, as a snooze's clock, while the message that brought it back is unread. */}
-      {inboxRowBackFromDone(row) && (
-        <span className="ib-zback" data-done-back-mark="" role="img" aria-label="Back from Done">
-          <Icon name="reply" size={13} />
         </span>
       )}
       <TimeWithTick delivery={row.delivery} time={time} words={sentWords ? copiesOf(row) : sentWordsOf(row)} />

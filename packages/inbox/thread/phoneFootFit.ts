@@ -1,12 +1,12 @@
 /**
  * A phone's closed thread foot on one line when the session that asked has ended (no stacked button rows): Reply,
- * the open questions, then Send to another session and Archive (parts/EndedActions.tsx). Until 2026-12-08 a
+ * the open questions, then Send to another session and Done (parts/EndedActions.tsx). Until 2026-12-08 a
  * phone gave that pair a line of its own under the row, two rows of buttons. Now the row gives way, one step at a
  * time, until its buttons share one line (the first way that fits, with the step line's words whole, is kept; else
  * the first whose buttons fit; none does: the last):
  *   short    "2 open questions" → "2 open" (as the button shortens itself on any foot, footFit.ts)
  *   count    → "2", the question icon and the count
- *   archive  Archive leaves the foot: the thread's ⋯ sheet holds it on a phone (approval "inbox-thread-header")
+ *   done     Done leaves the foot: the thread's ⋯ sheet holds it on a phone (approval "inbox-thread-header")
  *   tight    the buttons' side padding and the gaps get smaller (the computer's foot's `tight`, inbox.css)
  *   send     "Send to another session" → "Send to…"; its name stays whole (hidden text)
  *   nosend   Send to another session leaves the foot: Reply opens the box with the recipient pill, and a draft's
@@ -17,9 +17,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { drawOpenQuestionsForm, laidOutChildren, markFootWraps, onOneRow, type OpenQuestionsLabelForm } from '../footFit';
 
-export type PhoneFootStep = 'short' | 'count' | 'archive' | 'tight' | 'send' | 'nosend';
+export type PhoneFootStep = 'short' | 'count' | 'done' | 'tight' | 'send' | 'nosend';
 
-export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'archive', 'tight', 'send', 'nosend'];
+export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'done', 'tight', 'send', 'nosend'];
 
 /** One way to draw the row: its `data-fit` tokens ("" for none) and the open questions' form. */
 export interface PhoneFootFit {

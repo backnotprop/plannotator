@@ -16,18 +16,22 @@ export function useConfirmedRows(
   open: () => OpenThread | null,
 ) {
   const [pending] = useState(() => new Set<Map<string, InboxListRow>>());
+  const put = (list: ListModel) => {
+    latest.current = list;
+    putList(client, list);
+  };
   const take = (row?: InboxListRow | null) => {
     const list = latest.current;
     if (!list || !row) return;
     const next = withConfirmedRows(list, new Map([[row.thread_id, row]]));
     if (next === list) return;
     for (const answers of pending) answers.set(row.thread_id, row);
-    latest.current = next;
-    putList(client, next);
+    put(next);
     setShown((current) => current && refreshHeldRows(current, listGroups(next), open()));
   };
   return {
     take,
+    put,
     // Only reads already on their way can predate this answer. A fresh read may have a new
     // Mark unread, including one from another window, without any change to the messages.
     watch() {

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { GivenRowMarks, RowAvatar, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -8,7 +8,6 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxL
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
-import { BandCount } from './DoneEnd';
 import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
@@ -27,10 +26,11 @@ import { rowStatus } from './RowStatus';
 import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
+import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
 import { GuideMark, guideWord, RowMarkIcons } from './RowMarkIcons';
 import { useRowLogos } from './rowLogos';
-import { RowPlace } from './rowWriters';
+import { RowPlace } from './rowWriters'; import { listParts, PartHead } from '../priorityView/parts';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -55,10 +55,10 @@ import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
 import { QuietBand } from '../super/QuietBand';
-import { bandMenuOf, listMarkAllRows } from '../markAllRead';
+import { bandMenuOf, listArchiveAllRows, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsWords } from './RowSteps';
+import { liveCount, useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsWords } from './RowSteps';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -639,7 +639,7 @@ export function InboxList(props: InboxListProps) {
   useCoveredMarks(bodyRef, !!props.covered);
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
-  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList && !props.sort?.priority), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
+  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList && !props.sort?.priority && !props.sort?.whole), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
   // The rows on screen and a little past them; it holds the reader's row through every change.
   useEffect(watchListMinute, []);
@@ -734,12 +734,12 @@ export function InboxList(props: InboxListProps) {
   const sortEpoch = props.sort?.epoch;
   const sortKeep = props.sort?.keep ?? null;
   const flat = useMemo(
-    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority }) : null),
+    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority, waiting: props.sort?.waiting }) : null),
     [asList, sections, sortEpoch, sortKeep, props.sort?.by, props.sort?.priority],
   );
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
-  }, [flat]);
+  }, [flat]); const parts = useMemo(() => (flat ? listParts(flat.rows, props.sort) : []), [flat, props.sort]);
   // List draws the Snoozed and Done bands folded, under the rows. Agents keeps Done rows under their agent.
   const listBands = visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed'));
   // The rows as data, for what steps through the list or asks what is in it (listRows.ts).
@@ -946,7 +946,7 @@ export function InboxList(props: InboxListProps) {
             view={props.rememberLook !== false ? { value: view, onChange: setView } : undefined}
             starredAbove={props.rememberLook !== false && props.starred ? { on: starredAbove, onChange: setStarredAbove } : undefined}
             onSelect={pick.start} selectTag={pick.selectTag}
-            markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
+            markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined} archiveAll={props.bulk && props.listFilter?.filter.done ? { disabled: listArchiveAllRows(sections).length === 0, onClick: () => void props.bulk!.archiveAll(listArchiveAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
             folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
@@ -1005,12 +1005,12 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? props.sort?.since : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
           <div data-list-lead="" aria-hidden="true" />
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
             <div className="ib-group" data-section-id="list" data-flat-list="" data-priority-list={infos ? '' : undefined}>
-              {mount.rows(infos ? 'priority' : 'list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), 'Threads')}
+              {parts.map((part) => <Fragment key={part.key}><PartHead part={part} />{mount.rows(part.key, part.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), part.head ?? 'Threads')}</Fragment>)}
             </div>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
@@ -1036,7 +1036,7 @@ export function InboxList(props: InboxListProps) {
                 >
                   {section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
-                    <BandCount section={section} flat={asList} />
+                    {formatCount(liveCount(section.threads))}
                     {fresh && <span className="ib-sr">, new since closed</span>}
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
