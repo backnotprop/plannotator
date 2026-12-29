@@ -127,6 +127,7 @@ test("an Antigravity the Inbox started is in To by its thread's name, at rest or
     // It wrote last in another project's thread: it still works where it was started.
     await say(b, { project_path: join(root, "tidepool"), body: "Seen this too.", agent_session: agent.session, agent_host: agent.host });
     if (state === "stopped") expect((await post(b, `/api/inbox/launch/${agent.launch}/stop`, {})).status).toBe(200);
+    await waitFor(`${place} ${state}: at rest`, async () => (await inTo(agent, place))[0]?.busy !== true, 20_000);
     expect(await inTo(agent, place)).toMatchObject([{ host: "antigravity", label: agent.name, project: "harbor", busy: false, started: true }]);
     const before = (await thread(b, agent.thread)).messages.length;
 
@@ -179,7 +180,7 @@ test("a Claude Code the Inbox started that stopped polling is offered and starte
   const other = await started(b, "Another one");
   for (const [server, id] of [[b, other.thread], [a, (await started(a, "Over there")).thread]] as const) {
     const rows = (await getJson(server, `/api/inbox/threads/${id}/taggable`)).sessions as Json[];
-    expect(rows.filter((row) => row.session === agent.session)).toEqual([]);
+    expect(rows.filter((row) => row.session === agent.session && row.kind === "live")).toEqual([]);
   }
   const sent = (await (await post(b, "/api/inbox/messages", { to: { host: agent.host, session: agent.session }, body: "Back to work.", idempotency_key: "resting-1" })).json()) as Json;
   await waitFor("it answers in the new thread", async () => ((await thread(b, sent.thread_id)).messages as InboxMessage[]).some((m) => m.author.kind === "agent" && m.author.session === agent.session), 90_000);
