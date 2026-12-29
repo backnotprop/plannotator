@@ -240,7 +240,8 @@ for (const where of ['its own computer', 'a linked computer'] as const)
 
     await page.keyboard.press('[');
     await playable(page);
-    await comment(page).click();
+    // The Comment tool is still on, from the picture.
+    await expect(comment(page)).toHaveAttribute('aria-pressed', 'true');
     const frame = (await viewer(page).locator('[data-video-film]').boundingBox())!;
     await page.mouse.click(frame.x + frame.width / 3, frame.y + frame.height / 2);
     await save('Slower here.');
