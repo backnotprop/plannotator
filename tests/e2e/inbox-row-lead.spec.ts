@@ -216,7 +216,7 @@ test("the list's own look: one line for a long project, whole in the project's p
       }
       expect(Math.abs(long.height - one.height), `${at}: the line grows`).toBeLessThanOrEqual(0.5);
       expect([long.text, long.cut], at).toEqual([LONG_PROJECT, true]);
-      expect([long.agents, one.agents], at).toEqual([EVERY_AGENT, 'Claude Code']);
+      expect([long.agents, one.agents], at).toEqual(['Cursor, Claude Code, Codex, OpenCode and Pi', 'Claude Code']);
       if (phone) continue;
       for (const part of ['.ib-rwho', '.ib-p']) {
         await row.locator(part).hover();

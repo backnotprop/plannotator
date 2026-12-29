@@ -16,7 +16,7 @@ import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
 import { sentRecipientsWords, tagsOnlyToWords } from '../tags';
 import { TagStack } from './TagPicker';
-import { LazyRowTips, opensTips, RowTip } from './RowTip';
+import { LazyRowTips, opensTips, RowPointed, RowTip } from './RowTip';
 import { RowSlotNames, useListSessionLabels } from './RowSlot';
 import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListAgentFacesScope } from '../agents/listFaces';
@@ -484,6 +484,8 @@ function commandCut(trigger: Element): boolean {
 let pointedRow: Dispatch<SetStateAction<number>> | null = null;
 /** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */
 const HOVER = 1;
+/** A pointer that hovers has been on the row; never cleared. */
+const SEEN = 8;
 const FOCUS = 2;
 const HELD = 4;
 
@@ -542,15 +544,19 @@ export function RowWithAction({
   // it closes, as it keeps the row's hover fill (`data-menu`): the pointer leaving then holds them.
   if (on & HELD && !menu) setOn(on & ~HELD);
   const unpoint = () => {
-    setOn((f) => (f & FOCUS) | (f & (HOVER | HELD) && menu ? HELD : 0));
+    setOn((f) => (f & (FOCUS | SEEN)) | (f & (HOVER | HELD) && menu ? HELD : 0));
     if (pointedRow === setOn) pointedRow = null;
   };
   const pointed = (event: PointerEvent<HTMLDivElement>) => {
-    if (on & HOVER || picking || event.buttons !== 0 || !opensTips(event)) return;
+    if ((on & HOVER && !picking) || event.buttons !== 0 || !opensTips(event)) return;
+    if (picking) {
+      if (!(on & SEEN)) setOn((f) => f | SEEN);
+      return;
+    }
     // One row is pointed at: the one before lets its actions go, even if it never heard the pointer leave.
     if (pointedRow && pointedRow !== setOn) pointedRow((f) => f & ~HOVER);
     pointedRow = setOn;
-    setOn((f) => (f | HOVER) & ~HELD);
+    setOn((f) => (f | HOVER | SEEN) & ~HELD);
   };
   // Focus a touch gave (Chromium focuses a tapped button, after the lift) draws nothing: with the tap's `:hover` that
   // sticks on a touch screen that also hovers, the buttons would stay up. The press is marked on the element
@@ -609,7 +615,7 @@ export function RowWithAction({
         if (document.activeElement !== first) left(new FocusEvent('focusout'));
       }}
     >
-      {children}
+      <RowPointed.Provider value={(on & SEEN) !== 0}>{children}</RowPointed.Provider>
       {((on & (HOVER | FOCUS)) !== 0 || (menu && (on & HELD) !== 0)) && !picking && !row.later && (
         <RowHoverActs
           row={row}

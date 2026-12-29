@@ -25,10 +25,17 @@ import { flushSync } from 'react-dom';
 import { noHover } from '@plannotator/ui/utils/textCut';
 import { Tip } from './Tip';
 
+type TipProps = ComponentProps<typeof Tip>;
+
 /** True around the list's rows: their `RowTip`s wait for the pointer or focus. False (the default): `Tip`. */
 export const LazyRowTips = createContext(false);
 
-type TipProps = ComponentProps<typeof Tip>;
+/** A pointer has been on this row: a `PointedTip` in it is not even waiting before (its hooks would be in every row). True outside a list. */
+export const RowPointed = createContext(true);
+
+export function PointedTip({ children, ...tip }: TipProps) {
+  return useContext(RowPointed) ? <RowTip {...tip}>{children}</RowTip> : children;
+}
 
 export interface RowTipProps extends TipProps {
   /**
