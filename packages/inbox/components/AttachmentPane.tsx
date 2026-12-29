@@ -1449,7 +1449,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   const liveLayer = useDrawnLive({
     drawn, attachment, view, kind, scroll: scrollViewport, area: docAreaRef, annotations, viewerRef, lost: unanchored, showNewer, failed, refreshRef,
-    paints: !isHtml && !isCode, on: view !== null && isText && effectiveVersion === 'current' && !linkedTop && !away,
+    paints: !isHtml && !isCode, on: view !== null && (isText || isCode) && effectiveVersion === 'current' && !linkedTop && !away,
     announce, holding: () => unsavedComposer(sectionRef.current, savedTextRef.current) !== null,
   });
 
@@ -2577,7 +2577,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             </div>
           )}
           {view && isCode && (
-            <div className="ib-codeview" data-code-view="">
+            <div className="ib-codeview" data-code-view="" ref={setScrollViewport}>
               {/* The code's top row: Copy file first (approval "inbox-copy-file"), then how to comment. */}
               <div className="ib-codehint" style={codeClear === null ? undefined : { paddingTop: codeClear }} data-code-row="">
                 <CopyFileButton text={view.text} name={attachment.name} sent={view.version !== 'current'} announce={announce} />
@@ -2586,7 +2586,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 )}
               </div>
               <CodeFileView
-                key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
+                key={`${attachment.id}:${view.version}`}
                 filepath={attachment.name} draftScope={attachment.id}
                 lineScroll="vertical"
                 commentCard="plain"
