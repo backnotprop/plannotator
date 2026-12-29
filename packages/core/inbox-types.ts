@@ -3321,9 +3321,9 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  * A group the list draws: a section, or the Snoozed band
  * under Quiet (`INBOX_SNOOZED_BAND`), or the Done list (`INBOX_DONE_BAND`). The server places no row in any of
  * them: the window draws them from the row. The window's Archived group under them all (approval
- * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
+ * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are". `waits`: under Priority, what waits on the person and is not in it.
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "archived" | "landed";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "archived" | "landed" | "waits";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no

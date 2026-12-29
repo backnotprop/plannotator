@@ -93,7 +93,7 @@ async function open(browser: Browser, { width = 1900, height = 1000, scheme = 'd
 }
 /** Every page load opens on New: Priority is picked. */
 const toPriority = (page: Page) => page.locator('[data-view-switch-to="priority"]').click();
-const drawn = (page: Page) => page.locator('[data-priority-list] [data-thread-id]:has([data-priority-place])').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')!));
+const drawn = (page: Page) => page.locator('[data-priority-list] [data-thread-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')!));
 const listRow = (page: Page, id: string) => page.locator(`[data-priority-list] .ib-rw[data-row="${id}"]`);
 const ask = (q: string, wait = '') => ['Details are in the thread.', '', ':::question', q, ...(wait ? [wait] : []), '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
 
@@ -246,9 +246,7 @@ test('Add to Priority on a thread here and on a linked computer: each in its pla
     await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
     await page.locator('[data-row-menu] [data-row-action="priority-remove"]').click();
     await expect(page.locator('[data-inbox-toast]')).toContainText('Removed from Priority');
-    // It asks the person something, so its row stays, under Waiting on you.
-    await expect(listRow(page, id).locator('[data-priority-place]')).toHaveCount(0);
-    await expect(listRow(page, id)).toBeVisible();
+    await expect(listRow(page, id)).toHaveCount(0);
   }
   await expect.poll(ranking, { timeout: 15_000 }).toEqual(whole);
 });
@@ -308,7 +306,7 @@ test('an answered thread leaves; the linked computer away keeps its rows; the th
   await page.screenshot({ path: join(shots, 'linked-away.png') });
 });
 
-test('picking shows its marks in the place\'s stead; archived threads leave; nothing ranked leaves what waits', async ({ browser }) => {
+test('picking shows its marks in the place\'s stead; archived threads leave; nothing left has its own words', async ({ browser }) => {
   test.setTimeout(120_000);
   await start(tower);
   const page = await open(browser);
@@ -326,8 +324,7 @@ test('picking shows its marks in the place\'s stead; archived threads leave; not
     }).toPass({ timeout: 30_000 });
     await expect.poll(() => drawn(page), { timeout: 15_000 }).not.toContain(id);
   }
-  await expect(page.locator('[data-list-part="waiting"]')).toBeVisible();
-  await expect(page.locator('[data-priority-place]')).toHaveCount(0);
+  await expect(page.getByText('Nothing in Priority. Add a thread from its menu.')).toBeVisible();
   await page.screenshot({ path: join(shots, 'priority-empty.png') });
   await page.goto(base(desk));
   await expect(page.locator('[data-view-switch-to="recent"]')).toBeVisible();
@@ -365,6 +362,8 @@ test('a thread ranked only on the linked computer is ranked here, stays so while
   await expect.poll(ranking, { timeout: 45_000 }).toEqual([]);
   await page.reload();
   await button(page).click();
-  await expect(page.locator(`[data-thread-id="${far}"]`).first()).toBeVisible();
+  // Its question still waits: under Priority, in the closed line.
+  await page.locator('[data-section-id="waits"] button.ib-band').click();
+  await expect(page.locator(`[data-section-id="waits"] [data-thread-id="${far}"]`).first()).toBeVisible();
   expect(await drawn(page)).toEqual([]);
 });

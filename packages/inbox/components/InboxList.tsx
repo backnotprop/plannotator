@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { GivenRowMarks, RowAvatar, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -30,7 +30,7 @@ import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
 import { GuideMark, guideWord, RowMarkIcons } from './RowMarkIcons';
 import { useRowLogos } from './rowLogos';
-import { RowPlace } from './rowWriters'; import { listParts, PartHead } from '../priorityView/parts';
+import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -383,7 +383,7 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
+      {!filtered && <RowPlace row={row} project={project} place={place} tip={!phone} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
       {marks}
@@ -734,12 +734,12 @@ export function InboxList(props: InboxListProps) {
   const sortEpoch = props.sort?.epoch;
   const sortKeep = props.sort?.keep ?? null;
   const flat = useMemo(
-    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority, waiting: props.sort?.waiting }) : null),
+    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority }) : null),
     [asList, sections, sortEpoch, sortKeep, props.sort?.by, props.sort?.priority],
   );
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
-  }, [flat]); const parts = useMemo(() => (flat ? listParts(flat.rows, props.sort) : []), [flat, props.sort]);
+  }, [flat]);
   // List draws the Snoozed and Done bands folded, under the rows. Agents keeps Done rows under their agent.
   const listBands = visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed'));
   // The rows as data, for what steps through the list or asks what is in it (listRows.ts).
@@ -781,7 +781,7 @@ export function InboxList(props: InboxListProps) {
     }
     return props.archived?.rowOf(threadId) ?? null;
   };
-  const sectionOf = (threadId: string) => sections.find((section) => section.threads.some((r) => r.thread_id === threadId))?.id ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
+  const sectionOf = (threadId: string) => sections.flatMap((section) => section.threads.some((r) => r.thread_id === threadId) ? [section.id === 'waits' ? rowOf(threadId)!.section : section.id] : [])[0] ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
   const onRowAction = props.onRowAction;
   // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
   const [snoozeRequest, setSnoozeRequest] = useState<{ id: string; n: number } | null>(null);
@@ -1005,12 +1005,12 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? props.sort?.since : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
           <div data-list-lead="" aria-hidden="true" />
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
             <div className="ib-group" data-section-id="list" data-flat-list="" data-priority-list={infos ? '' : undefined}>
-              {parts.map((part) => <Fragment key={part.key}><PartHead part={part} />{mount.rows(part.key, part.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), part.head ?? 'Threads')}</Fragment>)}
+              {mount.rows(infos ? 'priority' : 'list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), 'Threads')}
             </div>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
@@ -1041,7 +1041,7 @@ export function InboxList(props: InboxListProps) {
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
+                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id === 'waits' ? row.section : section.id))}
               </div>
             );
           })}
