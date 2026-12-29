@@ -12661,9 +12661,10 @@ export class InboxStore {
 
   heldBy(message: InboxMessage): InboxHolder | null {
     if (message.delivery) return { by: "delivered", session: message.delivery.session, host: message.delivery.host };
-    // A coordinator's words for one session: neither another agent's read nor the thread's mark, which that or a later
-    // message moves, says that this one has them (`settledByMark`).
-    const own = message.coordinator_note && message.to ? message.to : null;
+    // A coordinator's words, or a new agent's first, for one session: neither another agent's read nor the thread's mark,
+    // which that or a later message moves, says that this one has them (`settledByMark`).
+    const first = !!message.launch && (!!message.started_with || message.id === message.thread_id);
+    const own = (message.coordinator_note || first) && message.to ? message.to : null;
     const read = message.read_by_agent;
     if (read && (!own || !read.session || read.session === own.session)) return { by: "read", session: read.session, host: null };
     const tag = message.tags?.find((t) => t.delivery || t.read_at);
