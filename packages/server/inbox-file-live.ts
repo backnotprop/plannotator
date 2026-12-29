@@ -53,7 +53,10 @@ interface Watched {
   timer: ReturnType<typeof setTimeout> | null;
   touchedAt: number | null;
   doubted: boolean;
-  author: { by: string; agent: FileLiveAgent; since: number; until: number } | null;
+  /** Whose edit is open; `heard`: its last word on it. */
+  author: { by: string; agent: FileLiveAgent; since: number; until: number; heard: number } | null;
+  /** Saves no open edit explains, one soon after another: a person's look the same, so together they count as work for one stretch. */
+  unclaimed: { since: number; last: number } | null;
 }
 
 /** Who works on a file, the last heard last; `null`: somebody, not known who. Kept with no window too: one that opens again shows it. */
@@ -90,8 +93,8 @@ export function createFileLive(deps: {
   const workMs = deps.workMs ?? WORK_MS;
   const files = new Map<string, Watched>();
   const work = new Map<string, Work>();
-  /** When the last agent on a file ended its turn: a save from before that, read after, starts nothing. */
-  const ended = new Map<string, number>();
+  /** By file, when each agent that was on it ended its turn: a save from before that, read after, starts nothing. */
+  const ended = new Map<string, Map<string, number>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const folders = new Map<string, FSWatcher>();
   const listeners = new Map<(frame: FileLiveFrame) => void, ((id: string) => boolean) | undefined>();
@@ -143,16 +146,34 @@ export function createFileLive(deps: {
     arm();
     return paths;
   };
-  const sign = (path: string, by: string | null, { agent, read, id }: { agent?: FileLiveAgent; read?: boolean; id?: string }): void => {
+  const sign = (path: string, by: string | null, { agent, read, id, from = Date.now() }: { agent?: FileLiveAgent; read?: boolean; id?: string; from?: number }): void => {
     const on = work.get(path) ?? { by: new Map() };
     const before = on.by.get(by);
-    const edits = read ? before?.edits : Date.now() + workMs;
+    const edits = read ? before?.edits : Math.max(before?.edits ?? 0, from + workMs);
     const beside = new Set([...(before?.save?.beside ?? []), ...on.by.keys()].filter((key) => key !== null));
     if (by !== null) on.by.delete(null);
     on.by.delete(by);
-    on.by.set(by, { ...(agent ? { agent } : {}), ...(edits ? { edits } : {}), ...(id ? { save: { id, beside } } : {}), until: Date.now() + workMs });
+    on.by.set(by, { ...(agent ? { agent } : {}), ...(edits ? { edits } : {}), ...(id ? { save: { id, beside } } : {}), until: Math.max(before?.until ?? 0, from + workMs) });
     work.set(path, on);
     arm();
+  };
+
+  /** A save no open edit explains: the agent that edits the file made it, or somebody. It proves nobody's work, so it lengthens none. */
+  const unclaimed = (entry: Watched): void => {
+    const { path } = entry.attachment;
+    const now = Date.now();
+    const on = work.get(path)?.by;
+    const [by, editor] = [...(on ?? [])].findLast(([, one]) => editsNow(one) && one.agent) ?? [];
+    if (on && by && editor) {
+      entry.unclaimed = { since: editor.edits! - workMs, last: now };
+      on.delete(by);
+      on.set(by, editor);
+      return;
+    }
+    if (deps.resting(entry.id)) return;
+    const since = entry.unclaimed && now - entry.unclaimed.last <= workMs ? entry.unclaimed.since : now;
+    entry.unclaimed = { since, last: now };
+    if (since + workMs > now) sign(path, null, { id: entry.id, from: since });
   };
 
   const look = async (entry: Watched): Promise<void> => {
@@ -183,11 +204,13 @@ export function createFileLive(deps: {
       return;
     }
     const at = touched ?? 0;
-    if (at > (ended.get(path) ?? -Infinity) + AUTHOR_MS) {
-      const on = work.get(path)?.by;
-      const known = author && at >= author.since - AUTHOR_MS && at <= author.until ? author.by : ([...(on ?? [])].findLast(([by, one]) => by === null || editsNow(one))?.[0] ?? null);
-      if (known !== null || !deps.resting(entry.id)) sign(path, known, known === null ? { id: entry.id } : { agent: on?.get(known)?.agent ?? (known === author?.by ? author.agent : undefined) });
-    }
+    const over = ended.get(path);
+    if (author && at >= author.since - AUTHOR_MS && at <= author.until) {
+      if (at > (over?.get(author.by) ?? -Infinity) + AUTHOR_MS) {
+        entry.unclaimed = { since: author.heard, last: Date.now() };
+        sign(path, author.by, { agent: author.agent, from: author.heard });
+      }
+    } else if (at > Math.max(...(over?.values() ?? []), -Infinity) + AUTHOR_MS) unclaimed(entry);
     say(entry.id, { ...saved, ...workingOn(path) });
   };
 
@@ -228,7 +251,7 @@ export function createFileLive(deps: {
         if (files.has(id)) continue;
         const attachment = deps.attachment(id);
         if (!attachment) continue;
-        const entry: Watched = { id, attachment, last: null, timer: null, touchedAt: null, doubted: false, author: null };
+        const entry: Watched = { id, attachment, last: null, timer: null, touchedAt: null, doubted: false, author: null, unclaimed: null };
         files.set(id, entry);
         const now = workingOn(attachment.path);
         if (now) say(id, { state: "working", ...now });
@@ -259,19 +282,29 @@ export function createFileLive(deps: {
       if (does !== "read")
         for (const entry of shown) {
           const same = entry.author?.by === by && entry.author.until >= now;
-          entry.author = { by, agent, since: same ? entry.author!.since : now, until: now + (does === "done" ? AUTHOR_MS : workMs) };
+          entry.author = { by, agent, since: same ? entry.author!.since : now, until: now + (does === "done" ? AUTHOR_MS : workMs), heard: now };
         }
+      for (const entry of shown) entry.unclaimed = null;
       if (does !== "done") sign(path, by, { agent, read: does === "read" });
       if (workingOn(path)) sayWork(path, old);
       return true;
     },
     /** Its turn ended, or it was stopped: it works on nothing. */
     over(by: string): void {
-      for (const { author } of files.values()) if (author?.by === by) author.until = Math.min(author.until, Date.now());
+      const now = Date.now();
+      const left = (path: string) => void ended.set(path, (ended.get(path) ?? new Map<string, number>()).set(by, now));
+      for (const { author, attachment } of files.values())
+        if (author?.by === by) {
+          author.until = Math.min(author.until, now);
+          left(attachment.path);
+        }
       // A save nobody named ends with the last agent that was on the file, or once the file's own agent rests.
       const ends = ({ id, beside }: NonNullable<Worker["save"]>) => (beside.delete(by) && beside.size === 0) || deps.resting(id);
-      for (const path of drop((key, { save }) => (key === null ? !!save && ends(save) : key === by))) if (!work.has(path)) ended.set(path, Date.now());
-      for (const [path, at] of ended) if (Date.now() - at > BUSY_MS + DOUBT_MS * 2) ended.delete(path);
+      for (const path of drop((key, { save }) => (key === null ? !!save && ends(save) : key === by))) left(path);
+      for (const [path, all] of ended) {
+        for (const [key, at] of all) if (now - at > BUSY_MS + DOUBT_MS * 2) all.delete(key);
+        if (all.size === 0) ended.delete(path);
+      }
     },
     subscribe(listener: (frame: FileLiveFrame) => void, wants?: (id: string) => boolean): () => void {
       listeners.set(listener, wants);

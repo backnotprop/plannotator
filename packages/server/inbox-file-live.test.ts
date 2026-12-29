@@ -103,3 +103,41 @@ test("an edit that never closed names nobody once its turn is over", async () =>
   expect(saved).not.toHaveProperty("agent");
   expect(saved).not.toHaveProperty("left");
 });
+
+// A person saves on and on, at shorter gaps than an agent's work lasts.
+for (const [what, before, rests] of [
+  ["an agent that edited once", ["edit", "done"], true],
+  ["an agent whose edit never closed", ["edit"], false],
+  ["nobody, while the file's agent works", [], false],
+] as const)
+  test(`saves no edit explains never lengthen the work of ${what}`, async () => {
+    const { said, save, does } = await shown(() => rests, 1_000);
+    for (const one of before) does(one);
+    const from = Date.now();
+    await Bun.sleep(200);
+    const first = await save();
+    expect((first as { left?: number }).left).toBeGreaterThan(0);
+    if (before.length) expect(first).toMatchObject({ agent: other, reads: false });
+    while (Date.now() - from < 3_500) {
+      await Bun.sleep(200);
+      const at = Date.now();
+      const saved = await save();
+      if (at - from > 1_500) {
+        expect(saved).not.toHaveProperty("agent");
+        expect(saved).not.toHaveProperty("left");
+      }
+    }
+    expect(said.filter((one) => one.state === "still").length).toBe(1);
+  }, 10_000);
+
+test("two agents on one file: the one whose turn ended before its save was read is not named again", async () => {
+  const { live, said, save, does } = await shown(() => false);
+  does("read", "ses_reader");
+  does("edit", "ses_editor");
+  const saved = save();
+  does("done", "ses_editor");
+  live.over("ses_editor");
+  expect(await saved).toMatchObject({ reads: true });
+  live.over("ses_reader");
+  expect(said.at(-1)).toEqual({ state: "still" });
+});
