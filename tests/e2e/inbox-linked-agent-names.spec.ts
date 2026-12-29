@@ -61,15 +61,15 @@ test("a linked computer's row and messages say their agents' own names, from an 
       const row = page.locator(`.ib-lbody [data-thread-id="${asked.thread_id}"]`);
       await expect(row.locator('.ib-place-name')).toHaveText('Laptop');
       await expect(row.locator('.ib-row-who')).toHaveText(`${LAST.label}, ${FIRST.label}`);
-      const order = await row.evaluate((el) => ['.ib-p', '.ib-place-name', '.ib-row-who'].map((part) => el.querySelector(part)!.getBoundingClientRect().left));
+      const order = await row.evaluate((el) => ['.ib-p', '.ib-row-logos', '.ib-row-who', '.ib-place-name'].map((part) => el.querySelector(part)!.getBoundingClientRect().left));
       expect(order).toEqual([...order].sort((a, b) => a - b));
-      // One logo for each kind of agent, the last to write over the others at the end, from the older Inbox's host alone too.
+      // One logo for each kind of agent, the last to write over the others, from the older Inbox's host alone too.
       await expect(row.locator('.ib-row-logos > .ib-mk')).toHaveCount(2);
       await expect(row.locator('.ib-row-logos > .ib-mk').last().locator('[data-mark="codex"]')).toHaveCount(1);
       expect(await row.locator('.ib-from [data-row-agents]').getAttribute('aria-label')).toMatch(new RegExp(`^${LAST.label} .* and ${FIRST.label} `));
-      const ends = await page.locator('.ib-lbody .ib-row-logos').evaluateAll((all) => all.map((el) => el.lastElementChild!.getBoundingClientRect().right));
-      expect(ends.length).toBeGreaterThan(1);
-      expect(Math.max(...ends) - Math.min(...ends), 'the logos end at one x down the list').toBeLessThanOrEqual(0.5);
+      const starts = await page.locator('.ib-lbody .ib-row-logos').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().left));
+      expect(starts.length).toBeGreaterThan(1);
+      expect(Math.max(...starts) - Math.min(...starts), 'the logos start at one x down the list').toBeLessThanOrEqual(0.5);
       for (const part of ['.ib-p', '.ib-row-logos']) {
         await row.locator(part).hover();
         await expect(page.locator('[data-agent-tip-card] .ib-agtip-t')).toHaveText([LAST.label, FIRST.label]);
