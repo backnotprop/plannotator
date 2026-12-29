@@ -5446,7 +5446,8 @@
         "snoozed",
         "stopped",
         "tagged",
-        "waiting"
+        "waiting",
+        "waits"
       ],
       "x-open": true,
       "x-source": "packages/core/inbox-types.ts"

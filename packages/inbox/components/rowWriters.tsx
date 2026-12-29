@@ -26,8 +26,8 @@ export function rowWriters(row: InboxListRow, project: string, labels: SessionLa
   return texts.length > 3 ? `${texts.slice(0, 2).join(', ')} +${texts.length - 2}` : texts.join(', ');
 }
 
-/** After a row's project: the computer its thread is on, then, on a row that leads with its project's picture, who writes in it: on a wide row their tools' logos, then their names. */
-export function RowPlace({ row, project, place, pictured, logos, tip }: { row: InboxListRow; project: string; place?: string; pictured: boolean; logos?: ReactNode; tip: boolean }) {
+/** After a row's project: the computer its thread is on, then, on a wide row that leads with its project's picture (`pictured`), who writes in it: their tools' logos, then their names. A narrow row has the logos alone, at its end. */
+export function RowPlace({ row, project, place, pictured, logos, tip }: { row: InboxListRow; project: string; place?: string; pictured?: boolean; logos?: ReactNode; tip: boolean }) {
   return (
     <>
       {place && <span className="ib-place-name" dir="auto">{place}</span>}

@@ -588,7 +588,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads that wait on you, what agents ranked first');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads you added, or agents ranked for you');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
@@ -618,7 +618,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     await fresh.click();
     await expect(chip('sent')).toHaveCount(0);
     expect(await xs(), 'Last sent off').toEqual(rest);
-    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['Priority', 'Recent', 'Not seen', 'Done', 'All']);
+    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['All', 'Priority', 'Recent', 'Not seen', 'Done']);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   // "Filter row" hides the chips, the list rising into their room, and shows them again.

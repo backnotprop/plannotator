@@ -34,6 +34,8 @@ test.beforeAll(async ({ browser }) => {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
   for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n >> 2}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  // Each in Priority, for the tests that stand in it.
+  for (const { thread_id } of store.listRows()) store.setPriority(thread_id, true);
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -96,7 +98,7 @@ const moved = (ids: string[]) => page.evaluate(async (ids) => {
 const inPriority = async () => {
   await load();
   await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
-  await expect(page.locator('[data-list-part="waiting"], [data-list-part="waiting-old"]').first()).toBeVisible();
+  await expect(body().locator('[data-priority-list]')).toBeVisible();
   await middle();
 };
 /** The rows above `gone` are where they were, and the next one that stays is where the first of them was. */
@@ -119,11 +121,12 @@ test('Done clicked again and again in one spot of Priority takes the next thread
   await row.hover();
   const spot = (await row.locator('[data-row-done]').boundingBox())!;
   const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
-  for (let n = 0; n < 3; n++) {
+  const taken = before.slice(5, 8).map((r) => r.id);
+  for (const id of taken) {
     await page.mouse.click(x, y);
+    await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(250);
   }
-  const taken = before.slice(5, 8).map((r) => r.id);
   await expect.poll(async () => (await moved(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
   await closedUp(before, taken, 'three clicks');
   await page.locator('[data-toast-undo]').click();
@@ -218,7 +221,7 @@ for (const { at, places, act, picking, from = plain } of ways)
   });
 
 test('Shift+E in a thread open from Priority: the list comes back with the next thread in its place', async () => {
-  for (const place of [3, 9, 15]) {
+  for (const place of [3, 9, 12]) {
     await inPriority();
     const before = await seen();
     const { id } = before[place]!;
