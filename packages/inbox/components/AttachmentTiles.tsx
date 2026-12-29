@@ -380,6 +380,7 @@ export function AttachmentTiles({
   const folds = drawn !== null && drawn.size > 0;
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id) || approvalShown(a) === 'waiting';
   const tiles = allTiles.filter(shown);
+  const tilePicture = (file: InboxAttachmentState) => localPictureOf(file)?.url ?? drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
     <div ref={block} className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
@@ -398,7 +399,7 @@ export function AttachmentTiles({
       ))}
       <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={lightbox.open} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
-        {tiles.map((sent, index) => <FileCardLive key={localPictureOf(sent) ? `sent-${index}` : sent.id} sent={sent} on={followed?.has(sent.id) ?? false}>{(card) => {
+        {tiles.map((sent, index) => <FileCardLive key={localPictureOf(sent) ? `sent-${index}` : sent.id} sent={sent} on={followed?.has(sent.id) ?? false} picture={tilePicture}>{(card) => {
           const { attachment } = card;
           const count = annotationCounts.get(attachment.path) ?? 0;
           // The tile says it short ("Changed 6:43 PM, 1.9 KB"), on one line, and keeps
@@ -423,7 +424,7 @@ export function AttachmentTiles({
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
             <span className="ib-fi ib-thumb" ref={card.box}>
-              <img {...smallMedia(attachment.id)} src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <img {...smallMedia(attachment.id)} src={tilePicture(attachment)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
               <CardDots card={card} />
             </span>
           ) : (

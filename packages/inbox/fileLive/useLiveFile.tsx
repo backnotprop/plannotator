@@ -12,6 +12,7 @@ import { machineOf } from '../inboxUrl';
 import { changedWords, pairsOf, sameAs } from './diff';
 import { colorOf, decode, DECODE_MS, makeHighlight, rangesOf, textOf } from './decode';
 import { dot, LATE_MS, moveDots, reduced } from './dots';
+import { holdCodePlace } from './codePlace';
 import { anchorOf, holdPlace, landedOn, snapshotOf, sourcesOf, type Snapshot } from './landing';
 import { keptBlocks } from './keep';
 import { articleOf, gutterOf, markBlocks, tickSections, type Marks, type MarksPlace } from './marks';
@@ -35,7 +36,7 @@ interface Options {
   attachment: InboxAttachmentState;
   view: AttachmentView | null;
   kind: string;
-  /** The current text of a Markdown or text file is on screen. */
+  /** The current text of a Markdown, text or code file is on screen. Code changes in place, with no marks. */
   on: boolean;
   blocks: readonly Block[];
   scroll: HTMLElement | null;
@@ -227,7 +228,9 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       // A comment's mark splits its block's words, so that block cannot take new ones.
       const kept = keptBlocks(blocks, attachmentBlocks(kind, given.view.text, attachment.name), (block) => !!scroll.querySelector(`[data-block-id="${CSS.escape(block.id)}"] :is(mark, [data-highlight-id], [data-bind-id])`));
       // Drawn and put in place in this one task: no frame shows the new text elsewhere.
+      const hold = kind === 'code' ? holdCodePlace(scroll, view.text, given.view.text) : null;
       flushSync(() => show(given.view, kept));
+      hold?.();
     };
 
     const landed = () => {
