@@ -524,6 +524,8 @@ export interface PlannotatorConfig {
    * linked machine: `rev` counts saves across them, `by` is the machine that saved it. Unset: off.
    */
   inboxShowArchived?: { on: boolean; rev: number; by: string | null };
+  /** Optional thread kinds in the list; each saved choice is shared with linked machines. */
+  inboxThreadVisibility?: import('@plannotator/core/inbox-thread-visibility').ThreadVisibilityState;
   /**
    * When the person last flipped each Settings → Capabilities switch (`board`, `steps`, …, `grid`; ms since 1970) and
    * on which Inbox (`ibx_…`): the newer flip wins on every linked computer (packages/server/inbox-capability-set.ts).

@@ -25,6 +25,7 @@ import { filterListSections, NO_LIST_FILTER } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { hover } from './testing/tooltip';
+import { writeListView } from './listView';
 
 /** The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`): the pointer goes there first. */
 function pointAt(id: string) {
@@ -127,6 +128,8 @@ interface Opts {
   onSearch?: () => void;
   /** The list's bulk writes: picking rows (rowPicks.ts) is on. */
   bulk?: BulkWrites;
+  threadVisibility?: import("./components/InboxList").InboxListProps["threadVisibility"];
+  sort?: import('./listView').ListSort;
 }
 const ALL = (rows: readonly InboxListRow[]) => rows;
 
@@ -147,7 +150,7 @@ function Harness(opts: Opts) {
       title="Inbox"
       path={null}
       sections={opts.live ?? LIVE}
-      sort={{ epoch: 1, keep: null }}
+      sort={opts.sort ?? { epoch: 1, keep: null }}
       filtered={false}
       narrow={false}
       phone={opts.phone ?? false}
@@ -159,6 +162,7 @@ function Harness(opts: Opts) {
       onSearch={opts.onSearch}
       tidy={TIDY}
       archived={archived}
+      threadVisibility={opts.threadVisibility}
       bulk={opts.bulk}
     />
   );
@@ -555,4 +559,79 @@ test.skipIf(!hasDom)("in the Agents view an archived row is the group's own row:
     resetStorageBackend();
     resetListViewForTests();
   }
+});
+
+// The list itself, not just the filter helper, must take the saved choices and update when a preference changes.
+test.skipIf(!hasDom)('the list menu can hide Quiet in place, while New stays and a hidden thread comes back as New', async () => {
+  const live: InboxListSection[] = [
+    { id: 'quiet', label: 'Quiet', threads: [row('quiet_row'), row('remote_quiet', { machine: MINI })] },
+    { id: 'new', label: 'New', threads: [row('new_row', { section: 'new', unseen: 1, unread: true })] },
+  ];
+  let visible = {};
+  const set = (kind: string, on: boolean) => { visible = { ...visible, [kind]: on }; render({ live, threadVisibility: { visible, set } }); };
+  render({ live, threadVisibility: { visible, set } });
+  await settle();
+  const menu = await openMenu();
+  const options = [...menu.querySelectorAll<HTMLElement>('[data-thread-visibility-option]')];
+  expect(options.map(o => o.getAttribute('data-thread-visibility-option'))).toEqual(['quiet','sent','snoozed','shipping','done']);
+  expect(options.every(o => o.getAttribute('aria-checked') === 'true')).toBe(true);
+  await act(async () => options[0]!.click());
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="remote_quiet"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="new_row"]')).not.toBeNull();
+  act(() => writeListView('agents'));
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="new_row"]')).not.toBeNull();
+  act(() => writeListView('list'));
+  await settle();
+  render({ live: [{ id: 'new', label: 'New', threads: [row('quiet_row', { section: 'new', unseen: 1, unread: true })] }], threadVisibility: { visible, set } });
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).not.toBeNull();
+});
+
+// The real list grouping takes a linked checklist out of Done once a step waits on the person. The kind filter must not hide it as Quiet.
+test.skipIf(!hasDom)('a linked checklist waiting on the person returns in both list layouts', async () => {
+  const { listGroups } = await import('./held');
+  const visibility = { visible: { quiet: false, done: false }, set: () => {} };
+  // Keep the agent open via a new row, independently of the kind filter.
+  const newRow = row('new_remote', { machine: MINI, section: 'new', unseen: 1, unread: true });
+  const remote = row('remote_checklist', { machine: MINI, pulls: { count: 1, headline: { key: 'github.com/acme/harbor#214', state: 'merged' } }, done: { at: '2026-11-01T10:00:00.000Z', how: { kind: 'steps', done: 2, total: 2 } } });
+  const grouped = (r: InboxListRow) => listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [r] }, { id: 'new', label: 'New', threads: [newRow] }] });
+  const before = grouped(remote);
+  expect(before.find(s => s.id === 'done')?.threads.map(r => r.thread_id)).toEqual(['remote_checklist']);
+  const after = grouped({ ...remote, steps_waiting: true, steps_count: { done: 1, total: 2 } });
+  expect(after.find(s => s.id === 'done')?.threads).toEqual([]);
+  for (const view of ['list', 'agents'] as const) {
+    act(() => writeListView(view));
+    render({ live: before, threadVisibility: visibility });
+    await settle();
+    expect(document.querySelector('[data-thread-id="remote_checklist"]')).toBeNull();
+    render({ live: after, threadVisibility: visibility });
+    await settle();
+    expect(document.querySelector('[data-thread-id="remote_checklist"]')).not.toBeNull();
+  }
+  act(() => writeListView('list'));
+});
+
+
+// All's whole-list sort keeps shipping rows in time order, while the optional kind filter still applies.
+test.skipIf(!hasDom)('the whole list sorts shipping rows by time and can hide just that kind', async () => {
+  const live: InboxListSection[] = [
+    { id: 'quiet', label: 'Quiet', threads: [
+      row('shipping_row', { last_at: '2026-11-01T12:00:00.000Z', ship_it: { at: '2026-11-01T10:00:00.000Z', agent: { host: 'claude-code', session: 'ses_1' }, instruction_id: 'ship', stuck: null, shipped: null } }),
+      row('quiet_row'),
+    ] },
+  ];
+  const sort = { epoch: 1, keep: null, whole: true };
+  const rows = () => [...document.querySelectorAll('[data-flat-list] [data-thread-id]')].map(el => el.getAttribute('data-thread-id'));
+  act(() => writeListView('list'));
+  render({ live, sort, threadVisibility: { visible: {}, set: () => {} } });
+  await settle();
+  expect(rows()).toEqual(['shipping_row', 'quiet_row']);
+  expect(document.querySelector('[data-section-id="shipping"]')).toBeNull();
+  render({ live, sort, threadVisibility: { visible: { shipping: false }, set: () => {} } });
+  await settle();
+  expect(rows()).toEqual(['quiet_row']);
 });
