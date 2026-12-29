@@ -3,7 +3,8 @@
  * the person approved how it looks, is not posted. The agent gets the earlier answer or the approval instead, as a plain
  * answer, never a refusal.
  *
- * - The same question again (the same words and choices) in the same thread: its answer, or where it is still open.
+ * - The same question again (the same words and choices) in the same thread: its answer, where it is still open, or
+ *   that the person closed it unanswered (Done, Mark read, the archive), so the agent waits for nothing.
  * - A merge or ship question after the person approved a look in the same thread: when the thread's one open PR
  *   changed only tests, docs or CI since that answer (merges of another branch left out, so merging main in counts),
  *   and any picture it shows is one they approved, byte for byte. The Inbox decides that, from the forge's own list of
@@ -16,8 +17,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { asksToShip, lookApproved, sameQuestion, touchesScreen } from "@plannotator/core/inbox-asked-before";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import type { InboxQuestion } from "@plannotator/core/inbox-types";
-import type { InboxThreadPull } from "@plannotator/core/inbox-types";
+import type { InboxMessage, InboxQuestion, InboxThreadPull } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { RefRunner } from "./ref-cards";
 
@@ -46,6 +46,28 @@ const answerWords = (q: InboxQuestion) => {
   if (!a) return q.answered_in_reply ? "in their reply" : "";
   return [a.selected.join(", "), a.other, a.text, a.note].filter((x): x is string => !!x && x.trim() !== "").join("; ");
 };
+
+/** What became of an earlier question, for the agent asking it again. */
+function outcomeLine(store: InboxStore, message: InboxMessage, q: InboxQuestion): string {
+  const id = `${message.id}/${q.key}`;
+  if (q.state === "open" || q.state === "picked") return `"${q.prompt}" is still open (${id}); the person's answer comes back to you there.`;
+  // An archived thread's questions all read closed, the answered ones too.
+  const sent = q.revision > 0 && q.sent_revision === q.revision;
+  if (q.answered_in_reply || (sent && q.answer && !q.answer.skipped && !q.set_aside_at)) return `"${q.prompt}" (${id}) was answered ${when(q.picked_at)}: ${answerWords(q) || "see the thread"}.`;
+  const mark = store.doneMark(message.thread_id);
+  const root = store.message(message.thread_id);
+  const closed =
+    mark?.done && q.set_aside_at && q.set_aside_at <= mark.at
+      ? `the person moved this thread to Done ${when(mark.at)} and set it aside unanswered`
+      : q.set_aside_at
+        ? `the person set it aside unanswered ${when(q.set_aside_at)}`
+        : root?.resolved_at
+          ? `this thread was archived ${when(root.resolved_at)} with it unanswered`
+          : sent && q.answer?.skipped
+            ? `the person skipped it ${when(q.picked_at)}${answerWords(q) ? ` (${answerWords(q)})` : ""}`
+            : "it was closed unanswered";
+  return `"${q.prompt}" (${id}): ${closed}. No answer is coming, so don't wait for one: go on with your own judgement. Only if you can't, ask again saying what changed, with a \`Replaces: ${id}\` line in the question block.`;
+}
 
 function pictureHashes(body: string, base: string): string[] | null {
   const out: string[] = [];
@@ -79,13 +101,7 @@ export async function askedBefore(deps: AskedBeforeDeps, threadId: string | null
   // The same question again.
   const repeats = asked.map((p) => [...earlier].reverse().find(({ q }) => q.state !== "superseded" && sameQuestion({ prompt: p.prompt, choices: choicesOf(p), pictures: picturesOf(p.parsed.choices ?? []) }, { prompt: q.prompt, choices: q.choices.map((c) => c.label), pictures: picturesOf(q.choices) })));
   if (repeats.every((r) => r !== undefined)) {
-    const lines = repeats.map((r) => {
-      const { message, q } = r!;
-      const id = `${message.id}/${q.key}`;
-      return q.state === "open" || q.state === "picked"
-        ? `"${q.prompt}" is still open (${id}); the person's answer comes back to you there.`
-        : `"${q.prompt}" (${id}) was answered ${when(q.picked_at)}: ${answerWords(q) || "see the thread"}.`;
-    });
+    const lines = repeats.map((r) => outcomeLine(store, r!.message, r!.q));
     return { kind: "repeat", questions: repeats.map((r) => `${r!.message.id}/${r!.q.key}`), text: `Not posted: you asked this already in this thread.\n${lines.join("\n")}` };
   }
 

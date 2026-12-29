@@ -91,3 +91,33 @@ test("Undo by its press gives the question back; a page of another Inbox run, an
   expect(await rowOf(server, id)).toMatchObject({ questions: { open: 1 }, unread: true });
   expect(inboxRowInDone(await rowOf(server, id))).toBe(false);
 });
+
+test("the same question again after the person closed it: the agent hears no answer is coming, and asking on purpose goes through", async () => {
+  const { server, client } = await setup();
+  const say = async (body: string, session: string, replyTo?: string) =>
+    (await client.callTool({ name: "send_message", arguments: { project_path: roots.at(-1)! + "/docs", agent_session: session, agent_name: "Claude Code", body, ...(replyTo ? { reply_to: replyTo } : {}) } })) as {
+      isError?: boolean;
+      content: { text: string }[];
+      structuredContent: { thread_id: string; message_id: string; posted?: boolean };
+    };
+  const closings: [string, (id: string) => Promise<Response>, string][] = [
+    ["ses_done", (id) => press(server, id, { done: true, press: "press-0006" }), "moved this thread to Done"],
+    ["ses_read", (id) => post(server, `/api/inbox/threads/${id}/read`, {}), "set it aside unanswered"],
+    ["ses_archive", (id) => post(server, `/api/inbox/messages/${id}/resolve`, { resolved: true }), "archived"],
+  ];
+  for (const [session, close, said] of closings) {
+    const { thread_id: id } = (await say(ASK, session)).structuredContent;
+    expect((await close(id)).status).toBe(200);
+    const again = await say(ASK, session, id);
+    const text = again.content.map((c) => c.text).join("\n");
+    expect(again.structuredContent.posted).toBe(false);
+    expect(text).toContain(said);
+    expect(text).toContain("No answer is coming");
+    expect(text).not.toMatch(/was answered|still open/);
+
+    const line = /`(Replaces: [^`]+)`/.exec(text)![1];
+    const onPurpose = await say(ASK.replace(":::question", `:::question\n${line}`), session, id);
+    expect([session, onPurpose.isError ?? false, onPurpose.content[0]!.text]).toEqual([session, false, expect.any(String)]);
+    expect((await rowOf(server, onPurpose.structuredContent.thread_id)).questions.open).toBe(1);
+  }
+});
