@@ -23,6 +23,8 @@ export interface InboxHandoverStore {
   recipientOf(message: InboxMessage): { host: string | null; session: string } | null;
   /** Whether the connection that claimed this message for `session` stopped and will never deliver it. */
   abandoned?(id: string, session: string): boolean;
+  /** Take back is ending this session's agent: nothing is handed to it. */
+  beingStopped?(session: string): boolean;
 }
 
 export interface InboxHandover {
@@ -67,7 +69,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
 
   const hand = (item: InboxMessage, session: string, way: string) => {
     const fresh = store.message(item.id);
-    if (!fresh || fresh.taken_back_at || fresh.passed_on || ((fresh.launch?.deleted_at || fresh.launch?.ending_at) && inboxLaunchedSession(fresh) === session)) return false;
+    if (!fresh || fresh.taken_back_at || fresh.passed_on || store.beingStopped?.(session) || (fresh.launch?.deleted_at && inboxLaunchedSession(fresh) === session)) return false;
     if (!hands.get(item.id)?.some((h) => h.session === session && h.until === null)) version++;
     record(item.id, { session, way, by: null, until: null, batch: null });
     store.messageHeld(item.id);
