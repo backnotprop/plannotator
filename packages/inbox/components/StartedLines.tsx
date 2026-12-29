@@ -2,12 +2,30 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
+import type { TagMode } from '../api';
 import type { TagOption } from '../tags';
+import type { SwarmAddLink } from '../swarm/MakeSwarm';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
 import { RunLine } from './RunLine';
+import { TagModeNote } from './TagPicker';
+
+/** Under the box: what Send does with the agents the words name, then the ones it starts. */
+export function ReplyTagNote({ id, tagged, mode, onMode, focusField, swarm }: { id: string; tagged: readonly TagOption[]; mode: TagMode; onMode: (mode: TagMode) => void; focusField: () => void; swarm: SwarmAddLink | undefined }) {
+  // The link pressed is gone once the line switches: focus goes back to the field, so Mod+Enter still sends.
+  const switchTo = (next: TagMode) => {
+    onMode(next);
+    focusField();
+  };
+  return (
+    <div id={id}>
+      <TagModeNote tagged={tagged.filter((t) => !isNewAgent(t))} mode={mode} swarm={swarm} onMode={switchTo} />
+      <StartNote tagged={tagged} />
+    </div>
+  );
+}
 
 /** Under the box: what Send starts. "Starts Claude Code and Codex in ledger when you send". */
-export function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
+function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
   const starts = tagged.filter(isNewAgent);
   if (starts.length === 0) return null;
   const folders = new Map<string, NewAgent[]>();
@@ -34,8 +52,10 @@ export function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
   );
 }
 
-/** Under a sent reply: each agent it started. Its start and a start that failed read as any launch's run line. */
-export function StartedLines({ starts, machine, machineName, onChanged }: { starts: readonly InboxMessageWire[]; machine: string | null; machineName: string | null; onChanged: () => void }) {
+/** Under a sent reply (`of`): each agent it started, while it is the last message or one still waits. Its start and a start that failed read as any launch's run line. */
+export function StartedLines({ of, starts: all, last, machine, machineName, onChanged }: { of: string; starts: ReadonlyMap<string, readonly InboxMessageWire[]>; last: boolean; machine: string | null; machineName: string | null; onChanged: () => void }) {
+  const starts = all.get(of);
+  if (!starts || !(last || starts.some((m) => !m.delivery))) return null;
   return (
     <ul className="ib-tg-dl" data-started-lines="">
       {starts.map((message) => {

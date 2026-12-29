@@ -194,11 +194,10 @@ import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
-import { isNewAgent, newAgents, startsToSend } from '../thread/newAgents';
-import { threadWithStarts } from '../thread/startedWith';
-import { StartedLines, StartNote } from './StartedLines';
+import { startsNamed, startsToSend } from '../thread/newAgents'; import { useAgentsAndStarts, useThreadLaunches } from '../thread/useNewAgents';
+import { threadWithStarts } from '../thread/startedWith'; import { ReplyTagNote, StartedLines } from './StartedLines';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
-import { useReplyLaunchBlock } from '../data/replyLaunch'; import { GoneWords } from '../thread/ThreadGone'; import { useGoneUntilLive } from '../thread/goneUntilLive'; import { heldEnded, sendChecksLive } from '../thread/sendChecksLive';
+import { GoneWords } from '../thread/ThreadGone'; import { useGoneUntilLive } from '../thread/goneUntilLive'; import { heldEnded, sendChecksLive } from '../thread/sendChecksLive';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
@@ -210,7 +209,7 @@ import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
 import { questionFooter } from '../thread/questionFooter';
-import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
+import { TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
   handoffName,
@@ -279,8 +278,7 @@ import { useSideCommand } from '../ask/sideCommand';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
-import { useInboxAgentsWho } from '../agentsList';
-import { namedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
+import { useNamedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
 import { measureOpenPlaces } from '../thread/openPlaces';
 import { takeMergedFiles as takeMergedFilesInto, takeOffered, takeTheirWords as takeTheirWordsInto } from '../thread/draftTakes';
 import { focusReplyEnd as focusReplyEndOf } from '../thread/replyCaret';
@@ -1100,9 +1098,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The session the ended note and the choice are about: the words', else another this Send answers that ended. */
   const asking = endedOther ?? wordsAsking;
   const askerEnded = wordsEnded || endedOther !== null;
-  const startsHere = !thread.swarm && !tagSeam && (!machine || (machine.marks ?? []).includes('reply-starts')); // `@New Claude Code` (thread/newAgents.ts)
-  const launchBlock = useReplyLaunchBlock(!resolved && (askerEnded || (startsHere && (box.open || !!replyDraft.draft?.tags?.some((tag) => isStartRow(tag.session))))), machine);
-  const { start: replyStart, resume: replyResume } = replyStartsOf(launchBlock, thread, asking, !!machine && machine.state !== 'online');
+  const launches = useThreadLaunches(thread, machine ?? null, { resolved, ended: askerEnded, open: box.open, off: !!tagSeam, draft: replyDraft.draft?.tags });
+  const { start: replyStart, resume: replyResume } = replyStartsOf(launches.block, thread, asking, launches.asleep);
   /** Each session whose replies the choice sends on: every one of this Send's sessions that ended. */
   const endedSends = new Set([...(wordsEnded && wordsAsking ? [wordsAsking.session] : []), ...otherSessions.filter((s) => !resolved && endedOthers.has(s.session)).map((s) => s.session)]);
   // Tags (approval "inbox-tag-agents"): who the person can tag with `@`, read while the reply box is open. In a
@@ -1116,21 +1113,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const tagOwner = handedTo(thread) ?? wordsAsking?.session ?? taggable?.owner?.session ?? null; // handed off: the new owner, before it writes too
   const agentNames = useAgentNames();
   const authors = useThreadAuthors({ participants, thread, live, taggable, labels: sessionLabels, givenNameOf: (session) => givenName(agentNames, session), sessions, machine, renameHost: { machine, onToast, announce }, newMessage: onMessageAgent }); // who wrote each message, as the "to" list names them
-  const agentsHere = useInboxAgentsWho(box.open);
-  const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames, agentsHere)), [taggable, tagOwner, thread.project.id, agentNames, agentsHere, tagSeam]); // a coordinator's chat: its own list
+  const tagOpts: TagOption[] = useNamedTagOptions(useMemo(() => tagOptions(taggable, tagOwner, thread.project.id, whenTime), [taggable, tagOwner, thread.project.id]), agentNames, box.open, tagSeam); // a coordinator's chat: its own list
   // Until the list is read (or from an older Inbox) `@` is plain text.
   const swarmAdd = useSwarmAddLink(thread, participants, onChanged, (error) => onToast?.({ icon: 'warn', lead: 'Not made a swarm', detail: error })); // Swarm on: the add line's Make this a swarm
   // A kept draft keeps its tags (InboxReplyDraft.tags): the box tags them again while their `@label` stands, and each save names the box's own.
   const draftTagKey = replyDraft.draft?.tags?.map((tag) => tag.session).join('\n') ?? '';
   const draftTagIds = useMemo(() => (draftTagKey ? draftTagKey.split('\n') : undefined), [draftTagKey]);
   const tagsNamed = useRef(false);
-  const startHost = tagOpts.find((o) => o.owner)?.host ?? null;
-  const startOpts = useMemo(
-    () => (startsHere && !resolved ? newAgents(launchBlock, thread.project, startHost, [...typedTags, ...(draftTagIds ?? [])], !!machine && machine.state !== 'online') : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [startsHere, resolved, launchBlock, thread.project.id, startHost, typedTags, draftTagIds, machine?.state],
-  );
-  const listOpts = useMemo(() => (startOpts.length ? [...tagOpts, ...startOpts] : tagOpts), [tagOpts, startOpts]);
+  const listOpts = useAgentsAndStarts(tagOpts, launches, thread.project, typedTags, draftTagIds);
   const seenTags = useSeenTags(listOpts);
   useEffect(() => {
     tagsNamed.current = false;
@@ -1150,18 +1140,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             onChange: onTagsChange,
             ...(draftTagIds && !tagSeam ? { restore: draftTagIds } : {}),
             // One line under the box (approval "inbox-tag-handoff", A2): "Asks X · Add instead · Hand off instead".
-            note: tagSeam ? undefined : ({ id, tagged, focusField }: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => (
-              <div id={id}>
-              <TagModeNote tagged={tagged.filter((t) => !isNewAgent(t))} mode={tagMode} swarm={swarmAdd.link}
-                onMode={(mode) => {
-                  setTagMode(mode);
-                  // The link pressed is gone once the line switches: focus goes back to the field, so Mod+Enter still sends.
-                  focusField();
-                }}
-              />
-              <StartNote tagged={tagged} />
-              </div>
-            ),
+            note: tagSeam ? undefined : (box: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => <ReplyTagNote {...box} mode={tagMode} swarm={swarmAdd.link} onMode={setTagMode} />,
           }
         : undefined,
     [taggable, listOpts, onTagsChange, tagMode, swarmAdd.link, draftTagIds, tagSeam],
@@ -3213,10 +3192,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         sendMode,
         addedIds(pillExtra, rcptAgents), // picked under "Add an agent": added, as "Add instead" adds
       );
-      // The new agents the words name, on the reply that carries them: started once it is written, or nothing is sent.
-      const startIds = box.open ? typedTags.filter(isStartRow) : (draftTags ?? []).map((tag) => tag.session).filter(isStartRow);
-      const starts = startsToSend(startIds, [...listOpts, ...seenTags.values()]);
-      if (starts.length < startIds.length) return fail('A new agent in your words can’t be started here now. Remove it, or try again in a moment.');
+      const starts = startsNamed(box.open ? typedTags : (draftTags ?? []).map((tag) => tag.session), [...listOpts, ...seenTags.values()]);
+      if (!starts) return fail('A new agent in your words can’t be started here now. Remove it, or try again in a moment.');
       // The line under the sent reply names the pill's recipients as the pill does ("Claude Code (plannotator)").
       // A typed `@` keeps its own label: the words carry it, and the sent reply paints it from the label.
       const pillNamed = new Set(pillExtra.filter((id) => !taggedIds.includes(id)));
@@ -5109,9 +5086,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     ))}
                   </ul>
                 )}
-                {startedWith.has(message.id) && (message === last || startedWith.get(message.id)!.some((m) => !m.delivery)) && (
-                  <StartedLines starts={startedWith.get(message.id)!} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => { onRunChanged?.(); void onChanged(); }} />
-                )}
+                <StartedLines of={message.id} starts={startedWith} last={message === last} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => { onRunChanged?.(); void onChanged(); }} />
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
                 {message !== last && <LostReplies message={message} thread={thread} asked={askedBy(message)} nameOf={(tag) => tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} parked={parked} />}

@@ -47,3 +47,12 @@ export function namedTagOptions(options: readonly TagOption[], agentNames: Retur
     return { ...option, name: given, detail };
   });
 }
+
+/** `namedTagOptions` for the reply box: the agents' own names are read while it is `open`; `seam`: a coordinator's own list. */
+export function useNamedTagOptions(options: readonly TagOption[], agentNames: ReturnType<typeof useAgentNames>, open: boolean, seam: ((options: TagOption[]) => TagOption[]) | null | undefined): TagOption[] {
+  const agents = useInboxAgentsWho(open);
+  return useMemo(() => {
+    const named = namedTagOptions(options, agentNames, agents);
+    return seam ? seam(named) : named;
+  }, [options, agentNames, agents, seam]);
+}
