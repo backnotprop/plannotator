@@ -30,7 +30,7 @@ function threadAnsweredBy(name: string | null) {
 describe("a thread one Oh My Pi session answers", () => {
   test("the row names the writer Oh My Pi, so the held line does", () => {
     const row = threadAnsweredBy("Oh My Pi");
-    expect(row.last_agent).toEqual({ host: "pi", name: "Oh My Pi" });
+    expect(row.last_agent).toEqual({ host: "pi", session: "ses_1", name: "Oh My Pi" });
     expect(arrivalOf(row, undefined).agent).toBe("Oh My Pi");
   });
 

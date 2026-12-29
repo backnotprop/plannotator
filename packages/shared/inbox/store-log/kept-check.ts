@@ -63,7 +63,7 @@ function questionRefIds(store: InboxStore): string[] {
 }
 
 /** The row's keys `decoratedRow` adds at read time. */
-const DECORATION = ["unsent", "delivery", "project", "super", "section", "unread", "session_ended"] as const;
+const DECORATION = ["unsent", "delivery", "project", "super", "section", "unread", "session_ended", "decide_key"] as const;
 
 function undecorated(row: object | null): Record<string, unknown> | null {
   if (!row) return null;

@@ -159,6 +159,11 @@ test.afterAll(async () => {
 
 test("the list: a script's row draws the terminal and says Script, between an agent's row and a routine's that do not change", async () => {
   const { page, threads } = world;
+  // The agents' tiles are on the rows with the preview, in a list too narrow for one line a row.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   const row = (id: string) => page.locator(`[data-row="${id}"]`).first();
   await expect(row(threads.script)).toBeVisible();
@@ -170,6 +175,10 @@ test("the list: a script's row draws the terminal and says Script, between an ag
   await expect(row(threads.agent).locator('[data-script-mark]')).toHaveCount(0);
   await expect(row(threads.routine).locator('[data-script-mark]')).toHaveCount(0);
   await shot(page, '01-list', ['light', 'dark']);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // A wide row says it in words.
+  await expect(row(threads.script).locator('[data-row-agents]')).toHaveAttribute('aria-label', 'Script');
+  await expect(row(threads.agent).locator('[data-row-agents]')).toHaveAttribute('aria-label', 'Claude Code');
 });
 
 test("the open script thread: its heads draw the terminal and say Script", async () => {
@@ -211,4 +220,20 @@ test("the reply box in a thread only a script wrote in names Script, as its head
   await expect(page.locator('[data-message-article] .ib-fl-nm').first()).toHaveText('Script');
   await expect(await openReply(page)).toHaveAttribute('aria-label', 'Reply to Script');
   await shot(page, '04-reply-box-script-only', ['light']);
+});
+
+test("a saved look, wide: a script's row draws the terminal, an agent's its own mark, a routine's its tile", async () => {
+  const { page, threads } = world;
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
+  await page.goto('about:blank');
+  await page.goto(world.url);
+  const row = (id: string) => page.locator(`.ib-row[data-thread-id="${id}"]`);
+  await expect(row(threads.script)).toBeVisible();
+  await expect(row(threads.routine).locator('[data-scheduled-tile]')).toBeVisible();
+  await expect.soft(row(threads.script).locator('.ib-atile [data-script-mark] svg[data-icon="terminal"]')).toBeVisible();
+  await expect.soft(row(threads.agent).locator('.ib-atile')).toBeVisible();
+  await expect(row(threads.agent).locator('[data-script-mark]')).toHaveCount(0);
+  await expect(row(threads.routine).locator('[data-script-mark]')).toHaveCount(0);
 });

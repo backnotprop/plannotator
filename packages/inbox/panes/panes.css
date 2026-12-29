@@ -37,16 +37,16 @@
    or ring marks either. */
 [data-pane-quiet] > .pierre-layout-pane-inner .ib-phead { --ib-cnt-ground: var(--muted); background: var(--ib-cnt-ground); }
 /* Dark themes put --muted barely above --card: the quiet header sinks toward the window's background instead. */
-.dark [data-pane-quiet] > .pierre-layout-pane-inner .ib-phead { --ib-cnt-ground: color-mix(in oklch, var(--background) 88%, var(--card)); }
+.dark [data-pane-quiet] > .pierre-layout-pane-inner .ib-phead { --ib-cnt-ground: color-mix(in var(--pn-mix, oklab), var(--background) 88%, var(--card)); }
 [data-pane-quiet] > .pierre-layout-pane-inner .ib-phead :is(.ib-subject, .ib-phsubj) { color: var(--muted-foreground); font-weight: 500; }
 
 /* A pane carried by its header (paneDrag.ts): its pill; and where letting go puts a pane or a row's thread (paneDrop.ts). */
 :root[data-ib-dragging], :root[data-ib-dragging] * { cursor: grabbing !important; user-select: none !important; }
-.ib-dragghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; display: flex; align-items: center; gap: 8px; max-width: 320px; padding: 5px 10px; border-radius: 999px; background: var(--popover); color: var(--popover-foreground); box-shadow: 0 6px 20px rgb(0 0 0 / 0.16), 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+.ib-dragghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; display: flex; align-items: center; gap: 8px; max-width: 320px; padding: 5px 10px; border-radius: 999px; background: var(--popover); color: var(--popover-foreground); box-shadow: 0 6px 20px rgb(0 0 0 / 0.16), 0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
 .ib-dragghost-what { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-dragghost-act { flex: none; color: var(--primary); font-weight: 550; }
 .ib-dragghost[data-none] .ib-dragghost-act { display: none; }
-.ib-droppreview { position: fixed; z-index: 60; pointer-events: none; border-radius: var(--ib-pane-r, 10px); background: color-mix(in oklch, var(--primary) 14%, transparent); transition: left 120ms ease-out, top 120ms ease-out, width 120ms ease-out, height 120ms ease-out; }
+.ib-droppreview { position: fixed; z-index: 60; pointer-events: none; border-radius: var(--ib-pane-r, 10px); background: color-mix(in oklab, var(--primary) 14%, transparent); transition: left 120ms ease-out, top 120ms ease-out, width 120ms ease-out, height 120ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .ib-droppreview, .ib-layout > .pierre-layout-separator::after { transition: none; }
 }

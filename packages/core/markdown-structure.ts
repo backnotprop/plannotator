@@ -145,6 +145,24 @@ function droppedHtmlBlockEnd(lines: string[], i: number, tagName: string): numbe
   return /^<[a-zA-Z][a-zA-Z0-9]*(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?\/?>$/.test(opening) ? tagEnd : -1;
 }
 
+/**
+ * The line that closes the HTML comment line `i` opens (`<!--` at its start,
+ * after any indent): the first one holding `-->` from the opener on, `i`
+ * itself for a comment on one line. No line up to it is markdown, whatever it
+ * looks like (CommonMark's HTML block type 2): a blank line, a heading or a
+ * list item in a comment is the comment's. -1 when line `i` opens no comment,
+ * or one that never closes: that stays text, so a stray `<!--` cannot hide
+ * the rest of a document.
+ */
+export function htmlCommentEndAt(lines: string[], i: number): number {
+  const opener = lines[i].trimStart();
+  if (!opener.startsWith('<!--')) return -1;
+  // From 2: `<!-->` and `<!--->` are whole comments.
+  if (opener.includes('-->', 2)) return i;
+  const close = nextLineWhere(lines, '\0comment', (line) => line.includes('-->'))[i + 1];
+  return close < lines.length ? close : -1;
+}
+
 // CommonMark bounds a link label to 999 characters. Reusing that bound here
 // also caps the worst-case backtracking cost of the bracket-matching groups
 // below to a constant per starting position, turning a document with a very
@@ -213,6 +231,8 @@ const normalizeRefLabel = (label: string): string =>
  *   tags, balanced-depth scanning otherwise) — so a definition sitting
  *   inside `<details>…</details>` or `<pre>…</pre>` is protected exactly as
  *   far as the block parser's own HTML block extends.
+ * - Comments over several lines: to the line `htmlCommentEndAt` names, as the
+ *   block parser reads them.
  */
 /**
  * Per-tag-name index backing `findHtmlBlockEnd`. `augmented` is the running
@@ -332,7 +352,8 @@ export const markProtectedLines = (lines: string[]): boolean[] => {
       isProtected[i] = true;
       continue;
     }
-    const end = htmlBlockEndAt(lines, i, closeCache);
+    const commentEnd = htmlCommentEndAt(lines, i);
+    const end = commentEnd > i ? commentEnd : htmlBlockEndAt(lines, i, closeCache);
     if (end !== -1) {
       for (let idx = i; idx <= end; idx++) isProtected[idx] = true;
       i = end;

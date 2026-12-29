@@ -91,7 +91,7 @@ function world(commands: readonly InboxReplyCommand[] = [REPLY], from?: FakeHost
     for (const path of [...host.files.keys()]) if (path === `${DIR}/claims/${id}` || path.startsWith(`${DIR}/claims/${id}/`)) host.files.delete(path)
   }
   const noTurn = (id: string) => host.files.has(`${DIR}/claims/${id}/no_turn`)
-  return { host, mod, link, waiting, events, tryAgain, noTurn, delivered, start, typed, wakes, log, said }
+  return { host, mod, link, waiting, polls, events, tryAgain, noTurn, delivered, start, typed, wakes, log, said }
 }
 
 describe('a wake is delivered when its turn starts', () => {
@@ -500,6 +500,75 @@ describe('a wake is delivered when its turn starts', () => {
     }
   }
 
+  for (const reads of ['once', 'not until the person wrote again'] as const) {
+    test(`said not run by the process before, but it ran, and the next one cannot read the conversation ${reads === 'once' ? 'at first' : reads}: never sent twice`, async () => {
+      const first = world()
+      first.link.start()
+      await ticks(first.host, 73)
+      expect(first.noTurn(REPLY.id)).toBe(true)
+      first.link.dispose()
+      const next = world([REPLY], first.host)
+      next.host.transcript = [row(first.wakes()[0]!)]
+      const read = next.host.messages
+      if (reads === 'once') failsOnce(next.host)
+      else next.host.messages = async () => Promise.reject(new Error('busy'))
+      next.link.start()
+      await ticks(next.host, 5)
+      const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+      next.waiting.set(news.id, news)
+      await ticks(next.host, 6)
+      expect(next.host.submits).toHaveLength(1)
+      expect(next.wakes()).toEqual([])
+      await (await next.start(framed(next.host.submits[0]!))).end()
+      next.host.messages = read
+      await ticks(next.host, 6)
+      expect(next.wakes()).toEqual([])
+      expect([...next.delivered].sort()).toEqual([REPLY.id, news.id])
+      next.link.dispose()
+    })
+  }
+
+  test('said not run by the process before, but its turn started, and the conversation shows it only 5 s later: never sent twice', async () => {
+    const first = world()
+    first.link.start()
+    for (let i = 0; i < 20 && first.wakes().length === 0; i += 1) await ticks(first.host, 1)
+    first.link.dispose()
+    await ticks(first.host, 1)
+    expect(first.noTurn(REPLY.id)).toBe(true)
+    const next = world([REPLY], first.host)
+    next.link.start()
+    await ticks(next.host, 5)
+    expect(next.delivered).toEqual([])
+    next.host.transcript = [row(first.wakes()[0]!)]
+    const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+    next.waiting.set(news.id, news)
+    await ticks(next.host, 6)
+    expect(next.host.submits).toHaveLength(1)
+    expect(next.wakes()).toEqual([])
+    expect(next.delivered).toContain(REPLY.id)
+    next.link.dispose()
+  })
+
+  test('one that never ran, left out while the conversation could not be read: the next reply takes it along', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+    const read = w.host.messages
+    w.host.messages = async () => Promise.reject(new Error('busy'))
+    w.waiting.set(news.id, news)
+    await ticks(w.host, 6)
+    expect(w.wakes()).toHaveLength(1)
+    w.host.messages = read
+    await (await w.start(framed(w.host.submits.at(-1)!))).end()
+    const next = { ...REPLY, id: 'msg_next', body: 'And now?' } as InboxReplyCommand
+    w.waiting.set(next.id, next)
+    await ticks(w.host, 6)
+    expect(w.wakes()).toHaveLength(2)
+    expect(w.host.submits.at(-1)).toContain(next.body)
+    w.link.dispose()
+  })
+
   test('sent again while the conversation cannot be read, then lost: the old row is no proof that it ran', async () => {
     const w = world()
     w.link.start()
@@ -550,6 +619,64 @@ describe('a wake is delivered when its turn starts', () => {
     expect(w.host.submits.at(-1)).toContain(note.body)
     expect(w.wakes()).toHaveLength(1)
     expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  /** One poll answers without the reply (another session stands in for this one a while), the next has it again. */
+  const leftOutOnce = async (w: ReturnType<typeof world>) => {
+    const before = w.polls.length
+    w.waiting.delete(REPLY.id)
+    while (w.polls.length === before) await ticks(w.host, 1)
+    w.waiting.set(REPLY.id, REPLY)
+  }
+
+  test('said not run, then one poll leaves it out: not submitted again by itself, and a late turn delivers it once', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    await leftOutOnce(w)
+    await ticks(w.host, 30)
+    expect(w.wakes()).toHaveLength(1)
+    await (await w.start(framed(w.wakes()[0]!))).end()
+    await ticks(w.host, 5)
+    expect(w.delivered).toEqual([REPLY.id])
+    expect(w.wakes()).toHaveLength(1)
+    w.link.dispose()
+  })
+
+  test('taken, and one poll leaves it out within the minute: still said not run, and not submitted again', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 10)
+    expect(w.wakes()).toHaveLength(1)
+    await leftOutOnce(w)
+    await ticks(w.host, 90)
+    expect(w.wakes()).toHaveLength(1)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  test('left out by a poll, then its claim removed: Try again submits it once more, and so does a move to another session and back', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    await leftOutOnce(w)
+    await ticks(w.host, 5)
+    expect(w.wakes()).toHaveLength(1)
+    w.tryAgain(REPLY.id)
+    await ticks(w.host, 73)
+    expect(w.wakes()).toHaveLength(2)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    await leftOutOnce(w)
+    // Moved back here (`store.readdressMessage`): the claim it left here is removed, as Try again does.
+    w.tryAgain(REPLY.id)
+    await ticks(w.host, 5)
+    expect(w.wakes()).toHaveLength(3)
+    await (await w.start(framed(w.wakes()[2]!))).end()
+    await ticks(w.host, 70)
+    expect(w.wakes()).toHaveLength(3)
+    expect(w.delivered).toEqual([REPLY.id])
     w.link.dispose()
   })
 })

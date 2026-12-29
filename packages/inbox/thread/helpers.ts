@@ -62,11 +62,12 @@ export function topVisibleMessage(body: HTMLElement | null): string | null {
 
 /**
  * Shift+J / Shift+K (Thread.tsx): focus the next or previous message head (or the middle fold) in the thread's view
- * (`body`), from the one holding focus, else from the first whose top is in view.
+ * (`body`), from the one holding focus, else from the first whose top is in view. `draw` draws a put-away message first
+ * (putAway.ts).
  */
-export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1): void {
+export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1, draw: (messageId: string) => void): void {
   if (!body) return;
-  const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head]')];
+  const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head], [data-put-away]')];
   if (heads.length === 0) return;
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const home = active?.closest('[data-message-article], [data-middle-fold]') ?? null;
@@ -75,7 +76,10 @@ export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1): void {
     const top = body.getBoundingClientRect().top;
     index = heads.findIndex((h) => h.getBoundingClientRect().top >= top) - (step === 1 ? 1 : 0);
   }
-  const next = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
+  const at = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
+  const away = at?.matches('[data-put-away]') ? at.closest<HTMLElement>('[data-message-article]') : null;
+  if (away) draw(away.dataset.messageArticle!);
+  const next = away ? away.querySelector<HTMLElement>('[data-fold-head]') : at;
   if (next) {
     next.focus({ preventScroll: true });
     next.scrollIntoView?.({ block: 'nearest' });

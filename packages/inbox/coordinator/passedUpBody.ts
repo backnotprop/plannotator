@@ -5,6 +5,7 @@
  * is the worker thread's (usePassedUpComments.ts), and "Show in thread" opens it.
  */
 import type { PrototypeQuestion } from '../prototypes';
+import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { threadLinkAttachments } from '../artifacts';
@@ -66,7 +67,7 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
 export function passedUpBodyData({ thread, message, answerOf, readOnly, name, comments, acts, only }: {
   thread: InboxThread;
   message: InboxMessageWire;
-  /** Each question's answer as the card shows it: the pick being saved here, else the thread's record. */
+  /** The answer the card holds for its Send, for a question that still takes one; any other shows its record's. */
   answerOf: (q: InboxQuestion) => QuestionAnswer | null;
   readOnly: boolean;
   name: string;
@@ -78,7 +79,7 @@ export function passedUpBodyData({ thread, message, answerOf, readOnly, name, co
   const questions = message.questions ?? [];
   const answers = new Map<string, QuestionAnswer>();
   for (const x of questions) {
-    const shown = answerOf(x);
+    const shown = inboxStillAnswerable(x) ? answerOf(x) : x.answer;
     if (shown) answers.set(x.key, shown);
   }
   return {

@@ -7,7 +7,7 @@
  */
 import { inboxPullLabel, inboxPullRefOfKey, type InboxPull, type InboxPullChecks, type InboxPullPlatform, type InboxPullReview } from "./inbox-pulls";
 import { authorOf, forkWords, pullTitleLine, pullUrl, safeBranch } from "./inbox-pull-handoff";
-import { SHIP_INSTRUCTION, SHIP_NOTE_WAKE_INSTRUCTION, shipWakeLines } from "./inbox-ship-words";
+import { DONE_NOTE_WAKE_INSTRUCTION, SHIP_INSTRUCTION, SHIP_NOTE_WAKE_INSTRUCTION, shipWakeLines } from "./inbox-ship-words";
 import { clockTime, monthDay } from "./inbox-format";
 
 export type InboxShipState = "shipping" | "stuck" | "merged" | "stopped";
@@ -190,6 +190,7 @@ export function shipNewerWins(other: { id: string; generation: number; started_a
  */
 export function inboxNoticeOf(message: { moved_note?: unknown; ship_note?: unknown }): { moved?: true; notice?: string } {
   if (message.moved_note) return { moved: true };
+  if ((message.ship_note as { kind?: string } | null | undefined)?.kind === "done") return { moved: true, notice: DONE_NOTE_WAKE_INSTRUCTION };
   // Ship it's notes (a thread's, inbox-ship-it.ts) are the Inbox's plain notice: they are about no pull request.
   if (message.ship_note) return (message.ship_note as { ship?: string }).ship?.startsWith("ship-it:") ? { moved: true } : { moved: true, notice: SHIP_NOTE_WAKE_INSTRUCTION };
   return {};

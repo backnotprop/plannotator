@@ -152,22 +152,17 @@ test.afterAll(async () => {
   }
 });
 
-test('@ opens the live sessions grouped by agent (the owner first, MCP agents last); a pick is a chip with the one line of what Send does', async () => {
+test('@ opens the live sessions, the thread’s own first and one that can’t be picked last; a pick is a chip with the one line of what Send does', async () => {
   const { page } = world;
   const box = await openReply(page, world.tags.ids.t1);
   await box.pressSequentially('Queue it, and cap retries at 5. @');
   const picker = page.locator('[data-tag-picker]');
   await expect(picker).toBeVisible();
-  await expect(picker.locator('[role="group"]')).toHaveCount(4);
-  expect(await picker.locator('[role="group"]').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-tag-group')))).toEqual([
-    'Claude Code',
-    'Pi',
-    'OpenCode',
-    'Reads the Inbox, not woken',
-  ]);
-  await expect(picker.locator('[data-tag-option]').first()).toContainText('Owns this thread');
+  await expect(picker.locator('[data-tag-option]').first()).toHaveAttribute('data-tag-option', S.owner);
+  await expect(picker.locator('[data-tag-option]').first()).toContainText('In this thread');
   await expect(page.locator(`[data-tag-option="${S.oldPi}"]`)).toContainText('Update Plannotator to tag this session');
-  await expect(page.locator(`[data-tag-option="${S.codex}"]`)).toContainText('Not woken');
+  // One that only reads the Inbox shows when its name is typed.
+  await expect(page.locator(`[data-tag-option="${S.codex}"]`)).toHaveCount(0);
   // The field is the listbox's: nothing active until arrowed onto.
   await expect(box).toHaveAttribute('aria-controls', (await picker.getAttribute('id'))!);
   expect(await box.getAttribute('aria-activedescendant')).toBeNull();
@@ -194,7 +189,10 @@ test('@ opens the live sessions grouped by agent (the owner first, MCP agents la
   // An agent that reads the Inbox only: the line says so, and offers no switch.
   await box.fill('Queue it, and cap retries at 5. ');
   await box.press('End');
-  await tag(page, box, 'Codex', S.codex);
+  await box.pressSequentially('@Codex');
+  await expect(page.locator(`[data-tag-option="${S.codex}"]`)).toContainText('Not woken');
+  await box.press('Enter');
+  await expect(picker).toHaveCount(0);
   await box.pressSequentially('the runbook in docs-site needs the new dead-letter alert.');
   await expect(line.locator('[data-tag-mode-words]')).toHaveText("Asks Codex · Codex isn't woken: it sees your reply the next time it reads this thread");
   await expect(line.locator('[data-tag-mode-to]')).toHaveCount(0);
@@ -322,6 +320,10 @@ test('the sent reply shows one line per agent (Lines): delivered, queued with it
   const { page } = world;
   // The owner took its copy of the Dead-letter queue reply; Pi is working; Codex reads only.
   expect(await connection(S.owner).deliver(world.tags.ids.r2)).toBe(200);
+  // The row counts its copies on its preview line.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(`${world.url}#thread=${world.tags.ids.t2}`);
   const lines = page.locator('[data-tag-lines] > li');
   await expect(lines).toHaveCount(3);

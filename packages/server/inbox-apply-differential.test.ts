@@ -135,6 +135,7 @@ test(`the window's held copy equals a fresh read after every step (${SEEDS.lengt
         `shortest failing sequence (${shrunk.actions.length} steps): ${shrunk.actions.map((a) => `${a.kind}[${a.n.join(',')}]`).join(' ')}`,
         `again: INBOX_DIFF_SEEDS=${seed} INBOX_DIFF_STEPS=${STEPS} bun test packages/server/inbox-apply-differential.test.ts`,
         shrunk.drift,
+        `as it first failed: ${failed.drift}`,
       ].join('\n'),
     );
   }

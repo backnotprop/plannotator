@@ -14,10 +14,11 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { inboxKeys } from '../data/keys';
 import type { InboxListRow, InboxMessageWire, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { ListModel, ThreadModel } from '../api';
-import { putThread, staleThread } from '../data/queries/thread';
+import { putThread, readMark, staleThread } from '../data/queries/thread';
 import { rememberMachine } from '../inboxUrl';
 import { newRecordBatch } from '../openThreadReads';
 import { createKeyedSignal } from '../signal';
@@ -79,7 +80,7 @@ async function mountOne(address: { thread: string | null }, list: ListModel) {
   return w;
 }
 
-async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>, runs: Record<string, InboxRun> = {}) {
+async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>, runs: Record<string, InboxRun> = {}, first: Promise<void> | null = null) {
   const client = new QueryClient();
   const asked: string[] = [];
   const out: { reads: PaneReads | null; shown: ShownReads | null } = { reads: null, shown: null };
@@ -87,6 +88,7 @@ async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: st
     client,
     read: async (threadId: string): Promise<ThreadModel> => {
       asked.push(threadId);
+      if (asked.length === 1) await first;
       return { serverSession: 's', cursor: 1, thread: threads[threadId] ?? threadOf(threadId), ...(runs[threadId] ? { run: runs[threadId] } : {}) };
     },
     drawReady: async () => {},
@@ -185,11 +187,81 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked).toEqual(['thr_far']);
   });
 
+  test.each([true, false])("a linked thread whose copy has the record by then is not read for it (two panes: %p); one behind it, or a started one, is", async (two) => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const list = listOf('thr_far', 'thr_far2');
+    const started = threadOf('thr_far', { launch: { id: 'lch_1' } as never });
+    const mount = (threads: Record<string, InboxThread> = {}) =>
+      mountWith(two ? focusPane(split(singlePane('thr_far'), 'main', { id: 'p2', thread: 'thr_far2' }, 'right'), 'main') : singlePane('thr_far'), two, { thread: 'thr_far' }, list, threads);
+    const record = (seq: number) => ({ seq, kind: 'message', message: { id: `msg_${seq}`, thread_id: 'thr_far' } }) as never;
+    const lands = (w: { client: QueryClient }, cursor: number, thread = threadOf('thr_far')) => putThread(w.client, 'thr_far', { serverSession: 's', cursor, thread }, readMark());
+    const after = async (w: Awaited<ReturnType<typeof mountWith>>, frames: number[], cursor: number, thread?: InboxThread) => {
+      jest.useFakeTimers();
+      w.asked.length = 0;
+      for (const seq of frames) w.shown().machineFrame(MACHINE, record(seq));
+      lands(w, cursor, thread);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      jest.useRealTimers();
+      return [...w.asked];
+    };
+    const w = await mount();
+    expect(await after(w, [4, 5], 5)).toEqual([]);
+    expect(await after(w, [6, 7], 6)).toEqual(['thr_far']);
+    act(() => root!.unmount());
+    expect(await after(await mount({ thr_far: started }), [4], 5, started)).toEqual(['thr_far']);
+  });
+
   test('the live sessions moving read the launched thread on screen, not the other', async () => {
     const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_b: launched });
     await settle(() => w.shown().launched());
     expect(w.asked).toEqual(['thr_b']);
+  });
+
+  test('a named thread is read before its copy has the launch, a linked one too: the frame can come before the answer of the Send that started the agent', async () => {
+    rememberMachine(['thr_far'], MACHINE);
+    const w = await mountTwo('thr_a', 'thr_far', listOf('thr_a', 'thr_far'));
+    await settle(() => w.shown().launched(new Set(['thr_a'])));
+    expect(w.asked).toEqual(['thr_a']);
+    await settle(() => w.shown().launched(new Set(['thr_far'])));
+    expect(w.asked).toEqual(['thr_a', 'thr_far']);
+    // One that names none, or others, says nothing of a thread with no agent started in it.
+    await settle(() => w.shown().launched());
+    await settle(() => w.shown().launched(new Set(['thr_else'])));
+    expect(w.asked).toEqual(['thr_a', 'thr_far']);
+  });
+
+  test('a started thread named while its first read is out is read again once that lands: the read may be from before the move', async () => {
+    const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
+    let land = () => {};
+    const w = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    expect(w.asked).toEqual(['thr_b']);
+    await settle(() => w.shown().launched(new Set(['thr_a'])));
+    await settle(() => land());
+    expect(w.asked).toEqual(['thr_b']);
+
+    const again = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    await settle(() => again.shown().launched(new Set(['thr_b'])));
+    await settle(() => land());
+    expect(again.asked).toEqual(['thr_b', 'thr_b']);
+
+    // A frame that names none: an older linked computer's move came in the same one.
+    const unnamed = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    await settle(() => unnamed.shown().launched());
+    await settle(() => land());
+    expect(unnamed.asked).toEqual(['thr_b', 'thr_b']);
+  });
+
+  test("a linked computer's started thread is read for any record of that computer, though this one names its own moves", async () => {
+    rememberMachine(['thr_far'], MACHINE);
+    const launched = (id: string) => threadOf(id, { launch: { id: `lch_${id}` } as never });
+    const w = await mountTwo('thr_a', 'thr_far', listOf('thr_a', 'thr_far'), { thr_a: launched('thr_a'), thr_far: launched('thr_far') });
+    await settle(() => w.shown().launched(new Set()));
+    expect(w.asked).toEqual([]);
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'message', message: { id: 'msg_x', thread_id: 'thr_elsewhere' } } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far']);
   });
 
   test("the live sessions moving read the swarm's thread on screen (its members' states), not the other", async () => {
@@ -224,6 +296,7 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
   test('a stale copy of either thread on screen is read after the wait; one no pane shows is not', async () => {
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'));
     putThread(w.client, 'thr_z', { serverSession: 's', cursor: 1, thread: threadOf('thr_z') });
+    for (const id of ['thr_a', 'thr_b']) new QueryObserver(w.client, { queryKey: inboxKeys.thread(id), enabled: false }).subscribe(() => {});
     jest.useFakeTimers();
     staleThread(w.client, 'thr_z');
     staleThread(w.client, 'thr_b');
@@ -320,6 +393,7 @@ describe.skipIf(!hasDom)('without the switch, the open thread is read as main re
     await settle(() => w.shown().afterRecords(newRecordBatch(), Promise.resolve(listOf())));
     expect(w.asked).toEqual(['thr_a']);
     w.asked.length = 0;
+    new QueryObserver(w.client, { queryKey: inboxKeys.thread('thr_a'), enabled: false }).subscribe(() => {});
     jest.useFakeTimers();
     staleThread(w.client, 'thr_a');
     await settle(() => jest.advanceTimersByTime(STALE_OPEN_MS));

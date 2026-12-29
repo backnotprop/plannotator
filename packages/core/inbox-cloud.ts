@@ -173,6 +173,8 @@ export interface InboxCloudWakeItem {
   at: string;
   body: string;
   files: number;
+  /** It waited for hours: when it was written (shared inbox/late-words.ts), said before its words. */
+  late?: string;
   /**
    * The person's coordinator wrote it, not the person (experimental `coordinator`): its approved notice
    * (shared inbox/coordinator-words.ts, set by the server), said before its words. Absent: the person's own.
@@ -231,6 +233,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput, max = INBOX_CLOUD
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
   input.items.forEach((item, index) => {
     if (index > 0) lines.push("", "---");
+    if (item.late) lines.push("", item.late);
     if (item.coordinator) lines.push("", item.coordinator);
     lines.push("", item.body.trim() || "(no words)");
     if (item.files > 0) lines.push("", `(${item.files} file${item.files === 1 ? "" : "s"} attached in the Inbox; files are not sent with a wake.)`);
@@ -269,7 +272,7 @@ export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWa
     agent: input.name,
     thread: { id: input.thread.id, subject: input.thread.subject, url: input.thread.url },
     still_open: { questions: input.open.questions, actions: input.open.actions },
-    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files, ...(item.coordinator ? { coordinator: item.coordinator } : {}) })),
+    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files, ...(item.late ? { late: item.late } : {}), ...(item.coordinator ? { coordinator: item.coordinator } : {}) })),
   };
 }
 

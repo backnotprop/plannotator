@@ -12,7 +12,8 @@
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, welcome?, serverSession }`: make one. The thread must be on this computer
  *   with its own agent, one coordinator per thread (packages/shared/inbox/coordinator.ts).
  *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
- * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
+ * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; its finished threads are archived
+ *   (inbox-coordinator-settle.ts), the others it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after?, workers?, cloud? }, instructions?, welcome?: "done" }` (an earlier window's `max_open` is ignored).
  * - `POST /api/inbox/coordinators/:id/files` `{ add?: upl ids, remove?: att ids }`: its Context files. An upload is copied into
@@ -100,6 +101,8 @@ export interface InboxCoordinatorRoutesOptions {
   serverSession: string;
   /** Giving the chat to another agent (inbox-coordinator-switch.ts): the person's press, and the switch still under way. */
   switching?: { press: (id: string, body: Record<string, unknown>) => Promise<void>; of: (coordinator: InboxCoordinator) => InboxCoordinatorSwitching | null };
+  /** Just before one ends: its finished threads are archived (inbox-coordinator-settle.ts). Never throws. Absent: none are. */
+  settle?: (coordinator: InboxCoordinator) => Promise<void>;
   /** After a make that succeeded, once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). `by`: the agent that made it for the person; null: the window's press. */
   onMade?: (coordinator: InboxCoordinator, by: string | null) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
@@ -262,6 +265,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   /** One of the person's presses on a coordinator, its body checked: the window's route, and an agent's command for them (inbox-coordinator-manage.ts). */
   const press = async (id: string, action: CoordinatorAction, body: Record<string, unknown>): Promise<InboxCoordinator> => {
     if (action === "end") {
+      const ending = options.coordinators.get(id);
+      if (ending && !ending.ended_at) await options.settle?.(ending);
       const ended = options.coordinators.end(id);
       if (!ended) throw new InboxError("coordinator_not_found", "No such coordinator.");
       return ended;

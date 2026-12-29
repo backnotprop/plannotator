@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createPaneReads, type PaneOpenView, type PaneReads, type PaneReadsDeps } from './paneReads';
 import { createShownReads, watchStaleShown, type ShownReads, type ShownReadsDeps } from './shownReads';
 import { latestAgentSeq } from '../seenOnSight';
-import { heldThread } from '../data/queries/thread';
+import { heldThread, heldThrough } from '../data/queries/thread';
 import { useStaleOpenRead } from '../threadFlights';
 
 const pageShown = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -122,7 +122,7 @@ export function usePaneOpening(reads: PaneReads, panes: PaneSet, opened: (thread
  * The reads that follow every thread on screen (shownReads.ts), and the re-read of one left stale: each thread on
  * screen with the switch (`watchStaleShown`), the address's thread without it, as main reads it (threadFlights.ts).
  */
-export function useShownReads(reads: PaneReads, deps: Omit<ShownReadsDeps, 'reads' | 'split' | 'ownStart'> & { split: boolean }, client: QueryClient): ShownReads {
+export function useShownReads(reads: PaneReads, deps: Omit<ShownReadsDeps, 'reads' | 'split' | 'ownStart' | 'has'> & { split: boolean }, client: QueryClient): ShownReads {
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const [shown] = useState(() =>
@@ -133,6 +133,7 @@ export function useShownReads(reads: PaneReads, deps: Omit<ShownReadsDeps, 'read
       split: () => depsRef.current.split,
       open: () => depsRef.current.open(),
       ownStart: (threadId) => !!heldThread(client, threadId)?.run?.own,
+      has: (threadId, seq) => heldThrough(client, threadId, seq),
     }),
   );
   const [single] = useState(() => ({

@@ -2,7 +2,7 @@
  * Filter by typing (listTitleFilter.ts holds the rule, listTitleFilterStore.ts the state): a thin field under the
  * list's header that narrows the list by title as the person types.
  *
- * - The filter menu's first row opens it (ListFilter.tsx); nothing in the header changes and no key opens it.
+ * - The filter menu's first row opens it, or ⌘F / Ctrl+F in the list (ListFilter.tsx); nothing in the header changes.
  * - The menu's row flies to its place and becomes it while the list makes room (200 ms; titleFilterMotion.ts; none
  *   with reduced motion), from the menu or a phone's sheet, pushing the list down by its own height only, and it takes
  *   focus. Placeholder and name "Filter by title"; an × at its end. Closing, it folds away (180 ms) with its words in it.
@@ -24,7 +24,7 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { Icon } from '../icons';
-import { foldedBand } from '../held';
+import { foldedBand, outsideDone } from '../held';
 import { TITLE_FILTER_NONE, TITLE_FILTER_PLACEHOLDER, filterRowsByTitle, filterSectionsByTitle, titleWords } from '../listTitleFilter';
 import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilter, useTitleFilter } from '../listTitleFilterStore';
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
@@ -48,7 +48,8 @@ export function useTitleFilterList(sections: readonly InboxListSection[], archiv
   const { open, text } = useTitleFilter();
   const query = on && open ? text : '';
   const typed = titleWords(query).length > 0;
-  const shown = useMemo(() => filterSectionsByTitle(sections, query), [sections, query]);
+  // Words find a done thread too, in a folded Done band under the matches; with none typed the list has no such band.
+  const shown = useMemo(() => (typed ? filterSectionsByTitle(sections, query) : outsideDone(sections as InboxListSection[])), [sections, query, typed]);
   const archivedShown = useMemo(
     () => (archived && typed ? { ...archived, filter: (rows: readonly InboxListRow[]) => filterRowsByTitle(archived.filter(rows), query) } : archived),
     [archived, typed, query],

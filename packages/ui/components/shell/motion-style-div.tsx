@@ -50,6 +50,16 @@ function styleFor(values: MotionStyleValues): React.CSSProperties {
 	return style as React.CSSProperties;
 }
 
+function write(node: HTMLDivElement | null, values: MotionStyleValues): void {
+	if (node === null) return;
+	for (const key of KEYS) {
+		const value = values[key];
+		if (value === undefined) continue;
+		const [property, css] = cssFor(key, value.get());
+		node.style[property] = css;
+	}
+}
+
 export function MotionStyleDiv({
 	motionStyle,
 	style,
@@ -71,16 +81,7 @@ export function MotionStyleDiv({
 	React.useLayoutEffect(() => {
 		const values: MotionStyleValues = { width, left, opacity, x };
 		// One write per frame, on the render step, whichever inputs moved.
-		const render = () => {
-			const node = element.current;
-			if (node === null) return;
-			for (const key of KEYS) {
-				const value = values[key];
-				if (value === undefined) continue;
-				const [property, css] = cssFor(key, value.get());
-				node.style[property] = css;
-			}
-		};
+		const render = () => write(element.current, values);
 		const schedule = () => frame.render(render, false, true);
 		const subscriptions = KEYS.flatMap((key) => {
 			const value = values[key];
@@ -91,6 +92,8 @@ export function MotionStyleDiv({
 			cancelFrame(render);
 		};
 	}, [width, left, opacity, x]);
+	// React can commit frames after it rendered: what it read then would put a moving edge back for a frame.
+	React.useLayoutEffect(() => write(element.current, motionStyle));
 
 	return <div ref={setRef} style={{ ...style, ...styleFor(motionStyle) }} {...props} />;
 }

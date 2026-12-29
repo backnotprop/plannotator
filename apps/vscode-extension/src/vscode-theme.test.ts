@@ -141,13 +141,23 @@ describe.skipIf(!hasDom)("theme bridge precedence", () => {
     const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=dark");
     bridge.post(IDE_DARK);
     expect(bridge.override("--background")).toBe("#1e1e1e");
+    // The IDE's hex greys keep their hue only in oklab.
+    expect(bridge.override("--pn-mix")).toBe("oklab");
 
     // What ThemeProvider.applyThemeClasses does when Light is chosen.
     bridge.root.className = `${DEFAULT_THEME_CLASS} light`;
     await settle();
 
     expect(bridge.override("--background")).toBe("");
-    expect(bridge.override("--muted")).toBe("");
+    // Nothing of the bridge's is left on <html>.
+    expect(bridge.root.style.length).toBe(0);
+  });
+
+  it("drops a color the next IDE theme does not set", () => {
+    const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=dark");
+    bridge.post({ ...IDE_DARK, tokens: { ...IDE_DARK.tokens, "--vscode-panel-border": "#ff0000" } });
+    bridge.post(IDE_DARK);
+    expect(bridge.override("--border")).toBe("");
   });
 
   it("maps System onto the IDE's theme kind", () => {

@@ -8,21 +8,39 @@
  * - else an open action item ("Action item: …"), its files ("2 files: a.zip, b.png"), its guided review's title;
  * - the person's reply: "You: <their words>"; with no words, "You answered: <the picks>" (or "You skipped 2
  *   questions"), else "You: <the comments it carried>", else "You: <its files>", else (comments the caller
- *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words.
+ *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words. Words an agent wrote that
+ *   the store keeps under the person (a coordinator's start or answer) read the same way under that agent's name.
  *
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { isPersonAuthor } from './inbox-author';
+import { inboxNoteAuthor, isPersonAuthor } from './inbox-author';
 import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
 import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
 import { skillReactionText } from './inbox-skill-reaction';
 import { artifactActionsPreview } from './artifact-action';
+import { withoutInboxThreadMentions } from './inbox-thread-mention';
+import { personThreadSubjectWords } from './inbox-thread-subject';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
+
+/** The longest `subject_line` is (characters, before its "…"). */
+export const INBOX_ROW_SUBJECT_LINE_MAX = 120;
+
+/** The line a person's thread took its shortened subject from (`derivePersonThreadSubject`); nothing for a whole subject, or one that is not that line's start. */
+export function inboxRowSubjectLine(body: string, subject: string | null): Pick<InboxListRow, 'subject_line'> {
+  if (!subject?.endsWith('…')) return {};
+  // The start of a long body is plenty: a line further down than this keeps the short subject. The threads it mentions
+  // read as their titles, as in the subject; their list stands at the body's end, so before the cut.
+  const words = personThreadSubjectWords(withoutInboxThreadMentions(body).slice(0, 8192));
+  if (!words?.startsWith(subject.slice(0, -1))) return {};
+  // No full stop at its end, as a subject has none.
+  const line = cutAtWord(words.replace(/(?<!\.)\.$/, ''), INBOX_ROW_SUBJECT_LINE_MAX);
+  return line === subject ? {} : { subject_line: line };
+}
 
 /** A message's words for its row (`firstWords`, of the person's own words on a reply). The store keeps these per record. */
 export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'> & Partial<Pick<InboxMessage, 'page_actions'>>): string {
@@ -49,7 +67,7 @@ function filesLine(names: readonly string[]): string {
 }
 
 export interface InboxRowPreviewInput {
-  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result'>;
+  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result' | 'coordinator_note'>;
   /** `inboxRowPreviewWords(message)`, when the caller keeps it. */
   words?: string;
   /** An agent message's own questions and action items. */
@@ -84,32 +102,33 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const cut = (text: string) => (text ? cutAtWord(text, INBOX_ROW_PREVIEW_MAX) : null);
   const files = (message.attachments ?? []).map((file) => file.name).filter(Boolean);
   if (isPersonAuthor(message.author)) {
+    const who = inboxNoteAuthor(message)?.name ?? 'You';
     // A Re-ask note: what the person did (the thread's folded line says it the same way).
     const reasked = message.reask?.length ?? 0;
-    if (reasked > 0) return `You: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
+    if (reasked > 0) return `${who}: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
     // A plan card's Start or Send back: "You started the plan" (never the lead line the agent reads).
     const planDid = inboxPlanDidWords(message);
-    if (planDid) return `You ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
+    if (planDid) return `${who} ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
     const words = wordsOf();
-    if (words) return cut(`You: ${words}`);
+    if (words) return cut(`${who}: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     if (picked.length === 1 && picked[0]!.permission) {
       const selected = picked[0]!.answer!.selected[0];
-      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You approved';
-      if (selected === INBOX_PERMISSION_TERMINAL) return 'You continued in Claude Code';
-      if (selected === INBOX_PERMISSION_DENY) return 'You denied';
+      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return `${who} approved`;
+      if (selected === INBOX_PERMISSION_TERMINAL) return `${who} continued in Claude Code`;
+      if (selected === INBOX_PERMISSION_DENY) return `${who} denied`;
     }
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
     const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
-    if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
-    if (answers.length > 0 && picked.length === 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    if (said.length > 0) return cut(`${who} answered: ${joinAnswers(said)}`);
+    if (answers.length > 0 && picked.length === 0) return `${who} skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
     // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
     const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
-    if (commented) return cut(`You: ${commented}`);
-    if (files.length > 0) return cut(`You: ${filesLine(files)}`);
+    if (commented) return cut(`${who}: ${commented}`);
+    if (files.length > 0) return cut(`${who}: ${filesLine(files)}`);
     // Comments the caller cannot read (the feedback text after the words is the Inbox's, never shown as theirs).
-    if (carriesSendSections(message.body)) return `You ${SENT_COMMENTS.toLowerCase()}`;
+    if (carriesSendSections(message.body)) return `${who} ${SENT_COMMENTS.toLowerCase()}`;
     return null;
   }
   if (asking) return cut(`Asked: ${plain(asking.prompt)}`);
@@ -119,7 +138,7 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const words = wordsOf();
   if (words) return words;
   const todo = input.questions?.find((q) => live(q) && q.kind === 'action' && q.state === 'open');
-  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/[?.!:]+$/, '')}`);
+  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/(?<![?.!:])[?.!:]+$/, '')}`);
   if (files.length > 0) return cut(filesLine(files));
   if (message.guide?.title) return cut(plain(message.guide.title));
   return null;

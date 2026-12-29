@@ -45,7 +45,10 @@ export interface InlineScan {
   imgTag(at: number): RegExpMatchArray | null;
   /** `/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/` at `at`. */
   wikiLink(at: number): RegExpMatchArray | null;
-  /** `/^!\[([^\]]*)\]\(([^)]+)\)/` at `at`. */
+  /**
+   * `/^!\[([^\]]*)\]\(([^)]+)\)/` at `at`, except that parentheses in the url nest as in a link's
+   * (`![a](chart_(1).png)`). A url with an unclosed one still ends at the first `)`.
+   */
   image(at: number): RegExpMatchArray | null;
   /** The `\)` closing a `\(` at `at`: the index of its backslash (the first `\)` after the opener not itself after a backslash), or -1. */
   mathClose(at: number): number;
@@ -200,6 +203,13 @@ export function inlineScan(text: string): InlineScan {
     links = { squareCloseOf, parenCloseOf, nextNewline };
     return links;
   };
+  // The `)` closing the `(` at `open`, parentheses nested, or -1 when none does before a line break.
+  const urlClose = (open: number): number => {
+    const { parenCloseOf, nextNewline } = linkTables();
+    const close = parenCloseOf[open]!;
+    const newline = nextNewline[open + 1]!;
+    return newline >= 0 && newline < close ? -1 : close;
+  };
 
   // A tag's attributes, read from a position, end at the first `>` outside a quoted value ("…" or '…'), or fail at a
   // quote that never closes. Where they end depends only on that position, so one backward pass gives it for every
@@ -283,8 +293,9 @@ export function inlineScan(text: string): InlineScan {
       if (!text.startsWith("![", at)) return null;
       const altEnd = imageAltEnd(at + 2);
       if (altEnd < 0 || text[altEnd + 1] !== "(") return null;
-      const close = parenClose(altEnd + 2);
-      if (close <= altEnd + 2) return null;
+      const first = parenClose(altEnd + 2);
+      if (first <= altEnd + 2) return null;
+      const close = Math.max(first, urlClose(altEnd + 1));
       return asMatch([text.slice(at, close + 1), text.slice(at + 2, altEnd), text.slice(altEnd + 2, close)]);
     },
     underscoreEmphasis(at) {
@@ -314,14 +325,10 @@ export function inlineScan(text: string): InlineScan {
     },
     link(at) {
       if (text[at] !== "[") return null;
-      const { squareCloseOf, parenCloseOf, nextNewline } = linkTables();
-      const textEnd = squareCloseOf[at]!;
+      const textEnd = linkTables().squareCloseOf[at]!;
       if (textEnd < 0 || text[textEnd + 1] !== "(") return null;
-      const urlEnd = parenCloseOf[textEnd + 1]!;
-      if (urlEnd < 0) return null;
-      const newline = nextNewline[textEnd + 2]!;
-      if (newline >= 0 && newline < urlEnd) return null;
-      return { textEnd, urlEnd };
+      const urlEnd = urlClose(textEnd + 1);
+      return urlEnd < 0 ? null : { textEnd, urlEnd };
     },
   };
 }

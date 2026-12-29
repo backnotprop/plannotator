@@ -105,7 +105,7 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
   const root = createRoot(host);
   const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
   function Foot({ waiting, working }: { waiting: string | null; working: boolean }) {
-    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
+    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, coordinator: true, onJump: () => {} });
     return <>{work.strip({ run: working ? run : null, waiting, phone: false, lists: [], onWaiting: () => null })}</>;
   }
   try {
@@ -121,6 +121,38 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
     // Not waiting and no turn: no line at all.
     act(() => root.render(<Foot waiting={null} working={false} />));
     expect(host.querySelector('[data-work-strip]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+test.skipIf(!dom)('an ordinary thread draws no working line and no Stop; its checklist shows beside Reply only while under way', async () => {
+  const { useThreadWork } = await import('./ThreadWork');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const turn = Date.now() - 5_000;
+  const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date(turn).toISOString() } as InboxRun;
+  const list = (status: InboxStepStatus, at: number): InboxStepsWire => ({
+    id: 'checklist', project_id: 'project', thread_id: 'thread', presence: 'working', updated_at: new Date(at).toISOString(),
+    agent: { kind: 'agent', session: 'one', name: null, host: 'claude-code' }, steps: [{ step: 'Check the ledger', note: null, status, at: new Date(at).toISOString() }],
+  });
+  function Foot({ lists, working }: { lists: InboxStepsWire[]; working: InboxRun | null }) {
+    const work = useThreadWork({ threadId: 'thread', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
+    const props = { phone: false, lists, onWaiting: () => null };
+    return <>{work.strip({ ...props, run: working })}<div data-row="">{work.steps(props, working)}</div></>;
+  }
+  const at = (lists: InboxStepsWire[], working: InboxRun | null = run) => {
+    act(() => root.render(<Foot lists={lists} working={working} />));
+    return { line: host.querySelector('[data-work-strip]')?.textContent ?? null, row: host.querySelector('[data-row]')!.textContent, stop: !!host.querySelector('[data-run-stop-slot]') };
+  };
+  try {
+    expect(at([list('done', turn - 60_000)])).toEqual({ line: null, row: '', stop: false });
+    const now = at([list('doing', turn + 1_000)]);
+    expect(now).toMatchObject({ line: null, stop: false });
+    expect(now.row).toContain('Check the ledger');
   } finally {
     act(() => root.unmount());
     host.remove();

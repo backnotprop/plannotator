@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import { firstWords, replyWords } from '@plannotator/core/inbox-folding';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { SentFeedbackRows } from '../parts/SentFeedback/SentFeedback';
@@ -27,7 +28,8 @@ export function previewOf({ message, answers, comments }: Contents) {
   const other = files.length + attached.length - pictures;
   const summary = [count && plural(count, 'comment'),
     pictures && plural(pictures, 'picture'), other && plural(other, 'file')].filter(Boolean).join(', ');
-  const own = (message.own_words ?? replyWords(message.body)).trim();
+  const said = inboxPlanShownWords(message);
+  const own = (said.own_words ?? replyWords(said.body)).trim();
   const words = own || (picks.length > 0 ? '' : rows.map(row => row.whole || row.label?.text || row.anchor).join('\n')
     || files.map(file => file.name).join('\n'));
   return { words: firstWords(words, 600, 800) || words.slice(0, 600), summary, batch: count > 0 || pictures > 0 || other > 1 };

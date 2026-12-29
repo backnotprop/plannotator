@@ -2734,6 +2734,26 @@ describe("goals to check (2026-12-16: coordinators keep the person's goals true 
     expect(w.notes.filter((n) => n.includes("Goals to check"))).toEqual([]);
   });
 
+  test("a kept goal that waits on the person makes no batch go; a day after the answer it does", () => {
+    const w = goalSetup();
+    w.goals.facts!.set("msg_quill", { id: "msg_quill", end: "done", prs: [], moved: null, asks: true });
+    w.coordinators.keepAsk(w.id, "tabs", { fact: "landed:msg_quill", why: "asked the person", at: new Date(w.state.now).toISOString() });
+    const run = (hours: number) => {
+      for (let i = 0; i < hours * 6; i++) {
+        later(w, 10 * MIN);
+        w.watch.check();
+      }
+    };
+    run(72);
+    expect(w.notes).toEqual([]);
+    w.goals.facts!.set("msg_quill", { id: "msg_quill", end: "done", prs: [], moved: null, answered: w.state.now });
+    run(23);
+    expect(w.notes).toEqual([]);
+    run(2);
+    expect(w.notes).toHaveLength(1);
+    expect(goalsPart(w.notes[0])[1]).toContain("tabs");
+  });
+
   test("goalFacts reuses the pass's look and check runs inside onePass", () => {
     const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"));
     dirs.push(dir);

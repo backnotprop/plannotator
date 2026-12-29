@@ -1,7 +1,7 @@
 import { generateId } from '@plannotator/ui/utils/generateId';
 import type { DecisionActionId, DecisionMenuItem, DecisionPrimary } from '@plannotator/ui/utils/decisionSpec';
 import type { CodeAnnotation, GuideProseAnchor, ImageAttachment } from '@plannotator/ui/types';
-import type { PRReviewAction } from '@plannotator/shared/pr-types';
+import { readPRNoteLists, type PRNoteLists, type PRReviewAction } from '@plannotator/shared/pr-types';
 import type { CompactReviewAction } from './components/ReviewHeaderMenu';
 
 /**
@@ -118,6 +118,8 @@ export interface ReviewApprovalBodyInput {
   /** The same export Send Feedback posts — what the agent reads as guidance. */
   feedbackMarkdown: string;
   annotations: CodeAnnotation[];
+  /** PR description and PR comment notes: ride with `annotations`. */
+  prNotes?: PRNoteLists;
 }
 
 /**
@@ -137,7 +139,7 @@ export function buildReviewApprovalBody(input: ReviewApprovalBodyInput): {
   approved: true;
   feedback: string;
   annotations: unknown[];
-} {
+} & PRNoteLists {
   const note = input.note?.trim() ?? '';
   if (input.withAnnotations) {
     return {
@@ -149,6 +151,7 @@ export function buildReviewApprovalBody(input: ReviewApprovalBodyInput): {
       // composer, so note is normally empty here.
       feedback: note ? `${note}\n\n${input.feedbackMarkdown}` : input.feedbackMarkdown,
       annotations: input.annotations,
+      ...readPRNoteLists(input.prNotes ?? {}),
     };
   }
   return {

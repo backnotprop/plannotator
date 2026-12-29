@@ -21,6 +21,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
+import { remapReplyMentions, standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
 import {
   type InboxDraftStartPlace,
   type InboxStartIn,
@@ -34,6 +35,7 @@ import {
   type InboxDraft,
   type InboxDraftFile,
   type InboxDraftPasted,
+  type InboxDraftSend,
   type InboxDraftTo,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
@@ -324,7 +326,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; mentions?: unknown; send?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -347,6 +349,7 @@ export function saveInboxDraft(
   const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
   if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const startPlace = checkStartPlace(input.start_place, startIn);
+  const send = checkSend(input.send);
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -357,6 +360,9 @@ export function saveInboxDraft(
       { draft: existing },
     );
   }
+  // The threads the words mention: only those that stand in them are kept, and none ever refuses the save. A window that
+  // says nothing of them (one from before them) keeps the draft's, moved with its words, as a reply's save does.
+  const mentions = input.mentions === undefined ? remapReplyMentions(existing?.mentions ?? [], existing?.body ?? "", body) : standingReplyMentions(body, input.mentions);
   // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart.
   let updatedAt = at;
   if (existing && updatedAt <= existing.updated_at) updatedAt = new Date(Date.parse(existing.updated_at) + 1).toISOString();
@@ -390,6 +396,8 @@ export function saveInboxDraft(
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),
+    ...(mentions.length > 0 ? { mentions } : {}),
+    ...(send ? { send } : {}),
   };
   const dir = draftsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -398,6 +406,16 @@ export function saveInboxDraft(
   writeFileSync(temp, `${JSON.stringify(draft)}\n`, { mode: 0o600 });
   renameSync(temp, file);
   return draft;
+}
+
+/** The Send a draft's words go with (`InboxDraft.send`), or none. */
+function checkSend(value: unknown): InboxDraftSend | null {
+  if (value === undefined || value === null) return null;
+  const { key, to } = value as Record<string, unknown>;
+  if (typeof key !== "string" || !key.trim() || key.length > 200 || typeof to !== "string" || to.length > SHORT_MAX) {
+    throw new InboxError("validation_error", "send: { key, to } or null.", { field: "send" });
+  }
+  return { key: key.trim(), to };
 }
 
 /** A draft's "Starts in" place (approval "starts-in-places"): a place of the draft's own runtime and its words, or none. */

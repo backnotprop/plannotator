@@ -1,9 +1,10 @@
+import { DONE_ITEMS, type DoneAction } from '../doneMenu';
 import { Icon } from '../icons';
 
-export function EndedActions({ sendElsewhere, onArchive }: { sendElsewhere: (() => void) | null; onArchive: () => void }) {
-  // `data-archive-only`: when a phone's foot moves Archive to the ⋯ sheet, the pair leaves too (no empty flex item).
+export function EndedActions({ sendElsewhere, done, onDone }: { sendElsewhere: (() => void) | null; done: DoneAction; onDone: () => void }) {
+  // `data-done-only`: when a phone's foot moves Done to the ⋯ sheet, the pair leaves too (no empty flex item).
   return (
-    <div className="ib-footended" data-foot-ended="" data-archive-only={sendElsewhere ? undefined : ''}>
+    <div className="ib-footended" data-foot-ended="" data-done-only={sendElsewhere ? undefined : ''}>
       {sendElsewhere && (
         <button type="button" className="ib-btn" data-ended-send="" onClick={sendElsewhere}>
           <Icon name="forward" size={15} />
@@ -15,8 +16,8 @@ export function EndedActions({ sendElsewhere, onArchive }: { sendElsewhere: (() 
           </span>
         </button>
       )}
-      <button type="button" className="ib-btn" data-ended-archive="" onClick={onArchive}>
-        Archive
+      <button type="button" className="ib-btn" data-ended-done={done} onClick={onDone}>
+        {DONE_ITEMS[done].label}
       </button>
     </div>
   );

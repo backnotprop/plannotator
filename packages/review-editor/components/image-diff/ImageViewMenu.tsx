@@ -70,7 +70,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
     <button
       type="button"
       data-pn-touch-target=""
-      className="relative ml-1 flex h-11 min-w-11 flex-none items-center justify-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60"
+      className={`relative ml-1 flex h-11 min-w-11 flex-none items-center justify-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 ${className}`}
     />
   ) : (
     <button

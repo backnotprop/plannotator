@@ -23,13 +23,15 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeInboxScratch } from './inbox-scratch';
-import { openFullScreenFile, openRoute, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
+import { openFullScreenFile, openInViewer, openRoute, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_WINDOW_CONTROLS_SHOTS ?? join(repo, '.local/proof/window-controls'));
 const W = 78;
 const H = 46;
+/** The window strip: 46 px tall, level with the panel's heads, 8 px down. */
+const STRIP_BOTTOM = 54;
 
 let world: ControlsWorld;
 let context: BrowserContext;
@@ -220,14 +222,14 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 46 px, as `.ib-lhead` below.
-  expect((await boxOf(page, '.ib-dh')).top).toBe(0);
+  // Drafts has the Inbox list's head: at the panel's top (8 px in from the window), 46 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(8);
   expect((await boxOf(page, '.ib-dh')).height).toBe(46);
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
   // The sidebar's heading sits under the window strip.
-  expect(await top(page, '.ib-brand')).toBe(46);
+  expect(await top(page, '.ib-brand')).toBe(STRIP_BOTTOM);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
@@ -236,8 +238,8 @@ test('unset: nothing moves and nothing drags', async () => {
 
   await openRoute(page, world, '', 'collapsed');
   // Closed, the title leads after the strip, on the heads' shared edge; the peek's hover strip starts under it.
-  expect(await firstContentLeft(page, '.ib-lhead')).toBe(112);
-  expect(await top(page, '.ib-peek-strip')).toBe(46);
+  expect(await firstContentLeft(page, '.ib-lhead')).toBe(116);
+  expect(await top(page, '.ib-peek-strip')).toBe(STRIP_BOTTOM);
   await nothingDrags(page);
 
   await openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`);
@@ -277,7 +279,7 @@ test('the sidebar collapsed: the header at the left edge clears the width and it
   await setControls(page);
   expect(await firstContentLeft(page, '.ib-lhead')).toBeGreaterThanOrEqual(W);
   // The hover strip starts under the buttons, so hovering them never brings the peek out.
-  expect(await top(page, '.ib-peek-strip')).toBe(H);
+  expect(await top(page, '.ib-peek-strip')).toBe(STRIP_BOTTOM);
   const { reached, dragging } = await controlsThatDrag(page);
   expect(reached).toBeGreaterThan(2);
   expect(dragging).toEqual([]);
@@ -315,7 +317,7 @@ test('a thread alone at the left edge: its header clears the width', async () =>
   // The list is first: it holds the edge, and the thread beside it stays where it was.
   expect(await firstContentLeft(page, '.ib-lhead')).toBeGreaterThanOrEqual(W);
   const beside = await page.locator('.ib-phead').evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft));
-  expect(beside).toBe(14);
+  expect(beside).toBe(30);
   expect(await headerBlankDrags(page, '.ib-phead')).toBe(true);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 
@@ -327,7 +329,7 @@ test('a thread alone at the left edge: its header clears the width', async () =>
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 
   // A file covers its thread there, as a layer: it clears the height.
-  await page.locator('.ib-att-t').first().click();
+  await openInViewer(page);
   await page.locator('.pn-inbox[data-stack~="file"] .ib-view.ib-full').waitFor();
   expect(await top(page, '.ib-view.ib-full .ib-vbody')).toBeGreaterThanOrEqual(H);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
@@ -336,7 +338,7 @@ test('a thread alone at the left edge: its header clears the width', async () =>
 
 test('a file beside its thread: the thread holds the edge, the file stays where it was', async () => {
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
-  await page.locator('.ib-att-t').first().click();
+  await openInViewer(page);
   // A picture opens in full screen; the thread comes back beside it with Side by side.
   await chooseSideBySide(page);
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
@@ -446,15 +448,15 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('23px');
+    expect(await centerY(page), sidebar).toBe('31px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     // The head's 1 px rule can take half a pixel off its content, as below.
     expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
-    // The sidebar's first row starts where the buttons' room ends.
-    if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H);
+    // The sidebar's first row starts where the strip ends.
+    if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(STRIP_BOTTOM);
   }
   // A page whose head is its own comes up to the same line, and its lead clears the strip.
   for (const [hash, head] of [['#board', '.ib-bhead'], ['#whats-new=', '.ib-wn-bar'], ['#drafts', '.ib-dh']] as const) {

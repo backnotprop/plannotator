@@ -105,3 +105,24 @@ test('a scroll of the person’s own ends the hold', () => {
   relayout(body, 2200);
   expect(body.scrollTop).toBe(400);
 });
+
+test('a landing keeps its aim as the thread grows on the way, holds once there, and gives way to the person', () => {
+  const body = fakeBody(2000, 600);
+  let y = 1000;
+  const el = fakeEl(body, () => y);
+  const aims: number[] = [];
+  Object.assign(body, { scrollTo: ({ top }: { top: number }) => aims.push(top) });
+  const place = { el, selector: null, offset: 200, scrollTop: 0 } as unknown as ThreadPlace;
+  holdPlace(body as unknown as HTMLElement, place, undefined, 10_000, body as unknown as HTMLElement, true);
+  body.scrollBy(300);
+  y = 1100;
+  relayout(body, 2100);
+  expect(aims).toEqual([900]);
+  body.scrollBy(600);
+  y = 1150;
+  relayout(body, 2150);
+  expect(body.scrollTop).toBe(950);
+  body.scrollBy(-100);
+  relayout(body, 2300);
+  expect(body.scrollTop).toBe(850);
+});

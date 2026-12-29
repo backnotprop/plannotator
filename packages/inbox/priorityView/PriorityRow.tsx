@@ -1,16 +1,19 @@
 /**
- * A row of the Priority view: its place (or the pin), the agents and the project, the title, why it is there, and at the
- * right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
+ * A row of the Priority view: the title, why it is here or what it asks (up to three lines), then its project and what
+ * it holds up; at the right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
  * `.ib-rw[data-row]` (a click opens the thread; keys, the row menu, hover actions, a phone's swipe and long press find it).
  */
 import { createContext, useContext, useId, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople, IconPin } from '@pierre/icons';
+import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
+import { useRowLogos } from '../components/rowLogos';
 import { PickBox, PickMark } from '../components/PickBar';
 import { rowHasBadge } from '../components/RowBadge';
 import { useRowDragA11y } from '../components/RowMenu';
-import { BadgeWords, cardOf, ClipText, OpenCounts, RowTime, RowTitle, RowWithAction, titleOf } from '../components/rowParts';
+import { BadgeWords, cardOf, OpenCounts, rowHasCard, RowTime, RowTitle, RowWithAction, titleOf } from '../components/rowParts';
+import { RowTip } from '../components/RowTip';
+import { RowPlace } from '../components/rowWriters';
 import { useKeyboardFocus } from '../components/useKeyboardFocus';
 import { HostMark } from '../icons';
 import { tintProps } from '../parts/RowTint';
@@ -23,9 +26,11 @@ export interface PriorityRowProps {
   row: InboxListRow;
   info: PriorityInfo;
   project: string;
+  place?: string;
   away: boolean;
   drawn: InboxListGroupId;
   phone: boolean;
+  wide?: boolean;
   filtered: boolean;
   selected: boolean;
   lit: boolean;
@@ -42,24 +47,15 @@ export interface PriorityRowProps {
   onSendNow?: (row: InboxListRow) => void;
 }
 
-function Waiting({ since }: { since: string }) {
-  const age = relativeTime(since, useRelativeClock(true));
-  return <>{age === 'now' ? 'Waiting' : `Waiting ${age}`}</>;
-}
-
-function Reason({ info }: { info: PriorityInfo }) {
+/** What waits on it, in the words and colours of a full-width row; else what it asks for, or that the person added it. */
+function EndWords({ info }: { info: PriorityInfo }) {
+  const holds = info.blocks.length > 0 && <span className="ib-prw-holds">Holds up {info.blocks.length}</span>;
+  if (info.tone !== 'stop') return holds || <>{info.lead}</>;
   return (
-    <div className="ib-l3 ib-rk-why" data-tone={info.tone} data-priority-reason="">
-      <span className="ib-rk-lead">{info.lead ?? <Waiting since={info.since} />}</span>
-      {info.rest && (
-        <>
-          <span className="ib-rk-dot" aria-hidden="true">
-            ·
-          </span>
-          <ClipText className="ib-rk-rest" text={info.rest} />
-        </>
-      )}
-    </div>
+    <>
+      <span className="ib-prw-stop">Stopped</span>
+      {holds && <> · {holds}</>}
+    </>
   );
 }
 
@@ -122,14 +118,9 @@ function WhyHere({ info }: { info: PriorityInfo }) {
   const age = relativeTime(info.since, useRelativeClock(true));
   return (
     <p>
-      {info.place === null ? (
-        `${info.yours ? 'Pinned by you' : 'Pinned'}.`
-      ) : (
-        <>
-          Ranked <b>#{info.place}</b>.
-        </>
-      )}{' '}
-      {info.why ? sentence(upper(info.why)) : info.place !== null && `No agent ranked it. ${age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}`}
+      Ranked <b>#{info.place}</b>.{' '}
+      {info.why ? sentence(upper(info.why)) : info.added ? '' : age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}
+      {info.added && `${info.why ? ' ' : ''}You added this thread.`}
       {info.above && ` Just above it, “${info.above.title}”: ${sentence(lower(info.above.lead))}`}
     </p>
   );
@@ -170,11 +161,19 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
     opened?.[open ? 'delete' : 'add'](row.thread_id);
     setOpen(!open);
   };
-  const badge = rowHasBadge(row);
-  const [kbd, focus] = useKeyboardFocus(badge && !phone);
+  const [kbd, focus] = useKeyboardFocus(rowHasCard(row) && !phone);
   const wordsId = useId();
   const detailsId = useId();
-  const dragA11y = useRowDragA11y(badge ? wordsId : undefined);
+  const dragA11y = useRowDragA11y(kbd || rowHasBadge(row) ? wordsId : undefined);
+  const card = phone ? undefined : cardOf(row);
+  const end = (info.lead !== null || info.blocks.length > 0) && (
+    <span className="ib-prw-end" data-priority-end="">
+      <EndWords info={info} />
+    </span>
+  );
+  // One open thing: the words at the end say it, and its mark beside them would say it twice.
+  const told = end && row.questions.open < 2;
+  const logos = useRowLogos({ row, project: props.project, on: !props.filtered, tip: phone ? undefined : props.wide ? 'start' : 'end' });
   const button = (
     <button
       type="button"
@@ -194,20 +193,34 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
       {...(phone ? {} : focus)}
     >
       {phone && picking && <PickMark on={picked} />}
-      <span className="ib-rk-n" data-priority-place={info.place ?? 'pin'}>
-        {info.place === null ? <IconPin size={14} aria-hidden /> : info.place}
-      </span>
       <div className="ib-l1">
-        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} />
+        {!picking && (
+          <span className="ib-sr" data-priority-place={info.place}>
+            {info.place}
+          </span>
+        )}
+        <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
         <span className="ib-t">
-          <OpenCounts row={row} tip={!phone} card={phone ? undefined : cardOf(row)} open={kbd} />
           <RowTime row={row} relative={props.relative} />
         </span>
       </div>
-      <div className="ib-l2">
-        <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
+      {info.rest && (
+        <div className="ib-prw-why" data-priority-reason="">
+          <span className="ib-prw-text" dir="auto">{info.rest}</span>
+        </div>
+      )}
+      <div className="ib-l2 ib-l2-lead">
+        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} picture />
+        {!props.filtered && <RowPlace row={row} project={props.project} place={props.place} pictured={!!props.wide} logos={props.wide && logos} tip={!phone} />}
+        <span className="ib-l2-gap" />
+        {end && (card && told ? <RowTip content={card} open={kbd}>{end}</RowTip> : end)}
+        {(!told || (logos && !props.wide)) && (
+          <span className="ib-marks">
+            {!told && <OpenCounts row={row} tip={!phone} card={card} open={kbd} />}
+            {!props.wide && logos}
+          </span>
+        )}
       </div>
-      <Reason info={info} />
     </button>
   );
   const after: ReactNode = (
@@ -217,7 +230,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
           <IconChevronSm size={16} aria-hidden />
         </button>
       )}
-      <BadgeWords row={row} id={wordsId} />
+      <BadgeWords row={row} id={wordsId} open={kbd} />
       {open && !picking && <Details id={detailsId} info={info} />}
     </>
   );

@@ -335,3 +335,45 @@ test('Studio coordinator read from Laptop keeps the worker controls scoped to th
     await expect(more).toHaveCount(0);
   } finally { await page.close(); }
 });
+
+for (const own of [true, false]) {
+  test(`a worker's tab never draws a thread from before news this window missed, ${own ? 'here' : 'on a linked computer'}`, async ({ browser }) => {
+    const { id } = workers[own ? 1 : 2]!;
+    const page = await browser.newPage({ viewport: { width: 1440, height: 840 }, reducedMotion: 'reduce' });
+    const happens = (event: string) => page.evaluate((name) => void document.dispatchEvent(new Event(name)), event);
+    try {
+      const dock = await open(page, own ? laptop : studio);
+      const worker = dock.locator('.ib-co-worker:not([hidden])');
+      const body = worker.locator('.ib-pbody');
+      const threads = dock.locator('[role=tab][data-key=threads]');
+      const tab = dock.locator(`[role=tab][data-key="${id}"]`);
+      await dock.locator(`[data-co-row="${id}"]`).click({ timeout: 30_000 });
+      await dock.locator(`[data-co-peek="${id}"] .ib-co-open-thread`).click();
+      await expect(body.getByText('Ship the picker on').first()).toBeVisible();
+      for (const closed of [false, true]) {
+        const news = `Checked again, ${closed ? 'twice' : 'once'}.`;
+        if (closed) await tab.press('Delete');
+        else await threads.click();
+        await expect(worker).toHaveCount(0);
+        await happens('freeze');
+        await say(own ? 'ses-1' : 'ses-2', { reply_to: id, body: news });
+        let release = () => {};
+        const held = new Promise<void>((done) => (release = done));
+        await page.route((url) => url.pathname.endsWith(`/threads/${id}`), async (route) => { await held; await route.continue(); });
+        await happens('resume');
+        await page.waitForTimeout(1_500);
+        if (closed) {
+          const more = dock.locator(`[data-co-peek="${id}"] .ib-co-open-thread`);
+          if (!(await more.isVisible())) await dock.locator(`[data-co-row="${id}"]`).click();
+          await more.click();
+        } else await tab.click();
+        await expect(worker.getByText('Loading…')).toBeVisible();
+        await expect(worker.getByText('Ship the picker on').first()).toBeHidden();
+        release();
+        await expect(body.getByText(news)).toBeVisible();
+        await expect(worker.getByText('Loading…')).toHaveCount(0);
+        await page.unrouteAll({ behavior: 'wait' });
+      }
+    } finally { await page.close(); }
+  });
+}

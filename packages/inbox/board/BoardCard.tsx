@@ -1,9 +1,10 @@
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { knownProjectName, useKnownProjects } from '../projectPictures';
-import { inboxAgentName, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
+import { ProjectName } from '../components/ProjectName';
 import { ProjectTipText, isTextCut } from '../components/Tip';
 import { AGENT_ENDED, agentHasIt, cardHolder, endedWithWord, spokenState, stateWords, type CardState } from './cardState';
 import { RefMark, markLabel } from './RefMark';
@@ -73,11 +74,9 @@ export function CardMeta({ card, state, mark, now, priority = true }: { card: In
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
       {agent && (
-        <RowTip lazy content={inboxAgentName(agent)}>
-          <span className="ib-bc-who" data-host={agent.host}>
-            <AuthorMark author={agent} tip={false} />
-          </span>
-        </RowTip>
+        <span className="ib-bc-who" data-host={agent.host}>
+          <AuthorMark author={agent} />
+        </span>
       )}
       <RowTip lazy content={`Last heard ${fullTime(card.heard_at)}`}>
         <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>
@@ -192,7 +191,7 @@ export function BoardCard({
         <span className="ib-bc-head">
           <RowTip lazy content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
             <bdi className="ib-bc-proj" data-card-project="">
-              {cardProject.name}
+              <ProjectName name={cardProject.name} />
             </bdi>
           </RowTip>
           {meta}

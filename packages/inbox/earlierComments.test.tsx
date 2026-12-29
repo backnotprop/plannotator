@@ -10,7 +10,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentSequence, type AttachmentStep } from './stepping';
-import { earlierCommentsOn } from './earlierComments';
+import { earlierCommentsOn, sentOnVersion } from './earlierComments';
 import { videoCommentAnnotation } from './attachments';
 import { EarlierCommentsList } from './components/EarlierCommentsList';
 
@@ -68,6 +68,21 @@ const EARLIER = {
 
 const draft = (id: string, on = notes) =>
   ({ id, attachment_id: on.id, path: on.path, version: 'current', sent_reply_id: null, annotation: annotation(id, 'New words.', 'Ship') }) as unknown as InboxAnnotationRecord;
+
+test('a sent comment keeps its pin on the version it was sent on, and never stands on a newer one', () => {
+  const [first, second] = ['a'.repeat(64), 'b'.repeat(64)];
+  const newer = { ...notes, id: 'att_01K7NEWNEWNEWNEWNEWNEWNEWN', sent_sha256: second };
+  const sent = { ...EARLIER, current_sha256: first };
+  expect(sentOnVersion(sent, notes, first)).toBe(true);
+  expect(sentOnVersion(sent, newer, second)).toBe(false);
+  expect(sentOnVersion({ ...EARLIER, version: first }, newer, second)).toBe(false);
+  // Sent before a Send kept the version: only on its own file, while that is unchanged.
+  const old = { ...EARLIER, attachment_id: notes.id };
+  expect(sentOnVersion(old, notes, first)).toBe(true);
+  expect(sentOnVersion(old, { ...notes, changed_since_sent: true }, second)).toBe(false);
+  expect(sentOnVersion(old, newer, second)).toBe(false);
+  expect(sentOnVersion({ ...sent, sent_reply_id: null }, notes, first)).toBe(false);
+});
 
 interface Harness {
   setRecords?: (records: InboxAnnotationRecord[]) => void;

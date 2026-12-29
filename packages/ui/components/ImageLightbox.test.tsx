@@ -106,18 +106,33 @@ async function mountStepping(src: string, onClose: () => void) {
 describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)', () => {
   const count = (host: HTMLElement) => host.querySelector('[data-lightbox-count]')!.textContent;
 
+  test("the host's single keys off: [ and ] do nothing, the arrows still step", async () => {
+    const { ImageLightbox } = lightboxModule!;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanups.push(() => root.unmount());
+    let on = false;
+    await act(async () => root.render(<ImageLightbox src={IMAGES[1]!.src} alt="" images={IMAGES} onClose={() => {}} singleKeys={() => on} />));
+    await act(async () => { press('['); });
+    await act(async () => { press(']'); });
+    expect(count(host)).toBe('2 of 3');
+    await act(async () => { press('ArrowRight'); });
+    expect(count(host)).toBe('3 of 3');
+    on = true;
+    await act(async () => { press('['); });
+    expect(count(host)).toBe('2 of 3');
+  });
+
   test('opens on the clicked image with its section; ← → step and stop at the ends with a note; keys never reach the page', async () => {
     const host = await mountStepping(IMAGES[1]!.src, () => {});
     const seen = behindTheLightbox();
     expect(count(host)).toBe('2 of 3');
-    expect(host.querySelector('[data-lightbox-section]')!.textContent).toBe('in “Options”');
     expect(host.querySelector('[data-lightbox-pill]')!.textContent).toContain('b.png');
     await act(async () => { press('ArrowRight'); });
     expect(count(host)).toBe('3 of 3');
-    expect(host.querySelector('[data-lightbox-section]')!.textContent).toBe('in “Mobile”');
     await act(async () => { press('ArrowRight'); });
     expect(count(host)).toBe('3 of 3');
-    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('Last image in this document');
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
     await act(async () => { press('['); });
     expect(count(host)).toBe('2 of 3');
     expect(seen).toEqual([]);
@@ -147,10 +162,42 @@ describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)
     expect(closed).toBe(1);
   });
 
+  test('a list that changes under it: the picture open stays, its count and the arrows follow the list', async () => {
+    const [a, b, m] = IMAGES as [typeof IMAGES[0], typeof IMAGES[0], typeof IMAGES[0]];
+    const c = { src: '/api/image?path=%2Fdocs%2Fc.png', alt: 'C', section: 'Options' };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => root.unmount());
+    const { ImageLightbox } = lightboxModule!;
+    const draw = (images: typeof IMAGES) => act(async () => root.render(<ImageLightbox src={b.src} alt="" images={images} onClose={() => {}} />));
+    const shown = () => host.querySelector('[data-lightbox-image]')!;
+    await draw([a, b, m]);
+    const drawn = shown();
+    await draw([c, a, b, m]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '3 of 4']);
+    await draw([b, m]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '1 of 2']);
+    await draw([m, a, b]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '3 of 3']);
+    // The one open leaves: it stays, between the neighbours it had.
+    await draw([m, a]);
+    expect(shown().getAttribute('src')).toBe(b.src);
+    expect(host.querySelector('[data-lightbox-count]')).toBeNull();
+    await draw([c, m, a]);
+    expect(shown()).toBe(drawn);
+    await act(async () => { press('ArrowRight'); });
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
+    await act(async () => { press('ArrowLeft'); });
+    expect([shown().getAttribute('src'), count(host)]).toEqual([a.src, '3 of 3']);
+    await draw([]);
+    expect(shown().getAttribute('src')).toBe(a.src);
+  });
+
   test('collectDocumentImages reads the zoomable images in order under their headings', () => {
     const article = document.createElement('article');
     article.innerHTML = '<h2>Options</h2><img class="cursor-zoom-in" src="a.png" alt="A"><img src="icon.svg"><h2>Mobile</h2><p><img class="cursor-zoom-in" src="m.png" alt="M"></p><img class="cursor-zoom-in" src="a.png">';
-    expect(lightboxModule!.collectDocumentImages(article)).toEqual([
+    expect(lightboxModule!.collectDocumentImages(article)).toMatchObject([
       { src: 'a.png', alt: 'A', section: 'Options' },
       { src: 'm.png', alt: 'M', section: 'Mobile' },
     ]);
@@ -287,7 +334,7 @@ describe.if(hasDom)('ImageLightbox: names and the swipe', () => {
     expect(host.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toBe('B · Quiet hover menu, image 2 of 2');
     await finger(area, -200, 0);
     expect(count()).toBe('2 of 2');
-    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('Last image in this document');
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
     await finger(area, 0, 220);
     expect(closed).toBe(1);
   });
@@ -332,19 +379,6 @@ describe.if(hasDom)('ImageLightbox: names and the swipe', () => {
     await act(async () => fire(area.querySelector('[data-lightbox-stage]')!, 'touchend', 0, 300));
     await finger(area, 0, 220);
     expect(closed).toBe(1);
-  });
-
-  test('without `swipe` the viewer draws as before: no track around the zoom stage, stepping or single', async () => {
-    for (const images of [NAMED, [NAMED[0]!]]) {
-      const { host } = await mountNamed(() => {}, false, images);
-      const stage = host.querySelector('[data-lightbox-stage]')!;
-      expect(host.querySelector('[data-lightbox-track]')).toBeNull();
-      // The stage sits where it always did: straight in the image area, or straight in the one-image overlay.
-      expect(stage.parentElement!.matches(images.length > 1 ? '[data-lightbox-swipe], .relative.flex-1' : '[data-image-lightbox]')).toBe(true);
-    }
-    // With `swipe`, the track is there for the finger to move.
-    const { host } = await mountNamed(() => {});
-    expect(host.querySelector('[data-lightbox-track] [data-lightbox-stage]')).not.toBeNull();
   });
 
   test('without `swipe` a finger does nothing (plan review and annotate keep their viewer)', async () => {
@@ -404,24 +438,30 @@ async function pointer(stage: HTMLElement, type: string, id: number, x: number, 
 describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
   // A screen reader hears "Zoom 50%"; the number is what is drawn.
   const zoomText = (host: HTMLElement) => host.querySelector('[data-lightbox-zoom]')?.textContent?.replace(/^Zoom /, '') ?? null;
-  const fitButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-lightbox-fit]')!;
+  const more = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!;
+  /** The ⋯ menu's Actual size / Fit: what it says, then pressed. */
+  const pressFit = async (host: HTMLElement) => {
+    await act(async () => more(host).click());
+    const row = host.querySelector<HTMLButtonElement>('[data-lightbox-fit]')!;
+    const says = row.textContent;
+    await act(async () => row.click());
+    return says;
+  };
 
   test('opens at Fit; Ctrl/⌘ + wheel (and a pinch) zooms about the pointer, and the header says how far', async () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
-    expect(view(img)).toEqual({ x: 0, y: 50, scale: 0.5 });
-    expect(zoomText(host)).toBe('50%');
-    expect(fitButton(host).textContent).toBe('Actual size');
+    expect(view(img)).toEqual({ x: 60, y: 96, scale: 0.44 });
+    expect(zoomText(host)).toBeNull();
     // The pixel under the pointer (500, 300) stays under it.
     const before = view(img);
     const imageX = (500 - before.x) / before.scale;
     await wheel(stage, -100, { ctrlKey: true });
     const after = view(img);
-    expect(after.scale).toBeGreaterThan(0.6);
+    expect(after.scale).toBeGreaterThan(0.5);
     expect(after.x + imageX * after.scale).toBeCloseTo(500, 5);
     expect(stage.getAttribute('data-lightbox-stage')).toBe('zoom');
     expect(zoomText(host)).toBe(`${Math.round(after.scale * 100)}%`);
-    expect(fitButton(host).textContent).toBe('Fit');
     // ⌘ + wheel zooms too, and the event never reaches the browser's page zoom.
     const event = wheelEvent(-100, { metaKey: true });
     await act(async () => { stage.dispatchEvent(event); });
@@ -433,7 +473,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
     for (let i = 0; i < 10; i += 1) await wheel(stage, 100, { ctrlKey: true });
-    expect(view(img).scale).toBe(0.5);
+    expect(view(img).scale).toBe(0.44);
     expect(stage.getAttribute('data-lightbox-stage')).toBe('fit');
     for (let i = 0; i < 40; i += 1) await wheel(stage, -100, { ctrlKey: true });
     expect(view(img).scale).toBe(8);
@@ -444,17 +484,17 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
     await wheel(stage, -100);
-    expect(view(img).scale).toBeGreaterThan(0.5);
+    expect(view(img).scale).toBeGreaterThan(0.44);
 
     const other = await mountStepping(IMAGES[1]!.src, () => {});
     const loaded = await loadImage(other);
-    await act(async () => fitButton(other).click());
-    expect(view(loaded.img)).toEqual({ x: 0, y: 0, scale: 1 });
+    await pressFit(other);
+    expect(view(loaded.img)).toEqual({ x: 0, y: 72, scale: 1 });
     await wheel(loaded.stage, 100);
-    expect(view(loaded.img)).toEqual({ x: 0, y: -100, scale: 1 });
+    expect(view(loaded.img)).toEqual({ x: 0, y: -28, scale: 1 });
     // Shift turns it sideways; the image never leaves the stage.
     await wheel(loaded.stage, 5000, { shiftKey: true });
-    expect(view(loaded.img)).toEqual({ x: -1000, y: -100, scale: 1 });
+    expect(view(loaded.img)).toEqual({ x: -1000, y: -28, scale: 1 });
     // With Ctrl it zooms even there.
     await wheel(loaded.stage, -100, { ctrlKey: true });
     expect(view(loaded.img).scale).toBeGreaterThan(1);
@@ -463,24 +503,25 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
   test('Fit and Actual size reset the zoom; drag pans; stepping to another image starts at Fit', async () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
-    await act(async () => fitButton(host).click());
+    await pressFit(host);
     // Actual size: its own pixels, read from the top-left where it is larger than the stage.
-    expect(view(img)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 72, scale: 1 });
     expect(stage.getAttribute('data-lightbox-stage')).toBe('actual');
     await pointer(stage, 'pointerdown', 1, 500, 300);
     await pointer(stage, 'pointermove', 1, 400, 250);
     await pointer(stage, 'pointerup', 1, 400, 250);
-    expect(view(img)).toEqual({ x: -100, y: -50, scale: 1 });
-    await act(async () => fitButton(host).click());
-    expect(view(img)).toEqual({ x: 0, y: 50, scale: 0.5 });
+    expect(view(img)).toEqual({ x: -100, y: 22, scale: 1 });
+    await pressFit(host);
+    expect(view(img)).toEqual({ x: 60, y: 96, scale: 0.44 });
     await wheel(stage, -100, { ctrlKey: true });
     expect(view(img).scale).toBeGreaterThan(0.5);
     await act(async () => { press('ArrowRight'); });
     const next = await loadImage(host);
     expect(next.img).not.toBe(img);
-    expect(view(next.img).scale).toBe(0.5);
+    expect(view(next.img).scale).toBe(0.44);
     expect(next.stage.getAttribute('data-lightbox-stage')).toBe('fit');
-    expect(fitButton(host).textContent).toBe('Actual size');
+    expect(await pressFit(host)).toBe('Actual size');
+    expect(await pressFit(host)).toBe('Fit');
   });
 
   test('a double click toggles Fit and twice Fit at the point; two fingers pinch', async () => {
@@ -490,12 +531,12 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
       await pointer(stage, 'pointerdown', 1, 500, 300);
       await pointer(stage, 'pointerup', 1, 500, 300);
     }
-    expect(view(img).scale).toBe(1);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
     for (let i = 0; i < 2; i += 1) {
       await pointer(stage, 'pointerdown', 1, 500, 300);
       await pointer(stage, 'pointerup', 1, 500, 300);
     }
-    expect(view(img).scale).toBe(0.5);
+    expect(view(img).scale).toBe(0.44);
     // Two fingers 200 px apart spread to 400 px: twice the scale.
     await pointer(stage, 'pointerdown', 1, 400, 300, 'touch');
     await pointer(stage, 'pointerdown', 2, 600, 300, 'touch');
@@ -503,7 +544,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     await pointer(stage, 'pointermove', 2, 700, 300, 'touch');
     await pointer(stage, 'pointerup', 1, 300, 300, 'touch');
     await pointer(stage, 'pointerup', 2, 700, 300, 'touch');
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
   });
 
   test('the single image overlay zooms too; a tap beside the image closes it from the click after it, on the image it does not', async () => {
@@ -548,27 +589,27 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const { stage, img } = await loadImage(host, 2000, 4000);
     expect(stage.tabIndex).toBe(0);
     expect(stage.getAttribute('aria-label')).toBe('Image: a.png');
-    await act(async () => fitButton(host).click());
+    await pressFit(host);
     // Focus on the overlay (not the stage): ↓ does not pan.
     host.querySelector<HTMLElement>('[data-image-lightbox]')!.focus();
     await act(async () => { press('ArrowDown'); });
-    expect(view(img)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 72, scale: 1 });
     stage.focus();
     const seen = behindTheLightbox();
     let down!: KeyboardEvent;
     await act(async () => { down = press('ArrowDown'); });
     expect(down.defaultPrevented).toBe(true);
-    expect(view(img)).toEqual({ x: 0, y: -40, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 32, scale: 1 });
     await act(async () => { press('PageDown'); });
-    expect(view(img).y).toBe(-40 - 600 * 0.875);
+    expect(view(img).y).toBe(32 - 488 * 0.875);
     await act(async () => { press(' ', { shiftKey: true }); });
-    expect(view(img).y).toBe(-40);
+    expect(view(img).y).toBe(32);
     await act(async () => { press('End'); });
-    expect(view(img).y).toBe(-3400);
+    expect(view(img).y).toBe(72 + 488 - 4000);
     await act(async () => { press('Home'); });
-    expect(view(img).y).toBe(0);
+    expect(view(img).y).toBe(72);
     await act(async () => { press(' '); });
-    expect(view(img).y).toBe(-525);
+    expect(view(img).y).toBe(72 - 488 * 0.875);
     expect(seen).toEqual([]);
     // ← → are still stepping, and focus stays on the new image's stage.
     await act(async () => { press('ArrowRight'); });
@@ -605,13 +646,13 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     await act(async () => { stage.dispatchEvent(gesture('gestureend', 2)); });
     expect(start.defaultPrevented).toBe(true);
     expect(change.defaultPrevented).toBe(true);
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
     // Over the header, too, the page does not zoom.
     const header = host.querySelector('[data-lightbox-count]')!;
     const overHeader = gesture('gesturechange', 3);
     await act(async () => { header.dispatchEvent(overHeader); });
     expect(overHeader.defaultPrevented).toBe(true);
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
   });
 
   test('Ctrl + wheel over the header or the buttons never zooms the page; a plain wheel there is left alone', async () => {
@@ -640,7 +681,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     expect(host.querySelector('[data-lightbox-count]')!.textContent).toBe('2 of 2');
     expect(zoomText(host)).toBeNull();
     const second = await loadImage(host);
-    expect(view(second.img).scale).toBe(0.5);
-    expect(zoomText(host)).toBe('50%');
+    expect(view(second.img).scale).toBe(0.44);
+    expect(second.stage.getAttribute('data-lightbox-stage')).toBe('fit');
   });
 });

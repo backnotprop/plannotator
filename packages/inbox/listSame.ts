@@ -47,7 +47,7 @@ export function sameListModel(held: object | null | undefined, next: object | nu
   for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
     // `agents` live in their own store (agentsList.ts), which draws what reads them: their last poll moves on every read.
     // `now`: the server's clock as it answered (a linked machine reads it), new on every read.
-    if (key === 'list_version' || key === 'agents' || key === 'agents_more' || key === 'boats' || key === 'places' || key === 'now' || (key === 'cursor' && !options.cursor)) continue;
+    if (key === 'list_version' || key === 'order_at' || key === 'agents' || key === 'agents_more' || key === 'boats' || key === 'places' || key === 'now' || (key === 'cursor' && !options.cursor)) continue;
     const left = a[key];
     const right = b[key];
     if (left === right) continue;

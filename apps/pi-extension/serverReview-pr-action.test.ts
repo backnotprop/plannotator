@@ -59,6 +59,7 @@ afterEach(() => {
 async function withReviewServer(
   submit: (...args: unknown[]) => Promise<PRReviewSubmissionResult>,
   run: (url: string) => Promise<void>,
+  options: { agentOnly?: boolean } = {},
 ): Promise<void> {
   process.env.PLANNOTATOR_AI = 'disabled';
   process.env.PLANNOTATOR_DATA_DIR = makeTempDir('plannotator-pi-pr-action-data-');
@@ -70,6 +71,7 @@ async function withReviewServer(
     htmlContent: '<!doctype html><html><body>review</body></html>',
     prMetadata,
     prReviewSubmitter: async (...args) => submit(...args),
+    ...options,
   });
   try {
     await run(server.url);
@@ -91,6 +93,37 @@ async function postReview(url: string): Promise<Response> {
 }
 
 describe('Pi /api/pr-action submission contract', () => {
+  test('--agent-only refuses every review event before the platform is reached, and tells the page', async () => {
+    let submitted = 0;
+    await withReviewServer(
+      async () => {
+        submitted += 1;
+        return { status: 'complete' };
+      },
+      async (url) => {
+        for (const action of ['approve', 'comment', 'request_changes']) {
+          const response = await fetch(`${url}/api/pr-action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, body: 'Overall review', fileComments: [fileComment] }),
+          });
+          expect(response.status).toBe(403);
+          expect(await response.json()).toMatchObject({ code: 'agent_only' });
+        }
+        // A tab of an earlier session still gets its reload prompt.
+        const stale = await fetch(`${url}/api/pr-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'comment', body: '', fileComments: [], serverSession: 'earlier' }),
+        });
+        expect(stale.status).toBe(409);
+        expect(submitted).toBe(0);
+        expect(await (await fetch(`${url}/api/diff`)).json()).toMatchObject({ agentOnly: true, prMetadata: { iid: 7 } });
+      },
+      { agentOnly: true },
+    );
+  });
+
   test('returns complete success', async () => {
     await withReviewServer(
       async () => ({ status: 'complete' }),

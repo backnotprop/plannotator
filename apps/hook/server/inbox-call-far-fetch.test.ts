@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 
 const entry = { port: 4321, token: "registry-token" };
@@ -74,6 +74,14 @@ describe("fetch_file on this computer", () => {
       if (saved === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = saved;
     }
+  });
+
+  test("a name a shell would run, or end a quoted path at, is saved as a plain one", async () => {
+    const got = await fetchFarFile({ message_id: "msg_1", file: "att_1" }, "/", entry, inbox(() => streamed("# Plan\n", plan("$(touch x) \"a\" `b` 'c'\u200b\u202e.md"))).fetchImpl);
+    if (!got.ok) throw new Error(got.message);
+    roots.push(dirname(got.saved.path));
+    expect(basename(got.saved.path)).toBe("_(touch x) _a_ _b_ _c___.md");
+    expect(readFileSync(got.saved.path, "utf8")).toBe("# Plan\n");
   });
 
   test("a name that is a dotenv one as saved is refused here, whatever the Inbox passed on: no file, the stream let go", async () => {

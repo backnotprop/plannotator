@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { makeFakeGh } from "../../../tests/helpers/fake-gh";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 
@@ -53,7 +54,7 @@ function fixture() {
   return { root, caller, target, dataDir };
 }
 
-async function launch(cwd: string, args: string[], dataDir: string, bridge = false, invocationCwd = cwd, extraEnv: Record<string, string> = {}) {
+async function launch(cwd: string, args: string[], dataDir: string, bridge = false, invocationCwd = cwd, extraEnv: Record<string, string | undefined> = {}) {
   const ready = join(dataDir, `ready-${crypto.randomUUID()}.json`);
   const proc = Bun.spawn([process.execPath, "run", entry, ...(bridge ? ["opencode-review-directory"] : ["review", ...args, "--json"])], {
     cwd,
@@ -280,6 +281,30 @@ test("invalid targets exit before opening the invoking repository", async () => 
     }
   }
 }, 15_000);
+
+for (const bridge of [false, true]) {
+  test(`${bridge ? "OpenCode bridge" : "CLI"}: --agent-only reaches the server, so the page is told and nothing can post`, async () => {
+    const { caller, dataDir } = fixture();
+    const gh = makeFakeGh({ accounts: [{ login: "tobey", token: "gho_fake", active: true }], repos: { "acme/widgets": { readers: ["tobey"], prs: [7] } } });
+    const url = "https://github.com/acme/widgets/pull/7";
+    // The test setup's token (gh-tripwire) names no account the fake knows.
+    const env = { ...gh.env, GH_TOKEN: undefined, GH_ENTERPRISE_TOKEN: undefined };
+    try {
+      for (const flags of [["--agent-only"], []]) {
+        const session = await launch(caller, [...flags, "--no-local", url], dataDir, bridge, caller, env);
+        try {
+          expect((await session.api("/api/diff")).agentOnly).toBe(flags.length > 0 ? true : undefined);
+          await session.api("/api/exit", {});
+          await session.finish();
+        } finally {
+          session.stop();
+        }
+      }
+    } finally {
+      gh.cleanup();
+    }
+  }, 45_000);
+}
 
 /** Runs `review <args>` (or the OpenCode bridge with those arguments) to its exit. */
 async function runToExit(cwd: string, args: string[], dataDir: string, bridge: boolean) {

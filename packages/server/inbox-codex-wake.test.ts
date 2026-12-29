@@ -6,8 +6,9 @@
  * (tests/helpers/fake-agents.ts). The real Codex is never run.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_CODEX_MESSAGE_MAX_BYTES, codexQueueMessage, codexWakeText } from "./inbox-codex-wake";
 import { INBOX_TIDY_INSTRUCTION, codexCallWakes, codexCliQueues, codexThreadOfCall, codexTurnStartedAt, codexTurnTrigger, isCodexThreadId, parseCodexCliVersion, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
@@ -20,7 +21,7 @@ import {
   inboxWakeText,
 } from "@plannotator/shared/inbox/connection";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createAgentEnvironmentFor, type AgentRunResult } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
@@ -51,7 +52,21 @@ interface World {
   start: () => Promise<InboxServer>;
 }
 
-async function world(options: { rollout?: boolean; codex?: boolean; env?: Record<string, string> | ((root: string) => Record<string, string>); storeNow?: () => Date; queueTimeoutMs?: number; now?: () => number; sessionsNow?: () => number } = {}): Promise<World> {
+const scratchTailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
+
+async function world(options: {
+  rollout?: boolean;
+  codex?: boolean;
+  env?: Record<string, string> | ((root: string) => Record<string, string>);
+  storeNow?: () => Date;
+  queueTimeoutMs?: number;
+  cutWaitMs?: number;
+  now?: () => number;
+  sessionsNow?: () => number;
+  machines?: boolean;
+  queueHelp?: () => Promise<Partial<AgentRunResult>>;
+  resumeWarning?: boolean;
+} = {}): Promise<World> {
   const fake = createFakeAgents("plannotator-codex-wake-");
   fakes.push(fake);
   if (options.codex !== false) fake.install("codex");
@@ -62,11 +77,23 @@ async function world(options: { rollout?: boolean; codex?: boolean; env?: Record
   if (options.rollout !== false) codexRollout(fake.env.CODEX_HOME!);
   const extraEnv = typeof options.env === "function" ? options.env(fake.root) : options.env;
   const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env, ...extraEnv } });
+  const run = environment.run;
+  environment.run = async (argv, opts) => {
+    if (argv[1] === "help" && argv[2] === "queue" && options.queueHelp) {
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false, ...await options.queueHelp() };
+    }
+    const result = await run(argv, opts);
+    if (argv[1] === "queue" && argv.includes("--resume") && options.resumeWarning) {
+      return { ...result, stderr: "Warning: message was queued, but could not resume thread: already has an active writer" };
+    }
+    return result;
+  };
   const start = async () => {
     const server = await startInboxServer({
       dataDir,
       agentEnvironment: environment,
-      codexWake: { extraClis: [], wholeReadLookMs: 100, ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
+      ...(options.machines ? { binaryPath: null, phones: false, tailscale: scratchTailscale, readProjectRepo: async () => null } : {}),
+      codexWake: { extraClis: [], wholeReadLookMs: 100, cutLookMs: 50, ...(options.cutWaitMs ? { cutWaitMs: options.cutWaitMs } : {}), ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
       ...(options.storeNow ? { storeNow: options.storeNow } : {}),
       ...(options.sessionsNow ? { sessionsNow: options.sessionsNow, setAsideDelayMs: 50 } : {}),
     });
@@ -199,6 +226,132 @@ describe("the pure parts", () => {
 });
 
 describe("a reply to a Codex thread", () => {
+  test("a failed resume leaves the reply queued once, even after restart, until the thread takes it", async () => {
+    let probes = 0;
+    const w = await world({
+      queueHelp: async () => {
+        probes++;
+        return { stdout: "Options:\n      --resume\n" };
+      },
+      resumeWarning: true,
+    });
+    const sent = await codexSends(w.client, w.project, "Continue when I answer.");
+    for (const words of ["First", "Second"]) {
+      await reply(w.server, sent.message_id, { idempotency_key: words, words });
+      await w.server.codexWake.sweep();
+    }
+    expect(probes).toBe(1);
+    expect(queues(w.fake)).toHaveLength(2);
+    for (const call of queues(w.fake)) expect(call.args).toContain("--resume");
+    w.server.stop();
+    const restarted = await w.start();
+    await restarted.codexWake.sweep();
+    expect(queues(w.fake)).toHaveLength(2);
+    const replies = async () => (await thread(restarted, sent.thread_id)).messages.filter((m) => m.author.kind === "person");
+    expect((await replies()).map((m) => m.delivery ?? null)).toEqual([null, null]);
+    restarted.codexWake.noteToolCall(THREAD, Date.now() + 1);
+    for (const m of await replies()) expect(m.delivery).toMatchObject({ host: "codex", session: THREAD });
+  });
+
+  test("a reply the thread already read while Codex help was running never starts another turn", async () => {
+    const probing = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<string>();
+    const w = await world({
+      queueHelp: async () => {
+        probing.resolve();
+        return { stdout: await gate.promise };
+      },
+    });
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    await reply(w.server, sent.message_id, { idempotency_key: "race", words: "East." });
+    const sweep = w.server.codexWake.sweep();
+    try {
+      await probing.promise;
+      const read = await w.client.callTool({ name: "read_thread", arguments: { thread_id: sent.thread_id, agent_session: THREAD }, _meta: codexMeta(THREAD) });
+      expect(JSON.stringify(read.content)).toContain("East.");
+    } finally {
+      gate.resolve("  --resume");
+    }
+    await sweep;
+    expect(queues(w.fake)).toHaveLength(0);
+  });
+
+  for (const [reason, result] of [
+    ["unsupported", { stdout: "  --resume-mode <MODE>" }],
+    ["failed", { stdout: "  --resume", exitCode: 1 }],
+    ["timed out", { stdout: "  --resume", timedOut: true }],
+  ] as const) {
+    test(`queue help ${reason}: the reply is queued once without --resume`, async () => {
+      const w = await world({ queueHelp: async () => result });
+      const sent = await codexSends(w.client, w.project, "Which region?");
+      await reply(w.server, sent.message_id, { idempotency_key: "fallback", words: "East." });
+      await w.server.codexWake.sweep();
+      expect(queues(w.fake)).toHaveLength(1);
+      expect(queues(w.fake)[0]!.args).not.toContain("--resume");
+      expect(argOf(queues(w.fake)[0]!.args, "message")).toContain("East.");
+    });
+  }
+
+  test("linked Inboxes both ways: a forwarded reply queues --resume once on its Codex owner, never on the other machine or on a repeated Send", async () => {
+    const queueHelp = async () => ({ stdout: "  --resume" });
+    const a = await world({ machines: true, queueHelp });
+    const b = await world({ machines: true, queueHelp });
+    const offered = await fetch(`${base(a.server)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(offered.status).toBe(201);
+    const { link } = (await offered.json()) as { link: string };
+    const linked = await fetch(`${base(b.server)}/api/inbox/machines/link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ link, address: base(a.server), back: base(b.server) }),
+    });
+    expect(linked.status).toBe(201);
+
+    for (const [owner, viewer, session] of [[a, b, THREAD], [b, a, OTHER_THREAD]] as const) {
+      const ownerQueues = queues(owner.fake).length;
+      const viewerQueues = queues(viewer.fake).length;
+      const sent = await codexSends(owner.client, owner.project, "Continue when the other machine sends my answer.", session);
+      const ownerHealth = await (await fetch(`${base(owner.server)}/api/inbox/health`)).json() as { inbox_id: string };
+      const forward = `${base(viewer.server)}/api/inbox/m/${ownerHealth.inbox_id}`;
+      const openedResponse = await fetch(`${forward}/threads/${sent.thread_id}`);
+      expect(openedResponse.status).toBe(200);
+      const opened = (await openedResponse.json()) as { cursor: number; thread: InboxThread };
+      expect(opened.thread.messages[0]!.id).toBe(sent.message_id);
+      const send = () => fetch(`${forward}/messages/${sent.message_id}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: base(viewer.server) },
+        body: JSON.stringify({ serverSession: viewer.server.serverSession, seen_through_seq: opened.cursor, idempotency_key: `linked-${session}`, words: "Continue the selected task." }),
+      });
+      const response = await send();
+      expect(response.status).toBe(200);
+      const replyId = ((await response.json()) as { reply: { id: string } }).reply.id;
+      await owner.server.codexWake.sweep();
+      await viewer.server.codexWake.sweep();
+      expect(queues(owner.fake)).toHaveLength(ownerQueues + 1);
+      expect(queues(viewer.fake)).toHaveLength(viewerQueues);
+      const call = queues(owner.fake).at(-1)!;
+      expect(call.args).toContain("--resume");
+      expect(argOf(call.args, "thread")).toBe(session);
+      expect(argOf(call.args, "message")).toContain(replyId);
+      expect(viewer.server.store.message(replyId)).toBeNull();
+      expect((await thread(owner.server, sent.thread_id)).messages.find((m) => m.id === replyId)!.delivery ?? null).toBeNull();
+
+      // A response lost between the machines must not enqueue the same reply again.
+      const replay = await send();
+      expect(replay.status).toBe(200);
+      expect(((await replay.json()) as { reply: { id: string } }).reply.id).toBe(replyId);
+      await owner.server.codexWake.sweep();
+      await viewer.server.codexWake.sweep();
+      expect(queues(owner.fake)).toHaveLength(ownerQueues + 1);
+      expect(queues(viewer.fake)).toHaveLength(viewerQueues);
+
+      await owner.client.callTool({ name: "read_thread", arguments: { agent_session: session, thread_id: sent.thread_id }, _meta: codexMeta(session, Date.now() + 1) });
+      await owner.server.codexWake.sweep();
+      expect((await thread(owner.server, sent.thread_id)).messages.find((m) => m.id === replyId)!.delivery).toMatchObject({ host: "codex", session });
+      const farRead = await (await fetch(`${forward}/threads/${sent.thread_id}`)).json() as { thread: InboxThread };
+      expect(farRead.thread.messages.find((m) => m.id === replyId)!.delivery).toMatchObject({ host: "codex", session });
+    }
+  }, 20_000);
+
   test("goes in once through codex queue, never twice across sweeps and restarts, and is delivered once the thread's next turn calls a tool", async () => {
     const w = await world();
     const sent = await codexSends(w.client, w.project, "Ship the worker today?");
@@ -1126,4 +1279,194 @@ describe("replies the person sends one after another", () => {
     expect(w.server.codexWake.uncertain(THREAD, first)).toBe(false);
     expect(words(w)).toEqual(["FIRST", "SECOND"]);
   });
+});
+
+describe("an Inbox that ended while codex queue ran", () => {
+  const words = (w: World) => queues(w.fake).map((call) => /FIRST|SECOND/.exec(call.args.join(" "))![0]);
+  const rows = async (s: InboxServer, threadId: string) => {
+    const { sections } = (await (await fetch(`${base(s)}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; delivery: { state: string; reason: string } | null }[] }[] };
+    return sections.flatMap((section) => section.threads).find((t) => t.thread_id === threadId)!.delivery;
+  };
+  /** Not delivered as the window is given it, with later messages under it: on the message, and on the thread's row. */
+  const shownLost = async (s: InboxServer, threadId: string, id: string) => {
+    expect((await thread(s, threadId)).messages.filter((m) => m.stuck).map((m) => [m.id, m.stuck])).toEqual([[id, [THREAD]]]);
+    expect(await rows(s, threadId)).toMatchObject({ state: "undelivered", reason: "stuck", message_id: id, lost: [`${id} ${THREAD}`] });
+  };
+  const deliveries = async (s: InboxServer, threadId: string) => (await thread(s, threadId)).messages.slice(1).map((m) => !!m.delivery);
+  /** FIRST's call was cut short: its claim is on disk, with no word of how it went. */
+  async function cutShort(options: { cutWaitMs?: number; before?: (w: World, asked: string) => void; list?: (wake: string) => string; rollout?: (wake: string) => object[] } = {}) {
+    const w = await world({ cutWaitMs: options.cutWaitMs, env: (root) => ({ FAKE_CODEX_QUEUE_DELAY_FILE: join(root, "slow"), FAKE_CODEX_QUEUE_LIST_FILE: join(root, "list") }) });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "slow"), "30000");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    await settle(() => queues(w.fake).length === 1);
+    const first = (await thread(w.server, sent.thread_id)).messages[1]!.id;
+    options.before?.(w, sent.message_id);
+    w.server.stop();
+    await settle(() => w.fake.live().length === 0);
+    const call = queues(w.fake)[0]!;
+    const wake = argOf(call.args, "message")!;
+    writeFileSync(join(w.fake.root, "slow"), "0");
+    if (options.list) writeFileSync(join(w.fake.root, "list"), options.list(wake));
+    const record = (...lines: object[]) => {
+      for (const line of lines) appendFileSync(codexRollout(w.fake.env.CODEX_HOME!), `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`);
+    };
+    record(...(options.rollout?.(wake) ?? []));
+    return { w, sent, first, wake, call, record };
+  }
+  const begun = { type: "event_msg", payload: { type: "task_started", turn_id: "t1" } };
+  const asked = { type: "event_msg", payload: { type: "user_message", message: "Ship it when I say so." } };
+  const ended = { type: "event_msg", payload: { type: "task_complete", turn_id: "t1" } };
+  const queuedAs = (wake: string) => JSON.stringify([{ id: "q-7", input: [{ type: "text", text: wake }], clientUserMessageId: "c" }]);
+
+  test("Codex has it neither in its queue nor on record: sent once, before a later reply", async () => {
+    const { w, sent } = await cutShort({
+      // As a closed thread's record is: all of it older than the claim.
+      rollout: (wake) => [begun, asked, ended, { type: "response_item", payload: { type: "function_call_output", call_id: "c", output: wake } }].map((line) => ({ timestamp: new Date(Date.now() - 3_600_000).toISOString(), ...line })),
+    });
+    const server = await w.start();
+    await reply(server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 3);
+    await Bun.sleep(300);
+    expect(words(w)).toEqual(["FIRST", "FIRST", "SECOND"]);
+    server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true, true]);
+  }, 20_000);
+
+  for (const how of ["delivered", "queued"] as const) {
+    test(`a later reply ${how} before it: not sent after that one, and shown as not delivered`, async () => {
+      const { w, sent, first } = await cutShort({
+        before: (w, asked) => {
+          const { id } = w.server.store.sendReply(asked, { idempotency_key: "b", words: "SECOND" }).reply;
+          if (how === "delivered") return void w.server.store.recordDelivery(id, { host: "codex", session: THREAD });
+          const claim = join(w.dataDir, "inbox", "codex-queue", `${id}.${THREAD}`);
+          mkdirSync(claim);
+          writeFileSync(join(claim, "queued.json"), JSON.stringify({ at: Date.now() }));
+        },
+      });
+      const server = await w.start();
+      await settle(() => server.codexWake.lost(THREAD, first) || queues(w.fake).length > 1);
+      await Bun.sleep(300);
+      expect(server.codexWake.lost(THREAD, first)).toBe(true);
+      expect(words(w)).toEqual(["FIRST"]);
+      await shownLost(server, sent.thread_id, first);
+    }, 20_000);
+  }
+
+  test("a later reply delivered in another thread says nothing about it: sent", async () => {
+    const { w, first } = await cutShort({
+      before: (w) => {
+        const project = w.server.store.ensureProject({ name: "ledger", root: w.project });
+        const other = w.server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: THREAD, name: "Codex" }, subject: "Other", body: "Other?", wakes: true } as never).message;
+        w.server.store.recordDelivery(w.server.store.sendReply(other.id, { idempotency_key: "o", words: "OTHER" }).reply.id, { host: "codex", session: THREAD });
+      },
+    });
+    const server = await w.start();
+    await settle(() => queues(w.fake).length === 2 || server.codexWake.lost(THREAD, first));
+    expect(words(w)).toEqual(["FIRST", "FIRST"]);
+  }, 20_000);
+
+  for (const times of [1, Infinity]) {
+    test(`looking for a later reply fails ${times === 1 ? "once: sent by the next look" : "every time: not delivered once its time is over"}, and the session's next reply goes`, async () => {
+      const { w, sent, first } = await cutShort({ cutWaitMs: 800 });
+      const server = await w.start();
+      let looks = 0;
+      const laterFor = server.store.laterFor.bind(server.store);
+      server.store.laterFor = (...args) => {
+        if (++looks <= times) throw new Error("no such thread");
+        return laterFor(...args);
+      };
+      await reply(server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+      await settle(() => queues(w.fake).some((call) => call.args.join(" ").includes("SECOND")));
+      expect(looks).toBeGreaterThan(1);
+      expect(words(w)).toEqual(times === 1 ? ["FIRST", "FIRST", "SECOND"] : ["FIRST", "SECOND"]);
+      if (times === 1) return;
+      await Bun.sleep(300);
+      expect(server.codexWake.lost(THREAD, first)).toBe(true);
+      server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+      expect(await deliveries(server, sent.thread_id)).toEqual([false, true]);
+      await shownLost(server, sent.thread_id, first);
+    }, 20_000);
+  }
+
+  for (const [what, lines] of [
+    ["its words are on record", (wake: string) => [begun, { type: "event_msg", payload: { type: "user_message", message: wake } }, ...Array.from({ length: 500 }, () => ({ type: "event_msg", payload: { type: "agent_message", message: "x".repeat(10_000) } })), ended]],
+    ["its turn is open", () => [begun]],
+  ] as const) {
+    test(`the clock was set back an hour after the claim, and ${what}: not sent again`, async () => {
+      const { w, sent, first } = await cutShort({ cutWaitMs: 1_000, rollout: lines });
+      const ahead = new Date(Date.now() + 3_600_000);
+      utimesSync(join(w.dataDir, "inbox", "codex-queue", `${first}.${THREAD}`), ahead, ahead);
+      const server = await w.start();
+      await settle(() => !server.codexWake.uncertain(THREAD, first) || server.codexWake.lost(THREAD, first));
+      await Bun.sleep(300);
+      expect(words(w)).toEqual(["FIRST"]);
+      expect(await deliveries(server, sent.thread_id)).toEqual([what !== "its turn is open"]);
+      expect(server.codexWake.lost(THREAD, first)).toBe(what === "its turn is open");
+    }, 20_000);
+  }
+
+  test("Codex holds it in its queue: not sent again, and delivered by its turn", async () => {
+    const { w, sent, first } = await cutShort({ list: queuedAs });
+    const server = await w.start();
+    await settle(() => !server.codexWake.uncertain(THREAD, first));
+    await Bun.sleep(300);
+    expect(words(w)).toEqual(["FIRST"]);
+    expect(await deliveries(server, sent.thread_id)).toEqual([false]);
+    server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+  }, 20_000);
+
+  for (const [kind, line] of [
+    ["message", (wake: string) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: wake }] } })],
+    ["turn item", (wake: string) => ({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: wake }] } } })],
+  ] as const) {
+    test(`the thread's record has it as a turn's words (${kind}): delivered, not sent again`, async () => {
+      const { w, sent } = await cutShort({ rollout: (wake) => [begun, line(wake)] });
+      const server = await w.start();
+      for (let i = 0; i < 100 && !(await deliveries(server, sent.thread_id))[0]; i++) await Bun.sleep(50);
+      expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+      expect(words(w)).toEqual(["FIRST"]);
+    }, 20_000);
+  }
+
+  test("Codex cannot say: never sent again, across a restart too, and shown as not delivered", async () => {
+    const { w, sent, first } = await cutShort({ cutWaitMs: 300, list: () => "fail" });
+    for (const again of [false, true]) {
+      const server = await w.start();
+      if (again) writeFileSync(join(w.fake.root, "list"), "[]");
+      await settle(() => server.codexWake.lost(THREAD, first));
+      await Bun.sleep(300);
+      expect(await rows(server, sent.thread_id)).toMatchObject({ state: "undelivered", reason: "stuck" });
+      const live = (await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}/sessions?asker=${THREAD}`)).json()) as { asker: { stuck?: string[] } };
+      expect(live.asker.stuck).toEqual([first]);
+      expect(words(w)).toEqual(["FIRST"]);
+      server.stop();
+    }
+  }, 20_000);
+
+  test("a call that outlived the Inbox, or a turn whose words are not on record yet, is waited for", async () => {
+    const { w, sent, call, wake, record } = await cutShort();
+    // The killed Inbox's own call goes on, and queues the reply only when it ends.
+    const orphan = Bun.spawn(["/bin/sh", "-c", "sleep 1.5; exit 0", "codex", ...call.args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const server = await w.start();
+    await Bun.sleep(1_000);
+    expect(words(w)).toEqual(["FIRST"]);
+    record(begun);
+    await orphan.exited;
+    await Bun.sleep(700);
+    expect(words(w)).toEqual(["FIRST"]);
+    record({ type: "event_msg", payload: { type: "user_message", message: wake } });
+    for (let i = 0; i < 100 && !(await deliveries(server, sent.thread_id))[0]; i++) await Bun.sleep(50);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+    expect(words(w)).toEqual(["FIRST"]);
+  }, 20_000);
+});
+
+test("a late first message of a tagged thread keeps the tool's Codex name, its late line above the words", () => {
+  const late = "This was written 43 hours ago.";
+  const command = { type: "reply", id: "msg_1", subject: "Start", thread_id: "msg_0", body: "Use plannotator_inbox read_thread first.\n\nGo.", moved: true, notice: "From the coordinator.", lead: "Use plannotator_inbox read_thread first.", late } as unknown as Parameters<typeof codexWakeText>[0];
+  const text = codexWakeText(command);
+  expect(text.split("\n")[1]).toBe(late);
+  expect(text).toContain("Use read_thread first.");
 });

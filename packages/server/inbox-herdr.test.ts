@@ -1,7 +1,8 @@
 /**
  * The Inbox's client of a Herdr server (inbox-herdr.ts), against a stand-in socket in a temp folder (no Herdr runs).
  * What regresses if these fail: an agent mid-turn or in front of the person read as closable, a pane closed on a
- * socket that is not this person's, or a Herdr that does not answer taken for "nothing there".
+ * socket that is not this person's, or a Herdr that does not answer taken for "nothing there"; and Open in terminal
+ * opening a tab where the person cannot see it, or two terminals for one press.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -55,5 +56,41 @@ describe("a Herdr pane", () => {
     const theirs = herdr(pane());
     expect(await createInboxHerdr({ defaultSocket: theirs.path, uid: 12345 }).closePane({ kind: "herdr", pane: "w1:p1" })).toBe("no_answer");
     expect(theirs.calls).toEqual([]);
+  });
+});
+
+describe("a tab beside the agent", () => {
+  /** What each call asked for, whole. */
+  const recorded = (answer: (method: string) => unknown) => {
+    const asked: Record<string, unknown>[] = [];
+    const at = herdr((method, params) => (asked.push({ method, ...params }), answer(method)));
+    return { path: at.path, asked, client: createInboxHerdr({ defaultSocket: null, timeoutMs: 200 }) };
+  };
+
+  test("a Herdr pane: a tab in its workspace, in the command's folder", async () => {
+    const at = recorded((method) => (method === "pane.get" ? { result: { pane: { workspace_id: "w3" } } } : { result: { type: "tab_created" } }));
+    expect(await at.client.openTab({ kind: "herdr", pane: "w3:p1", socket: at.path }, "/work/ledger")).toBe("opened");
+    expect(at.asked.at(-1)).toEqual({ method: "tab.create", workspace_id: "w3", cwd: "/work/ledger", focus: true });
+  });
+
+  test("herdr-core: a shell in the agent's space, no child of the agent (it would end with it)", async () => {
+    const at = recorded((method) => ({ result: method === "terminal.get" ? { labels: { "herdr.space": "s2", "herdr.tab": "b1" } } : { address: "t9" } }));
+    const place = { kind: "terminal", app: "ghostty", hc: { terminal: "t7", socket: at.path } } as const;
+    expect(await at.client.opensTab(place)).toBe(true);
+    expect(await at.client.openTab(place, "/work/ledger")).toBe("opened");
+    expect(at.asked.at(-1)).toEqual({ method: "terminal.run", cwd: "/work/ledger", keep: true, labels: { "herdr.space": "s2" } });
+  });
+
+  test("no space the person sees, no Herdr, or another terminal: none, and nothing was asked to open", async () => {
+    const hidden = recorded(() => ({ result: { labels: {} } }));
+    expect(await hidden.client.openTab({ kind: "terminal", app: "ghostty", hc: { terminal: "t7", socket: hidden.path } }, "/work")).toBe("none");
+    expect(hidden.asked.map((a) => a.method)).toEqual(["terminal.get"]);
+    expect(await hidden.client.openTab({ kind: "terminal", app: "ghostty" }, "/work")).toBe("none");
+    expect(await hidden.client.openTab(null, "/work")).toBe("none");
+  });
+
+  test("Herdr refuses the tab: failed, so no second terminal opens for it", async () => {
+    const at = recorded((method) => (method === "pane.get" ? { result: { pane: { workspace_id: "w3" } } } : { error: { code: "invalid_params" } }));
+    expect(await at.client.openTab({ kind: "herdr", pane: "w3:p1", socket: at.path }, "/work")).toBe("failed");
   });
 });

@@ -35,6 +35,7 @@ import {
   type AuthMethod,
   type Client,
   type AgentCapabilities,
+  type ForkSessionResponse,
   type InitializeResponse,
   type LoadSessionResponse,
   type McpServer,
@@ -105,6 +106,8 @@ export interface AcpStartOptions {
    * SIGKILL after a grace period.
    */
   signal?: AbortSignal;
+  /** The process is running, before it answered `initialize`. */
+  onSpawn?: (pid: number | undefined) => void;
   /**
    * Serve `fs/read_text_file` only for files inside this folder (symlinks
    * resolved); a read outside it is refused. Default: any file (Guides).
@@ -382,6 +385,7 @@ export class AcpClient {
       child.once("spawn", () => resolve(null));
     });
     if (startError) throw new Error(`Could not start ${launch.command}: ${startError.message}`);
+    options.onSpawn?.(child.pid);
     const client = new AcpClient(child, handlers, launch.startHint, options.readRoot);
     // An agent that hangs in `initialize` (a self-update, a sign-in waiting on a prompt) can still be stopped:
     // by a time limit, or by the caller's signal.
@@ -496,6 +500,17 @@ export class AcpClient {
    */
   loadSession(sessionId: string, cwd: string, mcpServers: McpServer[]): Promise<LoadSessionResponse> {
     return this.firstSession(this.raceExit(this.connection.loadSession({ sessionId, cwd, mcpServers }), "session/load"));
+  }
+
+  /** The agent advertised `session/fork` (`sessionCapabilities.fork`). */
+  get canForkSession(): boolean {
+    const caps = this.agentCapabilities as AgentCapabilities & { sessionCapabilities?: { fork?: unknown } };
+    return !!caps.sessionCapabilities?.fork;
+  }
+
+  /** `session/fork`: a copy of an earlier session, ready for a prompt; the session itself is left as it is. */
+  forkSession(sessionId: string, cwd: string, mcpServers: McpServer[]): Promise<ForkSessionResponse> {
+    return this.firstSession(this.raceExit(this.connection.unstable_forkSession({ sessionId, cwd, mcpServers }), "session/fork"));
   }
 
   async setConfigOption(sessionId: string, configId: string, value: string): Promise<SessionConfigOption[]> {

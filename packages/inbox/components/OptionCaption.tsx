@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OptionSetChoice, OptionSet } from '../optionSets';
 import { Icon } from '../icons';
+import { useToastFloor } from '../toastFloor';
 import type { OptionPick } from '../thread/optionSetOpener';
 
 /**
@@ -23,6 +24,7 @@ import type { OptionPick } from '../thread/optionSetOpener';
 export function OptionCaption({ set, index, phone = false, onStep, pick }: { set: OptionSet; index: number; phone?: boolean; onStep?: (dir: 1 | -1) => void; pick?: OptionPick | null }) {
   const choice = set.choices[index];
   const card = useRef<HTMLDivElement>(null);
+  useToastFloor(card, phone);
   const label = useRef<HTMLElement>(null);
   const [tip, setTip] = useState(false);
 

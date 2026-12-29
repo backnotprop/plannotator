@@ -1,7 +1,7 @@
 /**
- * `plannotator inbox agents choices`: what `agents start --project` takes on each computer, as its New message offers
+ * `plannotator inbox agents choices`: what `agents start --project` takes on each computer, as its New thread offers
  * it there: the agents (`--agent`), each one's models and efforts (`--model`, `--effort`), and where a new one can start
- * (`--in`). Read from each computer's own New message read (`sessions`, its launch block); never its folders.
+ * (`--in`). Read from each computer's own New thread read (`sessions`, its launch block); never its folders.
  */
 
 import type { InboxComposeLaunch } from "@plannotator/core/inbox-types";
@@ -52,7 +52,7 @@ export const CHOICES_COMMAND: Command<AgentRef> = {
   verb: "choices",
   args: "[--computer <c>]",
   refs: 0,
-  help: "What agents start --project takes on each computer, as New message there offers it: each --agent, its --model and --effort values, and the --in places. Leave one out for its default.",
+  help: "What agents start --project takes on each computer, as New thread there offers it: each --agent, its --model and --effort values, and the --in places. Leave one out for its default.",
   example: "choices --computer Mini",
   run: async (_a, ctx) => {
     const all: ComputerChoices[] = [];

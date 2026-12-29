@@ -9,10 +9,16 @@
  * Made-up files (view-drop-world.ts). Build the binary first (see inbox.spec.ts). VIEW_DROP_RUNS repeats each view.
  */
 
-import { devices, expect, test } from './inbox-test';
+import { devices, expect, test, type Page } from './inbox-test';
 import { VIEWS, dropLine, failed, lineBack, openThread, replyBox, startWorld, stopWorld, tile, world, writeReply } from './view-drop-world';
 
 const RUNS = Number(process.env.VIEW_DROP_RUNS ?? 1);
+/** In the file viewer: a film's tile opens the large viewer, so by its address. */
+async function openFile(page: Page, name: string): Promise<void> {
+  if (name !== 'clip.webm') return tile(page, name).click({ timeout: 15_000 });
+  const id = await tile(page, name).getAttribute('data-attachment-id');
+  await page.evaluate((file) => void (location.hash += `&file=${file}`), id);
+}
 const WORDS = 'The totals look right to me.';
 
 // An Inbox of its own for each test, as on a first visit: with one shared by the repeats, the second found the first's
@@ -39,7 +45,7 @@ for (const view of VIEWS) {
         step('reply');
         await writeReply(page, WORDS);
         step('tile');
-        await tile(page, view.name).click({ timeout: 15_000 });
+        await openFile(page, view.name);
         await expect.poll(line.cuts, { timeout: 10_000 }).toBe(1);
         step('cut');
         // Once the line is back, with no further press.
@@ -66,6 +72,29 @@ for (const view of VIEWS) {
     });
   }
 }
+
+for (const [part, chunk] of [['large viewer', /^ImageLightbox-/], ['film player in the large viewer', /^film-/]] as const)
+  test(`the ${part} cut off says so and comes back by itself, with the thread and the draft`, async ({ browser }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({ ...devices['iPhone 13'] });
+    const page = await context.newPage();
+    try {
+      const line = await dropLine(context, page, false, chunk);
+      await openThread(page);
+      await writeReply(page, WORDS);
+      await tile(page, 'clip.webm').click();
+      await expect(failed(page)).toBeVisible({ timeout: 20_000 });
+      expect(line.cuts()).toBe(1);
+      // Once the line is back, with no further press.
+      await expect(page.locator('[data-image-lightbox] video').first()).toBeAttached({ timeout: 30_000 });
+      await expect(failed(page)).toHaveCount(0);
+      await page.locator('[data-lightbox-close]').click();
+      await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
+      await expect(replyBox(page)).toHaveValue(WORDS);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  });
 
 test('no reload while the person types; once they stop, it reloads and keeps their words', async ({ browser }) => {
   test.setTimeout(90_000);

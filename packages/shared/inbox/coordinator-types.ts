@@ -54,6 +54,8 @@ export interface InboxCoordinatorThread {
   done_at?: string | null;
   /** Folded by the coordinator, independently of an Inbox snooze. */
   quiet_at?: string;
+  /** `adopted` because the person had it join (`coordinators join`): news to it at once, unlike its own adopt. */
+  handed_at?: string;
   /**
    * The coordinator's correction of how the thread reads (`correct`, coordinator-correct.ts): `waiting` where it read stuck,
    * `working` where it read merged, with its why. Kept until `--clear` or the next correction; it holds only until its
@@ -266,6 +268,8 @@ export interface InboxCoordinatorGoalKeep {
   fact: string;
   why: string;
   at: string;
+  /** `--waits-on`: the question or action item (`<message id>/<key>`) it waits on. The newest keep's counts. */
+  waits_on?: string;
 }
 
 /** One picture or film of a goal's page, from a message of the coordinator's chat or of one of its threads. */

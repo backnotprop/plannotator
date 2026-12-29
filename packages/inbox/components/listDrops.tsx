@@ -1,15 +1,14 @@
 /**
- * The list's own places for a dragged thread (approval "inbox-drag-threads", drag-system.html): Priority docked on the
- * list's top edge, Archive and Mark read on its bottom edge, and another row held for a moment (Combine). They show only
+ * The list's own places for a dragged thread (approval "inbox-drag-threads", drag-system.html): Done and Mark
+ * read docked on its bottom edge, and another row held for a moment (Combine). They show only
  * while a thread is carried (threadDrag.ts, the window's one thread drag), float over the list so nothing moves under
  * the pointer (fixed over the list column, drawn in the window's root beside the toast so a toast never covers them),
  * and each drop runs what the row menu already runs, with its toast and Undo:
  *
- *  - Priority: Add to Priority.
  *  - Mark read (the place `quiet`): the warning it asks before it sets questions aside still asks.
  *
  * A place that takes the drop is its icon and name only (the owner, 2026-11-16: no description lines).
- *  - Archive: Archive. Red only while the pointer is over it.
+ *  - Done; Not done when every carried thread is in Done.
  *  - A row held 500 ms over its middle (60%) opens today's Combine dialog with the carried threads and that one picked
  *    (useListPicks.ts `combineWith`); it never combines by itself. Passing over rows on the way to an edge never arms it,
  *    nor does a row in the list's scroll band.
@@ -23,14 +22,14 @@ import { createPortal } from 'react-dom';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon, type IconName } from '../icons';
+import { DONE_ITEMS, doneAction, doneActionOf } from '../doneMenu';
 import { offersRowMarkRead, setAsideCount } from '../markRead';
-import { priorityAction } from '../priority';
 import type { RowMenuAction } from '../rowMenu';
 import { refreshThreadDrag, registerThreadDropTarget, sayThreadDrag, scrollStep, threadDragging, threadDragHit, THREAD_DROP_LAYER, type DropAnswer } from '../threadDrag';
 import { runBulk } from './PickBar';
 import type { MenuPicks } from './useListPicks';
 
-export type EdgePlace = 'priority' | 'archive' | 'quiet';
+export type EdgePlace = 'done' | 'quiet';
 
 export interface PlaceAnswer {
   answer: DropAnswer;
@@ -45,28 +44,17 @@ export interface DropRules {
   drawn: (row: InboxListRow) => InboxListGroupId | null;
   /** The list offers Mark read (the host has it). */
   canMarkRead: boolean;
-  /** Its machine takes Priority from this one. */
-  prioritizes: (row: InboxListRow) => boolean;
 }
 
 /** What each edge place answers for the carried rows: the row menu's rules (rowMenu.ts) and the picks' (rowPicks.ts). */
 export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Record<EdgePlace, PlaceAnswer> {
-  const many = rows.length > 1;
   const first = rows[0];
-  // An agent's item is no pin: the drop puts it at the top.
-  const priority = rows.filter((row) => rules.prioritizes(row) && priorityAction({ ...row, ranked: undefined }) === 'priority-add');
   const read = rules.canMarkRead ? rows.filter((row) => rules.drawn(row) !== 'archived' && offersRowMarkRead(row, rules.drawn(row))) : [];
-  const archive = rows.filter((row) => row.resolved_at === null);
+  const doing = doneActionOf(rows);
+  const done = rows.filter((row) => doneAction(row) !== null && doneAction(row) === doing);
   // A place that takes the drop is its name alone (the owner, 2026-11-16: no description lines); Mark read's own
   // warning still names what it sets aside when the drop runs it.
   return {
-    priority: priority.length
-      ? { answer: 'take', sub: '', rows: priority }
-      : {
-          answer: rows.length ? 'refuse' : null,
-          sub: !first ? '' : first.priority ? 'Already in Priority' : inboxRowArchived(first) ? (many ? 'Unarchive them first' : 'Unarchive it first') : 'Its Inbox keeps no Priority',
-          rows: [],
-        },
     quiet: !rules.canMarkRead
       ? { answer: null, sub: '', rows: [] }
       : read.length
@@ -76,14 +64,13 @@ export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Rec
             sub: !first ? '' : rules.drawn(first) === 'archived' || inboxRowArchived(first) ? 'Archived: nothing to mark read' : first.section === 'quiet' || (first.read_at ?? null) !== null ? 'Already read' : 'Nothing waits on you here',
             rows: [],
           },
-    archive: archive.length ? { answer: 'take', sub: '', rows: archive } : { answer: rows.length ? 'refuse' : null, sub: 'Already archived', rows: [] },
+    done: done.length ? { answer: 'take', sub: '', rows: done } : { answer: rows.length ? 'refuse' : null, sub: 'Already archived', rows: [] },
   };
 }
 
-const PLACES: { place: EdgePlace; edge: 'top' | 'bottom'; label: string; icon: IconName; what: string; action: RowMenuAction }[] = [
-  { place: 'priority', edge: 'top', label: 'Priority', icon: 'toTop', what: 'Priority', action: 'priority-add' },
-  { place: 'archive', edge: 'bottom', label: 'Archive', icon: 'archive', what: 'Archive', action: 'archive' },
-  { place: 'quiet', edge: 'bottom', label: 'Mark read', icon: 'checkCircle', what: 'Mark read', action: 'read' },
+const PLACES: { place: EdgePlace; edge: 'bottom'; label: string; icon: IconName; what: string; action: 'done' | 'read' }[] = [
+  { place: 'done', edge: 'bottom', label: 'Done', icon: 'checkCircle', what: 'Done', action: 'done' },
+  { place: 'quiet', edge: 'bottom', label: 'Mark read', icon: 'mailOpen', what: 'Mark read', action: 'read' },
 ];
 
 /** The rows' drag help (their `aria-describedby`, InboxList.tsx), with their `aria-roledescription` "draggable thread". */
@@ -91,7 +78,7 @@ export const THREAD_DRAG_HELP_ID = 'ib-thread-drag-help';
 
 /** The drag help's words: only the places this list offers (Mark read where it marks read, Combine where it combines). */
 export function dragHelp(canMarkRead: boolean, combines: boolean): string {
-  const ways = ['to the reply box to mention it', 'to the top for Priority', canMarkRead ? 'to the bottom for Mark read or Archive' : 'to the bottom for Archive'];
+  const ways = ['to the reply box to mention it', canMarkRead ? 'to the bottom for Mark read or Done' : 'to the bottom for Done'];
   if (combines) ways.push('hold over another thread to combine');
   return `Drag ${ways.slice(0, -1).join(', ')}, or ${ways.at(-1)}. Or open the menu with Shift F10.`;
 }
@@ -139,7 +126,6 @@ export interface ListDropsProps {
   rowOf: (threadId: string) => InboxListRow | null;
   sectionOf?: (threadId: string) => InboxListGroupId | null;
   canMarkRead: boolean;
-  prioritizesOf?: (row: InboxListRow) => boolean;
   /** The row menu's actions (App.tsx `rowAction`): one row's drop runs exactly what its menu item runs. Mark read
    *  resolves false when its set-aside warning was cancelled. */
   onAction: (row: InboxListRow, action: RowMenuAction) => unknown;
@@ -171,13 +157,13 @@ export function ListDrops(props: ListDropsProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [hot, setHot] = useState<EdgePlace | null>(null);
   const [combineAt, setCombineAt] = useState<LabelBox | null>(null);
-  const slots = useRef<Record<EdgePlace, HTMLDivElement | null>>({ priority: null, archive: null, quiet: null });
+  const slots = useRef<Record<EdgePlace, HTMLDivElement | null>>({ done: null, quiet: null });
 
   useEffect(() => {
     if (props.off) return;
     const rules = (): DropRules => {
-      const { sectionOf, canMarkRead, prioritizesOf } = live.current;
-      return { drawn: (row) => sectionOf?.(row.thread_id) ?? null, canMarkRead, prioritizes: (row) => prioritizesOf?.(row) ?? true };
+      const { sectionOf, canMarkRead } = live.current;
+      return { drawn: (row) => sectionOf?.(row.thread_id) ?? null, canMarkRead };
     };
     const rowsOf = (ids: readonly string[]) => ids.flatMap((id) => live.current.rowOf(id) ?? []);
     // One answer per drag: the carried ids are the same array from pick-up to drop.
@@ -194,9 +180,9 @@ export function ListDrops(props: ListDropsProps) {
         what,
         accepts: (ids) => placesFor(ids)[place].answer,
         refused: (ids) => placesFor(ids)[place].sub,
-        // One state for the three places: Priority's `show` sets it, at the drag's start (whatever it answers) and end.
+        // One state for both places: Done's `show` sets it, at the drag's start (whatever it answers) and end.
         show: (_answer, ids) => {
-          if (place !== 'priority') return;
+          if (place !== 'done') return;
           setHot(null);
           asked = null;
           const list = live.current.body.current;
@@ -212,12 +198,13 @@ export function ListDrops(props: ListDropsProps) {
           const { picks, onAction, follow } = live.current;
           // Several picked rows: the picks' own action (each row it takes, one toast, one Undo), and picking ends
           // (threadDrag.ts `dropped`), focus going where the pick bar's Done puts it. One row: its menu item, and
-          // focus follows the row as after that item (Priority moves it; Archive and Mark read may take it away).
+          // focus follows the row as after that item (Done and Mark read may take it away).
+          const run = action === 'done' ? (doneActionOf(taken) ?? action) : action;
           let ran: unknown;
-          if (ids.length > 1 && picks) ran = runBulk(picks.act, action === 'read' || action === 'archive' ? action : 'priority-add');
+          if (ids.length > 1 && picks) ran = runBulk(picks.act, run);
           else if (taken[0]) {
-            follow?.(taken[0].thread_id, action === 'priority-add');
-            ran = onAction(taken[0], action);
+            follow?.(taken[0].thread_id);
+            ran = onAction(taken[0], run);
           } else return false;
           // Mark read may ask first (its set-aside warning) and a Cancel there writes nothing: picking stays until it
           // went on, then ends as any drop's does.
@@ -245,8 +232,8 @@ export function ListDrops(props: ListDropsProps) {
     </div>
   );
   const slot = (place: EdgePlace) => {
-    const meta = PLACES.find((entry) => entry.place === place)!;
     const answer = shown.places[place];
+    const meta = place === 'done' ? DONE_ITEMS[doneActionOf(answer.rows) ?? 'done'] : PLACES.find((entry) => entry.place === place)!;
     if (!answer.answer) return null;
     return (
       <div
@@ -267,18 +254,13 @@ export function ListDrops(props: ListDropsProps) {
       </div>
     );
   };
-  const bottom = (['archive', 'quiet'] as const).filter((place) => shown.places[place].answer);
+  const bottom = (['done', 'quiet'] as const).filter((place) => shown.places[place].answer);
   const { frame } = shown;
   return (
     <>
       {help}
       {createPortal(
         <>
-          {shown.places.priority.answer && (
-            <div className="ib-tedge ib-tedge-top" style={{ left: frame.left, right: frame.right, top: frame.top }} aria-hidden="true" data-thread-edge="top">
-              {slot('priority')}
-            </div>
-          )}
           {bottom.length > 0 && (
             <div className="ib-tedge ib-tedge-bottom" style={{ left: frame.left, right: frame.right, bottom: frame.bottom }} aria-hidden="true" data-thread-edge="bottom">
               {bottom.map(slot)}

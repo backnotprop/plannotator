@@ -49,6 +49,9 @@ import {
   INBOX_PLACE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_CONTEXT_SINCE_POLL_FIELD,
+  INBOX_CONTEXT_POLL_FIELD,
+  INBOX_EFFORT_POLL_FIELD,
+  INBOX_MODEL_POLL_FIELD,
   INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
@@ -62,6 +65,9 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  inboxKeyedCall,
+  inboxNoAnswerText,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -280,13 +286,14 @@ export class InboxAgentConnection {
     }
     const running = await this.ensureRunning();
     if ("error" in running) return { text: running.error, isError: true };
+    const keyed = inboxKeyedCall(call.name, call.arguments, randomUUID());
     let answer: Awaited<ReturnType<typeof mcpCall>>;
     try {
-      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }));
-    } catch (error) {
-      return { text: `The Plannotator Inbox did not answer (${errorText(error)}).`, isError: true };
+      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams({ name: call.name, arguments: keyed.args }, { wakes: at.wakes === true }), AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS));
+    } catch {
+      return { text: inboxNoAnswerText(keyed.key), isError: true };
     }
-    if (!answer) return { text: "The Plannotator Inbox gave an answer this session could not read.", isError: true };
+    if (!answer) return { text: inboxNoAnswerText(keyed.key), isError: true };
     if (answer.error) {
       const message = answer.error.message ?? "unknown error";
       // An action this Inbox lost (a downgrade since session start).
@@ -532,6 +539,8 @@ export interface InboxWakeTarget {
    * Never a key. Null: no model, or it cannot tell. Optional: a host without it sends none.
    */
   runsOn?(): { provider: string; name: string; signed_in: boolean } | null;
+  /** Live session metadata, not launch choices. Leave out what the host cannot tell on this poll. */
+  sessionFacts?(): { model?: string; effort?: string; context?: number };
   /**
    * The session ids this conversation continues under a new id, nearest first
    * (Pi: a handed-off session's `parentSession` line), read by the host from
@@ -903,6 +912,12 @@ export class InboxWake {
     } catch {
       runsOn = null;
     }
+    let facts: ReturnType<NonNullable<typeof this.target.sessionFacts>> = {};
+    try {
+      facts = this.target.sessionFacts?.() ?? {};
+    } catch {
+      // A host unable to report metadata can still receive replies.
+    }
     let plugin: InboxLoadedPluginReport | { version: string } | null = null;
     try {
       plugin = this.target.plugin?.() ?? null;
@@ -919,12 +934,16 @@ export class InboxWake {
       this.sessionId,
       {
         waitMs,
+        wake_id: this.instanceId,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
         // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
         ...(runsOn ? { [INBOX_RUNS_ON_POLL_FIELD]: runsOn } : {}),
+        ...(facts.model !== undefined ? { [INBOX_MODEL_POLL_FIELD]: facts.model } : {}),
+        ...(facts.effort !== undefined ? { [INBOX_EFFORT_POLL_FIELD]: facts.effort } : {}),
+        ...(facts.context !== undefined ? { [INBOX_CONTEXT_POLL_FIELD]: facts.context } : {}),
         // The sessions this one continues (a hand-off): their replies come here while they do not poll.
         ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
         started_at: this.startedAt,
@@ -1030,29 +1049,40 @@ export class InboxWake {
   private async deliverNext(urgent = false): Promise<void> {
     const waiting = this.pending.values().next().value as InboxReplyCommand | undefined;
     if (!waiting) return;
+    let went = false;
+    try {
+      went = await this.handOver(waiting, urgent);
+    } finally {
+      // The ask holds the reply in the Inbox, and trying again renews that: the person could never take it back.
+      if (!went) await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back", wake_id: this.instanceId }, AbortSignal.timeout(5_000));
+    }
+  }
+
+  /** Whether it went in. */
+  private async handOver(waiting: InboxReplyCommand, urgent: boolean): Promise<boolean> {
     // Still waiting? An agent may have read it through the tool meanwhile, or
     // another process delivered it.
     const fresh = await this.pendingNow(0);
-    if (fresh === null || this.disposed) return;
+    if (fresh === null || this.disposed) return false;
     // What the Inbox says now is what goes in: a reply can have moved here since it was first handed out.
     const command = fresh.find((candidate) => candidate.id === waiting.id);
     if (!command) {
       // Not settled: nothing went in here, so if the reply moves back before the next poll, it goes in.
       this.pending.delete(waiting.id);
-      return;
+      return false;
     }
     const busy = await this.target.isBusy();
     const steering = busy && urgent && this.steerable;
     if (busy && !steering) {
       this.idleTicks = 0;
-      return;
+      return false;
     }
     // The person may have moved to another process since the last tick.
-    if (this.disposed || !this.holdLease(Date.now())) return;
+    if (this.disposed || !this.holdLease(Date.now())) return false;
     // An older version's claim, by the reply id alone: that process took it (the Inbox removes it when it moves the reply).
     if (!command.tagged && existsSync(join(this.connection.dataDir, "inbox", "claims", command.id))) {
       this.settle(command.id);
-      return;
+      return false;
     }
     const claim = claimDirOf(this.connection.dataDir, command.id, this.sessionId);
     try {
@@ -1061,7 +1091,7 @@ export class InboxWake {
     } catch (error) {
       // EEXIST: another process (or an earlier instance here) took it.
       if ((error as NodeJS.ErrnoException).code === "EEXIST") this.settle(command.id);
-      return;
+      return false;
     }
     // Who holds it: the Inbox calls it stuck only once this process is gone (never while it may still deliver).
     writeQuietly(join(claim, "by"), this.instanceId);
@@ -1092,11 +1122,11 @@ export class InboxWake {
     if (group.length > 1 && !steering && (await this.target.isBusy())) {
       this.idleTicks = 0;
       giveBack();
-      return;
+      return false;
     }
     if (this.disposed) {
       giveBack();
-      return;
+      return false;
     }
     if (steering) {
       try {
@@ -1109,10 +1139,10 @@ export class InboxWake {
           this.noSteer.add(one.id);
           if (one === command || one.now) void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: one.id }).catch(() => null);
         }
-        return;
+        return false;
       }
       await entered();
-      return;
+      return true;
     }
     try {
       await this.target.deliver(text, command);
@@ -1121,7 +1151,7 @@ export class InboxWake {
         // Lost for a reason that passes (the session closed with it queued): give the claim back, so the
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
         giveBack();
-        return;
+        return false;
       }
       for (const one of group) {
         this.settle(one.id);
@@ -1130,9 +1160,10 @@ export class InboxWake {
       this.target.notify(
         `${group.length > 1 ? `${group.length} messages` : "A reply"} in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
       );
-      return;
+      return false;
     }
     await entered();
+    return true;
   }
 
   /**

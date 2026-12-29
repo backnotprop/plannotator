@@ -24,7 +24,7 @@ import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/comp
 import { inboxImageSrcResolver } from './images';
 import { createInboxQueryClient } from './data/client';
 import { inboxKeys } from './data/keys';
-import { setPictureRetryDelaysForTests } from './parts/MessageBody/PictureRetry';
+import { RECENT_MS, setPictureRetryDelaysForTests } from './parts/MessageBody/PictureRetry';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -171,7 +171,7 @@ async function settle(ms: number) {
 }
 
 async function failedOnce() {
-  await until('the chip for the missing picture', () => chip()?.textContent === 'Export chart');
+  await until('the chip for the missing picture', () => chip()?.querySelector('[data-image-name]')?.textContent === 'Export chart');
   expect(picture().hidden).toBe(true);
 }
 
@@ -191,14 +191,31 @@ test.skipIf(!hasDom)('a picture that failed shows once its message gains the cap
   expect(picture().getAttribute('data-inline-image')).toBe(captured.id);
 });
 
+test.skipIf(!hasDom)('Try again on an old message asks once each press and draws the picture once it is there', async () => {
+  setPictureRetryDelaysForTests([]);
+  // A name of its own: a picture that failed before is remembered, and asked for again as its message opens.
+  const ref = 'media/again.png';
+  await draw([], { body: BODY.replace(REF, ref), createdAt: new Date(Date.now() - RECENT_MS * 2).toISOString() });
+  await failedOnce();
+  const again = () => chip()!.querySelector<HTMLButtonElement>('[data-image-again]')!;
+  const before = asked.length;
+  act(() => again().click());
+  await until('the press asked', () => asked.length === before + 1 && again().getAttribute('aria-disabled') === null);
+  written.add(ref);
+  act(() => again().click());
+  await until('the picture', shown);
+});
+
 test.skipIf(!hasDom)('a picture that failed is tried again when its thread gains a message', async () => {
   setPictureRetryDelaysForTests([60_000]);
   client = createInboxQueryClient();
-  const first = message(ID, BODY);
+  const ref = 'media/gained.png';
+  const body = BODY.replace(REF, ref);
+  const first = message(ID, body);
   client.setQueryData(inboxKeys.thread(THREAD), { serverSession: 's', cursor: 1, thread: { messages: [first] } });
-  await draw();
+  await draw([], { body });
   await failedOnce();
-  written.add(REF);
+  written.add(ref);
   // The same thread again (a read that changed nothing): no new message, no new try.
   await act(async () => void client!.setQueryData(inboxKeys.thread(THREAD), { serverSession: 's', cursor: 2, thread: { messages: [first] } }));
   await settle(100);

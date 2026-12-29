@@ -4,7 +4,7 @@
  * own route. The note turn goes in first and is delivered; the command runs when that turn ends.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -85,18 +85,22 @@ async function world(options: { runs?: boolean } = {}) {
     })
     expect(pressed.status).toBe(200)
   }
-  const session = await ClaudeSession.start({
+  const store = new Map()
+  const open = () => ClaudeSession.start({
     env: { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir },
     cwd: project,
-    store: new Map(),
+    store,
     sessionId: SESSION,
     dataDir,
+  }).then((opened) => {
+    sessions.push(opened)
+    opened.host.commands = COMMANDS
+    return opened
   })
-  sessions.push(session)
-  session.host.commands = COMMANDS
+  const session = await open()
   if (options.runs === false) delete session.host.runCommand
   await until('the session to poll', () => session.host.fetches.some((url) => url.includes(INBOX_BRIDGE_POLL_PATH)))
-  return { session, reply, delivery, sendNow, server, asked }
+  return { session, resume: open, reply, delivery, sendNow, server, asked }
 }
 
 const wakeOf = async (session: ClaudeSession, id: string) => {
@@ -263,6 +267,23 @@ describe('a slash command sent from the Inbox', () => {
     expect(session.host.appended).toEqual([])
   }, 40_000)
 
+  // Catches: the thread silent on a command that went into a running turn as words, when the process that knew it is killed.
+  test('a command this session may not run, sent into a running turn, and Claude Code killed: the resumed session says it did not run', async () => {
+    const { session, resume, reply, sendNow, delivery } = await world()
+    await session.startTurn('Refactor the handler.')
+    const id = await reply('k1', '/unknown one')
+    await sendNow(id)
+    const inTurn = join(roots.at(-1)!, 'data', 'claude-code-mod', SESSION, 'inbox', 'claims', id, 'in_turn')
+    await until('the words in the turn', () => session.host.appended.length > 0 && existsSync(inTurn))
+    session.kill()
+    writeFileSync(inTurn, `${Bun.spawnSync(['true']).pid}\n`)
+    const resumed = await resume()
+    resumed.host.requestTexts = async () => [...session.host.appended]
+    await until('the delivery', async () => (await delivery(id)) !== null, 40_000)
+    expect((await delivery(id))!.slash).toEqual({ name: 'unknown', ran: false })
+    expect(resumed.host.ran).toEqual([])
+  }, 90_000)
+
   // Catches: a command sent from another of the person's computers not run, or run with the line the Inbox adds
   // under a linked computer's words ("They sent this from their linked computer …") as part of its arguments.
   test('sent from a linked computer: the same run, with the same arguments', async () => {
@@ -284,7 +305,7 @@ describe('a slash command sent from the Inbox', () => {
   }, 60_000)
 
   // Catches: the thread on a linked computer never told what became of the command this computer's session ran (its
-  // second report dropped as a repeat of the first).
+  // second report dropped as a repeat of the first), or the paths of that computer's files handed to the session here.
   test('a thread on a linked computer that tags this session: the command runs here, and that thread says it started', async () => {
     const { session, server } = await world()
     const { far, origin, machine } = await linkedTo(server)
@@ -294,13 +315,19 @@ describe('a slash command sent from the Inbox', () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)))
     clients.push(client)
     const { message_id, thread_id } = (await client.callTool({ name: 'send_message', arguments: { body: 'What next?', project_path: folder, agent_session: 'session-there', agent_host: 'codex', agent_name: 'Codex' } })).structuredContent as { message_id: string; thread_id: string }
+    const upload = await fetch(`${origin}/api/inbox/uploads?name=plan.md&serverSession=${far.serverSession}`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'text/markdown' }, body: '# Plan' })
+    expect(upload.status, await upload.clone().text()).toBeLessThan(300)
+    const uploads = [((await upload.json()) as { upload: { upload_id: string } }).upload.upload_id]
     const sent = await fetch(`${origin}/api/inbox/messages/${message_id}/reply`, {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serverSession: far.serverSession, idempotency_key: 'tag-1', words: '/mattpocock-skills:grill-me the release plan', tags: [{ session: SESSION, host: 'claude-code', machine }] }),
+      body: JSON.stringify({ serverSession: far.serverSession, idempotency_key: 'tag-1', uploads, words: '/mattpocock-skills:grill-me the release plan', tags: [{ session: SESSION, host: 'claude-code', machine }] }),
     })
     expect(sent.status, await sent.clone().text()).toBe(200)
     await until('the run', () => session.host.ran.length > 0)
+    const wake = session.host.submits.find((text) => text.includes('plan.md'))!
+    expect(wake).toContain('fetch_file')
+    expect(wake).not.toContain('plannotator-mod-commands-far-')
     const tag = async () => {
       const { thread } = (await (await fetch(`${origin}/api/inbox/threads/${thread_id}`)).json()) as { thread: { messages: { tags?: { session: string; delivery?: { slash?: unknown } }[] }[] } }
       return thread.messages.at(-1)!.tags?.find((one) => one.session === SESSION)

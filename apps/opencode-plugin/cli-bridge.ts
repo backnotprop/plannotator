@@ -1144,7 +1144,10 @@ export async function handleCliCommand(input: {
         reportFailure(message);
         return;
       }
-      const command = directoryTarget ? "opencode-review-directory" : "opencode-review";
+      // Binaries without that command also ignore unknown flags, so an
+      // agent-only review would open with posting to the PR still on.
+      const needsNewerCli = directoryTarget !== undefined || parsed.agentOnly === true;
+      const command = needsNewerCli ? "opencode-review-directory" : "opencode-review";
       const result = await runPlannotatorCli({
         client: input.client,
         args: [command],
@@ -1172,10 +1175,13 @@ export async function handleCliCommand(input: {
       });
       if (result.exitCode !== 0) {
         // >= 0.27.11 answers "Unknown command"; older binaries fall into the
-        // plan hook path and answer "No plan content in hook event".
-        if (directoryTarget && /unknown (?:subcommand|command)|no plan content in hook event/i.test(result.stderr)) {
+        // plan hook path and answer "No plan content in hook event". One with
+        // the command but not --agent-only names the option.
+        if (needsNewerCli && /unknown (?:subcommand|command|review option: --agent-only)|no plan content in hook event/i.test(result.stderr)) {
           log(input.client, "error", result.stderr.trim() || `Plannotator CLI exited with code ${result.exitCode}`);
-          const update = "Update the Plannotator CLI to review a directory from OpenCode.";
+          const update = directoryTarget
+            ? "Update the Plannotator CLI to review a directory from OpenCode."
+            : "Update the Plannotator CLI to use --agent-only from OpenCode.";
           log(input.client, "error", update);
           reportFailure(update);
         } else {

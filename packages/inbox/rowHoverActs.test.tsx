@@ -1,10 +1,10 @@
 /**
- * A list row's hover actions (components/RowHoverActs.tsx, drawn by rowParts.tsx `RowWithAction`): Archive, Snooze
+ * A list row's hover actions (components/RowHoverActs.tsx, drawn by rowParts.tsx `RowWithAction`): Done, Snooze
  * and the row's own action (Mark read, Mark unread, Send now, Unarchive), as plain icon buttons.
  *
  * Proved on the real list with rows a real store gives: the buttons exist only while a mouse
  * is on the row or focus is in it (a long list holds none), a touch or a phone's row never draws them, picking rows
- * draws none, each button does what the row menu's item does (Archive is the menu's write; the clock opens the menu at
+ * draws none, each button does what the row menu's item does (Done is the menu's write; the clock opens the menu at
  * its Snooze times and snoozes nothing until a time is picked), and a Tab from the row reaches its own action alone.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -28,7 +28,7 @@ const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as t
 const { RowWithAction } = (hasDom ? await import('./components/rowParts') : {}) as typeof import('./components/rowParts');
 
 const AGENT: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
-const ACTION_BUTTONS = '[data-row-archive], [data-row-snooze], [data-row-mark-read], [data-row-mark-unread], [data-row-send-now], [data-row-unarchive]';
+const ACTION_BUTTONS = '[data-row-done], [data-row-snooze], [data-row-mark-read], [data-row-mark-unread], [data-row-send-now], [data-row-unarchive]';
 
 const dirs: string[] = [];
 let root: Root | null = null;
@@ -134,16 +134,16 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(second.querySelectorAll(ACTION_BUTTONS).length).toBeGreaterThan(0);
   }, 30_000);
 
-  test('a mouse on the row draws Archive, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
+  test('a mouse on the row draws Done, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
     const { store, ids } = seed();
     const { el } = drawList(inboxListSections(store.listRows()));
     expect(names(el, ids.asked)).toEqual([]);
     hover(rowButton(el, ids.asked));
-    expect(names(el, ids.asked)).toEqual(['Archive', 'Snooze', 'Mark read']);
+    expect(names(el, ids.asked)).toEqual(['Done', 'Snooze', 'Mark read']);
     unhover(wrapper(el, ids.asked));
     expect(names(el, ids.asked)).toEqual([]);
     hover(rowButton(el, ids.read));
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
     unhover(wrapper(el, ids.read));
     // A scroll under a pointer at rest: the row moves away with only the mouse's boundary events.
     hover(rowButton(el, ids.read));
@@ -164,8 +164,11 @@ describe.if(hasDom)("a list row's hover actions", () => {
     hover(rowButton(el, ids.asked));
     act(() => button(el, ids.asked, 'data-row-mark-read')!.click());
     expect(calls.read).toEqual([ids.asked]);
-    act(() => button(el, ids.asked, 'data-row-archive')!.click());
-    expect(calls.menu).toEqual([[ids.asked, 'archive']]);
+    act(() => button(el, ids.asked, 'data-row-done')!.click());
+    expect(calls.menu).toEqual([[ids.asked, 'done']]);
+    // A double click's second press, on the action the row then offers there, never takes the first one back.
+    act(() => button(el, ids.asked, 'data-row-done')!.click());
+    expect(calls.menu).toEqual([[ids.asked, 'done']]);
     hover(rowButton(el, ids.read));
     act(() => button(el, ids.read, 'data-row-mark-unread')!.click());
     expect(calls.unread).toEqual([ids.read]);
@@ -178,7 +181,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(calls.snoozed).toEqual([]);
     act(() => choices[0]!.click());
     expect(calls.snoozed.map(([id]) => id)).toEqual([ids.read]);
-    expect(calls.menu).toEqual([[ids.asked, 'archive']]);
+    expect(calls.menu).toEqual([[ids.asked, 'done']]);
   });
 
   test("the buttons' tooltips name no key: E, Shift+E and H act on the keyboard's row or the open thread, not the pointed one", async () => {
@@ -186,8 +189,8 @@ describe.if(hasDom)("a list row's hover actions", () => {
     const { el } = drawList(inboxListSections(store.listRows()), { selected: ids.read });
     hover(rowButton(el, ids.asked));
     const tips: Array<string | null> = [];
-    for (const data of ['data-row-archive', 'data-row-snooze', 'data-row-mark-read']) tips.push(await tooltipOf(button(el, ids.asked, data)!));
-    expect(tips).toEqual(['Archive', 'Snooze…', 'Mark read / quiet: out of the top until Claude Code writes again']);
+    for (const data of ['data-row-done', 'data-row-snooze', 'data-row-mark-read']) tips.push(await tooltipOf(button(el, ids.asked, data)!));
+    expect(tips).toEqual(['Done', 'Snooze…', 'Mark read / quiet: out of the top until Claude Code writes again']);
     expect(document.querySelectorAll('[data-side] kbd').length).toBe(0);
   });
 
@@ -200,7 +203,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(document.querySelector(`[data-row-menu="${ids.read}"]`)).not.toBeNull();
     // The pointer leaves the row for the menu (twice: the pointer's and the mouse's boundary events).
     unhover(wrapper(el, ids.read));
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
@@ -216,8 +219,8 @@ describe.if(hasDom)("a list row's hover actions", () => {
     const { el } = drawList(inboxListSections(store.listRows()));
     const row = rowButton(el, ids.read);
     act(() => row.focus());
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
-    // The row's Tab stops: the row and its own action. Archive and Snooze are the pointer's.
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
+    // The row's Tab stops: the row and its own action. Done and Snooze are the pointer's.
     const stops = [...wrapper(el, ids.read).querySelectorAll<HTMLElement>('button, [tabindex]')].filter((b) => b.tabIndex >= 0);
     expect(stops).toEqual([row, button(el, ids.read, 'data-row-mark-unread')!]);
     act(() => {
@@ -225,19 +228,19 @@ describe.if(hasDom)("a list row's hover actions", () => {
     });
     expectFocusOn(button(el, ids.read, 'data-row-mark-unread'), 'the Mark unread button');
     expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
     // Focus leaves the row: they go.
     act(() => (document.activeElement as HTMLElement).blur());
     expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(false);
     expect(names(el, ids.read)).toEqual([]);
   });
 
-  test('a row with no action of its own keeps the one Tab stop: Tab is the browser\'s, never Archive', () => {
+  test('a row with no action of its own keeps the one Tab stop: Tab is the browser\'s, never Done', () => {
     const { store, ids } = seed();
     const { el } = drawList(inboxListSections(store.listRows()), { own: false });
     const row = rowButton(el, ids.read);
     act(() => row.focus());
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze']);
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
     act(() => {
       row.dispatchEvent(tab);
@@ -246,7 +249,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expectFocusOn(row, 'the row');
   });
 
-  test('Archive by its button beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
+  test('Done by its button beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
     const { store, ids } = seed(3);
     const rows = store.listRows();
     const { el, calls } = drawList(inboxListSections(rows), { selected: ids.asked });
@@ -255,11 +258,11 @@ describe.if(hasDom)("a list row's hover actions", () => {
     const target = order[at]!;
     hover(rowButton(el, target));
     // A click focuses the button it presses (Chromium), and the button leaves with the row.
-    const archive = button(el, target, 'data-row-archive')!;
-    act(() => archive.focus());
-    expectFocusOn(archive, 'the Archive button');
-    act(() => archive.click());
-    expect(calls.menu).toEqual([[target, 'archive']]);
+    const done = button(el, target, 'data-row-done')!;
+    act(() => done.focus());
+    expectFocusOn(done, 'the Done button');
+    act(() => done.click());
+    expect(calls.menu).toEqual([[target, 'done']]);
     // The row leaves the list at once (archiveLeave.ts), the thread beside it still open.
     drawList(inboxListSections(rows.filter((row) => row.thread_id !== target)), { selected: ids.asked });
     expect(wrapper(el, target)).toBeNull();
@@ -279,14 +282,14 @@ describe.if(hasDom)("a list row's hover actions", () => {
     act(() => {
       row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true, cancelable: true }));
     });
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
     // Focus a mouse press gives still draws them.
     act(() => row.blur());
     act(() => {
       row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: 10, clientY: 10 }));
     });
     act(() => row.focus());
-    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
   });
 
   test("on a tag-coloured row the buttons' ground carries the row's tint, so it is the row's own fill", () => {
@@ -318,7 +321,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     store.setDeliveryPresence({ connection: (s) => (s === 'ses_busy' ? { busy: true, send_now: true } : null), askerLive: () => true, waitOf: () => ({ since, autoSince: null }) });
     const { el, calls } = drawList(inboxListSections(store.listRows()));
     hover(rowButton(el, asked.thread_id));
-    expect(names(el, asked.thread_id)).toEqual(['Archive', 'Snooze', 'Send now']);
+    expect(names(el, asked.thread_id)).toEqual(['Done', 'Snooze', 'Send now']);
     const sendNow = button(el, asked.thread_id, 'data-row-send-now')!;
     expect(sendNow.textContent?.trim()).toBe('');
     act(() => sendNow.click());

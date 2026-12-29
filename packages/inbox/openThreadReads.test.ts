@@ -143,6 +143,9 @@ describe('records the cache applied to the open thread: no read of it, its files
     // A reply that started (or resumed) the session carries the launch, not the root: its line moves the same way.
     const replyLaunched = settledOpen({ loaded: { thread_id: OPEN, project: { repo: null, repo_known: true }, messages: [{}, { launch: { id: 'lch_2' } }] } });
     expect(applied([[later, false]], replyLaunched)).toBe('thread');
+    // An Inbox that names the threads whose line moved: only the thread's own news reads it.
+    expect(readFor([message(OTHER)], { ...launched, runsNamed: true })).toBe('none');
+    expect(applied([[message(OPEN), true]], { ...launched, runsNamed: true })).toBe('files');
   });
 });
 

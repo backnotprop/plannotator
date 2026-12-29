@@ -9,9 +9,10 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream";
 import { join, resolve as resolvePath } from "node:path";
-import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from "../generated/draft.ts";
+import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, draftKeyOf, draftKeyRefusal, DRAFT_KEY_HEADER, type DraftIdentity } from "../generated/draft.ts";
 import { type createReviewDraftSession, type ReviewDraftKeys } from "../generated/review-draft.ts";
 import { faviconBody, faviconIcoBody } from "../generated/favicon.ts";
+import { loadConfig } from "../generated/config.ts";
 import { getPlannotatorDataDir } from "../generated/data-dir.ts";
 import { customThemesAnswer, pageWithCustomThemes } from "../generated/theme-files.ts";
 import { listReferenceSkills, readReferenceSkillContent } from "../generated/review-skill-loader.ts";
@@ -203,6 +204,18 @@ export async function handleUploadRequest(
 	}
 }
 
+/** A save or delete a page left open on this address means for another review's draft: answered 409 (draft.ts `draftKeyRefusal`). */
+export function refuseDraftKey(url: URL, res: Res, keys: DraftIdentity): boolean {
+	const refusal = draftKeyRefusal(url, keys);
+	if (refusal) json(res, refusal, 409);
+	return refusal !== null;
+}
+
+/** Say which draft a GET /api/draft answer is. */
+export function sayDraftKey(res: Res, keys: DraftIdentity): void {
+	res.setHeader(DRAFT_KEY_HEADER, draftKeyOf(keys));
+}
+
 export function handleDraftRequest(
 	req: IncomingMessage,
 	res: Res,
@@ -316,7 +329,7 @@ export function handleFavicon(res: Res, pathname = "/favicon.png"): void {
  */
 /** The page with the person's themes written in (mirrors shared-handlers.ts customThemesPage). */
 export function customThemesPage(html: string): string {
-	return pageWithCustomThemes(html, getPlannotatorDataDir());
+	return pageWithCustomThemes(html, getPlannotatorDataDir(), loadConfig({ quiet: true }).theme);
 }
 
 export function handleCustomThemesScript(res: Res, search: URLSearchParams = new URLSearchParams()): void {

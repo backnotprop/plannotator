@@ -332,6 +332,12 @@ export function parsePRReviewAction(value: unknown): PRReviewAction | null {
   return value === "approve" || value === "comment" || value === "request_changes" ? value : null;
 }
 
+/** What `/api/pr-action` answers (403) in a review opened with `--agent-only`. */
+export const AGENT_ONLY_REFUSAL = {
+  error: "This review was opened with --agent-only, so nothing is posted to the pull request. Send it to the agent instead.",
+  code: "agent_only",
+} as const;
+
 /**
  * A comment on a whole file rather than a line (#1599). GitHub posts it as a
  * file-level review thread, GitLab as a file discussion; Bitbucket folds it into the body.
@@ -354,6 +360,21 @@ export function parseFileLevelComments(value: unknown): PRReviewFileLevelComment
       ? [{ path, body }]
       : [];
   });
+}
+
+/** A review's notes on the PR description and on PR comments, which are never in its `annotations`. */
+export interface PRNoteLists {
+  descriptionAnnotations?: unknown[];
+  commentAnnotations?: unknown[];
+}
+
+/** The non-empty note lists of a decision, so a review without such notes gets no extra keys. */
+export function readPRNoteLists(value: { descriptionAnnotations?: unknown; commentAnnotations?: unknown }): PRNoteLists {
+  const { descriptionAnnotations, commentAnnotations } = value;
+  return {
+    ...(Array.isArray(descriptionAnnotations) && descriptionAnnotations.length > 0 && { descriptionAnnotations }),
+    ...(Array.isArray(commentAnnotations) && commentAnnotations.length > 0 && { commentAnnotations }),
+  };
 }
 
 /** One inline comment that GitLab did not accept, paired with its safe error text. */

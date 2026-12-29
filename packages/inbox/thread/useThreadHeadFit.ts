@@ -9,7 +9,8 @@ export function useThreadHeadFit(headSig: string, phone: boolean, worker: boolea
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
     const head = headRef.current;
-    if (!head || worker) return;
+    // The thread's search has the whole bar: its other buttons are fitted once they are back.
+    if (!head || worker || head.hasAttribute('data-find-whole')) return;
     const key = `${head.getBoundingClientRect().width}|${headSig}`;
     if (!force && key === headFittedFor.current) return;
     headFittedFor.current = key;

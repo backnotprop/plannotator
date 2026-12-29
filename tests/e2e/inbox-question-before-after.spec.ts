@@ -186,6 +186,7 @@ test('words: the Where first, Now and After marked, the kept choice carries toda
   // See it opens the place picture in the lightbox, the viewer one step away.
   await where.locator('[data-question-see-it]').click();
   await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+  await page.locator('[data-lightbox-more] > button').click();
   await page.locator('[data-lightbox-open-viewer]').click();
   await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await expect(page.locator('.ib-view')).toBeVisible();

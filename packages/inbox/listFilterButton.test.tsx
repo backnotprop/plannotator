@@ -283,7 +283,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     await press(funnel());
     expect($('[data-list-filter-project]')).toBeNull();
     await click($('[data-list-filter-clear]')!);
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_billing'], updated: null, agents: [], pulls: [], notSeen: false, tags: [], routines: [] });
+    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_billing'], updated: null, agents: [], pulls: [], tags: [], routines: [] });
   });
 
   test('the menu: Not seen, Updated, Agent, Pull request, then Project last; a Pull request pick narrows by the row\'s PR', async () => {
@@ -302,7 +302,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('2');
   });
 
-  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel accent with no count (the bar shows it); picked again, every row', async () => {
+  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel quiet (the bar shows it); picked again, every row', async () => {
     list = sections({
       waiting: [row('w-billing', 'billing', 1, 'claude-code', 'waiting'), { ...row('w-web', 'web', 2, 'codex', 'waiting'), unread: false }],
       new: [row('n-web', 'web', 3, 'codex', 'new')],
@@ -315,9 +315,9 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(rowIds(el)).toEqual(['w-billing', 'n-web']);
     expect($('[data-list-filter-menu]')).toBeNull();
     expect(badge()).toBeNull();
-    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect(funnel().hasAttribute('data-set')).toBe(false);
     expect($('[data-view-switch-to="notSeen"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).notSeen).toBe(true);
+    expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
     // With a real pick beside it, the badge counts that pick alone.
     await press(funnel());
     await click($('[data-list-filter-agent="Codex"]')!);

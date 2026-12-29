@@ -113,6 +113,14 @@ export function coordinatorIdleItem(t: CoordinatorThreadIn, now: number): Coordi
   return { kind: "idle", key: idle.key, at: idle.moved + COORDINATOR_IDLE_MS, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail: `nothing to do for ${ageWords(now - idle.moved)}, ${idle.waits ? "waits on the person's answer" : "finished"}` };
 }
 
+/** The person had it put under the coordinator (`coordinators join`): told once, as one it started from then on. */
+export function coordinatorHandedItem(t: CoordinatorThreadIn): CoordinatorItemInput {
+  const named = coordinatorWatchThread(t);
+  const host = t.agent?.host ?? t.owner?.host ?? null;
+  const at = t.entry.handed_at!;
+  return { kind: "handed", key: at, at: Date.parse(at), thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail: "the person put this thread under you; look after it as one you started" };
+}
+
 /** What one look knows of a thread besides its own records. */
 export interface CoordinatorItemLook {
   read: CoordinatorWatchRead;

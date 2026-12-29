@@ -62,7 +62,8 @@ describe("who already picked a look (config.json inboxRows): the dialog has noth
     // Hand-written, or restored without its count: no save made it.
     expect(listIntroLookPicked({ inboxRows: ["roomy"] })).toBe(false);
     expect(listIntroLookPicked({ inboxRows: ["roomy"], inboxRowsRev: 0 })).toBe(false);
-    // Saved before the defaults changed with every option off: read as "never a choice" everywhere else too.
+    // Exactly the default of its time: read as "never a choice" everywhere else too.
     expect(listIntroLookPicked({ inboxRows: [], inboxRowsRev: 2 })).toBe(false);
+    expect(listIntroLookPicked({ inboxRows: ["smallNames"], inboxRowsRev: 2, inboxRowsDefaults: 2 })).toBe(false);
   });
 });

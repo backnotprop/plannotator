@@ -174,11 +174,11 @@ async function openDecide(page: Page, m: Machine, thread: string): Promise<Locat
   await expect(q).toBeVisible();
   return q;
 }
-/** A computer's click on a picture: the lightbox, then its Open in viewer. A phone opens the viewer at once. */
+/** A press on a picture: the lightbox, then its Open in viewer. */
 async function throughLightbox(page: Page, name?: RegExp): Promise<void> {
-  if (page.viewportSize()!.width < 500) return;
   const box = page.locator('[data-image-lightbox]');
   if (name) await expect(box).toHaveAttribute('aria-label', name);
+  await box.locator('[data-lightbox-more] > button').click();
   await box.locator('[data-lightbox-open-viewer]').click();
   await expect(box).toHaveCount(0);
 }
@@ -326,6 +326,7 @@ test('a phone: Decide\'s picture choice opens the viewer with its name and Pick;
     await expect(dialogOf(page)).toBeVisible();
     const q = dialogOf(page).locator('[data-question-key]').filter({ hasText: PROMPT }).first();
     await q.locator('[data-question-zoom]').first().tap();
+    await throughLightbox(page);
     await expect(viewer(page)).toBeVisible();
     await expect(caption(page)).toContainText('Tuesday');
     await expect(caption(page).locator('[data-option-pick]')).toBeVisible();

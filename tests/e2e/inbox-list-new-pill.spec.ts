@@ -96,6 +96,12 @@ async function openScrolled(page: Page): Promise<void> {
   await expect(pill(page)).toHaveAttribute('data-off', '');
 }
 
+/** The mouse itself: Playwright's click first scrolls its target into view, which moves WebKit's list under a stuck bar. */
+async function pressShow(page: Page): Promise<void> {
+  const box = (await line(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
 /** The bar is stuck at the scroll box's top edge, whole, and no row's top is under it except rows passing beneath. */
 async function barStuck(page: Page): Promise<void> {
   await expect(line(page)).toBeInViewport({ ratio: 1 });
@@ -160,7 +166,7 @@ test('scrolled down, held news sticks the bar at the top and shows no pill; Show
     });
     const anchorTop = async () => (await placeIn(page, `.ib-lbody [data-thread-id="${anchor}"]`)).top;
     const restingTop = await anchorTop();
-    await line(page).click();
+    await pressShow(page);
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');
     await expect(pill(page)).toHaveText('2 new');
@@ -280,7 +286,7 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
       el.scrollTop = 0;
     });
     await expect(line(page)).toBeInViewport();
-    await line(page).click();
+    await pressShow(page);
     await expect(line(page)).toHaveCount(0);
     const row = page.locator(`.ib-lbody [data-thread-id="${held}"]`);
     await expect(row).toBeInViewport({ ratio: 1 });
@@ -304,7 +310,9 @@ test('a 390 px phone: the bar sticks; after Show the pill is at the top edge wit
     await expect(line(page)).toContainText(/^New from Claude Code: “Fresh update \d+”/);
     await barStuck(page);
     await expect(pill(page)).toHaveAttribute('data-off', '');
-    await line(page).tap();
+    // The finger itself: Playwright's tap first scrolls its target into view, which moves WebKit's list under a stuck bar.
+    const box = (await line(page).boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');
     await expect(pill(page)).toHaveText('1 new');

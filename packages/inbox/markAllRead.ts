@@ -3,7 +3,7 @@
  * which rows each takes. Pure. The project menu's rules (App.tsx `projectAction`, shared/inbox/project-batch.ts):
  * Mark all as read takes every row single Mark read is offered on (markRead.ts `offersRowMarkRead`), Archive all every
  * row not archived; neither ever takes a snoozed row. The ⋮ takes every row the list shows (its filter is already in
- * `sections`); a band takes only its own rows. bulkWrites.ts `markAllRead` and `archiveAll` write them
+ * `sections`), and offers Archive all in the Done list alone; a band takes only its own rows. bulkWrites.ts `markAllRead` and `archiveAll` write them
  * (`currentMarkAllRows`, `currentArchiveAllRows`), with one toast and one Undo.
  */
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
@@ -39,9 +39,7 @@ export function reaskReaches(row: Pick<InboxListRow, 'thread_id'>): boolean {
  */
 export function offersRowReask(row: InboxListRow, drawn: InboxListGroupId | null): boolean {
   const asks = row.questions.open - (row.questions.approvals ?? 0);
-  // A pinned row is held apart from its section, though the list draws it like any other.
-  const section = drawn === 'priority' ? row.section : drawn;
-  return section !== null && REASK_GROUPS.has(section) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
+  return drawn !== null && REASK_GROUPS.has(drawn) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
 }
 
 /** The rows of these sections that `takes`, each once, in the order drawn. */
@@ -74,6 +72,11 @@ export function bandMarkAllRows(section: InboxListSection): InboxListRow[] {
  */
 export function bandArchiveAllRows(section: InboxListSection): InboxListRow[] {
   return each([section], (row) => !inboxRowArchived(row));
+}
+
+/** The Done list's ⋮ Archive all: every row it shows. */
+export function listArchiveAllRows(sections: readonly InboxListSection[]): InboxListRow[] {
+  return each(sections, (row) => !inboxRowArchived(row));
 }
 
 /** The items a band's menu offers: none (no menu, the browser's own) when none has anything to take. */

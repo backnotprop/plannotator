@@ -19,7 +19,7 @@ export function withAnswerFiles(
 ): QuestionAnswer {
   const { images, ...rest } = answer;
   if (answer.skipped) return rest;
-  const had = new Map((stored?.images ?? []).map((file) => [file.path, file]));
+  const had = new Map((Array.isArray(stored?.images) ? stored.images : []).flatMap((file) => (file?.path ? [[file.path, file] as const] : [])));
   if (!images) return had.size > 0 ? { ...rest, images: [...had.values()] } : rest;
   const listed = [...new Map(images.map((file) => [file.path, file])).values()];
   const checked = new Map((check(listed.filter((file) => !had.has(file.path))) ?? []).map((file) => [file.path, file]));

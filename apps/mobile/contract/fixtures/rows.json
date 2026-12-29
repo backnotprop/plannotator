@@ -129,7 +129,7 @@
       },
       "snoozed": null,
       "read_at": null,
-      "note": "in Priority"
+      "note": "a mark an older Inbox sends: drawn in its section"
     },
     {
       "thread_id": "msg_R0000000000000000000000004",
@@ -503,7 +503,7 @@
         "at": "2026-11-18T06:10:00.000Z"
       },
       "read_at": null,
-      "note": "snoozed and in Priority: the band wins"
+      "note": "snoozed, with an older Inbox's mark"
     },
     {
       "thread_id": "msg_R0000000000000000000000013",
@@ -546,7 +546,7 @@
       },
       "snoozed": null,
       "read_at": null,
-      "note": "archived: never in Priority, Remove only"
+      "note": "archived, with an older Inbox's mark"
     },
     {
       "thread_id": "msg_R0000000000000000000000014",
@@ -670,7 +670,7 @@
       },
       "snoozed": null,
       "read_at": null,
-      "note": "in Priority, newer than the other"
+      "note": "a mark an older Inbox sends, newer than the other"
     },
     {
       "thread_id": "msg_R0000000000000000000000016",

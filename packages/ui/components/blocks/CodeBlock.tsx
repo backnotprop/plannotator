@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback, useContext } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, useContext } from 'react';
 import type { Block } from '../../types';
 import { CodeBlockFrameContext } from './CodeBlockFrame';
 import { copyTextToClipboard } from '../../utils/clipboard';
-import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout } from '../../utils/codeHighlight';
+import { applyHighlight, codeBlockClassName, codeBlockStyle } from '../../utils/codeHighlight';
 import { useFenceTheme } from '../../hooks/useFenceTheme';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
@@ -18,6 +18,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
   const containerRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
+  const codeStyle = useMemo(() => codeBlockStyle(block.content), [block.content]);
 
   // Highlight on mount, on content/language change, and whenever the palette
   // changes. Language-less fences stay plain text (#1212) — nothing is guessed.
@@ -92,7 +93,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
         <code
           ref={codeRef}
           className={codeClassName}
-          data-keep-layout={codeBlockKeepsLayout(block.content) ? '' : undefined}
+          style={codeStyle}
         >{block.content}</code>
       </pre>
     </div>

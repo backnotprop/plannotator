@@ -145,7 +145,7 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply alone, with no 👍 or New message button; Tab from the message\'s Reply reaches its face; a question offers no plain 👍', async () => {
+test('the foot is Reply alone, with no 👍 or New message button; Shift+Tab from the message\'s Reply reaches its face; a question offers no plain 👍', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   await expect(face(page)).toHaveCount(1);
@@ -153,12 +153,10 @@ test('the foot is Reply alone, with no 👍 or New message button; Tab from the 
   await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
   await expect(page.locator('[data-new-message]')).toHaveCount(0);
   await page.locator('section.ib-pane [data-message-reply]').last().focus();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
   await expect(face(page)).toBeFocused();
   await expect(face(page)).toHaveAccessibleName('React');
   await expect(face(page)).toHaveAttribute('aria-expanded', 'false');
-  // The face fades in over 120 ms once focused; read it when that fade has ended.
-  await face(page).evaluate((el) => Promise.all(el.getAnimations().map((motion) => motion.finished)));
   expect(await face(page).evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).opacity])).toEqual(['solid', '1']);
   await face(page).blur();
   await page.mouse.move(0, 0);

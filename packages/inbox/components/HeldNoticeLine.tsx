@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { countLine, type NewsLine } from '../newsWords';
 import { markHeldBar, markHeldBarTwo } from '../pageMarks';
+import { ProjectName } from './ProjectName';
 import { isTextCut, Tip } from './Tip';
 import { HeldTip, type HeldTipHost } from '../app/heldTip';
 
@@ -50,7 +51,8 @@ function NewsButton({ line, onPress, elsewhere, icon }: { line: NewsLine; onPres
           {line.name && ' '}
           {line.name && (
             <bdi className="ib-notice-proj" data-notice-project={line.name}>
-              {line.name}
+              {/* A thread's name comes in quotes (newsWords.ts). */}
+              {line.name.startsWith('“') ? line.name : <ProjectName name={line.name} />}
             </bdi>
           )}
           {line.from && ' '}

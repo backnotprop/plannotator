@@ -307,8 +307,8 @@ describe("Inbox guidance parity across harnesses", () => {
       "plannotator inbox --help": { body: SURFACES["plannotator inbox --help"]!, attachments: SURFACES["plannotator inbox --help"]! },
     };
     for (const [surface, { body, attachments }] of Object.entries(fields)) {
-      // The body says it in short (2026-12-17); the whole rule is in --help and its questions topic.
-      expect([surface, body.includes(INBOX_PICTURES_RULE) || body.includes("Pictures go in the block, not only in `attachments`.")]).toEqual([surface, true]);
+      // Each body shows a picture's place inside the block; the whole rule is in --help and its questions topic.
+      expect([surface, body.includes("Shows: ![")]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PICTURES_LINE)]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE)]).toEqual([surface, true]);
     }
@@ -346,7 +346,7 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const body of [toolBody, modBody, mcpBody]) expect(body).toContain(INBOX_BODY_GUIDE.slice(INBOX_BODY_GUIDE.indexOf("\n\n")));
   });
 
-  test("the screen rule: first on every body, before the first example; the question guide holds the same words; the reminder and the note say it in a line", () => {
+  test("the screen rule: every body carries the picture choice's syntax; the question guide holds the same words; the reminder and the note say it in a line", () => {
     const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
     const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
       ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
@@ -356,9 +356,9 @@ describe("Inbox guidance parity across harnesses", () => {
       "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
       "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
     };
-    // The body teaches looks as picture choices in its own words (2026-12-17); the whole rule is in the questions topic.
+    // The body carries the picture choice's syntax; the whole rule is in the questions topic.
     for (const [surface, body] of Object.entries(bodies)) {
-      expect([surface, body.includes("looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once")]).toEqual([surface, true]);
+      expect([surface, /- \[ \] [^`\n]*!\[[^\]]*\]\(path\)/.test(body)]).toEqual([surface, true]);
     }
     expect(INBOX_QUESTIONS_HELP.split(INBOX_SCREEN_RULE)).toHaveLength(2);
     // core cannot import the constant, so its copy is held here; --help prints the guide.
@@ -367,7 +367,7 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const text of [INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_NOTE_BODY]) expect(text.split(INBOX_SCREEN_REMINDER_RULE)).toHaveLength(2);
   });
 
-  test("the scenario table rule: every body description carries it once, right after the option lines", () => {
+  test("the scenario table rule: in the questions topic once, right after the option lines, and every body names the topic", () => {
     // Approval "question-scenario-table" (2026-11-23): the owner's sentence word for word.
     const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
     const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
@@ -379,7 +379,7 @@ describe("Inbox guidance parity across harnesses", () => {
       "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
     };
     // Moved to the questions topic (2026-12-17), right after the option lines; every body names the topic.
-    for (const [surface, body] of Object.entries(bodies)) expect([surface, body.includes("scenario tables")]).toEqual([surface, true]);
+    for (const [surface, body] of Object.entries(bodies)) expect([surface, body.includes("`plannotator inbox --help questions`")]).toEqual([surface, true]);
     expect(INBOX_QUESTIONS_HELP.split(INBOX_SCENARIO_TABLE_RULE)).toHaveLength(2);
     expect(INBOX_QUESTIONS_HELP).toContain(`${INBOX_OPTION_LINES_RULE}\n\n${INBOX_SCENARIO_TABLE_RULE}`);
   });

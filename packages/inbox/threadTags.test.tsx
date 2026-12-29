@@ -211,15 +211,15 @@ test.skipIf(!hasDom)('the field keeps focus when typing moves the row under a re
   expect(calls).toEqual(['create Billing a']);
 });
 
-test.skipIf(!hasDom)('with Add to Priority and Add tag above it, Snooze by keyboard: Down from the first time is the second time', async () => {
+test.skipIf(!hasDom)('with Remove from Priority and Add tag above it, Snooze by keyboard: Down from the first time is the second time', async () => {
   // A Wednesday morning: Back, four times and Pick a date, so Snooze's index (6) is past the times' end.
   setSystemTime(new Date('2026-11-04T10:00:00Z'));
   try {
-    draw(<RowMenuWith rows={[row('a', [], { priority: null } as Partial<InboxListRow>)]} snooze />);
+    draw(<RowMenuWith rows={[row('a', [], { priority: null, ranked: true } as Partial<InboxListRow>)]} snooze />);
     const button = document.querySelector<HTMLElement>('[data-thread-id="a"]')!;
     await rightClick(button);
     await until(() => !!menu(), 'the menu');
-    expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Add to Priority', 'Add tag']);
+    expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Remove from Priority', 'Add tag']);
     await press(menu()!.querySelector('[data-row-action="snooze"]'));
     const times = () => [...(menu()?.querySelectorAll<HTMLElement>('[data-snooze-choice]') ?? [])];
     await until(() => document.activeElement === times()[0], 'focus on the first time');

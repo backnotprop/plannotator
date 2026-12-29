@@ -36,11 +36,6 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_SECTIONS quiet"
     },
-    "group.priority": {
-      "text": "Priority",
-      "parts": [],
-      "source": "packages/core/inbox-types.ts INBOX_PRIORITY_GROUP"
-    },
     "group.snoozed": {
       "text": "Snoozed",
       "parts": [],

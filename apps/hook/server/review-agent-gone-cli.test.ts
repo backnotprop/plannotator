@@ -16,7 +16,7 @@
  * - Send to the gone agent answers ok (the silent loss), or Send to a live
  *   agent stops deleting the draft;
  * - a PR review stops staying open, though it can still post to the platform
- *   with no agent.
+ *   with no agent, or an agent-only one, which can't, never ends.
  *
  * Every process started here is killed in `finally` (and again in afterAll)
  * by its exact pid, and a watchdog shell kills the review if this test
@@ -340,6 +340,39 @@ describe("a PR review whose agent quit", () => {
       expect(fake.requests.some((r) => r.method === "POST" && JSON.stringify(r.body).includes("Posted with no agent."))).toBe(true);
       expect((await send(base)).status).toBe(410);
     } finally {
+      kill(run?.cliPid);
+      kill(run?.reader.pid);
+      kill(run?.watchdogPid);
+    }
+  }, 50_000);
+
+  test("opened with --agent-only, it ends like a local review: nobody can take it any more", async () => {
+    const { root, dataDir } = workspace();
+    const readyFile = join(root, "ready-agent-only");
+    const auth = { email: "ada@example.invalid", token: "fake-token-for-agent-only-test-1234" };
+    const forge = startFakeBitbucket(auth);
+    let run: Awaited<ReturnType<typeof backgrounded>> | undefined;
+    try {
+      run = await backgrounded(
+        root,
+        cliEnv(root, dataDir, readyFile, {
+          PLANNOTATOR_TEST_SANDBOX: "1",
+          PLANNOTATOR_TEST_REVIEW_NO_TAB_MS: "1000",
+          PLANNOTATOR_BITBUCKET_API_URL: forge.apiUrl,
+          PLANNOTATOR_BITBUCKET_EMAIL: auth.email,
+          PLANNOTATOR_BITBUCKET_TOKEN: auth.token,
+        }),
+        ["--agent-only", "https://bitbucket.org/ws/repo/pull-requests/1", "--no-local"],
+      );
+      await baseOf(readyFile);
+      const { cliPid, reader } = run;
+      // Its agent still reads it, so it stays with no tab open.
+      await Bun.sleep(PARENT_CHECK_MS + 5_000);
+      expect(alive(cliPid)).toBe(true);
+      kill(reader.pid);
+      await waitFor(() => !alive(cliPid), PARENT_CHECK_MS + 10_000, "the review to end");
+    } finally {
+      forge.stop();
       kill(run?.cliPid);
       kill(run?.reader.pid);
       kill(run?.watchdogPid);

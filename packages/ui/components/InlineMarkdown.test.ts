@@ -148,6 +148,22 @@ describe('InlineMarkdown link and image titles', () => {
     expect(html).toContain('src="https://a.com/chart.png"');
     expect(html).toContain('title="Weekly chart"');
   });
+
+  test('parentheses in an image url nest, as in a link url', () => {
+    const html = renderInline('![chart](https://a.com/chart_(1).png "Weekly") and (![b](https://a.com/b.png)) end');
+
+    expect(html).toContain('src="https://a.com/chart_(1).png"');
+    expect(html).toContain('title="Weekly"');
+    expect(html).toContain('src="https://a.com/b.png"');
+    expect(html).toContain(') end');
+  });
+
+  test('an image url with an unclosed parenthesis ends at the first closing one', () => {
+    const html = renderInline('![chart](https://a.com/a(1.png) end');
+
+    expect(html).toContain('src="https://a.com/a(1.png"');
+    expect(html).toContain(' end');
+  });
 });
 
 // The hrefs of every <a> in the rendered HTML, in order.

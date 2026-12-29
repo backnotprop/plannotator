@@ -231,15 +231,15 @@ test('the asking session stopped and another is live: the thread says so, Send a
   // Ended means 60 s with no poll (the grace), read on the window's 10 s refresh.
   const note = pane.locator('[data-asker-ended="live"]');
   await expect(note).toBeVisible({ timeout: 100_000 });
-  await expect(note).toHaveText("This Pi session has ended. Send your reply to another session, or archive it if it's done.");
+  await expect(note).toHaveText("This Pi session has ended. Send your reply to another session, or move it to Done.");
   const foot = pane.locator('[data-foot-buttons]');
   await expect(foot.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
   await expect(foot.getByRole('button', { name: 'Send to another session' })).toBeVisible();
-  await expect(foot.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await expect(foot.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
   // The list says so too, without being told again: the row reads the same session's state.
   await expect(page.locator(`[data-row-ended]`).first()).toHaveText('Session ended');
   // A phone keeps one row of buttons (thread/phoneFootFit.ts): Send to another session sits beside Reply, and the
-  // row gives way (the open questions' words, Archive to the ⋯ sheet, "Send to…") instead of a second row.
+  // row gives way (the open questions' words, Done to the ⋯ sheet, "Send to…") instead of a second row.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(foot.getByRole('button', { name: 'Send to another session' })).toBeVisible();
   await expect
@@ -267,7 +267,7 @@ test('the asking session stopped and another is live: the thread says so, Send a
   }
 
   await pane.getByText('Retry 3 times with backoff').click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Picked\s*\d{1,2}:\d{2} [AP]M/ })).toBeVisible();
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
   const box = pane.getByRole('textbox', { name: 'Reply to Pi' });
   const words = 'Go with backoff, but cap the total wait at 10 minutes so it finishes before the 2 AM export.';
@@ -363,16 +363,20 @@ test('a saved reply moves to a session that started later, which then keeps the 
 
   await pane.locator('[data-readdress-open]').click();
   await pane.locator('[data-readdress-session="pi-session-late"]').click();
+  // Each button holds its own words.
+  await expect.poll(() => pane.locator('[data-readdress-choice] .ib-route-acts button').evaluateAll((buttons) => buttons.map((b) => {
+    const words = document.createRange();
+    words.selectNodeContents(b);
+    return words.getBoundingClientRect().width <= b.getBoundingClientRect().width;
+  }))).toEqual([true, true]);
   await shot('5-move');
   // On a phone a long session name wraps the buttons, and Cancel stays on the screen.
   await page.setViewportSize({ width: 320, height: 700 });
   const form = pane.locator('[data-readdress-choice]');
   await form.getByRole('button', { name: 'Cancel' }).scrollIntoViewIfNeeded();
-  // Against the form, which a sideways scroll moves with its buttons: a row too wide for it runs off the screen.
-  const inside = await form.evaluate((el) => {
-    const edge = el.getBoundingClientRect().right;
-    return [...el.querySelectorAll('.ib-route-acts .ib-btn')].map((button) => button.getBoundingClientRect().right <= edge + 0.5);
-  });
+  // Against the screen: nothing in the thread runs off its side.
+  expect(await pane.locator('.ib-pbody').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  const inside = await form.evaluate((el) => [...el.querySelectorAll('.ib-route-acts .ib-btn')].map((button) => button.getBoundingClientRect().right <= document.documentElement.clientWidth + 0.5));
   expect(inside).toEqual([true, true]);
   await page.screenshot({ path: join(proofDir, '5-move-phone.png') });
   await page.setViewportSize({ width: 1440, height: 900 });

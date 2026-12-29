@@ -1,17 +1,17 @@
 /**
  * Where Inbox search's palette lives in the window: its code loads through
  * one dynamic import of `#search-palette` (packages/inbox/search/SearchPalette.tsx),
- * mounted on the first open with no fallback UI and kept mounted after (as
- * Workspaces' AppShell does), so the palette never rides the window's first
- * paint. tests/entry-assets.test.ts keeps every other import of it out.
+ * mounted on the first open and kept mounted after (as Workspaces' AppShell
+ * does), so the palette never rides the window's first paint. Until it is in,
+ * what is typed is held for it (lazyParts.tsx `PartWhenIn`). tests/entry-assets.test.ts keeps every other import of it out.
  * Its chunk is served by the Inbox (build/pack-inbox.ts): one that cannot
  * arrive closes the palette through `onClose` (the window's search state goes
  * back to closed, so the list is as it was), never the window unmounted, and
  * the next open asks for it again.
  */
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { SearchPalettePart } from '../lazyParts';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PartWhenIn, SearchPalettePart } from '../lazyParts';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import type { SearchPaletteProps } from '../search/SearchPalette';
 import { useSearchTipFresh } from '../search/searchTip';
@@ -47,10 +47,10 @@ export function SearchHost(props: SearchPaletteProps & { mounted: boolean; onSet
   if (!mounted || (load.failed && !palette.open)) return null;
   return (
     <LazyBlockBoundary key={load.attempt} fallback={() => <OnCommit run={failed} />}>
-      <Suspense fallback={null}>
+      <PartWhenIn part={SearchPalettePart} hold={palette.open ? { label: 'Search threads, messages and files', onEscape: () => palette.onClose('dismissed') } : null}>
         <SearchPalette {...palette} />
         {load.failed && <OnCommit run={loaded} />}
-      </Suspense>
+      </PartWhenIn>
     </LazyBlockBoundary>
   );
 }

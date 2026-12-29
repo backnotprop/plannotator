@@ -1,7 +1,6 @@
 import type { InboxAttachmentState, InboxPull } from '@plannotator/core/inbox-types';
 import { isGitHubAttachmentUrl } from '@plannotator/core/pr-attachment-url';
 import { inboxApi } from '../api';
-import type { InboxFileSource } from '../fileSource';
 import { pullMediaUrl } from './pullUrls';
 
 export type PullMediaKind = 'image' | 'video';
@@ -100,21 +99,4 @@ export function pullMediaAttachment(item: PullMediaItem): InboxAttachmentState {
     changed_since_sent: false,
     unavailable: null,
   } as InboxAttachmentState;
-}
-
-const readOnly = () => Promise.reject(new Error('A pull request’s pictures are read here, not kept.'));
-
-export function pullMediaSource(key: string): InboxFileSource {
-  const url = (attachment: InboxAttachmentState) => pullMediaUrl(key, attachment.path);
-  return {
-    writes: false,
-    imageUrl: url,
-    videoUrl: url,
-    downloadUrl: url,
-    view: readOnly,
-    linkedPage: readOnly,
-    keepMarkup: readOnly,
-    saveAnnotation: readOnly,
-    removeAnnotation: readOnly,
-  };
 }

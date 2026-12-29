@@ -113,6 +113,20 @@ const rows = (el: Element) =>
 const offLines = (el: Element) =>
   Object.fromEntries([...el.querySelectorAll('.ib-agrow')].map((r) => [r.querySelector('.ib-agk')?.textContent, r.querySelector('[data-agent-off]')?.textContent ?? null]));
 
+test.skipIf(!hasDom)('an agent that could not be connected says why on its row, and nothing when no reason is known', () => {
+  const reach = { kind: 'mcp' as const, on: false, state: 'not_connected' as const, path: '~/.codex/config.toml', locked: false };
+  const el = mount(
+    model({
+      agents: [
+        mcp('codex', 'Codex', '', { reach: { ...reach, reason: 'codex mcp add exited with code 3 (boom: codex could not write its config (permission denied))' } }),
+        mcp('gemini', 'Gemini CLI', '', { reach: { ...reach, reason: null } }),
+      ],
+    }),
+  );
+  expect(rows(group(el, 'codex'))[0]!.sub).toBe("Couldn't connect: codex mcp add exited with code 3: boom: codex could not write its config (permission denied).");
+  expect(rows(group(el, 'gemini'))[0]!.sub).toBeNull();
+});
+
 test.skipIf(!hasDom)('one group per agent found, with its switches and the states the design names', () => {
   const el = mount(model());
   expect([...el.querySelectorAll('[data-agent]')].map((g) => g.getAttribute('data-agent'))).toEqual(['claude-code', 'codex', 'pi', 'opencode', 'cursor']);
@@ -171,7 +185,7 @@ test.skipIf(!hasDom)('a switch saves that one change and says it applies to the 
   expect(group(el, 'cursor').querySelector('.ib-cbox p')?.textContent).toBe("Copy this text into Customize → Rules in Cursor. Plannotator can't see, update or remove that copy.");
 });
 
-test.skipIf(!hasDom)('"Start agents from New message": always shown, saves config.json\'s switch, and the launch rows follow it', async () => {
+test.skipIf(!hasDom)('"Start agents from New thread": always shown, saves config.json\'s switch, and the launch rows follow it', async () => {
   const on: InboxLaunchSettings = { enabled: true, full_permissions: false, follows: null, scratch_dir: '/Users/me/.plannotator/scratch', scratch_dir_shown: '~/.plannotator/scratch' };
   const off: InboxLaunchSettings = { enabled: false, full_permissions: false };
   let state = on;
@@ -192,7 +206,7 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   // Its own group, first, above the agents.
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
-  // Every agent New message can start, Oh My Pi (#3443), Antigravity, Muse Code, Grok Build and the ACP table's among them.
+  // Every agent New thread can start, Oh My Pi (#3443), Antigravity, Muse Code, Grok Build and the ACP table's among them.
   expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
@@ -214,7 +228,7 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   expect(launchRows()).toEqual([true, true]);
 });
 
-test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in the New message group for every agent, saved as before; Claude Code\'s own notes say they are its', async () => {
+test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in the New thread group for every agent, saved as before; Claude Code\'s own notes say they are its', async () => {
   const off: InboxLaunchSettings = { enabled: true, full_permissions: false, own_mode: false };
   let state = off;
   const sent: unknown[] = [];
@@ -230,11 +244,11 @@ test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in 
   const el = mount(model(), off);
   await settle();
   const full = () => el.querySelector('[data-launch-full-row]')!;
-  // In the group of "Start agents from New message", never under Claude Code's own row.
+  // In the group of "Start agents from New thread", never under Claude Code's own row.
   expect(full().closest('[data-launch-enabled-group]')).not.toBeNull();
   expect(group(el, 'claude-code').querySelector('[data-launch-full-row]')).toBeNull();
   expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Asks first', sw: 'false' });
-  expect(full().textContent).toContain('Agents you start from New message work without asking first.');
+  expect(full().textContent).toContain('Agents you start from New thread work without asking first.');
   expect(full().querySelector('[data-launch-claude-mode]')!.textContent).toBe('Claude Code: starts in auto mode.');
   expect(full().querySelector('[data-launch-full-none]')!.textContent).toBe('Pi never asks. T3 Code and Orca use their own setting.');
 

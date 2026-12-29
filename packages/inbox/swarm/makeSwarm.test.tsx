@@ -14,11 +14,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, TagMode } from '../api';
 import type { TagOption } from '../tags';
+import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { TagModeNote } = (hasDom ? await import('../components/TagPicker') : {}) as typeof import('../components/TagPicker');
-const { useSwarmAddLink } = (hasDom ? await import('./MakeSwarm') : {}) as typeof import('./MakeSwarm');
+const { useSwarmAddLink, swarmAddOffer } = (hasDom ? await import('./MakeSwarm') : {}) as typeof import('./MakeSwarm');
 const { adoptSwarmOn } = (hasDom ? await import('./swarmOn') : {}) as typeof import('./swarmOn');
 const { MakeSwarmFoot } = (hasDom ? await import('./MakeSwarm') : {}) as typeof import('./MakeSwarm');
 const { swarmApi } = (hasDom ? await import('./swarmApi') : {}) as typeof import('./swarmApi');
@@ -123,10 +124,10 @@ test.skipIf(!hasDom)('Swarm off: the opened list has no Make this a swarm', asyn
   expect(document.body.textContent).not.toMatch(/swarm/i);
 });
 
-/** The reply box's add line, as Thread's composer wires it: the hook's link on TagModeNote, and its `sent` after a Send. */
-function AddLine({ agents, mode, tagged, onReady, changed }: { agents: string[]; mode: TagMode; tagged: TagOption[]; onReady: (sent: (mode: TagMode) => Promise<void>) => void; changed: () => void }) {
-  const swarmAdd = useSwarmAddLink({ thread_id: ROOT_ID }, agents.map((session) => ({ session })), changed, () => {});
-  onReady(swarmAdd.sent);
+/** The reply box's add line, as Thread's composer wires it: the hook's link on TagModeNote, and its `sent` after a Send in the mode given. */
+function AddLine({ agents, mode, tagged, onReady, changed, thread = ROOT_ID, starts = false }: { thread?: string; starts?: boolean; agents: string[]; mode: TagMode; tagged: TagOption[]; onReady: (sent: (mode: TagMode) => Promise<void>) => void; changed: () => void }) {
+  const swarmAdd = useSwarmAddLink({ thread_id: thread }, agents.map((session) => ({ session })), changed, () => {});
+  onReady((as) => swarmAdd.sent(!!swarmAddOffer(swarmAdd.link, tagged, as)?.armed, starts));
   return <TagModeNote tagged={tagged} mode={mode} onMode={() => {}} swarm={swarmAdd.link} />;
 }
 
@@ -166,6 +167,22 @@ test.skipIf(!hasDom)('the add line has no Make this a swarm on an Ask, with one 
   expect(document.querySelector('[data-tag-mode="add"]')).not.toBeNull();
   expect(document.querySelector('[data-tag-make-swarm]')).toBeNull();
   expect(document.body.textContent).not.toMatch(/swarm/i);
+});
+
+test.skipIf(!hasDom)('a linked computer that starts agents from a reply but makes no swarm with them: the add line still makes it one after the Send', async () => {
+  adoptSwarmOn(true);
+  const far = 'msg_01M9MAKESWARM000000000000F';
+  rememberMachine([far], 'ibx_01JZ5Q7M9K2N4P6R8T0V1W3X5Y');
+  try {
+    let sent: (mode: TagMode) => Promise<void> = async () => {};
+    const codex = { ...PI, id: 'new:codex:1', label: 'New Codex', host: 'codex', agent: 'Codex', start: {} } as unknown as TagOption;
+    mount(<AddLine thread={far} starts agents={['ses_claude']} mode="add" tagged={[PI, codex]} onReady={(fn) => (sent = fn)} changed={() => {}} />);
+    await tap(document.querySelector('[data-tag-make-swarm]'));
+    await act(async () => sent('add'));
+    expect(posts.filter((p) => p.includes(`/threads/${far}/swarm/start`))).toHaveLength(1);
+  } finally {
+    resetMachineRoutes();
+  }
 });
 
 /** The thread's linked computer is away: the start is held in the outbox (a 202), on its way, not failed. */
@@ -209,7 +226,7 @@ test.skipIf(!hasDom)('held from the add line: no "Not made a swarm", and the thr
     const failures: string[] = [];
     function Line() {
       const swarmAdd = useSwarmAddLink({ thread_id: ROOT_ID }, [{ session: 'ses_claude' }], () => void (changed += 1), (message) => failures.push(message));
-      sent = swarmAdd.sent;
+      sent = (as) => swarmAdd.sent(!!swarmAddOffer(swarmAdd.link, [PI], as)?.armed);
       return <TagModeNote tagged={[PI]} mode="add" onMode={() => {}} swarm={swarmAdd.link} />;
     }
     mount(<Line />);

@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 
 export const CLAMP_LINES = 8;
 
-export const ClampedCommentBody: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => {
+export const ClampedCommentBody: React.FC<{ children: React.ReactNode; className?: string; lines?: number }> = ({ children, className, lines = CLAMP_LINES }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -23,7 +23,7 @@ export const ClampedCommentBody: React.FC<{ children: React.ReactNode; className
       <div
         ref={ref}
         className={`${className ?? ''}${expanded ? '' : ' overflow-hidden'}`}
-        style={expanded ? undefined : { maxHeight: `${CLAMP_LINES}lh` }}
+        style={expanded ? undefined : { maxHeight: `${lines}lh` }}
         data-comment-body-clamped={expanded ? undefined : ''}
       >
         {children}

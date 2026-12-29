@@ -9,7 +9,7 @@ import { GOAL_KEPT_MAX } from "./coordinator-goal-flags";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 import { GOAL_NOW_MAX, GOAL_QUOTE_MAX, goalLinksOf, goalPicturesOf } from "./coordinator-goal-links";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> --from <message> --name "<question>" --state complete --result "<the answer>" --answer <your reply>\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show "<message/n> [<name>], ..."] [--answer <message>]\ncoordinator ask <key> --answer <message>\ncoordinator ask <key> --show "<message/n> [<name>], ..."\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --pause "<why>"\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> --from <message> --name "<question>" --state complete --result "<the answer>" --answer <your reply>\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show "<message/n> [<name>], ..."] [--answer <message>]\ncoordinator ask <key> --answer <message>\ncoordinator ask <key> --show "<message/n> [<name>], ..."\ncoordinator ask <key> --keep "<why>" [--waits-on <message>/<question>]\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --pause "<why>"\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
@@ -59,7 +59,7 @@ function goalKeptOf(value: unknown): InboxCoordinatorGoalKeep[] {
     .flatMap((k) => {
       if (!k || typeof k !== "object" || typeof k.fact !== "string" || typeof k.at !== "string") return [];
       const why = cleanLine(k.why, COORDINATOR_CAPS.status_line);
-      return why ? [{ fact: k.fact.slice(0, 2000), why, at: k.at }] : [];
+      return why ? [{ fact: k.fact.slice(0, 2000), why, at: k.at, ...(typeof k.waits_on === "string" ? { waits_on: k.waits_on.slice(0, 200) } : {}) }] : [];
     })
     .slice(-GOAL_KEPT_MAX);
 }

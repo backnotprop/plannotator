@@ -306,7 +306,7 @@ test('a thread row: its agent marks are named by every session label', async ({ 
   await clean(page, errors);
 });
 
-test('the @ picker offers named sessions by name, the long one cut; the unnamed one as before; nothing past 390 px', async ({ browser }) => {
+test('the @ picker offers named sessions by name, the long one cut; the unnamed one by its first thread; nothing past 390 px', async ({ browser }) => {
   for (const scheme of ['light', 'dark'] as const) {
     const { page, errors } = await newPage(browser, { colorScheme: scheme });
     const box = await openReply(page, world.ids.t1);
@@ -321,8 +321,8 @@ test('the @ picker offers named sessions by name, the long one cut; the unnamed 
       expect(auth).toContain('…');
       expect(auth.startsWith('Migrate auth')).toBe(true);
       expect(auth.endsWith('to JWTs')).toBe(true);
-      // An unnamed session keeps the words an unnamed session has.
-      await expect(page.locator(`[data-tag-option="${S.plain}"] .ib-tg-on`)).toHaveText(/^Claude Code \(another session( \d+)?\)$/);
+      // An unnamed session goes by the name of its first thread.
+      await expect(page.locator(`[data-tag-option="${S.plain}"] .ib-tg-on`)).toHaveText('Lint config cleanup');
     }
     await shot(page, `01-at-picker-${scheme}`);
     await page.keyboard.press('Escape');
@@ -359,7 +359,7 @@ async function authors(page: Page) {
   return page.locator('section.ib-pane [data-message-article]').evaluateAll((els) =>
     els.map((article) => {
       const name = article.querySelector<HTMLElement>('.ib-fl-nm')!;
-      const agent = name.querySelector<HTMLElement>('[data-author-agent]');
+      const agent = name.querySelector<HTMLElement>('.ib-fl-agent');
       const part = name.querySelector<HTMLElement>('.ib-fl-lbl');
       const fold = article.querySelector<HTMLElement>('[data-fold-head]');
       const box = name.getBoundingClientRect();
@@ -414,35 +414,34 @@ async function expectHeadsFollowName(page: Page) {
   for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeLessThanOrEqual(16);
 }
 
-/** Nothing past its head row or the screen, one line; a label never cuts its agent's name, and is quieter than it. */
+/** Nothing past its head row or the screen, one line; the tool after a name is quieter than it. */
 function expectQuietLabels(list: Awaited<ReturnType<typeof authors>>, width: number) {
   for (const a of list) {
     expect(a.right, `${a.text} stays in its row`).toBeLessThanOrEqual(a.rowRight + 0.5);
     expect(a.right, `${a.text} stays on the screen`).toBeLessThanOrEqual(width);
     expect(a.oneLine, `${a.text} is one line`).toBe(true);
     if (a.label === null) continue;
-    expect(a.agentCut, `the agent's name is never cut: ${a.text}`).toBe(false);
     expect(a.labelColor, 'the label is in the secondary colour').not.toBe(a.agentColor);
     expect(a.labelWeight, 'the label is never bold').toBeLessThanOrEqual(450);
     expect(a.labelSize!, 'the label is no bigger than the name').toBeLessThanOrEqual(a.agentSize!);
   }
 }
 
-test("a thread: each author is its session's name (several sessions) or keeps its agent and adds its label (one); the unnamed session thread looks as it did", async ({ browser }) => {
+test("a thread: each author is its session's name, then its tool; the unnamed session thread looks as it did", async ({ browser }) => {
   const { page, errors } = await newPage(browser);
   if (!BASELINE) {
     await page.goto(`${world.url}#thread=${world.ids.t1}`);
     const pane = page.locator('section.ib-pane');
     await expect(pane.locator('h2.ib-subject')).toBeVisible();
-    await expect(pane.locator('[data-session-name]').first()).toBeVisible();
+    await expect(pane.locator('[data-session-label]').first()).toBeVisible();
     const list = await authors(page);
     // Three sessions wrote here: folded and open heads alike, every agent message leads with its session's name, its
     // agent the mark beside it.
     expect(list.some((a) => a.folded)).toBe(true);
     expect(list.some((a) => !a.folded)).toBe(true);
     const agents = list.filter((a) => a.text !== 'You');
-    expect(agents.map((a) => a.text)).toEqual([STRIPE, DOCS, AUTH, STRIPE]);
-    expect(agents.map((a) => a.agent)).toEqual([null, null, null, null]);
+    expect(agents.map((a) => a.agent)).toEqual([STRIPE, DOCS, AUTH, STRIPE]);
+    expect(agents.map((a) => a.label)).toEqual(Array(4).fill('Claude Code'));
     // The person's reply (when drawn: a read thread folds it into "1 earlier message") is still "You", with no label part.
     for (const you of list.filter((a) => a.text === 'You')) expect(you.label).toBeNull();
     // A screen reader hears the session's name, then its agent, on each fold button.
@@ -451,14 +450,14 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     expectQuietLabels(list, 1440);
     await expectHeadsFollowName(page);
     // The hover says both, the whole name (the tooltip is ui's Tooltip, no native title).
-    await pane.locator('[data-message-article] .ib-fl-nm[data-session-name]').nth(2).hover();
+    await pane.locator('[data-message-article] .ib-fl-nm[data-session-label]').nth(2).hover();
     await expect(page.locator('[data-pn-tooltip]').filter({ hasText: `${AUTH} · Claude Code` })).toBeVisible();
     await shot(page, '03-thread-named-authors');
     await page.mouse.move(0, 0);
     // An open head (its fold button under the row): the name takes the pointer for its hover; a click on it opens its
     // agent's menu (parts/AuthorNameMenu.tsx), Escape closes it, and the rest of the row still folds.
     const openArticle = pane.locator('[data-message-article]:not([data-folded])').filter({ has: page.locator('.ib-fl-hit') }).last();
-    const openName = openArticle.locator('.ib-fl-nm[data-session-name]');
+    const openName = openArticle.locator('.ib-fl-nm[data-session-label]');
     const openId = (await openArticle.getAttribute('data-message-article'))!;
     await openName.hover();
     await expect(page.locator('[data-pn-tooltip]').filter({ hasText: `${STRIPE} · Claude Code` })).toBeVisible();
@@ -470,14 +469,14 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     await openArticle.locator('.ib-fl-hit').click();
     await expect(pane.locator(`[data-message-article="${openId}"]`)).toHaveAttribute('data-folded', '');
 
-    // A named Pi session alone in its thread: "Pi · <its name>" on a one-message thread's open head (no fold button).
+    // A named Pi session alone in its thread: "<its name> · Pi" on a one-message thread's open head (no fold button).
     await page.goto(`${world.url}#thread=${world.ids.t4}`);
     await expect(pane.locator('h2.ib-subject')).toHaveText('CSV export columns');
     await expect(pane.locator('[data-session-label]').first()).toBeVisible();
     const pi = await authors(page);
-    expect(pi.map((a) => [a.agent, a.label])).toEqual([['Pi', PI]]);
-    expect(pi[0]!.text).toBe(`Pi · ${PI}`);
-    expect(pi[0]!.sr).toBe(`Pi (${PI})`);
+    expect(pi.map((a) => [a.agent, a.label])).toEqual([[PI, 'Pi']]);
+    expect(pi[0]!.text).toBe(`${PI} · Pi`);
+    expect(pi[0]!.sr).toBe(`${PI} (Pi)`);
     expectQuietLabels(pi, 1440);
     await expectHeadsFollowName(page);
     await shot(page, '03-thread-named-pi');
@@ -489,16 +488,16 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     await expectHeadsFollowName(mid.page);
     await clean(mid.page, mid.errors);
 
-    // Phones: the same words, the label giving way with "…", nothing past the screen.
+    // Phones: the same words, the tool giving way with "…", nothing past the screen.
     for (const [name, options, width] of [['phone-390', PHONE, 390], ['phone-320', PHONE_320, 320]] as const) {
       const phone = await newPage(browser, options);
       await phone.page.goto(`${world.url}#thread=${world.ids.t1}`);
       const phonePane = phone.page.locator('section.ib-pane');
       await expect(phonePane.locator('h2.ib-subject')).toBeVisible();
       await expect.poll(async () => Math.round((await phonePane.boundingBox())?.x ?? -1), { timeout: 10_000 }).toBe(0);
-      await expect(phonePane.locator('[data-session-name]').first()).toBeVisible();
+      await expect(phonePane.locator('[data-session-label]').first()).toBeVisible();
       const small = await authors(phone.page);
-      expect(small.filter((a) => a.text !== 'You').map((a) => a.text)).toEqual([STRIPE, DOCS, AUTH, STRIPE]);
+      expect(small.filter((a) => a.text !== 'You').map((a) => a.agent)).toEqual([STRIPE, DOCS, AUTH, STRIPE]);
       expectQuietLabels(small, width);
       await shot(phone.page, `03-thread-named-authors-${name}`);
       await clean(phone.page, phone.errors);

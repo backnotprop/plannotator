@@ -178,7 +178,7 @@ export interface SettingsPageProps {
   /** How many threads are archived, for the nav's count; null while unknown. */
   archivedTotal?: number | null;
   /** Settings → Rows' "Your list": the person's newest rows, with the names and away machines the list draws them by. Absent: examples. */
-  rowsPreview?: Pick<RowsSectionProps, 'rows' | 'projectNames' | 'awayMachines'>;
+  rowsPreview?: Pick<RowsSectionProps, 'rows' | 'projectNames' | 'awayMachines' | 'machineNames'>;
   /** The section on screen (`#settings/<section>`); null is `#settings` alone: General, or the list of sections on a phone. */
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */

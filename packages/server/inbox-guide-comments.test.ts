@@ -302,9 +302,9 @@ test("a guided-review comment keeps only the fields the export reads: wrong kind
     expect((await answer.json()) as { code: string; field?: string }).toMatchObject({ code: "validation_error", field: `annotation.${field}` });
   };
 
-  // The global comment's words: 10,000 characters at most.
-  await refusedOn(globalComment({ text: "x".repeat(10_001) }), "text");
-  expect((await post(server, route, { annotation: globalComment({ text: "x".repeat(10_000) }) })).status).toBe(200);
+  // The global comment has words, as many as the person wrote.
+  await refusedOn(globalComment({ text: "  " }), "text");
+  expect((await post(server, route, { annotation: globalComment({ text: "x".repeat(50_000) }) })).status).toBe(200);
   // A global comment is words: no suggestion, no quoted lines, no token, no images, and type "comment".
   await refusedOn(globalComment({ id: "ann-g2", type: "suggestion" }), "type");
   await refusedOn(globalComment({ id: "ann-g2", suggestedCode: "x()" }), "suggestedCode");

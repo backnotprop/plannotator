@@ -15,6 +15,7 @@
  */
 import { open, stat } from "node:fs/promises";
 import { codexRolloutFiles } from "./inbox-codex-wake";
+import { codexRecordFacts, type HostFactsSaid } from "./inbox-host-facts";
 import type { OutsideState } from "./inbox-outside-steps";
 
 const READ_MAX = 1 << 20;
@@ -85,6 +86,8 @@ export interface CodexRolloutsDeps {
   /** The Codex sessions a shown thread's line wants now. */
   wanted(): Iterable<string>;
   take(session: string, events: OutsideEvent[]): void;
+  /** Its model, effort and context, as the lines read say them. */
+  facts?(session: string, said: HostFactsSaid): void;
   now?(): number;
   tickMs?: number;
 }
@@ -112,7 +115,7 @@ export function createCodexRollouts(deps: CodexRolloutsDeps) {
   const turnItem = (item: Raw): Raw | null => {
     switch (item.type) {
       case "CommandExecution":
-        return { type: "commandExecution", command: commandOf(item.command), status: item.status, exitCode: item.exit_code, aggregatedOutput: item.aggregated_output };
+        return { type: "commandExecution", command: commandOf(item.command), commandActions: item.parsed_cmd, cwd: item.cwd, status: item.status, exitCode: item.exit_code, aggregatedOutput: item.aggregated_output };
       case "FileChange":
         return { type: "fileChange", status: item.status, changes: Object.entries(obj(item.changes)).map(([path, change]) => ({ path, diff: str(obj(change).unified_diff) || str(obj(change).content) })) };
       case "McpToolCall":
@@ -145,6 +148,8 @@ export function createCodexRollouts(deps: CodexRolloutsDeps) {
     const kind = str(payload.type);
     const at = Date.parse(str(rec.timestamp));
     const when = Number.isFinite(at) ? at : now();
+    const said = codexRecordFacts(rec);
+    if (said) return deps.facts?.(session, said);
     if (rec.type === "event_msg") {
       if (TURN_START.has(kind)) {
         Object.assign(f, { busy: true, busySince: when, idleSince: null, words: "" });

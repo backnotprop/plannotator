@@ -1,6 +1,6 @@
 /**
- * A wide row's star and counts stand at one x down the list, whatever the row's time says ("9:59 AM", "10:01 AM", a
- * day) and with a delivery tick before it or not. In Chromium and WebKit, against the compiled binary; build it first
+ * A wide row's star and counts stand each at one x down the list, whatever the row's time says ("9:59 AM", "10:01 AM", a
+ * day), with a delivery tick before it or not, and with the other one on the row or not. In Chromium and WebKit, against the compiled binary; build it first
  * (see inbox.spec.ts).
  */
 import { expect, test } from './inbox-test';
@@ -14,14 +14,16 @@ import { NO_BROWSER } from '../helpers/no-browser';
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const NOW = '2026-06-17T18:30:00Z';
-/** What each row says, when that is, and whether a delivery tick stands before it. */
-const ROWS = [
+/** What each row says, when that is, whether a delivery tick stands before it, and what it lacks. */
+const ROWS: { says: string; at: string; tick: boolean; noQuestion?: true; noStar?: true }[] = [
   { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: false },
   { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: true },
   { says: '10:01 AM', at: '2026-06-17T10:01:00Z', tick: true },
   { says: '12:58 PM', at: '2026-06-17T12:58:00Z', tick: true },
   { says: 'Jun 16', at: '2026-06-16T12:00:00Z', tick: true },
   { says: 'May 20', at: '2026-05-20T12:00:00Z', tick: false },
+  { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: false, noQuestion: true },
+  { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: false, noStar: true },
 ];
 
 let agent: SimAgent | undefined;
@@ -54,9 +56,9 @@ test("the star and the counts stand at one x, whatever the rows' times say", asy
   const project = scratchProject(join(root, 'src'), 'ledger');
   const byId = new Map<string, (typeof ROWS)[number]>();
   for (const [i, row] of ROWS.entries()) {
-    const sent = await agent.send({ project_path: project, thread: `row ${i}`, subject: `Row ${i}`, body: ':::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::' });
+    const sent = await agent.send({ project_path: project, thread: `row ${i}`, subject: `Row ${i}`, body: row.noQuestion ? 'Shipped.' : ':::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::' });
     byId.set(sent.thread_id as string, row);
-    await post(`/api/inbox/threads/${sent.thread_id}/pin`, { pinned: true });
+    if (!row.noStar) await post(`/api/inbox/threads/${sent.thread_id}/pin`, { pinned: true });
   }
   const { projects } = (await (await fetch(new URL('/api/inbox/projects', url))).json()) as { projects: { id: string; name: string }[] };
   const ledger = projects.find((p) => p.name === 'ledger')!.id;
@@ -79,21 +81,22 @@ test("the star and the counts stand at one x, whatever the rows' times say", asy
     for (const hash of ['', `#project=${ledger}`]) {
       await page.goto('about:blank');
       await page.goto(`${url}${hash}`);
-      await expect(page.locator('.ib-lbody .ib-row [data-pin-mark]')).toHaveCount(ROWS.length);
+      await expect(page.locator('.ib-lbody .ib-row [data-pin-mark]')).toHaveCount(ROWS.filter((row) => !row.noStar).length);
       await page.evaluate(() => document.fonts.ready);
       const drawn = await page.locator('.ib-lbody .ib-row').evaluateAll((all) =>
         all.map((row) => ({
           id: (row as HTMLElement).dataset.threadId!,
           time: row.querySelector('.ib-t')!.textContent,
           tick: !!row.querySelector('.ib-t .ib-tick'),
-          star: row.querySelector('[data-pin-mark]')!.getBoundingClientRect().right,
-          counts: row.querySelector('.ib-cq')!.getBoundingClientRect().right,
+          star: row.querySelector('[data-pin-mark]')?.getBoundingClientRect().right,
+          counts: row.querySelector('.ib-marks > .ib-qn')?.getBoundingClientRect().right,
         })),
       );
       for (const row of drawn) expect({ says: row.time, tick: row.tick }).toEqual({ says: byId.get(row.id)!.says, tick: byId.get(row.id)!.tick });
       const where = `${hash ? 'one project' : 'every project'}, text ${text_size}: ${JSON.stringify(drawn)}`;
       for (const part of ['star', 'counts'] as const) {
-        const at = drawn.map((row) => row[part]);
+        const at = drawn.flatMap((row) => row[part] ?? []);
+        expect(at.length, `${part}, ${where}`).toBe(ROWS.length - 1);
         expect(Math.max(...at) - Math.min(...at), `${part}, ${where}`).toBeLessThanOrEqual(0.5);
       }
     }

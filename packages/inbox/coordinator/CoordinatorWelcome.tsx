@@ -80,7 +80,7 @@ export function CoordinatorWelcome({ tot = 'release-captain', mark, goal = 'none
 function WorkerRow({ worker, selected, onToggle }: { worker: Worker; selected: boolean; onToggle: () => void }) {
   return (
     <WelcomeTick checked={selected} label={`${worker.name} on ${worker.computer}`} onToggle={onToggle}>
-      <HostMark host={worker.agent} noStatus />
+      <HostMark host={worker.agent} />
       <span className="ib-wc-name">{worker.name}</span>
       <span className="ib-wc-on">{worker.computer}</span>
     </WelcomeTick>
@@ -121,7 +121,7 @@ function WorkerDialog({ ready, unavailable, initial, close, save, notices }: {
         ))}
         {unavailable.map((worker) => (
           <div className="ib-wc-problem" key={workerKey(worker)}>
-            <div><HostMark host={worker.agent} noStatus /> {worker.name} · {worker.problem?.status}</div>
+            <div><HostMark host={worker.agent} /> {worker.name} · {worker.problem?.status}</div>
             <div className="ib-wc-hint">{worker.problem?.fix.split('`').map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)}</div>
           </div>
         ))}
@@ -172,7 +172,7 @@ export function WorkerPicker({ value, onChange, machine, setup, settled, compute
     const used = ready.filter((worker) => picked.has(worker));
     body = (
       <span className="ib-wc-using">
-        <span className="ib-wc-marks" aria-hidden="true">{used.slice(0, 4).map((worker) => <HostMark key={workerKey(worker)} host={worker.agent} noStatus />)}</span>
+        <span className="ib-wc-marks" aria-hidden="true">{used.slice(0, 4).map((worker) => <HostMark key={workerKey(worker)} host={worker.agent} />)}</span>
         {pending ? 'Checking agents…' : used.length ? `Using ${used.length === 1 ? used[0]!.name : `${used.length} agents`}` : 'No agents picked'}
       </span>
     );
@@ -200,7 +200,7 @@ export function WorkerPicker({ value, onChange, machine, setup, settled, compute
           <div className="ib-wc-group">
             <WelcomeTick checked={picked.all || (picked.count ? 'mixed' : false)} label="Use all available agents" onToggle={() => save(picked.all ? [] : picked.selectAll())}>
               <span className="ib-wc-marks" aria-hidden="true">
-                {ready.slice(0, 4).map((worker) => <HostMark key={workerKey(worker)} host={worker.agent} noStatus />)}
+                {ready.slice(0, 4).map((worker) => <HostMark key={workerKey(worker)} host={worker.agent} />)}
               </span>
               {summary}
             </WelcomeTick>

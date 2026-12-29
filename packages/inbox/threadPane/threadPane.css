@@ -100,7 +100,7 @@ button.ib-tp-item:hover .ib-tp-disc { background: var(--muted); }
 .ib-tpane { --ib-tp-me-bg: color-mix(in oklab, var(--success) 86%, black); }
 .ib-tp-me { width: 24px; height: 24px; margin: 0 2px; border-radius: 50%; background: var(--ib-tp-me-bg); color: oklch(0.99 0 0); font-size: 10.5px; font-weight: 700; }
 button.ib-tp-item:hover .ib-tp-me { background: var(--ib-tp-me-bg); }
-.ib-tp-q { font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.4; color: color-mix(in oklch, var(--foreground) 82%, var(--muted-foreground)); overflow-wrap: anywhere; }
+.ib-tp-q { font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.4; color: color-mix(in var(--pn-mix, oklab), var(--foreground) 82%, var(--muted-foreground)); overflow-wrap: anywhere; }
 .ib-tp-a { font-size: var(--ib-fs-15, 15px); font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
 .ib-tp-a.ib-tp-askip { color: var(--muted-foreground); }
 .ib-tp-fromreply { color: var(--primary); }

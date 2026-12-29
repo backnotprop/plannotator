@@ -18,6 +18,7 @@ import {
   INBOX_REDIRECTED_NAME_MAX,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_INSTRUCTION,
   INBOX_WAKES_META_KEY,
   inboxRedirectedLine,
@@ -275,7 +276,7 @@ describe("the Pi and OpenCode wake (agent-link) for a redirected reply", () => {
       expect(lines[2]).toBe(inboxRedirectedLine("Claude Code", sent.id));
       // The details line says what stays open, so the stored body's own sentence stays out of the wake.
       expect(sent.body).toContain("still open");
-      expect(delivered[0]!.text.endsWith(`\n\nGo with backoff.\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+      expect(delivered[0]!.text.endsWith(`\n\nGo with backoff.\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
       let delivery: unknown = null;
       for (let i = 0; i < 100 && !delivery; i++) {
         delivery = (await thread(server, asked.thread_id)).messages.find((m) => m.id === sent.id)?.delivery ?? null;
@@ -347,7 +348,7 @@ describe("the wake's tick while a steer waits for the running turn", () => {
 describe("the asking session's grace", () => {
   test("a session is still there for the grace after its last poll; one never heard from reads as there only while the Inbox is younger than the grace", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const done = await live.pollStarted("ses-a", "claude-code", {});
     done();
     expect(live.askerLive("ses-a")).toBe(true);
@@ -363,7 +364,7 @@ describe("the asking session's grace", () => {
 
   test("MCP activity is presence: a tool call counts for the grace", () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
     expect(live.askerLive("ses-mcp")).toBe(false);
     live.seenOverMcp("ses-mcp");
@@ -376,7 +377,7 @@ describe("the asking session's grace", () => {
 
   test("the re-read of the list follows only a session a row can call ended: not a live poller's MCP call, its window running out, or an agent with no connection", async () => {
     let now = 1_000_000;
-    const store = { hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
+    const store = { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] }, hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
     const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const pollOnce = async () => (await live.pollStarted("ses-wakes", "pi", {}))();
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
@@ -404,7 +405,7 @@ describe("the asking session's grace", () => {
 
   test("after an Inbox restart, a live session on its slowest retry (60 s, then a 1 s tick) is never called ended", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map(), pendingReplies: () => [], handover: { handedTo: () => [] } } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += 60_000 + 1_000;
     expect(live.askerLive("ses-retrying")).toBe(true);
     const done = await live.pollStarted("ses-retrying", "claude-code", {});
