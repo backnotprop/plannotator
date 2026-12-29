@@ -95,9 +95,8 @@ for (const scheme of ['light', 'dark'] as const)
     await priorityView(page);
     await expect(place(page, world.ask)).toHaveText('1');
     await toast(page).locator('[data-toast-undo]').click();
-    // Out of the ranked ones; it still waits on the person, so it is under Waiting on you.
-    await expect(place(page, world.ask)).toHaveCount(0);
-    await expect(row(page, world.ask)).toBeVisible();
+    await expect(row(page, world.ask)).toHaveCount(0);
+    await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing in Priority. Add a thread from its menu.');
     await expect(priorityButton(page)).toHaveAttribute('aria-pressed', 'true');
     await page.locator('[data-view-switch-new]').click();
     await expect(priorityButton(page)).toHaveAttribute('aria-pressed', 'false');
@@ -107,7 +106,7 @@ for (const scheme of ['light', 'dark'] as const)
     await page.reload();
     await priorityView(page);
     await expect(place(page, ranked)).toHaveText('1');
-    await expect(place(page, world.ask)).toHaveCount(0);
+    await expect(row(page, world.ask)).toHaveCount(0);
     await row(page, ranked).click({ button: 'right' });
     await menu(page).getByRole('menuitem', { name: 'Remove from Priority' }).click();
     await expect(toast(page)).toContainText('Removed from Priority');
