@@ -1,10 +1,10 @@
 /** The files on screen: each named to the Inbox with the run steps (runSteps.ts), its news heard on the same event. */
 import { farMachine, keyOf, watchSoon } from './runSteps';
 
-/** A shown file's news (server inbox-file-live.ts): newer text on disk, and whether it is being worked on, for `left` ms yet. */
+/** A shown file's news (server inbox-file-live.ts): newer text on disk, and whether it is being worked on, for `left` ms yet. `reads`: that agent only reads it. */
 export type FileNews =
-  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; left?: number; first?: true }
-  | { state: 'working'; agent?: { host: string; name: string }; left: number; reads?: true; old?: string }
+  | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; reads?: boolean; left?: number; first?: true }
+  | { state: 'working'; agent?: { host: string; name: string }; reads?: boolean; left: number; old?: string }
   | { state: 'still' };
 interface WatchedFile {
   machine: string | null;
@@ -35,13 +35,15 @@ export function watchFile(id: string, machine: string | null, listener: (news: F
 }
 
 /** A frame's news, when it carries any. */
-export function takeFileNews({ launch_id, machine, file: news }: { launch_id?: unknown; machine?: unknown; file?: FileNews }): boolean {
-  if (!news) return false;
+export function takeFileNews({ launch_id, machine, file: said }: { launch_id?: unknown; machine?: unknown; file?: FileNews }): boolean {
+  if (!said) return false;
+  // An older machine does not say whether that agent edits or only reads: nobody is named.
+  const news = 'agent' in said && typeof said.reads !== 'boolean' ? { ...said, agent: undefined } : said;
   const file = files.get(keyOf(String(launch_id), farMachine(typeof machine === 'string' ? machine : null)));
   if (!file) return true;
   if (news.state === 'saved') file.saved = news;
   if (news.state !== 'saved' || !news.first)
-    file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent } : {}), ...(news.state === 'working' && news.reads ? { reads: true } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
+    file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent, reads: news.reads } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
   for (const listener of [...file.listeners]) listener(news);
   return true;
 }

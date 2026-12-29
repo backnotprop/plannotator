@@ -18,6 +18,9 @@ import { articleOf, gutterOf, markBlocks, tickSections, type Marks, type MarksPl
 
 type Agent = { host: string; name: string };
 
+/** The mark stands where the text changes, so it names only who changes it. */
+const editorOf = (news: { agent?: Agent; reads?: boolean }) => (news.reads ? null : (news.agent ?? null));
+
 /** The person is done once nothing held their place for this long. */
 const DONE_MS = 400;
 /** Late parts (coloured code, pictures) may move the page this long after newer text went in: the place is held. */
@@ -398,13 +401,13 @@ export function useLiveFile({ attachment, view, kind, on, blocks, scroll, area, 
       news: (news) => {
         if (news.state === 'still') return endWork();
         if (news.state === 'working') {
-          onWork(news.agent ?? null, news.left);
+          onWork(editorOf(news), news.left);
           if (news.old) name(news.old);
           else if (named !== undefined) unname ??= setTimeout(forget, NAMED_MS);
           at = at?.isConnected ? at : firstShown();
           return placeWork();
         }
-        if (news.left) onWork(news.agent ?? null, news.left);
+        if (news.left) onWork(editorOf(news), news.left);
         else if (!news.first) endWork();
         if (news.sha256 !== now.current.view?.content_sha256 || next || refused) fetchNow(news.sha256);
       },

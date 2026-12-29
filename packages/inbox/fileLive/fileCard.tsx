@@ -20,7 +20,7 @@ interface State {
   file: { sha256: string; size: number; mtime: string } | null;
   agent: Agent | null;
   working: boolean;
-  /** All it did so far is read the file. */
+  /** The agent only reads the file. */
   reads: boolean;
   /** The saves seen while the card was on screen: each one draws once. */
   saves: number;
@@ -64,7 +64,7 @@ export function useFileCard(sent: InboxAttachmentState, on: boolean): FileCard {
       watchFile(id, machineOf(id), (news) => {
         if (news.state === 'still') return rest();
         if (news.state === 'working') return work(news.agent ?? null, news.left, news.reads);
-        if (news.left) work(news.agent ?? null, news.left);
+        if (news.left) work(news.agent ?? null, news.left, news.reads);
         else if (!news.first) rest();
         if (news.sha256 === shown.current) return;
         const { sha256, size, mtime } = news;

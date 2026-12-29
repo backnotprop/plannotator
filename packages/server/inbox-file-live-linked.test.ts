@@ -122,7 +122,7 @@ test("a window here and one on the linked computer hear each save once it is who
     expect(view.content_sha256).toBe(window.saves()[1]!.sha256);
 
     await steps(there, { kind: "edit", id: "toolu_1", path: join(there.folder, "other.md") }, { kind: "edit", id: "toolu_1", path: there.file, old: "Berth 5 is free." });
-    await waitFor("the edit is heard", async () => window.files.some((f) => f.state === "working" && f.old === "Berth 5 is free." && f.agent.host === "claude-code"));
+    await waitFor("the edit is heard", async () => window.files.some((f) => f.state === "working" && f.old === "Berth 5 is free." && f.agent.host === "claude-code" && f.reads === false));
     writeFileSync(there.file, FULL);
     await waitFor("its save names the agent", async () => window.saves()[2]?.agent?.host === "claude-code");
     expect(window.saves()[2]!.left).toBeGreaterThan(30_000);
@@ -143,7 +143,7 @@ test("a window here and one on the linked computer hear each save once it is who
     expect(window.files.map((f) => f.state)).toEqual(["still", "saved"]);
 
     await steps(there, { kind: "tool", id: "toolu_2", name: "Read", input: { file_path: there.file } });
-    await waitFor("a read counts", async () => window.files.some((f) => f.state === "working" && f.old === undefined));
+    await waitFor("a read counts", async () => window.files.some((f) => f.state === "working" && f.reads === true));
     // It only read the file: a save in the same turn may be the person's own, and names nobody.
     for (const [i, name] of ["Berth 1", "Berth 2"].entries()) {
       writeFileSync(there.file, FULL.replace(`${name} is free`, `${name} is taken`));
