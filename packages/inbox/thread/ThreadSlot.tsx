@@ -91,7 +91,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
   return (
     <DiagramThreadScope scope={scope} thread={thread} side={side} showToast={host.showToast} afterWrite={host.afterWrite}>
-      <RegionBoundary name="Thread pane" className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
+      <RegionBoundary name="Thread pane" mendsItself className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
