@@ -2813,6 +2813,8 @@ export interface InboxMessageWire extends InboxMessage {
    * line speaks for both. It never opens folded. Absent when none, and from an older Inbox.
    */
   no_turn?: string[];
+  /** The same for the sessions whose connection took it and will never deliver it, under later messages: not delivered; it may move. */
+  stuck?: string[];
   /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)
@@ -5182,6 +5184,8 @@ export type InboxDraftStatus = "live" | "ended" | "none";
 export interface InboxComposeSession {
   /** A coordinator launched this session. New message offers it only in search. */
   coordinator_started?: true;
+  /** Not connected: the Inbox started it, and a message wakes or starts it. Additive. */
+  started?: true;
   session: string;
   host: string;
   started_at: string;

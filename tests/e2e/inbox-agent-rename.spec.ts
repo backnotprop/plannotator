@@ -7,11 +7,11 @@
  *  2. The name shows on the row at once, in a second window without a reload (`event: agent-faces`), and after a
  *     reload (the Inbox keeps it in agent-faces.json, beside the agent's face).
  *  3. ⋯ opens the same menu; Reset name goes back to the agent's own name, everywhere.
- *  4. New message…, first on the menu of a live agent: New message opens with that agent in To and the cursor in the
+ *  4. New thread…, first on the menu of a live agent: New thread opens with that agent in To and the cursor in the
  *     message.
  *
  * The agent writes through `plannotator inbox mcp` as a session that polls the bridge, as the mod does: a session
- * heard only over MCP is not live (To does not list it), so its menu has no New message….
+ * heard only over MCP is not live (To does not list it), so its menu has no New thread….
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -118,9 +118,9 @@ test('a right-click renames an agent with the project field; the name shows in a
   const own = await open(page);
   expect(own.trim().length).toBeGreaterThan(0);
 
-  // The menu at the pointer: New message… (a live agent), then Rename… alone, as a project with no name of its own.
+  // The menu at the pointer: New thread… (a live agent), then Rename… alone, as a project with no name of its own.
   await agentRow(page).locator('.ib-proj').click({ button: 'right' });
-  await expect(menuItems(page)).toHaveText(['New message…', 'Rename…']);
+  await expect(menuItems(page)).toHaveText(['New thread…', 'Rename…']);
   await page.locator('[data-agent-menu] [data-agent-action="rename"]').click();
   const field = agentRow(page).locator('input.ib-proj-rename');
   await expect(field).toBeFocused();
@@ -152,7 +152,7 @@ test('a right-click renames an agent with the project field; the name shows in a
   // ⋯ opens the same menu, now with Reset name.
   await agentRow(page).hover();
   await agentRow(page).locator('[data-agent-more]').click();
-  await expect(menuItems(page)).toHaveText(['New message…', 'Rename…', 'Reset name']);
+  await expect(menuItems(page)).toHaveText(['New thread…', 'Rename…', 'Reset name']);
   await page.locator('[data-agent-menu] [data-agent-action="reset"]').click();
   await expect(rowName(page)).toHaveText(own);
   await expect(rowName(other)).toHaveText(own);
@@ -160,12 +160,12 @@ test('a right-click renames an agent with the project field; the name shows in a
   await page.close();
 });
 
-test("a right-click's New message… opens New message with that agent in To and the cursor in the message", async () => {
+test("a right-click's New thread… opens New thread with that agent in To and the cursor in the message", async () => {
   const page = await world.context.newPage();
   await open(page);
   const session = await agentRow(page).getAttribute('data-sidebar-agent');
   await agentRow(page).locator('.ib-proj').click({ button: 'right' });
-  await expect(menuItems(page).first()).toHaveText('New message…');
+  await expect(menuItems(page).first()).toHaveText('New thread…');
   await page.locator('[data-agent-menu] [data-agent-action="message"]').click();
   const dialog = page.locator('dialog[data-compose]');
   await expect(dialog.locator(`[data-compose-to="${session}"]`)).toBeVisible();

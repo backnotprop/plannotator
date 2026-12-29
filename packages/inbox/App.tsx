@@ -601,11 +601,11 @@ function Inbox() {
    */
   const [compose, setCompose] = useState<ComposeRequest | null>(null);
   const composeOpener = useRef<HTMLElement | null>(null);
-  /** New message opened from an older machine's Update ("Start an agent on <machine>"): its Send tells that machine's row it was asked. */
+  /** New thread opened from an older machine's Update ("Start an agent on <machine>"): its Send tells that machine's row it was asked. */
   const machineAskCompose = useRef<{ request: ComposeRequest; machine: string } | null>(null);
   /** Where focus goes once compose closes or a draft row goes: the opener, else `focusFallback(next)`. */
   const pendingFocus = useRef<{ opener: HTMLElement | null; next: string | null } | null>(null);
-  /** New message's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
+  /** New thread's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
   const { drafts, replies: replyDrafts } = useDrafts();
   const setDrafts = useCallback((change: (drafts: DraftView[]) => DraftView[]) => changeDrafts(queryClient, change), [queryClient]);
   /**
@@ -945,7 +945,7 @@ function Inbox() {
     rereadDecisions(decisionWatch.current, refreshDecisions);
     settleChanged(next, snoozeChangedRows);
   }, [refreshList, flushNotifications, refreshDecisions, settleChanged]);
-  const refreshPriority = useCallback(() => (because('priority'), refreshList(false)), [refreshList]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A New message scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
+  const refreshPriority = useCallback(() => (because('priority'), refreshList(false)), [refreshList]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A new thread scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
 
   /** Each pane's thread reads and open (panes/paneReads.ts). Seen on sight: a look's `through` rises once the server took it. */
   const paneReads = usePaneReads({ client: queryClient, route: routeRef, read: readThread, drawReady: threadDrawReady, latest: () => latestRef.current, firstList: () => firstList.current!, filesSignals }, panes);
@@ -2101,7 +2101,7 @@ function Inbox() {
     focusAfterOpen();
   };
   // ── Compose: a new message to a connected agent (compose/ComposeDialog.tsx) ──
-  // The Launch tip (compose/launchTip.ts, its claim data/actions/launchTip.ts). A plain New message that never
+  // The Launch tip (compose/launchTip.ts, its claim data/actions/launchTip.ts). A plain New thread that never
   // reached the tip (To opened first) leaves it for the next one.
   const { spent: launchTipSpent, tip: launchTip } = useLaunchTipClaim();
   const openCompose = (request: ComposeRequest, opener?: HTMLElement | null) => {
@@ -2110,7 +2110,7 @@ function Inbox() {
     toasts.dismissWhere((toast) => toast.action?.label === 'Reopen');
     setCompose(request);
   };
-  // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
+  // A new thread pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
   useEffect(() => {
     if (!compose || ComposeDialog.part.isLoaded()) return;
     return holdPress('compose', compose);
@@ -2120,7 +2120,7 @@ function Inbox() {
     if (again) openCompose(again);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window starts
   }, []);
-  // A failed clone's Change the URL (E5, from its run line): New message with the URL in the folder menu's filter.
+  // A failed clone's Change the URL (E5, from its run line): New thread with the URL in the folder menu's filter.
   useEffect(() => {
     const onClone = (event: Event) => {
       const detail = (event as CustomEvent<ComposeCloneRequest>).detail;
@@ -2143,10 +2143,10 @@ function Inbox() {
   };
   /**
    * Focus somewhere real once what had it is gone: the draft row named, else
-   * the Drafts heading, else a New message button. Never left on the page.
+   * the Drafts heading, else a New thread button. Never left on the page.
    */
   const focusFallback = (draftId: string | null) => {
-    // The Drafts page is the page on screen when it has these; the New message
+    // The Drafts page is the page on screen when it has these; the New thread
     // buttons are several (sidebar, a phone's list header), so the shown one.
     const row = draftId ? document.querySelector<HTMLElement>(`[data-draft-id="${CSS.escape(draftId)}"] .ib-draft-open`) : null;
     if (row) return row.focus();
@@ -3196,7 +3196,7 @@ function Inbox() {
           else focusSoon(['.ib-spage h1']);
         },
       },
-      // C (item 4): the sidebar pencil's New message; focus goes back to where it was when it closes.
+      // C (item 4): the sidebar pencil's New thread; focus goes back to where it was when it closes.
       // G P, G D and C (keyboard/appKeys.ts has their gates).
       ...newPageKeys(() => ({ page: routeRef.current.page, ...pagesRef.current }), {
         goPulls: () => {
@@ -4081,12 +4081,12 @@ function Inbox() {
     tourForwarded.current = true;
     dispatchTour({ type: 'forward', realAnswer: tourReal, fixture: tourFixture }, { focusCoach: true });
   }, [tourFixture, tourReal, dispatchTour]);
-  /** New message in the tour's sidebar: live on step 9 until its Send; before it the coach says when, after it where the thread is. */
+  /** New thread in the tour's sidebar: live on step 9 until its Send; before it the coach says when, after it where the thread is. */
   const openTourComposeOrNudge = useCallback(
     (opener: HTMLElement) => {
       if (tourState.step === TOUR_COMPOSE_STEP && tourState.compose === 'sent') nudgeTour('Your thread is started; it’s in the list.');
       else if (tourState.step === TOUR_COMPOSE_STEP) openTourCompose(opener);
-      else nudgeTour('New message comes later in the tour, at step 9.');
+      else nudgeTour('New thread comes later in the tour, at step 9.');
     },
     [tourState.step, tourState.compose, openTourCompose, nudgeTour],
   );
@@ -4378,7 +4378,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New message's page (compose/LaterThread.tsx) reads no thread.
+        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New thread's page (compose/LaterThread.tsx) reads no thread.
           ? 'thread'
           : 'list'
       : route.page;
@@ -5334,7 +5334,7 @@ function Inbox() {
                 : leave({ page: 'inbox', project: null, machine: machineId, thread: null })
             }
             // The Agents section (approval "inbox-agents-section"): an agent filters the list to its threads, as a machine does (a second click shows
-            // everything again); Add agent is New message with a new session chosen (plain New message where nothing can start here); Add machine, Settings → Machines.
+            // everything again); Add agent is New thread with a new session chosen (plain New thread where nothing can start here); Add machine, Settings → Machines.
             agentRows={windowRows}
             // Picked: its list, as a machine's (no thread open). Cleared: everything, the thread on screen kept.
             onAgentFilter={(agentId) =>
@@ -5357,7 +5357,7 @@ function Inbox() {
             onAgentDelete={askAgentDelete}
             onProjectPicture={setProjectPicture}
             onProjectCombine={async (pair) => (await combineProjects([pair])) === null}
-            // "+" on a project row (F1-F7): while agents can be started from New message.
+            // "+" on a project row (F1-F7): while agents can be started from New thread.
             onProjectNewSession={plusOn ? (projectId, machine) => openCompose({ start: { projectId, machine, agent: composeLastAgent } }) : undefined}
             // Hidden on a row that can't start anything: no agent on that machine, launch off there, or its folder gone.
             projectCanStart={(project, machine, machineLaunch, asleep) => {

@@ -27,6 +27,6 @@ export function runningChoices(model: Pick<ComposeSessionsModel, 'projects'>, co
   const theirs = new Set(others.flatMap((c) => c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
   const own = new Set(coordinator.managed.filter(isLiveEntry).map((m) => m.thread_id));
   return composeTargets(model.projects)
-    .filter((t) => !agents.has(t.session) && !isInboxCloudHost(t.host) && !t.inbox_off && !(t.last_thread && theirs.has(t.last_thread.id)))
+    .filter((t) => !agents.has(t.session) && !isInboxCloudHost(t.host) && !t.inbox_off && !t.started && !(t.last_thread && theirs.has(t.last_thread.id)))
     .map((target) => ({ target, worksOn: target.last_thread && own.has(target.last_thread.id) ? target.last_thread.id : null }));
 }

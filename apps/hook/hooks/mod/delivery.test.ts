@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { DEFAULT_ANNOTATE_APPROVED_WITH_NOTES_PROMPT, DEFAULT_REVIEW_APPROVED_PROMPT, DEFAULT_REVIEW_APPROVED_WITH_NOTES_PROMPT } from '@plannotator/shared/prompts'
 import {
   deliveryFor,
+  feedbackAgainText,
+  feedbackMidTurnText,
   LEGACY_ANNOTATE_APPROVED_WITH_NOTES_HEADING,
   LEGACY_ANNOTATE_NO_FEEDBACK_TEXTS,
   LEGACY_REVIEW_APPROVED_TEXT,
@@ -11,6 +13,7 @@ import {
   parseHostResult,
   type HostResultRecord,
 } from './delivery'
+import { buildReviewOutput } from '../../server/review-output'
 import { splitShellWords } from './shell-words'
 import { ANNOTATE_NO_FEEDBACK_SENTENCE } from '../../../../packages/editor/annotateSubmission'
 import { exportMessageAnnotations } from '@plannotator/ui/utils/parser'
@@ -25,6 +28,22 @@ describe('deliveryFor', () => {
   test('feedback is submitted with one line naming subject and outcome, the message unchanged', () => {
     const delivery = deliveryFor(record({ annotationCount: 3, message: '# Markdown Annotations\n\nfix it' }), CONTEXT)
     expect(delivery).toEqual({ action: 'submit', text: 'Plannotator: notes.md — Feedback · 3 comments.\n\n# Markdown Annotations\n\nfix it' })
+  })
+
+  // A code review asks Claude to discuss its findings before it changes code: our own lines around it, first or
+  // last, must not tell Claude to change anything.
+  test('what the mod adds to a code review that reaches a working Claude leaves the review its say', () => {
+    const { decision, message } = buildReviewOutput({ approved: false, feedback: '# Code Review Feedback\n\n## a.ts\n\nOff by one.', annotations: [{}] }, 'claude-code', {})
+    expect(message).toContain('Do not change any code until')
+    const delivery = deliveryFor(record({ surface: 'review', decision, message }), CONTEXT)
+    if (delivery.action !== 'submit') throw new Error('a review with feedback is submitted')
+    for (const text of [feedbackMidTurnText('a.ts', delivery.text), feedbackAgainText([{ review: 'a.ts', text: delivery.text }])]) {
+      // The review's own ending stays the last word.
+      expect(text).toEndWith(delivery.text)
+      const ours = text.slice(0, -delivery.text.length)
+      expect(ours).not.toMatch(/\b(work it in|do now|not done|change|edit|fix|apply|address|implement|update)/i)
+      expect(ours).toContain('as it asks')
+    }
   })
 
   test('Done, LGTM and Close never start a turn', () => {

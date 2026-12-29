@@ -3383,8 +3383,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   useEffect(() => {
     const handle = viewerRef.current;
     const prev = prevAnnotationsRef.current;
+    // If the worker-pool gate still hides CodeView, retain the old snapshot; workerPoolReady replays this sync.
+    if (handle == null) return;
     prevAnnotationsRef.current = annotations;
-    if (handle == null || prev === annotations) return;
+    if (prev === annotations) return;
 
     const signatures = (list: CodeAnnotation[]) => {
       const map = new Map<string, string>();
@@ -3428,7 +3430,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         syncItemAnnotations(path, itemId, annotations, aiMessages);
       }
     }
-  }, [annotations, aiMessages, prUrl, prDiffScope, filePathToItemIds, syncItemAnnotations]);
+  }, [annotations, aiMessages, prUrl, prDiffScope, filePathToItemIds, syncItemAnnotations, workerPoolReady]);
 
   // AI answers stream independently of review annotations. Any message change
   // republishes only the files represented by the previous or next message set;

@@ -26,7 +26,7 @@ import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_CONDUCTOR_HOST, INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -143,6 +143,7 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
       idle_since: time(s.idle_since),
       taggable: s.taggable === true,
       ...(s.started === true ? { started: true as const } : {}),
+      ...(s.resting === true ? { resting: true as const } : {}),
       ...(s.send_now === true ? { send_now: true } : {}),
       ...(s.inbox_off === true ? { inbox_off: true } : {}),
       owner: false,
@@ -237,7 +238,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     }
     const members = store.farSessions(threadId);
     return peers.flatMap((peer) =>
-      (agents.get(peer.id)?.rows ?? []).map((row) => ({
+      (agents.get(peer.id)?.rows ?? []).filter((row) => !row.resting).map((row) => ({
         ...row,
         owner: row.session === owner,
         wrote_thread: writers.has(row.session) && members.get(row.session)?.machine === peer.id,
@@ -291,7 +292,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /**
    * The reply route's tags: the ones for another computer (`farMachineOf`) resolved here against that computer's
    * agents, the rest by `local` (inbox-sessions.ts `tagTargets`, its refusals unchanged), in the order typed. `keepEnded` as there.
-   * `swarm`: for a swarm, which takes no agent a linked computer wakes only because it started it (`started`).
+   * `swarm`: for a swarm, which takes no agent in Conductor's cloud.
    */
   const targets = (value: unknown, local: (value: unknown) => InboxTag[], keepEnded = false, swarm = false): InboxTag[] => {
     if (!Array.isArray(value)) return local(value);
@@ -306,7 +307,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const item = raw as Record<string, unknown>;
       const session = item.session;
       const peer = deps.peers().find((p) => p.id === machine);
-      const row = peer && takes(peer) ? agents.get(machine)?.rows.find((r) => r.session === session && !(swarm && r.started) && (item.host === undefined || item.host === null || item.host === r.host)) : undefined;
+      const row = peer && takes(peer) ? agents.get(machine)?.rows.find((r) => r.session === session && !(swarm && r.host === INBOX_CONDUCTOR_HOST) && (item.host === undefined || item.host === null || item.host === r.host)) : undefined;
       const label = typeof item.label === "string" ? { label: item.label } : {};
       if (!row) {
         const host = typeof item.host === "string" ? item.host : null;

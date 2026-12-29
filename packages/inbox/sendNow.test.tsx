@@ -281,6 +281,16 @@ for (const [what, value, body] of [
   });
 }
 
+test.skipIf(!hasDom)('a reply its session will never deliver keeps its line under a later delivered one, with Send to another session and no Try again', async () => {
+  const value = lostThread([{}, {}, {}, WENT], {}, null);
+  const el = await render({ ...value, messages: value.messages.map((m) => (m.id === REPLY ? { ...m, stuck: ['ses_a'] } : m)) });
+  const own = el.querySelector(`[data-message-article="${REPLY}"]`) as HTMLElement;
+  expect(own.querySelector('[data-delivery]')?.getAttribute('data-delivery')).toBe('undelivered');
+  expect(own.textContent).toContain('Not delivered. Claude Code stopped while it was taking this, so it may not have it.');
+  expect(own.querySelector('[data-try-again]')).toBeNull();
+  expect(own.querySelectorAll('[data-readdress-open]')).toHaveLength(1);
+});
+
 test.skipIf(!hasDom)('a reply said not run while its thread is open: the row has the thread read again, and the folded reply opens with its line', async () => {
   const pane = (value: InboxThread, lost: string[] | null) => (
     <ThreadPane thread={value} sent={null} onQuestions={() => {}} onChanged={async () => void (reads += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}

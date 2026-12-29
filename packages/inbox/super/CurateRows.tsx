@@ -48,7 +48,7 @@ function useCurateSessions(): ComposeSessionsModel | null {
 }
 
 /** The sessions Runs as offers: live, and ones the Inbox can wake (not Inbox off, not a cloud agent). */
-export const wakeableTargets = (model: ComposeSessionsModel | null) => composeTargets(model?.projects ?? []).filter((t) => !t.inbox_off && !isCloudTarget(t));
+export const wakeableTargets = (model: ComposeSessionsModel | null) => composeTargets(model?.projects ?? []).filter((t) => !t.inbox_off && !t.started && !isCloudTarget(t));
 
 const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 

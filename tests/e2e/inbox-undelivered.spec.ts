@@ -509,8 +509,8 @@ test('Take back on a thread\'s first message closes the thread it deleted: the w
   expect(look.ok).toBe(true);
   await page.goto(world.url);
   await page.reload();
-  await page.getByRole('button', { name: /^New message/ }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'New message' });
+  await page.getByRole('button', { name: /^New thread/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'New thread' });
   await dialog.locator('[data-compose-to]').first().click();
   await page.locator(`[data-compose-session="${session}"]`).click();
   await dialog.locator('textarea').first().fill(words);

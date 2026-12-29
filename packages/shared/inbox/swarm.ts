@@ -35,7 +35,7 @@ const JOIN_GHOST_CHARS = 400;
 /** Every line an agent reads from `plannotator inbox swarm` (DRAFT, awaiting the owner). */
 export const SWARM_WORDS = {
   off: "Swarm is off in this Inbox. The person turns it on in Settings → Capabilities, or asks you to run: plannotator inbox capability swarm on",
-  notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New message.`,
+  notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New thread.`,
   turnedOff: (thread: string) => `The person turned off the swarm of thread ${thread}.`,
   notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
   several: (threads: string[]) => `You are in ${threads.length} swarms: add --thread <id> (one of ${threads.join(", ")}).`,
@@ -333,7 +333,7 @@ export function markGhostSeen(store: InboxStore, threadId: string): void {
   if (swarm) store.writeSwarm({ ...swarm, person_seen_at: new Date().toISOString() });
 }
 
-/** The sessions the thread is addressed to (New message's `to` and every tag the person gave), each once. */
+/** The sessions the thread is addressed to (New thread's `to` and every tag the person gave), each once. */
 function addressed(store: InboxStore, threadId: string): { session: string; host: string | null; name: string; machine: string | null }[] {
   const out = new Map<string, { session: string; host: string | null; name: string; machine: string | null }>();
   for (const id of store.threadMessageIds(threadId)) {
