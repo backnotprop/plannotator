@@ -15,7 +15,11 @@ export interface NewAgent extends TagOption {
   start: { agent: LaunchAgent; folder: Folder; at: number; folders: readonly Folder[]; home: string; asleep: boolean };
 }
 
+export const START_NOT_HERE = 'A new agent in your words can’t be started here now. Remove it, or try again in a moment.';
+
 export interface StartToSend {
+  /** Its row in the list: a draft the words come back to tags it again. */
+  id: string;
   label: string;
   launch: { agent: string; project_id: string; model?: string; effort?: string; primary_agent?: string };
 }
@@ -74,6 +78,6 @@ export function startsToSend(ids: readonly string[], options: readonly TagOption
     if (!option || !isNewAgent(option)) return [];
     const { agent, folder } = option.start;
     const last = agent.choices?.last;
-    return [{ label: option.label, launch: { agent: agent.agent, project_id: folder.id, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } }];
+    return [{ id, label: option.label, launch: { agent: agent.agent, project_id: folder.id, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } }];
   });
 }

@@ -20,11 +20,14 @@ export function laterPutBack(store: InboxStore, record: InboxLater, now: () => D
     const kept = store.replyDraft(record.thread_id);
     const both = words.trim() !== "" && !!kept?.body.trim();
     const shift = both ? words.length + 2 : 0;
+    const { tags, starts } = record.request as { tags?: unknown; starts?: unknown };
+    const picked = [...(Array.isArray(tags) ? tags : []), ...(Array.isArray(starts) ? starts.map((s) => ({ session: s?.id, label: s?.label })) : []), ...(kept?.tags ?? [])];
     store.saveReplyDraft(record.thread_id, {
       base: kept?.updated_at ?? null,
       body: both ? `${words}\n\n${kept!.body}` : words.trim() !== "" ? words : (kept?.body ?? ""),
       files: [...filesOf(record.request), ...(kept?.files ?? []).map((file) => ({ upload_id: file.upload_id, ...(file.pasted ? { pasted: { ...file.pasted, at: file.pasted.at + shift } } : {}) }))],
       mentions: [...mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
+      tags: picked,
       all_files: true,
     });
     return;

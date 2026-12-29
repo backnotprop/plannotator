@@ -1265,13 +1265,14 @@ export interface InboxMessage {
   launch?: InboxLaunchRecord;
   /**
    * On the message that carries a reply's words to a new agent it started (`@New Claude Code` in the reply box): the
-   * reply, and the label its words name the agent by. The window draws it as that agent's line under the reply.
+   * reply, the label its words name the agent by, and its row in the `@` list (`id`), which a draft tags it by. The
+   * window draws it as that agent's line under the reply.
    */
-  started_with?: { reply: string; label: string };
+  started_with?: { reply: string; label: string; id?: string };
   /** On the wire only: how a `started_with` agent's start stands. */
   start_run?: InboxRun | null;
-  /** In the window only: the agents this reply started, off their `started_with` messages. */
-  started?: { label: string; host: string | null; session: string }[];
+  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
+  started?: { label: string; host: string | null; session: string; has?: true }[];
   /** A routine's run divider or skip line (inbox-scheduled-types.ts). A divider also carries its run's `launch`. */
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */

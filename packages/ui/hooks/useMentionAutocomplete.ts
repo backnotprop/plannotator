@@ -109,7 +109,11 @@ export function useMentionAutocomplete(options: {
     const found = mentionTrigger(text, caret, source?.names ?? false);
     if (!found || !source?.match) return found;
     const typed = text.slice(found.from, caret);
-    return /^@\s/u.test(typed) || tagged.some((person) => typed.startsWith(`${mentionToken(person)} `)) ? null : found;
+    const past = (person: MentionPerson) => {
+      const token = mentionToken(person);
+      return typed.startsWith(token) && /^[^\p{L}\p{N}_-]/u.test(typed.slice(token.length));
+    };
+    return /^@\s/u.test(typed) || tagged.some(past) ? null : found;
   }, [enabled, text, caret, source?.names, source?.match, tagged]);
 
   // A token the author deleted stops being a tag, so the body and the

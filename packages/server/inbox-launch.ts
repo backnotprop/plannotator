@@ -2777,7 +2777,7 @@ ${result.text}`);
   };
 
   /** Delete: the session is stopped and removed, with the launch's own folder; its thread stays. One at a time per launch. */
-  const deleteLaunch = async (root: InboxMessage, host: LaunchHost): Promise<Record<string, unknown>> => {
+  const deleteLaunch = async (root: InboxMessage, host: LaunchHost, mustEnd = false): Promise<Record<string, unknown>> => {
     const launch = root.launch!;
     const under = deleting.get(launch.id);
     if (under) return under;
@@ -2797,6 +2797,7 @@ ${result.text}`);
       if (launch.session_ref && !inRex) {
         await settleDeliveries(launch.id);
         const stop = await host.stop(launch.session_ref);
+        if (mustEnd && stop.exitCode !== 0 && host.processEnded?.(launch.session_ref) !== true) throw new Error(`stop ${stop.exitCode}: ${stop.text.trim().slice(0, 200)}`);
         // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
         const rm = launch.adopted_session ? null : await host.remove(launch.session_ref);
         log(`Inbox launch ${launch.id}: deleted (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
@@ -4359,6 +4360,43 @@ ${result.text}`);
       if (isAppOwned(root.launch!) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
       store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
       return async () => void (await deleteLaunch(root, host));
+    },
+
+    /**
+     * The agents a reply started, as it is taken back: all are called off in this step and ended, or it throws and
+     * each has its line again, an ended one with Try again. Answers how to undo it, for a take-back refused after all.
+     */
+    async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
+      const starts = messageIds.flatMap((id) => {
+        const root = store.message(id);
+        if (!root?.launch || root.launch.deleted_at) return [];
+        const host = hostOf(root.launch);
+        if (!host) throw new InboxError("cannot_take_back", "A new agent it started can't be stopped from here. Nothing was taken back.");
+        // One that ended or failed has nothing left to stop.
+        const mustEnd = !root.launch.error && !ENDED_RUNS.has(runOfRoot(root)?.state ?? "working");
+        return [{ root, host, mustEnd }];
+      });
+      const at = new Date(now()).toISOString();
+      for (const { root } of starts) store.settleLaunch(root.id, { deleted_at: at });
+      options.onChange();
+      const ended = await Promise.allSettled(
+        starts.map(async ({ root, host, mustEnd }) => {
+          // Delete leaves one in Rex to Rex: here its tab is closed first.
+          if (mustEnd && root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
+          await deleteLaunch(root, host, mustEnd);
+        }),
+      );
+      const restore = () => {
+        starts.forEach(({ root }, i) => store.settleLaunch(root.id, { deleted_at: null, error: ended[i]!.status === "fulfilled" ? { code: "failed", text: "Take back stopped it.", at } : (root.launch!.error ?? null) }));
+        options.onChange();
+      };
+      const failed = ended.find((one) => one.status === "rejected");
+      if (failed) {
+        log(`Inbox: a take-back's new agent was not ended: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`);
+        restore();
+        throw new InboxError("cannot_take_back", "A new agent it started could not be stopped, so nothing was taken back. Try again.");
+      }
+      return restore;
     },
 
     /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */
