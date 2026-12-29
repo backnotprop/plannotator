@@ -21,7 +21,7 @@ const TAIL = ' and ships once that one is done.';
 const WHOLE = `${HEAD}the release${TAIL}`;
 
 interface Handle {
-  highlightRange(range: Range, mode?: 'comment'): void;
+  highlightRange(range: Range, mode?: 'comment' | 'redline'): void;
   removeHighlight(id: string): void;
 }
 
@@ -72,13 +72,14 @@ async function draw(name: HookName) {
   return {
     line,
     render,
-    async mark(from: string, to = from): Promise<string> {
+    /** `redline` is saved at once; a comment is a draft until it is sent, and goes when another begins. */
+    async mark(from: string, to = from, mode: 'comment' | 'redline' = 'comment'): Promise<string> {
       const before = new Set([...line.querySelectorAll<HTMLElement>('mark')].map((m) => m.dataset.highlightId));
       const range = document.createRange();
       range.setStart(...textAt(from));
       const [end, at] = textAt(to);
       range.setEnd(end, at + to.length);
-      await act(async () => handle.current!.highlightRange(range, 'comment'));
+      await act(async () => handle.current!.highlightRange(range, mode));
       return [...line.querySelectorAll<HTMLElement>('mark')].map((m) => m.dataset.highlightId!).find((id) => !before.has(id))!;
     },
     unmark: (id: string) => act(async () => handle.current!.removeHighlight(id)),
@@ -118,14 +119,19 @@ for (const name of ['useAnnotationHighlighter', 'useAnnotationHighlighterTouchOf
       });
     }
 
-    test.skipIf(!hasDom)('one of two highlights on the same words taken off leaves the other, and a link drawn again keeps the line', async () => {
+    test.skipIf(!hasDom)('one of two saved highlights on the same words taken off leaves the other, and a link drawn again keeps the line', async () => {
       const { line, render, mark, unmark, marked } = await draw(name);
-      await mark('ships once that');
-      const second = await mark(' and ', 'one is');
+      const first = await mark('ships once that', 'ships once that', 'redline');
+      const second = await mark(' and ', 'one is', 'redline');
+      expect(marked()).toBe(' and ships once that one is');
       await unmark(second);
       expect(marked()).toBe('ships once that');
       await render(true);
       expect(line.textContent).toBe(WHOLE);
+      await unmark(first);
+      expect(marked()).toBe('');
+      await render(false, ' and is out.');
+      expect(line.textContent).toBe(`${HEAD}the release and is out.`);
     });
   });
 }
