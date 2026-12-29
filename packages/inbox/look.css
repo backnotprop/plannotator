@@ -119,6 +119,9 @@
     gap: 4px;
     & > .ib-vsw { flex: 1; min-width: 0; padding: 0; }
     & .ib-vsw-set { flex: 0 1 auto; padding-left: 0; }
+    /* Beside a thread: room for five words and the ↻ before the funnel. */
+    .ib-narrow > & .ib-vsw-set { gap: 12px; padding-right: 14px; }
+    .ib-narrow > & .ib-vsw-re { margin: 0 -4px; }
     &:has(> .ib-vsw) > .ib-lhead-h { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
     &:has(> .ib-lhead-h :focus-visible) .ib-vsw-re { display: inline-flex; opacity: 1; outline: 2px solid var(--ring); outline-offset: 3px; }
   }
