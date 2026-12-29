@@ -33,15 +33,16 @@ export function newAgent(start: NewAgent['start']): NewAgent {
 }
 
 /**
- * What the list can start for this thread: each agent its computer starts, in the thread's folder (the thread's own
- * kind first), and one more of a kind for each already `picked`. One picked in another folder is there by its id.
+ * What the list can start for this thread: each agent its computer starts, in the thread's folder (the kind last started
+ * there first, then the thread's own), and one more of a kind for each already `picked`. One picked in another folder is there by its id.
  */
 export function newAgents(block: InboxComposeLaunch | null | undefined, project: { id: string; root: string | null }, ownerHost: string | null, picked: readonly string[], asleep = false): NewAgent[] {
   if (!block) return [];
   const folders = block.projects.filter((p) => p.exists);
   const home = folders.find((p) => p.id === project.id || p.root === project.root);
   if (!home) return [];
-  const agents = [...block.agents].sort((a, b) => Number(b.agent === ownerHost) - Number(a.agent === ownerHost));
+  const first = (agent: string) => (agent === block.last_agent ? 2 : agent === ownerHost ? 1 : 0);
+  const agents = [...block.agents].sort((a, b) => first(b.agent) - first(a.agent));
   const asked = picked.filter(isStartRow).map((id) => {
     const [, agent, at, folder = home.id] = id.split(':');
     return { agent, at: Number(at), folder };

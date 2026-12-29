@@ -28,16 +28,18 @@ const find = (query: string, picked: string[] = []) => atList([...rows, ...start
 
 describe('the @ list', () => {
   test('a name that starts so, then a word of one, then letters inside one; words in any order', () => {
-    expect(find('fire')).toEqual(['Firefox sign-in', 'Wild fire drill', 'Campfire notes', 'New Claude Code']);
+    expect(find('fire')).toEqual(['Firefox sign-in', 'Wild fire drill', 'Campfire notes', 'New Claude Code', 'New Codex']);
     expect(find('spaces deploy')[0]).toBe('Deploy the site');
     expect(find('deploy spaces')[0]).toBe('Deploy the site');
     expect(find('codex')).toEqual(['Fix export', 'New Codex']);
-    expect(find('pricing')).toEqual(['Antigravity', 'New Claude Code']);
+    expect(find('pricing')).toEqual(['Antigravity', 'New Claude Code', 'New Codex']);
   });
-  test('nothing typed: this thread first, then the last used, then one start', () => {
+  test('nothing typed: this thread first, then the last used, then every kind on the foot, the one last started first', () => {
     const all = find('');
     expect(all.slice(0, 2)).toEqual(['Here', 'Campfire notes']);
-    expect(all.at(-1)).toBe('New Claude Code');
+    expect(all.slice(-2)).toEqual(['New Claude Code', 'New Codex']);
+    const last = newAgents({ ...block, last_agent: 'codex' }, { id: 'p1', root: '/l' }, 'claude-code', []);
+    expect(atList([...rows, ...last], '', new Set()).filter((o) => o.inline).map((o) => o.label)).toEqual(['New Codex', 'New Claude Code']);
     expect(all).not.toContain('Gemini CLI');
   });
   test('an agent nothing wakes shows only when no other matches', () => {

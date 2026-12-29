@@ -78,6 +78,7 @@ import { HostMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/
 import { INBOX_HOST_MARKS } from '../parts/hostMarks';
 import { TagStack as SharedTagStack } from '@plannotator/ui/components/inbox-thread/reply/recipients/TagStack';
 import { HostMark, Icon } from '../icons';
+import { StartKinds } from './StartKinds';
 import { TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
 import type { TagMode } from '../api';
 import { seenBox, type VerticalBox } from '../caretMenu';
@@ -175,8 +176,9 @@ export function TagPicker({
   const [drawn, setDrawn] = useState(ROWS_DRAWN);
   const { items, activeIndex, query } = menu;
   const rows = items.map((person) => byId.get(person.id) ?? newAgentRow(person.id, options));
-  // The one start under the agents stays in sight; led by "new", the starts are rows as any.
-  const foot = rows.length > 1 && isStart(rows.at(-1)) && !isStart(rows[0]) ? rows.length - 1 : rows.length;
+  // The starts under the agents stay in sight on one line; led by "new", they are rows as any.
+  const line = items.findIndex((person) => person.inline);
+  const foot = line === -1 ? rows.length : line;
   const most = Math.max(drawn, activeIndex !== null && activeIndex < foot ? activeIndex + 8 : 0);
   useLayoutEffect(() => {
     if (activeIndex === null) return;
@@ -239,7 +241,11 @@ export function TagPicker({
       ) : (
         <>
           <div className="ib-at-rows">{rows.slice(0, Math.min(foot, most)).map(draw)}</div>
-          {foot < rows.length && <div className="ib-at-foot">{draw(rows[foot], foot)}</div>}
+          {foot < rows.length && (
+            <div className="ib-at-foot">
+              <StartKinds starts={rows.slice(foot).filter((row): row is NewAgent => !!row && isNewAgent(row))} first={foot} listId={id} activeIndex={activeIndex} onPick={onSelect} />
+            </div>
+          )}
         </>
       )}
     </div>

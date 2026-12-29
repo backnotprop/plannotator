@@ -71,6 +71,15 @@ export interface UseMentionAutocompleteResult {
  * typing `@` then ArrowDown is how the host's own reply box already behaves.
  * Escape closes the menu whenever it is visible, for the same reason.
  */
+/** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
+function nextMentionRow(items: readonly MentionPerson[], active: number | null, down: boolean): number {
+  const line = items.findIndex((person) => person.inline);
+  const rows = line === -1 ? items.length : line + 1;
+  const at = active === null ? null : Math.min(active, rows - 1);
+  if (at === null) return down ? 0 : rows - 1;
+  return (at + (down ? 1 : -1) + rows) % rows;
+}
+
 const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_PEOPLE: readonly MentionPerson[] = Object.freeze([]);
 
@@ -275,16 +284,17 @@ export function useMentionAutocomplete(options: {
         case 'ArrowUp':
           if (items.length === 0) return false; // the empty-notice row is not navigable
           e.preventDefault();
-          if (e.key === 'ArrowDown') {
-            setActiveIndex(boundedActive === null ? 0 : (boundedActive + 1) % items.length);
-          } else {
-            setActiveIndex(
-              boundedActive === null
-                ? items.length - 1
-                : (boundedActive - 1 + items.length) % items.length,
-            );
-          }
+          setActiveIndex(nextMentionRow(items, boundedActive, e.key === 'ArrowDown'));
           return true;
+        case 'ArrowLeft':
+        case 'ArrowRight': {
+          // The caret's own keys, unless the line of inline people is the active row.
+          if (e.shiftKey || boundedActive === null || !items[boundedActive]?.inline) return false;
+          e.preventDefault();
+          const next = boundedActive + (e.key === 'ArrowRight' ? 1 : -1);
+          if (items[next]?.inline) setActiveIndex(next);
+          return true;
+        }
         case 'Enter':
         case 'Tab':
           // NO row active means these keys were NOT aimed at the menu: Enter
@@ -303,7 +313,7 @@ export function useMentionAutocomplete(options: {
           return false;
       }
     },
-    [boundedActive, items.length, open, select, trigger],
+    [boundedActive, items, open, select, trigger],
   );
 
   return {

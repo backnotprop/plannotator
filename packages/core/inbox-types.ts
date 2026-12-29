@@ -5619,6 +5619,8 @@ export interface InboxComposeLaunch {
    * `adopts` (additive): it resumes a session this Inbox never started, so a reply to one that ended offers Resume.
    */
   agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices; adopts?: true }[];
+  /** The kind the person started last on this machine, from New message or a reply. Absent: none yet, or an older Inbox. */
+  last_agent?: InboxLaunchAgent;
   /** `slow`: the project is on a network drive that isn't answering now (approval "inbox-launch-any-folder"). */
   projects: { id: string; name: string; root: string; exists: boolean; slow?: true }[];
   /**

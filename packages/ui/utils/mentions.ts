@@ -28,6 +28,8 @@ export interface MentionPerson {
    */
   readonly avatar?: { readonly url?: string; readonly initials?: string; readonly tint?: string };
   readonly mark?: ReactNode;
+  /** Drawn on one line with the inline people beside it, the last of the list: Up and Down take the line as one row, Left and Right move along it. */
+  readonly inline?: true;
   /**
    * Whether this person can open the document. Host data: rows render
    * identically either way, and a `false` row is only special when the host

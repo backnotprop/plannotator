@@ -61,7 +61,7 @@ function startsFor(starts: readonly NewAgent[], words: readonly string[], tagged
   const next = starts.filter((s) => s.start.folder.id === s.start.home && !tagged.has(s.id) && !seen.has(s.host!) && seen.add(s.host!));
   const asked = words[0] === 'new';
   const rest = asked ? words.slice(1) : words;
-  if (rest.length === 0) return asked ? next : next.slice(0, 1);
+  if (rest.length === 0) return next;
   // "cod" is Codex before Claude Code.
   const leads = (s: NewAgent) => Number(!fold(s.start.agent.name).startsWith(rest[0]!));
   return [...next].sort((a, b) => leads(a) - leads(b)).flatMap((option) => {
@@ -81,8 +81,13 @@ function startsFor(starts: readonly NewAgent[], words: readonly string[], tagged
   });
 }
 
-/** What `query` finds, best first. Empty: the agents by use, then the one start. */
+/** What `query` finds, best first, then every kind it can start on one line (`inline`) unless the starts lead. */
 export function atList(options: readonly TagOption[], query: string, tagged: ReadonlySet<string>): TagOption[] {
+  const rows = atRows(options, query, tagged);
+  return rows.length === 0 || isNewAgent(rows[0]!) ? rows : rows.map((row) => (isNewAgent(row) ? { ...row, inline: true as const } : row));
+}
+
+function atRows(options: readonly TagOption[], query: string, tagged: ReadonlySet<string>): TagOption[] {
   const words = wordsOf(fold(query));
   const agents = (options as readonly AtRow[]).filter((o) => !isNewAgent(o) && !tagged.has(o.id));
   const starts = startsFor(options.filter(isNewAgent), words, tagged);

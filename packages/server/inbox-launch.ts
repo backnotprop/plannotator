@@ -4059,6 +4059,7 @@ ${result.text}`);
           return [{ agent: host.agent, name: host.name, scratch_trusted: host.trusts(root), ...(owner ? { untrusted: untrustedOf(host, owner.pick) } : {}), ...(choices ? { choices } : {}), ...(host.adopts && adoptable ? { adopts: true as const } : {}) }];
         }),
       );
+      const lastStarted = store.launchedRoots().findLast((m) => m.author.kind === "person" && !m.scheduled_run && !m.launch!.adopted_session)?.launch?.agent;
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).
       const notReady = named.flatMap((host, i) => {
         const last = answers[i];
@@ -4070,6 +4071,7 @@ ${result.text}`);
       });
       return {
         agents: offered.flat(),
+        ...(lastStarted ? { last_agent: lastStarted } : {}),
         projects,
         scratch: { root },
         clone: { into: defaultCloneInto() },
