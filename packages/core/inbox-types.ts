@@ -1972,6 +1972,8 @@ export interface InboxLaunchRecord {
   held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
+  /** Take back could not stop it: its line under the reply offers Stop. */
+  stop_failed?: true;
   /** Started from a linked machine's window (remote launch): which one. Where the click came from, never a credential. Absent: this computer. */
   from?: InboxLaunchFrom;
   /**

@@ -4399,7 +4399,7 @@ ${result.text}`);
       );
       for (const { root } of starts) calledOff.delete(root.launch!.id);
       const restore = () => {
-        starts.forEach(({ root }, i) => store.settleLaunch(root.id, { deleted_at: null, error: ended[i]!.status === "fulfilled" ? { code: "failed", text: "Take back stopped it.", at } : (root.launch!.error ?? null) }));
+        starts.forEach(({ root }, i) => store.settleLaunch(root.id, { deleted_at: null, error: ended[i]!.status === "fulfilled" ? { code: "failed", text: "Take back stopped it.", at } : (root.launch!.error ?? null), ...(ended[i]!.status === "rejected" ? { stop_failed: true as const } : {}) }));
         options.onChange();
       };
       const failed = ended.find((one) => one.status === "rejected");

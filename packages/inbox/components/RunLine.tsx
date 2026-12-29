@@ -79,8 +79,11 @@ function AgentRunLine({
   onChangeUrl,
   coordinatorChat,
   footWork = false,
+  stoppable = false,
 }: {
   footWork?: boolean;
+  /** Stop also while it starts. */
+  stoppable?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
@@ -220,6 +223,7 @@ function AgentRunLine({
           ) : null}
         </>
       );
+      actions = stoppable ? stopHere : null;
       break;
     case 'cloning':
       // E1, E2.

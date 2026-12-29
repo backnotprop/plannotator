@@ -13212,7 +13212,7 @@ export class InboxStore {
       | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
-      | { deleted_at: null; error: InboxLaunchError | null }
+      | { deleted_at: null; error: InboxLaunchError | null; stop_failed?: true }
       | { also_folders: string[] }
       | { skip_rm_prompts: boolean }
       | { clone: InboxLaunchClone; made_inode?: string | null }
@@ -13224,8 +13224,8 @@ export class InboxStore {
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
     // A start called off for a take-back that did not happen: its line is back.
     if ("deleted_at" in outcome && outcome.deleted_at === null) {
-      const { deleted_at: _deleted, ...launch } = message.launch;
-      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error } };
+      const { deleted_at: _deleted, stop_failed: _failed, ...launch } = message.launch;
+      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error, ...(outcome.stop_failed ? { stop_failed: true } : {}) } };
       this.appendMessage(next, this.stamp());
       return next;
     }
