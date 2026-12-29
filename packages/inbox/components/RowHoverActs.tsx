@@ -11,7 +11,7 @@
  * Done tab's own mark), Snooze, Send now and Unarchive are the Inbox's outlines (icons.tsx), the ones its menus use:
  * Pierre's open envelope is filled, heavier than the rest.
  */
-import { useContext, type ReactNode } from 'react';
+import { useContext, useRef, type ReactNode } from 'react';
 import { IconEnvelope } from '@pierre/icons';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { DONE_ITEMS } from '../doneMenu';
@@ -37,7 +37,9 @@ function primaryTip(primary: RowPrimary, recipient: string): ReactNode {
   return 'Unarchive: back to the Inbox';
 }
 
-function ActButton({ tip, label, data, tab = true, onClick, children }: { tip: ReactNode; label: string; data: string; tab?: boolean; onClick: (button: HTMLElement) => void; children: ReactNode }) {
+const DOUBLE_PRESS_MS = 500;
+
+function ActButton({ tip, label, data, tab = true, onLeave, onClick, children }: { tip: ReactNode; label: string; data: string; tab?: boolean; onLeave?: () => void; onClick: (button: HTMLElement) => void; children: ReactNode }) {
   // Armed from the start: the buttons mount with the row's hover or focus, so focus never lands on a trigger drawn again.
   return (
     <RowTip armed content={tip}>
@@ -47,6 +49,7 @@ function ActButton({ tip, label, data, tab = true, onClick, children }: { tip: R
         aria-label={label}
         tabIndex={tab ? undefined : -1}
         {...{ [data]: '' }}
+        onPointerLeave={onLeave}
         onClick={(event) => {
           event.stopPropagation();
           onClick(event.currentTarget);
@@ -61,13 +64,20 @@ function ActButton({ tip, label, data, tab = true, onClick, children }: { tip: R
 export function RowHoverActs({ row, label, recipient, primary, tint, onPrimary }: { row: InboxListRow; label: string; recipient: string; primary: RowPrimary | null; tint?: string; onPrimary: () => void }) {
   const acts = useContext(RowActsContext);
   const offers = acts && primary !== 'unarchive' ? acts.offers(row) : { done: null, snooze: false };
+  const pressedAt = useRef(-Infinity);
   if (!primary && !offers.done && !offers.snooze) return null;
   const p = primary ? PRIMARY[primary] : null;
   return (
     // A tag-coloured row's tint (its fills are the `data-tint` element's own): the ground matches the row's fill.
     <div className="ib-ract ib-racts" data-row-actions="" {...tintProps(tint)}>
       {offers.done && (
-        <ActButton tip={DONE_ITEMS[offers.done].label} label={`${DONE_ITEMS[offers.done].label}: ${label}`} data={`data-row-${offers.done}`} tab={false} onClick={() => acts!.done(row, offers.done!)}>
+        <ActButton tip={DONE_ITEMS[offers.done].label} label={`${DONE_ITEMS[offers.done].label}: ${label}`} data={`data-row-${offers.done}`} tab={false} onLeave={() => (pressedAt.current = -Infinity)} onClick={() => {
+          // Where the row stays, its other action is drawn under the pointer at once: a double click never takes the first press back.
+          const now = performance.now();
+          if (now - pressedAt.current < DOUBLE_PRESS_MS) return;
+          pressedAt.current = now;
+          acts!.done(row, offers.done!);
+        }}>
           <Icon name={DONE_ITEMS[offers.done].icon} size={16} className="ib-racts-ic" />
         </ActButton>
       )}

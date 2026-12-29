@@ -8,10 +8,12 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { inboxRowMovedToDone, inboxRowOutOfDone, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
-import { InboxApiError, inboxApi, type ListModel } from './api';
+import { InboxApiError, type ListModel } from './api';
 import type { ArchiveLeave } from './archiveLeave';
 import type { ToastShown, InboxToastModel } from './components/Toast';
+import { postDone, undoDone } from './data/doneApi';
 import type { RowWrites } from './data/actions/rows';
+import { titleOf } from './components/rowParts';
 import { plural } from './format';
 import { listGroups, settleRow, settleThread, withoutRows } from './held';
 import { hasMachineMark, linkedMachineFacts, machineOf } from './inboxUrl';
@@ -94,23 +96,23 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
     const before = row ? rows.move([row], done, at) : null;
     let held: string | null;
     try {
-      held = await madeOrHeld(inboxApi.done(threadId, { done, press, ...(done && drawn ? { seen_at: drawn.last_at } : {}) }));
+      held = await madeOrHeld(postDone(threadId, { done, press, ...(done && drawn ? { seen_at: drawn.last_at } : {}) }));
     } catch (cause) {
       drawing?.failed();
       rows.back(before, [threadId]);
       if (!askedSince(cause)) return host.showError(cause) ?? false;
       await afterWrite([threadId]);
       rows.settle([threadId]);
-      return showToast({ icon: 'warn', lead: ASKED_SINCE, name: row?.subject ?? undefined }) ?? false;
+      return showToast({ icon: 'warn', lead: ASKED_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
     }
     if (done) leave.closeOpen([threadId]);
     void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
     const closed = done && row ? setAsideWords([row]) : null;
     showToast({
-      ...heldCopy({ icon: 'check' as const, lead: done ? 'Moved to Done' : 'Moved out of Done', phoneLead: done ? 'Done' : 'Not done', name: row ? (row.subject ?? '(no subject)') : undefined, ...(closed ? { detail: closed } : {}) }, held),
+      ...heldCopy({ icon: 'check' as const, lead: done ? 'Moved to Done' : 'Moved out of Done', phoneLead: done ? 'Done' : 'Not done', name: row ? titleOf(row) : undefined, ...(closed ? { detail: closed } : {}) }, held),
       onUndo: async () => {
         try {
-          await madeOrHeld(inboxApi.undoDone(threadId, press));
+          await madeOrHeld(undoDone(threadId, press));
         } catch (cause) {
           return host.showError(cause);
         }

@@ -423,7 +423,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       {/* On a desktop a resting mouse opens the hover list, which names what a click opens ("More filters…"), so the
           tooltip is the keyboard's only: the two never show together. */}
       <Tip content={['Filter', ...said].join(' · ')} when={phone ? undefined : focusVisible}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="" {...peek.funnel}>
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || views.sent || (!chipsShown && anyViewOn(views)) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}

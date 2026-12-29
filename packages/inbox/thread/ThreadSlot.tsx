@@ -1,5 +1,4 @@
-import { rowInDone } from '../doneMenu';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react'; import { rowInDone } from '../doneMenu';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { useThreadCanvas } from '../canvas/useThreadCanvas';
 import { closeByPerson } from '../app/focus';
@@ -188,8 +187,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMarkUnread={() => void host.markUnread(thread.thread_id)}
           onAck={(messageId, on, agent, reaction, was) => void host.acknowledge(thread.thread_id, messageId, on, agent, reaction, was)}
           onAction={(messageId, key, mark, threadId) => host.markAction(messageId, key, mark, threadId)}
-          inDone={rowInDone(host.openThreadRow)} onDone={(next) => void host.moveDone(thread.thread_id, next)}
-          onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
+          inDone={rowInDone(host.openThreadRow)} onDone={(next) => void host.moveDone(thread.thread_id, next)} onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
           priority={(() => {

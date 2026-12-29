@@ -49,6 +49,14 @@ describe("Done", () => {
     expect(store.tellSetAside(id, 0)).toHaveLength(0);
   });
 
+  test("reads as the message's own words once its question is set aside", () => {
+    const { store, id, row, says } = world("Starting.");
+    says(`Two ports are free.\n\n${ASK}`);
+    expect(row().latest_preview).toBe("Asked: Which port?");
+    pressDone(store, id, PRESS);
+    expect(row().latest_preview).toBe("Two ports are free.");
+  });
+
   test("tells the agent once, and the same press sent again changes nothing", () => {
     const { store, id } = world();
     pressDone(store, id, PRESS);

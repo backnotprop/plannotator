@@ -16,6 +16,7 @@ import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } fr
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
 import { setAsideCount, type SetAsideCount } from './markRead';
+import { postDone, undoDone } from './data/doneApi';
 import { ASKED_SINCE, askedSince, donePatch, doneRefusal, doneRows, setAsideWords } from './doneWrites';
 import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from './markAllRead';
 import { postReaskAll } from './data/actions/reaskAll';
@@ -268,7 +269,7 @@ export function bulkWrites(host: BulkHost) {
       const refusal = doneRefusal(row.thread_id);
       if (refusal) throw new Error(refusal);
       try {
-        return await inboxApi.done(row.thread_id, { done, press: presses.get(row.thread_id)!, ...(done ? { seen_at: seenAt.get(row.thread_id)! } : {}) });
+        return await postDone(row.thread_id, { done, press: presses.get(row.thread_id)!, ...(done ? { seen_at: seenAt.get(row.thread_id)! } : {}) });
       } catch (cause) {
         throw askedSince(cause) ? new Error(ASKED_SINCE) : cause;
       }
@@ -283,7 +284,7 @@ export function bulkWrites(host: BulkHost) {
     finish(
       done ? 'done' : 'not-done',
       outcomes,
-      undoWith(outcomes, ({ row }) => inboxApi.undoDone(row.thread_id, presses.get(row.thread_id)!).finally(() => doneShown.back(before, [row.thread_id]))),
+      undoWith(outcomes, ({ row }) => undoDone(row.thread_id, presses.get(row.thread_id)!).finally(() => doneShown.back(before, [row.thread_id]))),
       done ? (setAsideWords(made) ?? undefined) : undefined,
     );
   };

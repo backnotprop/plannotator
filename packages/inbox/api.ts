@@ -1270,10 +1270,6 @@ export const inboxApi = {
   /** Mark read (the thread leaves the top for Quiet, its waiting questions closed) or its Undo. */
   markRead: (threadId: string, read: boolean) =>
     bringsBackIf(!read, threadId, post<{ thread: InboxListRow }>(threadUrl(threadId, `/${read ? 'read' : 'unread'}`), {}).then(notMovedOn).then(withReadableRow(threadId))),
-  /** Done and Not done (server inbox-done-route.ts): `press` names it for its Undo; `seen_at`: the newest message the list drew. */
-  done: (threadId: string, change: { done: boolean; press: string; seen_at?: string }) =>
-    bringsBackIf(!change.done, threadId, post<{ thread: InboxListRow }>(threadUrl(threadId, '/done'), change).then(notMovedOn).then(withReadableRow(threadId))),
-  undoDone: (threadId: string, press: string) => bringsBack(threadId, post<{ thread: InboxListRow }>(threadUrl(threadId, '/done'), { undo: press }).then(withReadableRow(threadId))),
   /** Mark unread: the thread's latest agent message is new again (bold; New unless its questions wait). Nothing is sent to the agent. */
   markUnread: (threadId: string) => bringsBack(threadId, post<{ thread: InboxListRow; wrote: boolean; through_seq: number }>(threadUrl(threadId, '/mark-unread'), {}).then(withReadableRow(threadId))),
   /**
