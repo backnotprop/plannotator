@@ -6,7 +6,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 
-type NameOf = (message: InboxMessageWire) => string | null;
+export type NameOf = (message: InboxMessageWire) => string | null;
 const NONE: NameOf = () => null;
 
 const AuthorNamesContext = createContext<NameOf>(NONE);

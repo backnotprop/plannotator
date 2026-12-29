@@ -13,8 +13,8 @@ const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new
 const NO_ROWS: readonly InboxListRow[] = [];
 const NO_SESSIONS: readonly ThreadSession[] = [];
 
-/** The thread's agents by session: the name it shows for each, and the one it holds (threadNames.ts). */
-export type ThreadNames = ReadonlyMap<string, { name: string; label: string }>;
+/** The thread's agents by session: the name it shows for each, and the one it holds (threadNames.ts), absent when its computer keeps none. */
+export type ThreadNames = ReadonlyMap<string, { name: string; label?: string }>;
 const NO_NAMES: ThreadNames = new Map();
 
 export function useThreadSessions(
@@ -44,7 +44,7 @@ export function namedTagOptions(options: readonly TagOption[], agentNames: Retur
     // With a title of its own the row has it already, cut to fit.
     const here = found.full ? undefined : inThread.get(found.id);
     const { name: _, ...plain } = found;
-    const option = here ? { ...plain, ...(here.name !== found.label ? { name: here.name } : {}) } : found;
+    const option = here ? { ...plain, label: here.label ?? found.label, ...(here.name !== (here.label ?? found.label) ? { name: here.name } : {}) } : found;
     const given = givenName(agentNames, option.id);
     if (!given) {
       if (here) return option;

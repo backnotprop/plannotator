@@ -1137,7 +1137,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     () =>
       taggable
         ? {
-            options: listOpts,
+            options: listOpts, fullNames: authors.had,
             onChange: onTagsChange,
             ...(draftTagIds && !tagSeam ? { restore: draftTagIds } : {}),
             // One line under the box (approval "inbox-tag-handoff", A2): "Asks X · Add instead · Hand off instead".
@@ -1161,7 +1161,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         : {
             people: tagPeople(tagOpts),
             kinds: ['agent'],
-            matchDetail: false,
+            matchDetail: false, fullNames: authors.had,
             tokenClassName: TAG_TOKEN_CLASS,
             // A session on an older Plannotator cannot be tagged: nothing is inserted (its row says to update).
             onPickBlocked: () => {},
@@ -3187,7 +3187,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const planKey = planPartKey(parts, planMark, current.messages); // the reply to the plan's session carries the card's answer
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
       const { sendTags, ownTag } = replySendTags(
-        parts, [...taggedIds, ...pillExtra], { typed: typedTags, draft: draftTags, words: sendWords, seen: seenTags },
+        parts, [...taggedIds, ...pillExtra], { typed: typedTags, draft: draftTags, words: sendWords, seen: seenTags, fullNames: authors.had },
         tagSeam ? null : tagOpts, // a coordinator's chat: a tag (words' or a comment's) names the agent to use, and goes to no one
         sendMode,
         addedIds(pillExtra, rcptAgents), // picked under "Add an agent": added, as "Add instead" adds
@@ -5086,7 +5086,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     ))}
                   </ul>
                 )}
-                <StartedLines of={message.id} starts={startedWith} last={message === last} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => { onRunChanged?.(); void onChanged(); }} />
+                <StartedLines of={message.id} kept={!!thread.messages[0]?.agent_names} starts={startedWith} last={message === last} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => { onRunChanged?.(); void onChanged(); }} />
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
                 {message !== last && <LostReplies message={message} thread={thread} asked={askedBy(message)} nameOf={(tag) => tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} parked={parked} />}

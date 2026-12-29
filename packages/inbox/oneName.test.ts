@@ -11,7 +11,7 @@ import { threadAuthorNames } from './thread/authorNames';
 import { replySendTags } from './thread/sendTags';
 import { survivingMentions } from '@plannotator/ui/utils/mentions';
 import { newAgents } from './thread/newAgents';
-import { threadWithStarts } from './thread/startedWith';
+import { startedNow, threadWithStarts } from './thread/startedWith';
 import { asDraftSays } from './thread/useNewAgents';
 import { threadParticipants } from './tags';
 import { namedTagOptions } from './thread/useThreadSessions';
@@ -82,4 +82,24 @@ test('a plan line under a name an agent had is that agent, named as the thread n
   const members = [{ session: 'a', name: 'Reviewer', was: ['Claude Code 2'], joined: true, host: 'claude-code' }, { session: 'b', name: 'Claude Code 3', joined: true, host: 'claude-code' }] as InboxSwarmMemberWire[];
   const rows = swarmPlanRows({ parts: [{ who: 'Claude Code 2', what: 'the page', by: 'Claude Code 3' }] } as never, members, new Map([['a', { name: 'Reviewer', label: 'Reviewer' }]]));
   expect(rows.map((one) => [one.member?.session, one.name, one.by])).toEqual([['a', 'Reviewer', 'Claude Code 3']]);
+});
+
+test("a closed box's draft whose words say another agent of the thread tags nobody", () => {
+  const thread = [claude('own', kept({ own: 'Claude Code', b: 'Claude Code 2' })), claude('b')];
+  const row = { id: 'own', host: 'claude-code', label: 'Claude Code', agent: 'Claude Code', detail: '', group: '', owner: false, wakes: true, taggable: true, project: 'harbor' } as TagOption;
+  const part = { key: 'k', target: { message: thread[0] as unknown as InboxMessageWire }, own: [] };
+  const tagged = (words: string) => replySendTags([part], [], { typed: [], draft: [{ session: 'own', label: 'Claude Code' }], words, seen: new Map([['own', row]]), fullNames: read(thread).had }, [row], 'ask', new Set()).ownTag.recipient_tag?.session;
+  expect(tagged('@Claude Code 2 stop')).toBeUndefined();
+  expect(tagged('@Claude Code stop')).toBe('own');
+});
+
+test("an older computer's thread: a started line keeps what its reply said, whoever writes first", () => {
+  const nameOf = ({ author }: InboxMessageWire) => (author.kind === 'agent' && author.session === 'a' ? 'Claude Code 3' : null);
+  const line = (first: object) => {
+    const { thread } = threadWithStarts({ thread_id: 't', messages: [claude('own', first), reply('r'), child('r', 'a', 'New Claude Code 2'), claude('b'), claude('a')] } as unknown as InboxThread);
+    const [started] = thread.messages.find((m) => m.id === 'r')!.started!;
+    return startedNow(nameOf, !!started!.kept, started!.host, started!.session, started!.label);
+  };
+  expect(line({})).toBe('Claude Code 2');
+  expect(line(kept({ own: 'Claude Code', a: 'Claude Code 3' }))).toBe('Claude Code 3');
 });

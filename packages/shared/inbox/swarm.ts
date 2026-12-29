@@ -124,7 +124,8 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 /** The member a name says: one called that now, else the one that was. */
 function memberNamed(store: InboxStore, threadId: string, members: readonly InboxSwarmMember[], name: string): InboxSwarmMember | undefined {
   const names = store.agentNames(threadId) ?? [];
-  return members.find((m) => sameName(m.name, name)) ?? members.find((m) => agentAnswersTo(names, m.session, name));
+  // One agent under two sessions: the later one is it now.
+  return members.findLast((m) => sameName(m.name, name)) ?? members.findLast((m) => agentAnswersTo(names, m.session, name));
 }
 
 /** The longest member name, `--as` or the host's own. */
@@ -180,10 +181,11 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   const given = memberName(inboxAgentName({ kind: "agent", host, name: caller.name })) || inboxAgentName({ kind: "agent", host, name: null });
   // The one name it has in the thread (agent-names.ts): a name another agent there has or had is taken.
   const plain = inboxAgentName({ kind: "agent", host, name: null });
-  const known = withEntering(store.agentNames(threadId) ?? [], [{ session, agent: plain, folder: null }]);
-  const elsewhere = known.filter((one) => one.session !== session);
+  const known = withEntering(store.agentNames(threadId) ?? [], [{ session, agent: plain, folder: null, came: store.cameFrom(session) }]);
+  const mine = known.find((one) => one.session === session)!;
+  const elsewhere = known.filter((one) => one.name !== mine.name);
   if (asked && elsewhere.some((one) => agentAnswersTo(elsewhere, one.session, asked))) throw refuse("name_taken", SWARM_WORDS.nameTaken(asked));
-  const name = asked || existing?.name || (given === plain ? known.find((one) => one.session === session)!.name : freeAgentName(elsewhere, given, SWARM_NAME_MAX));
+  const name = asked || existing?.name || (given === plain ? mine.name : freeAgentName(elsewhere, given, SWARM_NAME_MAX));
   if (!existing || asked) store.writeAgentNames(threadId, renamedAgent(known, session, name));
   const parent: string | null = of?.name ?? existing?.for ?? null;
   const member: InboxSwarmMember = {

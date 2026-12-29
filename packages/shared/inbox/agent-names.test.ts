@@ -134,3 +134,44 @@ test("an older swarm's members keep the names they were told; another agent that
   expect(names(now, thread)).toEqual({ second: "Claude Code", third: "Claude Code 2", first: "Claude Code 3" });
   expect(joinSwarm(now, thread, { session: "first", host: "claude-code", name: null }).member.name).toBe("Claude Code 3");
 });
+
+test("agents an older Inbox let in while names were kept are named oldest first, and those names stay", () => {
+  const { store, open, thread, from, start } = world();
+  start("New Claude Code 2", "a");
+  const kept = store.message(thread)!.agent_names;
+  for (const session of ["x", "y"]) from(session);
+  // The older Inbox wrote both with no name.
+  store.writeAgentNames(thread, kept!);
+  const want = { first: "Claude Code", "launch:a": "Claude Code 2", x: "Claude Code 3", y: "Claude Code 4" };
+  const now = open();
+  expect(names(now, thread)).toEqual(want);
+  from("late", now);
+  expect(names(now, thread)).toEqual({ ...want, late: "Claude Code 5" });
+  expect(names(open(), thread)).toEqual({ ...want, late: "Claude Code 5" });
+});
+
+test("a conversation that goes on under a new session id is one agent: its name goes on with it, a rename is both ids', and it stays once the link is gone", () => {
+  const { store, open, thread, from, start } = world();
+  from("second");
+  const came = (at: InboxStore) => at.setDeliveryPresence({ connection: () => null, askerLive: () => true, standsInFor: (session: string) => (session === "resumed" ? ["first"] : []) } as never);
+  came(store);
+  from("resumed");
+  const want = { first: "Claude Code", second: "Claude Code 2", resumed: "Claude Code" };
+  expect(names(store, thread)).toEqual(want);
+  const later = open();
+  expect(names(later, thread)).toEqual(want);
+  start("New Claude Code 3", "a", later);
+  expect(names(later, thread)["launch:a"]).toBe("Claude Code 3");
+  startSwarm(later, thread);
+  expect(joinSwarm(later, thread, { session: "resumed", host: "claude-code", name: null }, { as: "Reviewer" }).member.name).toBe("Reviewer");
+  expect(names(later, thread)).toMatchObject({ first: "Reviewer", resumed: "Reviewer", second: "Claude Code 2" });
+});
+
+test("a thread's only agent resumed under a new id is still its only agent", () => {
+  const { store, open, thread, from } = world();
+  store.setDeliveryPresence({ connection: () => null, askerLive: () => true, standsInFor: (session: string) => (session === "resumed" ? ["first"] : []) } as never);
+  from("resumed");
+  const later = open();
+  from("other", later);
+  expect(names(later, thread)).toEqual({ first: "Claude Code", resumed: "Claude Code", other: "Claude Code 2" });
+});

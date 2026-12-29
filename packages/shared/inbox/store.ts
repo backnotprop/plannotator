@@ -332,7 +332,7 @@ import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
-import { agentNameMoved, enteringSessions, namesOfOlder, withEntering, type NameContext } from "./agent-names";
+import { agentNameMoved, enteringSessions, namesOfOlder, namesWithMissed, withEntering, type NameContext } from "./agent-names";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
 import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
@@ -8132,6 +8132,7 @@ export class InboxStore {
         if (!read.has(session)) read.set(session, folderOf(session));
         return read.get(session);
       },
+      cameFrom: (session) => this.cameFrom(session),
     };
   }
 
@@ -8143,7 +8144,8 @@ export class InboxStore {
     const at = this.nameContext(message.project_id);
     const entering = enteringSessions(message, at);
     if (kept) {
-      const next = withEntering(kept, entering);
+      const missing = entering.some((one) => !kept.some((name) => name.session === one.session));
+      const next = missing ? withEntering(this.agentNames(message.thread_id)!, entering) : kept;
       return next !== kept || message === root ? next : null;
     }
     const first = root?.author.kind === "agent" ? root.author.session : root?.to?.session;
@@ -8165,7 +8167,14 @@ export class InboxStore {
   agentNames(threadId: string): readonly InboxAgentName[] | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
-    return root.agent_names ?? namesOfOlder(this.threadMessages(threadId), this.nameContext(root.project_id), this.swarmsByThread.get(threadId)?.members);
+    const at = this.nameContext(root.project_id);
+    const told = this.swarmsByThread.get(threadId)?.members;
+    return root.agent_names ? namesWithMissed(root.agent_names, this.threadMessages(threadId), at, told) : namesOfOlder(this.threadMessages(threadId), at, told);
+  }
+
+  /** The sessions a live one's conversation goes on from: it is the same agent. */
+  cameFrom(session: string): readonly string[] {
+    return this.deliveryPresence?.standsInFor?.(session) ?? [];
   }
 
   /** What T3 Code holds of a message is one session's: gone once that session has it, or it is taken back, passed on or another's. */

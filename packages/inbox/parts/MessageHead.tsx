@@ -7,8 +7,8 @@ import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import type { AuthorMenu } from '../thread/authorNames';
-import { nameOfSession, useSharedAuthorName } from '../thread/authorNameContext';
-import { startedName } from '../thread/startedWith';
+import { useSharedAuthorName } from '../thread/authorNameContext';
+import { startedNow } from '../thread/startedWith';
 import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
@@ -91,7 +91,7 @@ export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: 
 /** The agents a reply started, each by its name in the thread. */
 function StartedNames({ started }: { started: NonNullable<InboxMessageWire['started']> }) {
   const nameOf = useSharedAuthorName();
-  return <span data-started-names="">{` · started ${started.map((s) => nameOfSession(nameOf, s.host, s.session) ?? startedName(s.label)).join(', ')}`}</span>;
+  return <span data-started-names="">{` · started ${started.map((s) => startedNow(nameOf, !!s.kept, s.host, s.session, s.label)).join(', ')}`}</span>;
 }
 
 export function drawMessageHead(d: MessageHeadData) {

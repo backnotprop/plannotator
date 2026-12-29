@@ -198,6 +198,18 @@ test('a. two windows Send at once under one offered name: two agents, two names,
   await stopScratchInbox(m.dataDir);
   await start(m);
   expect(await namesOf(m, thread)).toEqual(names);
+
+  // A picked name the words go on to make another agent's is no tag.
+  live(m, 'own');
+  const again = await open(browser, m, thread);
+  await expect(await listed(again.page, again.box, 'own')).toBeVisible({ timeout: 20_000 });
+  await again.page.locator('[data-tag-option="own"]').click();
+  await expect(again.box).toHaveValue('@Claude Code ');
+  const chip = again.pane.locator('.ib-tg-tok');
+  await expect(chip).toHaveCount(1);
+  await again.box.pressSequentially('2 stop');
+  await expect(again.box).toHaveValue('@Claude Code 2 stop');
+  await expect(chip).toHaveCount(0);
 });
 
 test('b. a data folder v0.29.60 wrote: names stay when a new agent starts, and its draft still tags the same session', async ({ browser }) => {
@@ -242,7 +254,7 @@ test('b. a data folder v0.29.60 wrote: names stay when a new agent starts, and i
   await say(m, 'one', 'Then it is ready for you.', { reply_to: drafted });
   const after = await open(browser, m, drafted);
   await expect(after.box).toHaveValue(new RegExp(`^@Claude Code \\(another session\\) fix it`));
-  await expect.poll(async () => JSON.stringify((await getJson(m, `/api/inbox/threads/${drafted}/taggable`)).sessions.map((s: { session: string; label?: string }) => [s.session, s.label])), { timeout: 20_000 }).toContain('["two","Claude Code 2"]');
+  await expect.poll(async () => JSON.stringify((await getJson(m, `/api/inbox/threads/${drafted}/taggable`)).sessions.map((s: { session: string; agent_name?: string }) => [s.session, s.agent_name])), { timeout: 20_000 }).toContain('["two","Claude Code 2"]');
   await after.page.waitForTimeout(1_000);
   await after.page.screenshot({ path: join(proofDir, 'b-older-draft.png') });
   await after.box.press('ControlOrMeta+Enter');
@@ -271,7 +283,7 @@ test('c. linked Inboxes, one on v0.29.60: a thread on either reads one name per 
     await say(m, `${m.name}-one`, 'Both are ready for you.', { reply_to: thread });
     threads.set(m, thread);
   }
-  for (const [viewer, owner, name] of [[now, older, 'Claude Code (another session)'], [older, now, 'Claude Code 2'], [now, now, 'Claude Code 2']] as const) {
+  for (const [viewer, owner, name] of [[now, older, 'Claude Code (another session)'], [older, now, 'Claude Code (another session)'], [now, now, 'Claude Code 2']] as const) {
     const { page, box, pane } = await open(browser, viewer, threads.get(owner)!);
     await expect(headOf(pane, 'first pass')).toHaveText(/^Claude Code(?! \d)/);
     await expect(headOf(pane, 'second pass')).toContainText('Claude Code 2');
@@ -280,5 +292,32 @@ test('c. linked Inboxes, one on v0.29.60: a thread on either reads one name per 
     await box.pressSequentially(`from ${viewer.name}`);
     await box.press('ControlOrMeta+Enter');
     await expect.poll(async () => ((await getJson(owner, `/api/inbox/threads/${threads.get(owner)!}`)).thread.messages as { body: string; tags?: { session: string }[]; reply_to: string | null }[]).filter((x) => x.body.includes(`from ${viewer.name}`)).length, { timeout: 30_000 }).toBe(1);
+  }
+
+  // Two agents started here, the second writes first: the older window numbers its heads by that, so its `@` rows say no number of ours.
+  const thread = threads.get(now)!;
+  const mine = await open(browser, now, thread);
+  for (const [label, count] of [['New Claude Code 3', 3], ['New Claude Code 4', 4]] as const) {
+    await pickNew(mine.page, mine.box, label);
+    await mine.box.pressSequentially('go.');
+    await mine.box.press('ControlOrMeta+Enter');
+    await expect.poll(async () => (await namesOf(now, thread)).filter((n) => !n.session.startsWith('launch:')).length, { timeout: 40_000 }).toBe(count);
+  }
+  const started = (await namesOf(now, thread)).slice(-2);
+  expect(started.map((n) => n.name)).toEqual(['Claude Code 3', 'Claude Code 4']);
+  for (const { session } of started) live(now, session);
+  for (const { session, name } of [...started].reverse()) await say(now, session, `Written by ${name}.`, { reply_to: thread });
+  for (const viewer of [now, older]) {
+    const { page, box, pane } = await open(browser, viewer, thread);
+    for (const { session, name } of started) {
+      await expect(pane.locator('[data-message-article]').filter({ hasText: `Written by ${name}.` })).toBeVisible({ timeout: 20_000 });
+      const row = await listed(page, box, session);
+      await expect(row).toBeVisible({ timeout: 20_000 });
+      if (viewer === now) {
+        await expect(headOf(pane, `Written by ${name}.`)).toContainText(name);
+        await expect(row).toContainText(name);
+      } else await expect(row).not.toContainText(/Claude Code \d/);
+    }
+    await page.screenshot({ path: join(proofDir, `c-started-in-${viewer.name}.png`) });
   }
 });

@@ -18,6 +18,8 @@ export interface ThreadAgent {
 /** An agent in a thread by the name the thread shows it under ("Codex", "Codex 2"). */
 export interface NamedThreadAgent extends ThreadAgent {
   name: string;
+  /** What else it was called there. */
+  also?: readonly string[];
 }
 
 export interface ThreadAgentDeps {
@@ -61,7 +63,9 @@ export function createInboxThreadAgents({ store, appWriter, continues, there, se
     /** Every agent in the thread but `me` (a session, by any id its conversation had), the first to come first. */
     others: (threadId: string, me: string | null): NamedThreadAgent[] => {
       const mine = me ? [me, ...continues(me)] : [];
-      return threadAgents(store, threadId).filter((agent) => !mine.includes(agent.session)).map(({ host, session, name }) => ({ host, session, name }));
+      const all = threadAgents(store, threadId).filter((agent) => !mine.includes(agent.session));
+      // One agent under two sessions is one: the later is it now.
+      return all.filter((agent, at) => !all.some((later, i) => i > at && later.name === agent.name)).map(({ host, session, name, also }) => ({ host, session, name, ...(also ? { also } : {}) }));
     },
     nameOf: (threadId: string, agent: ThreadAgent): string =>
       threadAgents(store, threadId).find((one) => one.session === agent.session)?.name ?? (agent.host && Object.hasOwn(INBOX_HOST_NAMES, agent.host) ? INBOX_HOST_NAMES[agent.host]! : (agent.host ?? "Its agent")),

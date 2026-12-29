@@ -1,5 +1,6 @@
-import { inboxAgentName, inboxScriptAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { inboxAgentName, inboxScriptAuthor, isPersonAuthor, type InboxAgentName } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { agentAnswersTo, freeAgentName, sameAgentName } from "./agent-names";
 import type { InboxStore } from "./store";
 
 /**
@@ -14,6 +15,7 @@ export interface ThreadAgent {
   host: string | null;
   name: string;
   machine: string | null;
+  also?: readonly string[];
 }
 
 type Seen = { session: string; host: string | null; name: string | null; machine: string | null; own: boolean; away: boolean };
@@ -55,18 +57,24 @@ function scanAgents(store: InboxStore, threadId: string): Map<string, Seen> {
   return out;
 }
 
-/** The agents of `seen` still in the thread (the person's removed and the handed-away left out), named: "Codex", "Codex 2". */
+/**
+ * The agents of `seen` still in the thread (the person's removed and the handed-away left out), by the names the thread
+ * keeps for them (agent-names.ts), which the window shows too. `also`: what else one was called there.
+ */
 function present(store: InboxStore, threadId: string, seen: Map<string, Seen>): ThreadAgent[] {
   const removed = store.swarmRemoved(threadId);
-  const taken = new Set<string>();
+  const names = store.agentNames(threadId) ?? [];
+  const extra: InboxAgentName[] = [];
   return [...seen.values()]
     .filter((agent) => !agent.away && !removed.has(agent.session))
     .map((agent) => {
       const base = agent.name || inboxAgentName({ kind: "agent", host: agent.host, name: null });
-      let name = base;
-      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
-      taken.add(name.toLowerCase());
-      return { session: agent.session, host: agent.host, name, machine: agent.machine };
+      let kept = names.find((one) => one.session === agent.session);
+      if (!kept) extra.push((kept = { session: agent.session, name: freeAgentName([...names, ...extra], base) }));
+      const others = names.filter((one) => !sameAgentName(one.name, kept.name));
+      const said = agent.name && !others.some((one) => agentAnswersTo(others, one.session, agent.name!)) ? [agent.name] : [];
+      const also = [...(kept.was ?? []), ...said].filter((name) => !sameAgentName(name, kept.name));
+      return { session: agent.session, host: agent.host, name: kept.name, machine: agent.machine, ...(also.length > 0 ? { also } : {}) };
     });
 }
 

@@ -48,6 +48,8 @@ export interface InboxTaggableSession {
    * every reader; absent when it has none, so an unnamed session reads as before.
    */
   label?: string;
+  /** The name the thread keeps for it (agent_names): never in `label`, which a window that numbers for itself shows as the agent's own. */
+  agent_name?: string;
   /** Where it works, or where it last wrote; null when unknown. */
   project: { id: string | null; name: string; root: string | null } | null;
   /** A live session's start; null for an MCP agent. */
@@ -191,9 +193,13 @@ export function createInboxTagsRoute(options: {
     };
   };
 
-  const threadAgentNames = (threadId: string): [string, string][] => {
-    const names = store.agentNames(threadId) ?? [];
-    return names.length > 1 ? names.map((one) => [one.session, one.name]) : [];
+  const agentNameIn = (threadId: string): ((session: string) => { agent_name?: string }) => {
+    const names = new Map((store.agentNames(threadId) ?? []).map((one) => [one.session, one.name]));
+    if (new Set(names.values()).size < 2) return () => ({});
+    return (session) => {
+      const name = names.get(session) ?? store.cameFrom(session).map((old) => names.get(old)).find((old) => old !== undefined);
+      return name ? { agent_name: name } : {};
+    };
   };
   const taggable = (threadId: string, withLabels = false): { owner: { host: string | null; session: string } | null; sessions: InboxTaggableSession[] } => {
     const thread = store.thread(threadId);
@@ -202,8 +208,7 @@ export function createInboxTagsRoute(options: {
     const writers = new Set(thread.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
     const lastThreads = store.lastThreadsBySession();
     const threadOf = withLabels ? threadNames(lastThreads, threadId) : () => ({});
-    // An agent with no label of its own goes by its name in the thread, in an older window's `@` list too.
-    const names = new Map(withLabels ? threadAgentNames(threadId) : []);
+    const nameIn = withLabels ? agentNameIn(threadId) : () => ({});
     const projectOfRoot = (root: string | null, session: string): InboxTaggableSession["project"] => {
       if (root !== null) {
         const known = store.projectByRoot(root);
@@ -225,7 +230,8 @@ export function createInboxTagsRoute(options: {
         host: entry.host,
         kind: "live" as const,
         name: entry.name ?? null,
-        ...(withLabels && (entry.label || names.has(entry.session)) ? { label: entry.label || names.get(entry.session)! } : {}),
+        ...(withLabels && entry.label ? { label: entry.label } : {}),
+        ...nameIn(entry.session),
         project,
         started_at: iso(entry.startedAt),
         last_at: iso(entry.lastSeen),
@@ -252,6 +258,7 @@ export function createInboxTagsRoute(options: {
           host: agent.host,
           kind: "mcp" as const,
           name: agent.name,
+          ...nameIn(agent.session),
           project: project ? { id: project.id, name: project.name, root: project.root } : null,
           started_at: null,
           last_at: agent.last_at,
@@ -319,8 +326,8 @@ export function createInboxTagsRoute(options: {
     const writers = new Set(store.thread(match[1]!)?.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])) ?? []);
     return far.rows(match[1]!, here.owner?.session ?? null, writers).then((rows) => {
       const mine = new Set(here.sessions.map((s) => s.session));
-      const names = new Map(threadAgentNames(match[1]!));
-      const farRows = rows.filter((row) => !mine.has(row.session)).map((row) => (!row.label && names.has(row.session) ? { ...row, label: names.get(row.session)! } : row));
+      const nameIn = agentNameIn(match[1]!);
+      const farRows = rows.filter((row) => !mine.has(row.session)).map((row) => ({ ...row, ...nameIn(row.session) }));
       return json({ serverSession: options.serverSession, ...here, sessions: [...here.sessions, ...farRows], ...(farRows.length > 0 ? { machine: self } : {}) });
     });
   };

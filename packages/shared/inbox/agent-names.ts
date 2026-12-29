@@ -17,14 +17,18 @@ export interface Entering {
   folder: string | null;
   /** The name the reply that started it, or the agent itself, asks for. */
   wish?: string;
+  /** The sessions its conversation had before: it is the same agent, under the same name. */
+  came: readonly string[];
 }
 
-type Named = Pick<InboxMessage, "author" | "to" | "tags" | "started_by_person" | "started_with" | "from_project" | "handoff" | "coordinator_note">;
+type Named = Pick<InboxMessage, "author" | "to" | "tags" | "started_by_person" | "started_with" | "from_project" | "handoff" | "coordinator_note" | "launch">;
 
 /** `project`: the thread's own. `folderOf`: a live session's project's name when it is not the thread's, null when it is, undefined when not known. */
 export interface NameContext {
   project: string;
   folderOf: (session: string) => string | null | undefined;
+  /** The sessions a live one's conversation goes on from. */
+  cameFrom?: (session: string) => readonly string[];
 }
 
 const agentOf = (host: string | null | undefined, name?: string | null) => inboxAgentName({ kind: "agent", host: host ?? null, name: name ?? null });
@@ -37,7 +41,7 @@ export function enteringSessions(message: Named, at: NameContext, older = false)
     if (!session || isInboxPermissionSession(session) || out.some((one) => one.session === session)) return;
     const live = at.folderOf(session);
     const known = live === undefined ? (folder ?? null) : live;
-    out.push({ session, agent, folder: known === at.project ? null : known, ...(wish ? { wish } : {}) });
+    out.push({ session, agent, folder: known === at.project ? null : known, ...(wish ? { wish } : {}), came: at.cameFrom?.(session) ?? [] });
   };
   const { author, to } = message;
   const label = message.started_with?.label;
@@ -63,8 +67,13 @@ export function freeAgentName(names: readonly InboxAgentName[], base: string, ma
 /** `names` with each of `entering` that has none named; the same list when all have. */
 export function withEntering(names: readonly InboxAgentName[], entering: readonly Entering[]): readonly InboxAgentName[] {
   let out = names;
-  for (const { session, agent, folder, wish } of entering) {
+  for (const { session, agent, folder, wish, came } of entering) {
     if (out.some((one) => one.session === session)) continue;
+    const before = out.find((one) => came.includes(one.session));
+    if (before) {
+      out = [...out, { ...before, session }];
+      continue;
+    }
     const kin = out.some((one) => one.name === agent || one.name.startsWith(`${agent} `) || one.was?.some((was) => was === agent || was.startsWith(`${agent} `)));
     const base = folder && kin ? `${agent} (${folder})` : agent;
     const name = !wish ? freeAgentName(out, base) : taken(out, wish) ? freeAgentName(out, wish === agent ? agent : wish.replace(/ \d+$/, "")) : wish;
@@ -73,17 +82,25 @@ export function withEntering(names: readonly InboxAgentName[], entering: readonl
   return out;
 }
 
-/** A thread from before names were kept: numbered as the window did, but for those of `told` (its swarm's members). */
-export function namesOfOlder(messages: readonly Named[], at: NameContext, told: readonly { session: string; name: string }[] = []): readonly InboxAgentName[] {
+/** The thread's agents by first appearance, those the window did not number before names were kept last; each folder where it last wrote from. */
+function agentsOf(messages: readonly Named[], at: NameContext): Entering[] {
   const slots: Entering[] = [];
   for (const older of [true, false]) for (const message of messages) for (const one of enteringSessions(message, at, older)) if (!slots.some((slot) => slot.session === one.session)) slots.push(one);
-  // Its folder is where it last wrote from, as the window reads it.
   for (const slot of slots) {
     if (at.folderOf(slot.session) !== undefined) continue;
     const wrote = messages.findLast((message) => message.author.kind === "agent" && message.author.session === slot.session);
     const there = (wrote?.author.kind === "agent" && wrote.author.machine_project) || messages.flatMap((message) => message.tags ?? []).findLast((tag) => tag.session === slot.session)?.machine_project || wrote?.from_project?.name;
     slot.folder = !there || there === at.project ? null : there;
   }
+  return slots;
+}
+
+type Told = readonly { session: string; name: string }[];
+
+/** A thread from before names were kept: numbered as the window did, but for those of `told` (its swarm's members). */
+export function namesOfOlder(messages: readonly Named[], at: NameContext, told: Told = []): readonly InboxAgentName[] {
+  const all = agentsOf(messages, at);
+  const slots = all.filter((slot) => !slot.came.some((session) => all.some((one) => one.session === session)));
   const out: InboxAgentName[] = told.map(({ session, name }) => ({ session, name }));
   const used = new Map<string, number>();
   const names = slots.map((slot) => {
@@ -97,12 +114,27 @@ export function namesOfOlder(messages: readonly Named[], at: NameContext, told: 
   const kept = rest.filter((one) => !taken(out, one.name));
   out.push(...kept.map(({ session, name }) => ({ session, name })));
   for (const { session, base } of rest) if (!out.some((one) => one.session === session)) out.push({ session, name: freeAgentName(out, base) });
+  return withEntering(out, all);
+}
+
+/** Kept names with every agent an older Inbox let in since, oldest first: a start it settled keeps its name, a swarm's member the one it was told while that is free. */
+export function namesWithMissed(names: readonly InboxAgentName[], messages: readonly Named[], at: NameContext, told: Told = []): readonly InboxAgentName[] {
+  let out = names;
+  const has = (session: string) => out.some((one) => one.session === session);
+  for (const { launch, to } of messages) if (launch && to && !has(to.session)) out = agentNameMoved(out, `launch:${launch.id}`, to.session, false);
+  for (const one of messages.every((message) => enteringSessions(message, at).every((agent) => has(agent.session))) ? [] : agentsOf(messages, at)) {
+    const member = told.find((other) => other.session === one.session);
+    out = withEntering(out, [member ? { ...one, wish: member.name } : one]);
+  }
+  for (const { session, name } of told) if (!has(session)) out = [...out, { session, name: freeAgentName(out, name) }];
   return out;
 }
 
-/** A session goes by a new name: the one it had stays its own. */
+/** An agent goes by a new name, under every session it had: the one it had stays its own. */
 export function renamedAgent(names: readonly InboxAgentName[], session: string, name: string): readonly InboxAgentName[] {
-  return names.map((one) => (one.session !== session || one.name === name ? one : { session, name, was: [...(one.was ?? []).filter((was) => !sameAgentName(was, name)), one.name] }));
+  const had = names.find((one) => one.session === session);
+  if (!had || had.name === name) return names;
+  return names.map((one) => (one.name !== had.name ? one : { session: one.session, name, was: [...(one.was ?? []).filter((was) => !sameAgentName(was, name)), one.name] }));
 }
 
 /** `to` stands in for `from`: the same agent under another session. `both`: what `from` wrote stays under its name. */

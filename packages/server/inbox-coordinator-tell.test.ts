@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { joinSwarm } from "@plannotator/shared/inbox/swarm";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -160,6 +161,31 @@ describe("a coordinator's words reach the thread's own agent", () => {
       expect(refused.json.error).toContain('"Author", "Reviewer"');
     }
     for (const session of [author, reviewer, COORD + m.name]) expect(await poll(m, session)).not.toContain("Lost words.");
+  }, 30_000);
+
+  test("--to means the names the thread shows: one it had before too; a name two agents had sends nothing and lists both", async () => {
+    const [m] = machines;
+    const [first, a, b] = [`ses-first-${++n}`, `ses-a-${n}`, `ses-b-${n}`];
+    for (const session of [first, a, b]) await poll(m, session);
+    const thread = says(m, first, "Claude Code", "The PR is up.");
+    await command(m, { verb: "adopt", thread });
+    const { store } = m.server;
+    // Two agents the person brought in, and the second writes first.
+    store.sendReply(thread, { words: "Both of you.", questions: [], idempotency_key: `both-${n}`, to: { host: "claude-code", session: first }, tags: [a, b].map((session) => ({ host: "claude-code", session, wakes: true })) } as never);
+    for (const session of [b, a]) says(m, session, "Claude Code", "Here.", { reply_to: thread });
+    for (const session of [first, a, b]) await poll(m, session);
+    const shown = Object.fromEntries(store.windowThread(thread)!.messages[0]!.agent_names!.map((one) => [one.name, one.session]));
+    expect(shown).toEqual({ "Claude Code": first, "Claude Code 2": a, "Claude Code 3": b });
+    joinSwarm(store, thread, { session: a, host: "claude-code", name: null }, { as: "Reviewer" });
+    for (const [to, session, name] of [["Reviewer", a, "Reviewer"], ["Claude Code 2", a, "Reviewer"], ["claude code 3", b, "Claude Code 3"]] as const)
+      expect((await command(m, { verb: "tell", thread, to, text: `For ${to}.` })).json.json.to).toEqual({ name, session });
+    const [toA, toB] = [await poll(m, a), await poll(m, b)];
+    expect([toA.includes("For Reviewer."), toA.includes("For Claude Code 2."), toA.includes("For claude code 3."), toB.includes("For claude code 3.")]).toEqual([true, true, false, true]);
+    store.writeAgentNames(thread, store.agentNames(thread)!.map((one) => (one.session === first ? one : { ...one, was: [...(one.was ?? []), "Scribe"] })));
+    const refused = await command(m, { verb: "tell", thread, to: "Scribe", text: "Lost words." });
+    expect([refused.status, refused.json.code]).toEqual([409, "agent_ambiguous"]);
+    expect(refused.json.error).toContain('"Reviewer", "Claude Code 3"');
+    for (const session of [first, a, b]) expect(await poll(m, session)).not.toContain("Lost words.");
   }, 30_000);
 
   test("a thread the coordinator itself started: tell is refused and names who else is there, never sent back to it", async () => {

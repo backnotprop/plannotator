@@ -435,6 +435,8 @@ export interface FieldTags {
   onChange: (ids: readonly string[]) => void;
   /** The sessions a kept draft's words tag: tagged again while their `@label` stands in the words. */
   restore?: readonly string[];
+  /** The names agents of the thread have or had (`MentionSource.fullNames`). */
+  fullNames?: ReadonlySet<string>;
   /** The one line under the field while the text tags an agent that does not own the thread. Absent: the Notes part. */
   note?: (props: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => ReactNode;
 }

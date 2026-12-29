@@ -101,7 +101,7 @@ export function threadAuthorNames(input: {
   const all = new Map([...names].map(([session, { name }]) => [session, { name, label: slots.get(session)?.label ?? name }]));
   // What the `@` list and the swarm's panel call them: the kept names, or from an older Inbox only one the person gave.
   const stored = keptNames(thread);
-  const inThread = stored ? all : new Map([...all].filter(([session]) => !!input.givenNameOf?.(session)));
+  const inThread = stored ? all : new Map([...all].filter(([session]) => !!input.givenNameOf?.(session)).map(([session, { name }]) => [session, { name }]));
   const had = new Set([...[...all.values()].flatMap((one) => [one.name, one.label]), ...[...(stored?.values() ?? [])].flatMap((one) => one.was ?? [])]);
   if (several) return { several, names, had, kept: inThread, rows };
   const own = new Map(started.map((s) => [s.session, names.get(s.session)!]));

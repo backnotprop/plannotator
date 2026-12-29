@@ -1287,8 +1287,8 @@ export interface InboxMessage {
   started_with?: { reply: string; label: string; id?: string; own?: true; no_swarm?: "too_few_agents" | "failed" };
   /** On the wire only: how a `started_with` agent's start stands. */
   start_run?: InboxRun | null;
-  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
-  started?: { label: string; host: string | null; session: string; has?: true }[];
+  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. `kept`: its thread's computer keeps its name (`agent_names`). */
+  started?: { label: string; host: string | null; session: string; has?: true; kept?: true }[];
   /** A routine's run divider or skip line (inbox-scheduled-types.ts). A divider also carries its run's `launch`. */
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */

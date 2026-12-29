@@ -931,7 +931,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const mentionChips: ComposerMentionChips | null = useMemo(
     () =>
       mentionSource
-        ? { people: mentionChipPeople, tokenClassName: mentionTokenClassName }
+        ? { people: mentionChipPeople, tokenClassName: mentionTokenClassName, fullNames: mentionSource.fullNames }
         : null,
     [mentionSource, mentionChipPeople, mentionTokenClassName],
   );
