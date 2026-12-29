@@ -840,6 +840,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    no fade or scale, so its rows are there on the frame after the press; a phone's sheet keeps a short rise (below). */
 .ib-pm-pos { z-index: 80; outline: none; }
 .ib-pm { min-width: 184px; padding: 4px; border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); transform-origin: var(--transform-origin, top left); outline: none; font-size: var(--ib-fs-13, 13px); }
+/* Taller than its room (a low pane, a short window): it stays inside the window and scrolls. */
+.ib-pm-pos:not([data-phone]) > .ib-pm:is([data-thread-menu], [data-row-menu], [data-message-menu]) { max-height: var(--available-height, 100vh); overflow-y: auto; overscroll-behavior: contain; }
 @keyframes ib-pm-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
 .ib-pmi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); font-size: var(--ib-fs-13, 13px); white-space: nowrap; text-align: left; cursor: default; outline: none; user-select: none; }
 .ib-pmi .ib-ic { width: 15px; height: 15px; color: var(--muted-foreground); flex: none; }
