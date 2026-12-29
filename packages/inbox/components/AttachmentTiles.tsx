@@ -46,14 +46,11 @@ export function iconOf(attachment: InboxAttachmentState): IconName {
   }
 }
 
-/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 1920 × 1080 · 461 MB" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
+/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 461 MB · 1920 × 1080" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
 /** The line under a file's name as two parts: words, then its separator and size. A narrow tile cuts only the words. */
 function sizeParts(attachment: InboxAttachmentState): { words: string; size: string } {
   const size = formatBytes(attachment.current?.size ?? attachment.size);
   const kind = readInboxAttachmentKind(attachment.kind);
-  if (kind === 'video' || kind === 'audio') {
-    return { words: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta(attachment)].filter(Boolean).join(' · '), size: ` · ${size}` };
-  }
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
   // A drawing (`inboxViewKind`) is named as a diagram is.
   const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
@@ -63,18 +60,22 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
 /**
  * A video's or a recording's line as whole parts, in the order a narrow tile
  * keeps them: `keep` loses its first part before its last (the kind, then the
- * length, never the comment count) and `drop` goes before any of `keep` does,
- * its last part first (the size, then the frame). No part is ever cut.
+ * length, never the size or the comment count) and `drop`, the frame, goes
+ * before any of `keep` does. No part is ever cut.
  */
 function timedParts(attachment: InboxAttachmentState, count: number): { keep: string[]; drop: string[] } {
   const frame = inboxVideoMeta({ width: attachment.width, height: attachment.height });
   return {
-    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
-    drop: [frame, formatBytes(attachment.current?.size ?? attachment.size)].filter(Boolean),
+    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), formatBytes(attachment.current?.size ?? attachment.size), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
+    drop: [frame].filter(Boolean),
   };
 }
 
 export function sizeLine(attachment: InboxAttachmentState): string {
+  if (isInboxTimedKind(attachment.kind)) {
+    const { keep, drop } = timedParts(attachment, 0);
+    return [...keep, ...drop].join(' · ');
+  }
   const { words, size } = sizeParts(attachment);
   return `${words}${size}`;
 }
@@ -444,7 +445,7 @@ export function AttachmentTiles({
                   </span>
                 </Tip>
               ) : timed ? (
-                // The count sits before the size, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
+                // The size and the count sit before the frame, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
                 <span className="ib-kd ib-kd-split ib-kd-timed" id={detailId}>
                   <span className="ib-kd-keep">
                     {timed.keep.map((part, index) => (

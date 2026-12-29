@@ -4,7 +4,7 @@
  *
  * - Running sessions, each by its own title (issue #2450) with "<agent> · <project> · <time>" under it; a session
  *   with no title is its agent. A check on the one To names.
- * - Launch on, or two or more machines (approval "inbox-launcher-machine-switch"): "Running", then "Start new" with one
+ * - Launch on, or two or more machines (approval "inbox-launcher-machine-switch"): "Agents", then "Start new" with one
  *   row per agent kind ("Claude Code", "in kiln-render"); with two or more machines, chips that wrap choose the machine.
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
  *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ and Enter work from it, as in ToPicker.

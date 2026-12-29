@@ -1,6 +1,6 @@
 /**
  * New message's To as a machine switch (approval "inbox-launcher-machine-switch"), in the real dialog: with one
- * machine no switch; with two, a button per machine ("Atlas 2"), one machine's "Running" and "Start new" at a time;
+ * machine no switch; with two, a button per machine ("Atlas 2"), one machine's "Agents" and "Start new" at a time;
  * a running agent on another machine picked from it is To as any agent is (with its machine named), and Send goes
  * through that machine; an asleep machine shows a moon, since when, and its agents unpicked; five long names keep this
  * computer and the chosen machine beside "N more"; a phone gets chips.
@@ -135,12 +135,12 @@ function write(words: string) {
   });
 }
 
-test.skipIf(!hasDom)('one machine: no machine buttons; Running, then Start new in the project', async () => {
+test.skipIf(!hasDom)('one machine: no machine buttons; Agents, then Start new in the project', async () => {
   await open();
   click(inDialog('button[data-compose-to]'));
   await until(() => inDialog('[data-compose-start]') !== null, 'the start rows');
   expect(inDialog('[data-compose-machines]')).toBeNull();
-  expect(caps()).toEqual(['Running', 'Start new']);
+  expect(caps()).toEqual(['Agents', 'Start new']);
   expect(all('[data-compose-start]').map((r) => r.textContent)).toEqual(['Claude Codein lantern-web', 'Codexin lantern-web']);
   expect(inDialog('[data-compose-session="ses_colour"] [data-compose-state]')!.textContent).toBe('Working');
 });
@@ -268,7 +268,7 @@ test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away
   // The owner, 2026-12-08: "half the time I am clicking more to see more". The list scrolls instead.
   expect(all('[data-compose-session]')).toHaveLength(8);
   expect(all('[role="option"]').filter((row) => /more running/.test(row.textContent ?? ''))).toEqual([]);
-  expect(caps()).toEqual(['Running', 'Start new']);
+  expect(caps()).toEqual(['Agents', 'Start new']);
 });
 
 test.skipIf(!hasDom)('five machines with long names: this computer and the chosen one keep buttons, the rest are under "3 more", and one picked there swaps in', async () => {

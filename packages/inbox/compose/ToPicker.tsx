@@ -36,7 +36,7 @@ const ASSISTANT_KEY = 'inbox-assistant:row';
  * the auto-fill compose dropped); typing or an arrow key highlights the first row.
  * Focus stays in the filter (`aria-activedescendant`).
  *
- * Launch on (`start`), or `machines` (approval "inbox-launcher-machine-switch", `toMachines.ts`): "Running" then
+ * Launch on (`start`), or `machines` (approval "inbox-launcher-machine-switch", `toMachines.ts`): "Agents" then
  * "Start new", one row per agent kind ("+ Claude Code in kiln-render"); with two or more machines a switch on top
  * shows one machine at a time, each running row ends in its state, and typing looks across every machine.
  */
