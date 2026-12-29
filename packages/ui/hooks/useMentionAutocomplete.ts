@@ -139,12 +139,15 @@ export function useMentionAutocomplete(options: {
     if (back.length > 0) setTagged((prev) => [...prev, ...back.filter((person) => !prev.some((p) => p.id === person.id))]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoreKey, source?.people]);
-  const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
+  const standing = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
-    if (survivors.length !== tagged.length) setTagged(survivors);
+    if (standing.length !== tagged.length) setTagged(standing);
     // An emptied text may be one just moved or taken by a Send: what it held is kept for the swap.
-    if (text && !wordsAway) kept.current.set(textKey, survivors);
-  }, [survivors, tagged, text, textKey, wordsAway]);
+    if (text && !wordsAway) kept.current.set(textKey, standing);
+  }, [standing, tagged, text, textKey, wordsAway]);
+  // Still picked, so "@Claude Code 2nd" tags again once it is typed out, but not tagged while the words say another.
+  const fullNames = source?.fullNames;
+  const survivors = useMemo(() => (wordsAway || !fullNames ? standing : survivingMentions(text, standing, fullNames)), [text, standing, fullNames, wordsAway]);
 
   const taggedIds = useMemo(() => new Set(survivors.map((p) => p.id)), [survivors]);
   const mentionIds = useMemo(

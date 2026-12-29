@@ -1,5 +1,6 @@
 import { standingReplyDraftTags } from '@plannotator/core/inbox-reply-draft';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxRecipientTag } from '@plannotator/core/inbox-types';
+import { survivingMentions } from '@plannotator/ui/utils/mentions';
 import { useRef } from 'react';
 import type { TagMode } from '../api';
 import { recipientTag, sendTagsByTarget, type TagOption } from '../tags';
@@ -18,6 +19,8 @@ interface PickedInWords {
   draft: unknown;
   words: string;
   seen: ReadonlyMap<string, TagOption>;
+  /** The names the thread's agents have or had (`MentionSource.fullNames`). */
+  fullNames?: ReadonlySet<string>;
 }
 
 /** Every agent the `@` list held while the pane is open, as last seen: one picked keeps its name when it leaves the list. */
@@ -38,7 +41,8 @@ export function replySendTags(
 ): { sendTags: ReturnType<typeof sendTagsByTarget>; ownTag: { recipient_tag?: InboxRecipientTag } } {
   const targets = parts.map(({ key, target: { message }, wordsTo }) => ({ id: key, owner: wordsTo ? wordsTo.session : message.author.kind === 'agent' ? (message.author.session ?? null) : null }));
   const inComments = new Map(parts.map((p) => [p.key, p.own.flatMap((r) => commentTags(r))]));
-  const drafted = options ? standingReplyDraftTags(picked.words, picked.draft) : [];
+  const says = (label: string) => survivingMentions(picked.words, [{ id: '', kind: 'agent', label, detail: null, canOpen: true }], picked.fullNames).length > 0;
+  const drafted = options ? standingReplyDraftTags(picked.words, picked.draft).filter((tag) => says(tag.label)) : [];
   const kept = drafted.find((tag) => tag.session === targets.at(-1)?.owner);
   const known = options && [...options, ...picked.seen.values()];
   const sendTags = sendTagsByTarget(targets, tags, inComments, known, mode, added);

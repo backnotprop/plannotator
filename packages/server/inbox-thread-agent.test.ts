@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { joinSwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { createInboxThreadAgents, type ThreadAgentDeps } from "./inbox-thread-agent";
 
 const dirs: string[] = [];
@@ -65,4 +66,33 @@ test("the coordinator is itself under an id its conversation had before, and a s
   expect(agents.isMe("before", "now")).toBe(true);
   expect(agents.others(thread, "now").map((one) => one.name)).toEqual(["gone"]);
   expect([agents.ended(thread, "gone"), agents.ended(thread, "before")]).toEqual([true, false]);
+});
+
+test("the thread's agents go by the names it keeps: by what each had before too, and never by one another agent holds", () => {
+  const { store, project, agents } = world();
+  const says = (session: string, reply_to?: string) =>
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, body: `From ${session}.`, wakes: true, ...(reply_to ? { reply_to } : {}) } as never).message.id;
+  const thread = says("first");
+  store.sendReply(thread, { words: "Go.", questions: [], idempotency_key: "a", to: { host: "claude-code", session: "a" } } as never);
+  says("b", thread);
+  says("a", thread);
+  store.removeFromThread(thread, "a");
+  expect(agents.others(thread, "first")).toEqual([{ host: "claude-code", session: "b", name: "Claude Code 3" }]);
+  startSwarm(store, thread);
+  joinSwarm(store, thread, { session: "b", host: "claude-code", name: null }, { as: "Reviewer" });
+  expect(agents.others(thread, "first")).toEqual([{ host: "claude-code", session: "b", name: "Reviewer", also: ["Claude Code 3"] }]);
+});
+
+test("a name two sessions share is the live one's, both when both are, else the last to write's", () => {
+  const { store, says, agents } = world();
+  const thread = says("first");
+  for (const session of ["second", "branch"]) says(session, thread);
+  store.writeAgentNames(thread, [{ session: "first", name: "Claude Code" }, { session: "second", name: "Claude Code 2" }, { session: "branch", name: "Claude Code" }]);
+  const meant = (live: string[], linked = false) => {
+    store.setDeliveryPresence({ connection: () => null, askerLive: (session: string) => live.includes(session), standsInFor: (session: string) => (linked && session === "branch" ? ["first"] : []) } as never);
+    return agents.others(thread, "second").map((one) => one.session);
+  };
+  expect([meant(["first"]), meant(["branch"]), meant(["first", "branch"]), meant(["first", "branch"], true), meant([])]).toEqual([["first"], ["branch"], ["first", "branch"], ["branch"], ["branch"]]);
+  says("first", thread);
+  expect(meant([])).toEqual(["first"]);
 });

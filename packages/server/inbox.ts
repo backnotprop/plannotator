@@ -7595,9 +7595,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     connection: live.deliveryConnectionOf,
     askerLive: live.askerLive,
     launchResumes: (threadId, session) => launch.resumes(threadId, session),
+    launchGone: (threadId, session) => launch.gone(threadId, session),
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     farHostOf: (session) => farTags.hostOf(session),
+    rootOf: (session) => live.allLive().find((entry) => entry.session === session)?.root ?? null,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
     uncertain: (session, itemId) => maybeThere(itemId, session) || codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     notWoken: (session, itemId) => wakesThere(itemId, session) === false,
@@ -10551,7 +10553,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
     // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
-    if (run !== undefined && launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
+    if (launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
       readAhead.add(thread.thread_id);
       lastDeliverySignature = "";
     }

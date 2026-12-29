@@ -596,7 +596,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const names = others.length ? ` Agents there: ${others.map((one) => shellQuoted(one.name)).join(", ")}.` : "";
     if (to !== undefined) {
       const named = to.trim();
-      const one = others.find((agent) => agent.session === named) ?? others.find((agent) => agent.name.toLowerCase() === named.toLowerCase());
+      const is = (name: string) => name.trim().toLowerCase() === named.toLowerCase();
+      const by = [others.filter((agent) => agent.session === named), others.filter((agent) => is(agent.name)), others.filter((agent) => agent.also?.some(is))].find((found) => found.length > 0) ?? [];
+      if (by.length > 1) throw new InboxError("agent_ambiguous", `${shellQuoted(named)} means more than one agent in ${threadId}. Nothing was sent. Name one: ${by.map((agent) => (by.some((other) => other !== agent && is(other.name) && is(agent.name)) ? `${agent.session} (${shellQuoted(agent.name)})` : shellQuoted(agent.name))).join(", ")}.`);
+      const one = by[0];
       if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${shellQuoted(named)}. Nothing was sent.${names}`);
       return one;
     }

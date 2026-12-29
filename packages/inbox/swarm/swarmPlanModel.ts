@@ -4,12 +4,17 @@
  * member of that name, joined or not yet, answers it; no member answering yet is an agent being brought in.
  */
 import type { InboxSwarmMemberWire, InboxSwarmPlan, InboxSwarmPlanPart, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
+import type { ThreadNames } from '../thread/useThreadSessions';
 import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export interface SwarmPlanRow {
   part: InboxSwarmPlanPart;
+  /** The thread's name for its agent, else the one the line says. */
+  name: string;
+  /** Who added the line, named the same way. */
+  by: string;
   /** 1: a sub-agent under the line of the agent it works for. */
   depth: 0 | 1;
   /** The member that answers to the line's name, joined or not yet; null: an agent being brought in. */
@@ -33,12 +38,14 @@ export function hostOfName(name: string): string | null {
 }
 
 /** The rows in the card's order: each agent's line, then the lines of its sub-agents under it. */
-export function swarmPlanRows(plan: Pick<InboxSwarmPlan, 'parts'>, members: readonly InboxSwarmMemberWire[]): SwarmPlanRow[] {
+export function swarmPlanRows(plan: Pick<InboxSwarmPlan, 'parts'>, members: readonly InboxSwarmMemberWire[], names?: ThreadNames): SwarmPlanRow[] {
   const parts = plan.parts;
+  const named = (name: string) => members.find((m) => same(m.name, name)) ?? members.find((m) => m.was?.some((was) => same(was, name))) ?? null;
+  const shown = (name: string) => names?.get(named(name)?.session ?? '')?.name ?? name;
   const parentOf = (p: InboxSwarmPlanPart) => (p.for ? (parts.find((o) => o !== p && same(o.who, p.for!)) ?? null) : null);
   const row = (part: InboxSwarmPlanPart, depth: 0 | 1, parentHost: string | null): SwarmPlanRow => {
-    const member = members.find((m) => same(m.name, part.who)) ?? null;
-    return { part, depth, member, host: member?.host ?? hostOfName(part.who) ?? (part.for ? parentHost : null), joined: member?.joined === true, sub: !!part.for };
+    const member = named(part.who);
+    return { part, name: shown(part.who), by: shown(part.by), depth, member, host: member?.host ?? hostOfName(part.who) ?? (part.for ? parentHost : null), joined: member?.joined === true, sub: !!part.for };
   };
   const out: SwarmPlanRow[] = [];
   for (const top of parts.filter((p) => parentOf(p) === null)) {
@@ -60,7 +67,7 @@ export function swarmPlanStatusWords(plan: Pick<InboxSwarmPlan, 'at'>, rows: rea
   if (joining.length === 0) return `${started} · everyone joined`;
   if (joining.length > 1) return `${started} · ${joining.length} agents are joining`;
   const one = joining[0]!;
-  return `${started} · ${one.part.who} is joining${one.member?.machine_name ? ` on ${one.member.machine_name}` : ''}`;
+  return `${started} · ${one.name} is joining${one.member?.machine_name ? ` on ${one.member.machine_name}` : ''}`;
 }
 
 /** "3 parts". */

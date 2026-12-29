@@ -2489,6 +2489,29 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-cloud-accounts.ts"
     },
+    "InboxAgentName": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "was": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxAgentPlace": {
       "type": "object",
       "properties": {
@@ -6429,6 +6452,19 @@
             }
           ]
         },
+        "agent_names": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxAgentName"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -7239,6 +7275,10 @@
                 "type": "string"
               },
               "has": {
+                "type": "boolean",
+                "const": true
+              },
+              "kept": {
                 "type": "boolean",
                 "const": true
               }
@@ -10633,6 +10673,12 @@
         },
         "name": {
           "type": "string"
+        },
+        "was": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "machine_name": {
           "anyOf": [
