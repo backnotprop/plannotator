@@ -9,8 +9,8 @@ import { doneRowsOf, foldedBand } from '../held';
 const WAITS: readonly string[] = ['stopped', 'holding', 'waiting'];
 /** Two weeks: what waits longer comes last. */
 const OLD_MS = 14 * 24 * 60 * 60 * 1000;
-/** It waits on the person, a checklist step of theirs too. By the row, not the held list's section: answered, it leaves at once. */
-export const waitsHere = (row: InboxListRow): boolean => (WAITS.includes(row.section) || row.steps_waiting === true) && !row.snoozed && !inboxRowArchived(row);
+/** It waits on the person, a checklist step of theirs or an answer they picked and did not send too. By the row, not the held list's section: once their answer is sent, it leaves. */
+export const waitsHere = (row: InboxListRow): boolean => (WAITS.includes(row.section) || row.answered_not_sent || row.steps_waiting === true) && !row.snoozed && !inboxRowArchived(row);
 export const waitSince = (row: InboxListRow): string => row.waiting_since ?? row.last_at;
 export const waitsLong = (row: InboxListRow, now: number): boolean => Date.parse(waitSince(row)) < now - OLD_MS;
 

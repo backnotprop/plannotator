@@ -509,7 +509,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
 
 test("the folded Done band holds only threads acted in lately: an open one never draws every finished thread under the view", async () => {
   const { recentViewSections } = await import('./listRecentView');
-  const done = { at: hoursAgo(30), how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
+  const done = { at: hoursAgo(30), end_known: true as const, how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
   const listed = listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [{ ...row('t-done', 'harbor', 'quiet'), done }, { ...row('t-done-acted', 'harbor', 'quiet', { acted: 2 }), done }, row('t-ledger', 'ledger', 'quiet', { acted: 1 })] }] as InboxListSection[] });
   const kept = listed.map((section) => ({ ...section, threads: [...section.threads] }));
   const shown = recentViewSections(listed, kept, (_listed, recent) => recent, NOW.getTime());

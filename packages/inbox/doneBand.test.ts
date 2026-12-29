@@ -11,7 +11,7 @@ import { flatRows } from './listView';
 
 const T = '2026-12-09T10:00:00.000Z';
 const at = (minutes: number) => new Date(Date.parse(T) + minutes * 60_000).toISOString();
-const merged = (n: number, end = T): InboxRowDone => ({ at: end, how: { kind: 'pulls', merged: [`github.com/acme/harbor#${n}`], closed: [] } });
+const merged = (n: number, end = T): InboxRowDone => ({ at: end, end_known: true as const, how: { kind: 'pulls', merged: [`github.com/acme/harbor#${n}`], closed: [] } });
 
 function row(id: string, section: InboxSectionId, extra: Partial<InboxListRow> = {}): InboxListRow {
   return {

@@ -28,9 +28,8 @@ export interface InboxRowDone {
   marked_at?: string;
   /** The answer to the person's last reply is unread (`inboxDoneAnswerUnread`). Absent otherwise. */
   answer_unread?: true;
-  /** From an Inbox before 0.29.61 only: someone wrote after it ended; `back_at`, that an agent's message did. */
-  back?: true;
-  back_at?: string;
+  /** `at` is when it really ended. Absent when no forge said (a record from 0.29.60 not read again yet, a linked computer that old): `at` can be hours late then. */
+  end_known?: true;
 }
 
 /** The person's Done on a thread (`done`), or their Not done, which sets aside an end at or before it. */
@@ -62,25 +61,28 @@ export interface InboxDoneStep {
 
 const later = (a: string, b: string) => (a > b ? a : b);
 
-/** The forge's own time; while that is not known, when the Inbox first read it ended, which can be hours later. */
-const pullEnd = (pull: InboxDonePull): string => pull.ended_at ?? pull.read_at ?? pull.added_at;
+type WorkEnd = Pick<InboxRowDone, "at" | "how" | "end_known">;
 
-/** How the thread's PRs ended, or null while one is open, a draft or not read yet (or it has none). */
-function pullsEnd(pulls: readonly InboxDonePull[]): Pick<InboxRowDone, "at" | "how"> | null {
+/**
+ * How the thread's PRs ended, or null while one is open, a draft or not read yet (or it has none). Where the forge's
+ * time is not known, the first read of it ended stands in: never before the end, so a known end at or after it holds.
+ */
+function pullsEnd(pulls: readonly InboxDonePull[]): WorkEnd | null {
   if (pulls.length === 0 || !pulls.every((pull) => pull.state === "merged" || pull.state === "closed")) return null;
-  const at = pulls.reduce((max, pull) => later(max, pullEnd(pull)), "");
-  return { at, how: { kind: "pulls", merged: pulls.filter((p) => p.state === "merged").map((p) => p.pull), closed: pulls.filter((p) => p.state === "closed").map((p) => p.pull) } };
+  const known = pulls.reduce((max, pull) => later(max, pull.ended_at ?? ""), "");
+  const read = pulls.reduce((max, pull) => (pull.ended_at ? max : later(max, pull.read_at ?? pull.added_at)), "");
+  return { at: later(known, read), ...(known >= read ? { end_known: true as const } : {}), how: { kind: "pulls", merged: pulls.filter((p) => p.state === "merged").map((p) => p.pull), closed: pulls.filter((p) => p.state === "closed").map((p) => p.pull) } };
 }
 
 /** How the checklist ended: every step done, or null. */
-function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
+function stepsEnd(steps: readonly InboxDoneStep[] | null): WorkEnd | null {
   if (!steps || steps.length === 0 || !steps.every((step) => step.status === "done")) return null;
   const at = steps.reduce((max, step) => later(max, step.at), "");
-  return { at, how: { kind: "steps", done: steps.length, total: steps.length } };
+  return { at, end_known: true, how: { kind: "steps", done: steps.length, total: steps.length } };
 }
 
 /** How and when the work itself ended: a PR still open or a step still to do keeps it going; with both ended, the later. No PR: never. */
-function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
+function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null): WorkEnd | null {
   const byPulls = pullsEnd(pulls);
   if (!byPulls || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
   const bySteps = stepsEnd(steps);
@@ -113,13 +115,9 @@ type InDoneRow = Pick<
   "done" | "pulls" | "section" | "unread" | "answered_not_sent" | "unsent" | "questions" | "plan_waiting" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting" | "last_agent_at" | "run" | "waiting_on" | "scheduled_running" | "sent" | "reask_pending" | "delivery"
 >;
 
-/** The answer to the person's last reply is unread. An Inbox before `answer_unread`: while anything is unread in a thread they wrote in after its end. */
-function answerUnread(row: InDoneRow): boolean {
-  return row.unread && (row.done!.answer_unread === true || (row.done!.back === true && row.done!.back_at === undefined));
-}
-
-/** An agent wrote after the end and its closing words, and the person has not read it. */
-const newsSince = (row: InDoneRow): boolean => row.unread && !!row.last_agent_at && Date.parse(row.last_agent_at) > Date.parse(row.done!.at) + INBOX_DONE_WRAP_UP_MS;
+/** An agent wrote after the end and its closing words, and the person has not read it. While the end is not known, anything unread may be that. */
+const newsSince = (row: InDoneRow): boolean =>
+  row.unread && (row.done!.end_known !== true || (!!row.last_agent_at && Date.parse(row.last_agent_at) > Date.parse(row.done!.at) + INBOX_DONE_WRAP_UP_MS));
 
 /** The person's reply or message did not reach the agent: out of sight, their words would be lost. */
 export const inboxReplyFailed = (row: Pick<InboxListRow, "delivery">): boolean => row.delivery != null && row.delivery.kind !== "ack" && row.delivery.state === "undelivered";
@@ -143,7 +141,7 @@ export function inboxRowInDone(row: InDoneRow): boolean {
   if (row.done.how.kind === "steps" && !row.pulls) return false;
   if (row.run != null || row.waiting_on !== undefined || row.scheduled_running === true) return false;
   if (row.answered_not_sent || inboxHasUnsent(row.unsent)) return false;
-  return !personAwaitsAnswer(row) && !answerUnread(row) && !newsSince(row);
+  return !personAwaitsAnswer(row) && !(row.unread && row.done.answer_unread) && !newsSince(row);
 }
 
 /** The row as the person's Done leaves it, drawn before its Inbox answers: read, its questions set aside, out of Priority, not snoozed. */

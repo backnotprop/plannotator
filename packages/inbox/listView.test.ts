@@ -106,7 +106,7 @@ describe('flatRows', () => {
 
 describe('Ship it in List', () => {
   const SHIP = { at: T(0), agent: { host: 'claude-code', session: 'ses_a' }, instruction_id: 'ship', stuck: null, shipped: null };
-  const done = { at: T(1), how: { kind: 'pulls' as const, merged: ['acme/harbor#1'], closed: [] } };
+  const done = { at: T(1), end_known: true as const, how: { kind: 'pulls' as const, merged: ['acme/harbor#1'], closed: [] } };
   const asks = (open: number) => ({ open }) as InboxListRow['questions'];
   const plain = (shipping: InboxListRow | null) =>
     listGroups({ sections: groups({ new: [row('new', T(9), 'new', { unread: true })], quiet: [row('ended', T(2), 'quiet', { done, questions: asks(0) }), ...(shipping?.section === 'quiet' ? [shipping] : [])], waiting: shipping?.section === 'waiting' ? [shipping] : [] }) });

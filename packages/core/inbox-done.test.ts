@@ -10,20 +10,33 @@ import type { InboxListRow, InboxMessage } from "./inbox-types";
 const T = "2026-12-09T10:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(T) + minutes * 60_000).toISOString();
 const pull = (n: number, state: InboxDonePull["state"], readAt: string | null = T): InboxDonePull => ({ pull: `github.com/acme/harbor#${n}`, state, added_at: at(-600), read_at: readAt });
+const ended = (n: number, state: InboxDonePull["state"], endedAt = T): InboxDonePull => ({ ...pull(n, state, at(1)), ended_at: endedAt });
 const WRAP = INBOX_DONE_WRAP_UP_MS / 60_000;
 
 describe("inboxDoneOf: how and when the work ended", () => {
   test("every PR merged or closed ends it, at the last one's end", () => {
-    const done = inboxDoneOf([pull(401, "merged", at(-5)), pull(403, "merged", T), pull(405, "closed", at(-30))], null);
-    expect(done).toEqual({ at: T, how: { kind: "pulls", merged: ["github.com/acme/harbor#401", "github.com/acme/harbor#403"], closed: ["github.com/acme/harbor#405"] } });
+    const done = inboxDoneOf([ended(401, "merged", at(-5)), ended(403, "merged"), ended(405, "closed", at(-30))], null);
+    expect(done).toEqual({ at: T, end_known: true, how: { kind: "pulls", merged: ["github.com/acme/harbor#401", "github.com/acme/harbor#403"], closed: ["github.com/acme/harbor#405"] } });
   });
 
   test("a PR ended when it was merged, not when the Inbox read it hours later; the read counts only while its end is not known", () => {
     const late = { ...pull(1, "merged", at(420)), ended_at: T };
-    expect(inboxDoneOf([late], null)?.at).toBe(T);
-    expect(inboxDoneOf([{ ...late, ended_at: null }], null)?.at).toBe(at(420));
+    expect(inboxDoneOf([late], null)).toMatchObject({ at: T, end_known: true });
     const done = inboxDoneOf([late], null)!;
     expect(inboxRowInDone(row({ done, section: "new", unread: true, unseen: 1, last_agent_at: at(240) }))).toBe(false);
+  });
+
+  test("while the end is not known, anything unread keeps the thread out: a record from 0.29.60, a forge that gives no time, a linked 0.29.60's row", () => {
+    const unread = { section: "new" as const, unread: true, unseen: 1, last_agent_at: at(240) };
+    for (const old of [pull(1, "merged", at(420)), { ...pull(1, "merged", at(420)), ended_at: null }]) {
+      const done = inboxDoneOf([old], null)!;
+      expect(done).toEqual({ at: at(420), how: { kind: "pulls", merged: ["github.com/acme/harbor#1"], closed: [] } });
+      expect(inboxRowInDone(row({ done, ...unread }))).toBe(false);
+      expect(inboxRowInDone(row({ done }))).toBe(true);
+    }
+    // Read before a later end that is known: that one is the thread's.
+    expect(inboxDoneOf([pull(1, "merged", at(-60)), { ...pull(2, "merged", at(420)), ended_at: T }], null)).toMatchObject({ at: T, end_known: true });
+    expect(inboxDoneOf([pull(1, "merged", at(-60))], [{ status: "done", at: T }])).toMatchObject({ at: T, end_known: true });
   });
 
   test("one PR still open, a draft or not read yet: not done", () => {
@@ -53,8 +66,8 @@ describe("inboxDoneOf: how and when the work ended", () => {
 
   test("a thread with both: both ended is done, at the later of the two ends", () => {
     const steps = [{ status: "done", at: at(-30) }];
-    expect(inboxDoneOf([pull(1, "merged", at(-5))], steps)).toEqual({ at: at(-5), how: { kind: "pulls", merged: ["github.com/acme/harbor#1"], closed: [] } });
-    expect(inboxDoneOf([pull(1, "merged", at(-60))], steps)).toEqual({ at: at(-30), how: { kind: "steps", done: 1, total: 1 } });
+    expect(inboxDoneOf([ended(1, "merged", at(-5))], steps)).toEqual({ at: at(-5), end_known: true, how: { kind: "pulls", merged: ["github.com/acme/harbor#1"], closed: [] } });
+    expect(inboxDoneOf([ended(1, "merged", at(-60))], steps)).toEqual({ at: at(-30), end_known: true, how: { kind: "steps", done: 1, total: 1 } });
   });
 
   test("a checklist all dropped does not hold back PRs that all ended", () => {
@@ -62,7 +75,7 @@ describe("inboxDoneOf: how and when the work ended", () => {
   });
 });
 
-const DONE: InboxRowDone = { at: T, how: { kind: "pulls", merged: ["github.com/acme/harbor#214"], closed: [] } };
+const DONE: InboxRowDone = { at: T, end_known: true, how: { kind: "pulls", merged: ["github.com/acme/harbor#214"], closed: [] } };
 function row(extra: Partial<InboxListRow> = {}): InboxListRow {
   return {
     thread_id: "msg_1",
@@ -101,12 +114,11 @@ describe("inboxRowInDone", () => {
     expect(inboxRowInDone(row(answered))).toBe(true);
   });
 
-  test("from an Inbox before the Done list: a checklist alone is not done, the person's return holds it while unread, an agent's does not", () => {
+  test("from an Inbox before the Done list: a checklist alone is not done, anything unread holds it", () => {
     const steps: InboxRowDone = { at: T, how: { kind: "steps", done: 2, total: 2 } };
     expect(inboxRowInDone(row({ done: steps }))).toBe(false);
     expect(inboxRowInDone(row({ done: steps, pulls: { count: 1, headline: { key: "github.com/acme/harbor#214", state: "merged" } } }))).toBe(true);
-    expect(inboxRowInDone(row({ section: "new", unread: true, done: { ...DONE, back: true } }))).toBe(false);
-    expect(inboxRowInDone(row({ section: "new", unread: true, done: { ...DONE, back: true, back_at: at(60) } }))).toBe(true);
+    expect(inboxRowInDone(row({ section: "new", unread: true, last_agent_at: at(-5), done: { at: T, how: DONE.how } }))).toBe(false);
   });
 
   test("an open question or action item keeps it out", () => {

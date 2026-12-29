@@ -75,7 +75,7 @@ function row(id: string, section: InboxListRow['section'], extra: Partial<InboxL
     ...extra,
   } as unknown as InboxListRow;
 }
-const merged = (n: number, minutesAgo: number): InboxRowDone => ({ at: ago(minutesAgo), how: { kind: 'pulls', merged: [`github.com/acme/harbor#${n}`], closed: [] } });
+const merged = (n: number, minutesAgo: number): InboxRowDone => ({ at: ago(minutesAgo), end_known: true as const, how: { kind: 'pulls', merged: [`github.com/acme/harbor#${n}`], closed: [] } });
 const pulls = (n: number) => ({ pulls: { count: 1, headline: { key: `github.com/acme/harbor#${n}`, state: 'merged' as const } } });
 
 // Today's two (just now and a second before), one three days ago, one twelve days ago (kept, below, not counted this week).

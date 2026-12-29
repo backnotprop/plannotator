@@ -80,6 +80,12 @@ test('a checklist step waiting on the person waits on them as a question does: P
   expect(drawn(row('quiet', 4, 'quiet'))).toEqual([]);
 });
 
+test('picked and not sent, a thread stays in Priority: the answer waits on their Send', () => {
+  const picked = row('late', 9, 'new', { answered_not_sent: true, questions: { open: 0, picked: 1, stopped: false, holds_up: [], prompt: null } });
+  const held = [{ id: 'waiting', label: 'waiting', threads: [picked] }] as InboxListSection[];
+  for (const was of [entriesOf([item('late', 'high')]), new Map()]) expect(prioritySections(held, new Map(), was).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual(['late']);
+});
+
 test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {
   const answered = { ...row('late', 9), section: 'sent' } as InboxListRow;
   const held = [{ id: 'waiting', label: 'waiting', threads: [answered, row('early', 2)] }] as InboxListSection[];
