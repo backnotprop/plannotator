@@ -843,6 +843,11 @@ const ownArtSrc = (icon: Icon, face: AgentFace) => ownIconSrc(face, icon.off || 
 function syncOwnArt(icon: Icon): void {
   for (const [face, f] of icon.faces) {
     const img = face.startsWith('own:') ? f.querySelector<HTMLImageElement>('img[data-own]') : null;
+    if (img && laid.has(img)) {
+      // Its layers pause with the icon's other animations.
+      if (!agentMotionStill()) continue;
+      laid.get(img)!();
+    }
     const src = ownArtSrc(icon, face);
     if (!img || img.getAttribute('src') === src) continue;
     const next = new Image();
@@ -851,6 +856,29 @@ function syncOwnArt(icon: Icon): void {
     });
     next.src = src;
   }
+}
+
+/** The pictures shown in layers, and how to take the layers away again. */
+const laid = new WeakMap<HTMLImageElement, () => void>();
+/** A moving SVG goes on in layers the compositor moves (movingSvg.ts), from where it is; any other plays as it is. */
+async function layOwnArt(icon: Icon, face: AgentFace, img: HTMLImageElement): Promise<void> {
+  if (agentMotionStill() || icon.off || laid.has(img) || img.dataset.whole !== undefined) return;
+  const since = performance.now();
+  img.dataset.whole = '';
+  const moves: Animation[] = [];
+  const layers = await import('./movingSvg').then((m) => m.layOut(ownIconSrc(face, false), (el, frames, timing) => moves.push(animate(icon, el, frames, timing)))).catch(() => null);
+  if (!layers || !img.isConnected || agentMotionStill() || icons.get(icon.el) !== icon) return;
+  img.after(layers.el);
+  layers.start();
+  for (const move of moves) move.currentTime = performance.now() - since;
+  img.style.display = 'none';
+  laid.set(img, () => {
+    for (const move of moves) move.cancel();
+    layers.el.remove();
+    img.style.display = '';
+    delete img.dataset.whole;
+    laid.delete(img);
+  });
 }
 
 function syncMotion(icon: Icon, off: boolean): void {
@@ -1135,7 +1163,10 @@ function ownFaceEl(icon: Icon, f: HTMLElement, face: AgentFace): void {
   img.decoding = 'async';
   img.dataset.own = face;
   img.src = ownArtSrc(icon, face);
-  img.addEventListener('load', () => pendingAttempt.delete(icon));
+  img.addEventListener('load', () => {
+    pendingAttempt.delete(icon);
+    void layOwnArt(icon, face, img);
+  });
   img.addEventListener('error', () => {
     if (icons.get(icon.el) !== icon) return;
     if (icon.face === face) {
