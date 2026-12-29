@@ -47,7 +47,7 @@ const TAGGABLE = {
     { session: 'ses_claude', host: 'claude-code', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: true, idle_since: null, taggable: true, owner: true, wrote_thread: true },
     { session: 'ses_codex', host: 'codex', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: true },
     { session: 'ses_pi', host: 'pi', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false },
-    { session: 'ses_qwen', host: 'qwen', kind: 'live', name: null, project: { id: null, name: 'ledger', root: null }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, machine: MACMINI, machine_name: 'Mac mini' },
+    { session: 'ses_qwen', host: 'qwen', kind: 'live', name: null, project: { id: null, name: 'ledger', root: null }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, started: true, machine: MACMINI, machine_name: 'Mac mini' },
   ],
 };
 

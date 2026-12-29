@@ -2848,15 +2848,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     wakes: (session) => live.wakesTagged(session),
     // Add an agent: the agent picked, resolved as a reply's tag is (this computer's, or a linked one's).
-    tagOf: async (value) => {
-      await farTags.prepare(value);
-      return swarmTargets(value);
-    },
+    tagOf: (value) => swarmTargets(value),
     serverSession,
   });
-  /** A swarm's agents wake each other with no person in between: one woken only because this Inbox started it is not tagged to wake there. */
-  const swarmTargets = (value: unknown) =>
-    farTags.targets(value, (near) => live.tagTargets(near).map((tag) => (wokenAsStarted(tag.session) && !live.wakesTagged(tag.session) ? { ...tag, wakes: false } : tag)), false, true);
   // `plannotator inbox capability` (inbox-capability-agent.ts): this computer's switches, turned through the settings
   // route as Settings turns them, so every linked computer takes the flip (inbox-capability-set.ts).
   const capabilityAgent: InboxCapabilityContext = {
@@ -7828,8 +7822,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
     });
   };
-  /** New message's other agents (Swarm): the person's own words, so an agent this Inbox started is woken by them as To's first is. */
-  const newMessageTargets = async (value: unknown) => {
+  /** The agents the person puts in a swarm (New message, Add an agent, Make this a swarm): one this Inbox started is woken as To's first is, but never one in Conductor's cloud, which can't join. */
+  const swarmTargets = async (value: unknown) => {
     // To read a linked computer's agents its own way: they may not have been read here yet.
     await farTags.prepare(value);
     return farTags.targets(value, (near) => {
@@ -7839,12 +7833,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const one = started.get(String(item?.session));
         return one && (item?.host === undefined || item.host === one.host) ? one : null;
       };
-      const rest = live.tagTargets(near.filter((item) => !of(item)));
+      const rest = live.tagTargets(near.filter((item) => !of(item))).map((tag) => (tag.host === INBOX_CONDUCTOR_HOST ? { ...tag, wakes: false } : tag));
       return near.map((item) => {
         const one = of(item);
         return one ? { host: one.host, session: one.session, ...(typeof item.label === "string" ? { label: item.label } : {}), wakes: true } : rest.shift()!;
       });
-    });
+    }, false, true);
   };
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
   const subagents = createInboxSubagents({
@@ -9705,7 +9699,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // New message's Ship it (inbox-ship-it.ts): the thread starts shipping.
     shipIt: { started: (message) => shipIt.started(message) },
     // Swarm: New message's other agents, resolved as a reply's tags (this computer's and a linked one's).
-    severalAgents: () => (swarmOn() ? newMessageTargets : null),
+    severalAgents: () => (swarmOn() ? swarmTargets : null),
     offered: () => tagsRoute.offered(),
     resolveProject,
     readBody: (req) => readBody(req),
