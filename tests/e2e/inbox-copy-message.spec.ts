@@ -174,15 +174,12 @@ test.afterAll(async () => {
   }
 });
 
-test("a message's ⋯ shows on hover; Copy message copies its Markdown with the toast", async () => {
+test("an open message shows its ⋯ at rest; Copy message copies its Markdown with the toast", async () => {
   const { page, ids } = world;
   await page.emulateMedia({ colorScheme: 'light' });
   await openThread(page);
   const button = more(page, ids.last);
-  // Quiet at rest: nothing new on screen while reading.
-  await expect(button).toHaveCSS('opacity', '0');
-  await article(page, ids.last).locator('.ib-body').first().hover({ position: { x: 200, y: 10 } });
-  await expect(button).toHaveCSS('opacity', '1');
+  await expect(button).toBeVisible();
   await button.click();
   await expect(messageMenu(page)).toBeVisible();
   // The emoji row (approval "inbox-reactions-every-message") leads; then the items, Reply first.
@@ -224,7 +221,7 @@ test("the header's ⋯: Copy thread copies every message, the answer on its ques
   // Off a phone Snooze is the header's clock (approval "inbox-thread-header"), not in this menu.
   // The read action and Snooze lead the menu (the owner, 2026-11-11); the rest follows in this order. The message
   // rail's Hide/Show (only where the rail would draw, which depends on the window's height) is left out here.
-  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Export decisions', 'Request guided review', 'Details', 'Archive thread']);
+  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Search this thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Export decisions', 'Request guided review', 'Details', 'Archive thread']);
   await shot(page, 'desktop-light-thread-menu-open.png');
   await threadMenu(page).locator('[data-copy-item="thread"]').click();
   await expect(toast(page)).toContainText('Thread copied');
@@ -240,13 +237,10 @@ test("the header's ⋯: Copy thread copies every message, the answer on its ques
   await shot(page, 'desktop-light-thread-copied-toast.png');
 });
 
-test('the keyboard: Tab reaches ⋯ and shows it, Enter opens, the arrows walk, Escape gives focus back; a right-click opens the same menu', async () => {
+test('the keyboard: Tab from Reply reaches ⋯, Enter opens, the arrows walk, Escape gives focus back; a right-click opens the same menu', async () => {
   const { page, ids } = world;
   await openThread(page);
   await article(page, ids.last).getByRole('button', { name: 'Reply' }).focus();
-  // Since #5831 the message's face (React) comes after Reply, then ⋯.
-  await page.keyboard.press('Tab');
-  await expect(article(page, ids.last).locator('[data-react-face]')).toBeFocused();
   await page.keyboard.press('Tab');
   const button = more(page, ids.last);
   await expect(button).toBeFocused();

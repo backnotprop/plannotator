@@ -95,6 +95,15 @@ bun scripts/inbox-perf/seed.ts --preset steady --launched 0.3 --out /tmp/inbox-p
 bun scripts/inbox-perf/list-rows.ts --root /tmp/inbox-perf/steady --repo <checkout> --label main
 ```
 
+### Every form of read_thread
+
+`read-thread.ts` times each form of the agents' `read_thread` call over HTTP, each against an Inbox and a copy of its own, and prints a hash of its answers to compare two checkouts over one seed (`ghost thread, full` carries times of the run, so its hash moves). Results: `scripts/inbox-bench/results/2026-12-26-read-thread.md`.
+
+```sh
+bun scripts/inbox-perf/seed.ts --preset lopsided --out /tmp/inbox-perf/lopsided
+bun scripts/inbox-perf/read-thread.ts --root /tmp/inbox-perf/lopsided --repo <checkout>
+```
+
 ### The delivery timer
 
 `delivery-timer.ts` measures the once-a-second `timer:delivery` on an Inbox with 423 started agents: most ended long ago, 24 live (half at work, their transcripts growing), two in three Claude Code ones in Rex, 43 in threads of 300 messages or more, about 30 threads with answered permission questions, 1,340 other threads. It makes the world once (`--world`), serves a copy of it from `--repo` with one window listening, and prints each part's ms a run from the health answer's `timers`. `--change`: an agent also writes once a second. Results: `scripts/inbox-bench/results/2026-12-22-delivery-timer.md`.
@@ -184,7 +193,113 @@ Each click, tap, key and wheel of `actions/table.ts`, done for real in Chromium 
 - WebKit: run on the Mini (a Mac). On the rented Linux machines its page closes partway through `--prove`.
 - `--prove` puts in a 50 ms delay, a 10 px shift and a press that does nothing, and fails unless all three are seen. Run it after changing `recorder.ts` or `drive.ts`.
 
-## 5. Tables
+## 5. How long a reply takes to reach a working agent
+
+Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude Code (claude-haiku-5-5) in a scratch home, one trial at a time. "Mid-turn" is a turn of five 6 s commands; the reply goes in 6 s after it starts. All times are in seconds from the reply. "Read" is the reply in the agent's own session log.
+
+**Codex in T3 Code, before and after "Waiting in T3 Code".** `t3 thread send` answers at once and only queues, so "Delivered" used to come long before the agent had the reply. Now it follows T3's saved state.
+
+| The reply is sent | Before: says Delivered | Before: read | After: says Delivered | After: read |
+|---|---|---|---|---|
+| mid-turn | 0.24 to 0.29 (3 runs) | 29.3 to 37.1 | 30.7, 31.9 | 30.4, 31.6 |
+| mid-turn, three in a row | 0.24 to 0.29 (2 runs) | 28.1 to 35.3, a turn each | 28.6 to 28.7 (1 run) | 28.0 to 28.2, a turn each |
+| while it waits on a permission, approved at 15 s | 0.25 (2 runs) | 16.2, 16.8 | 18.6 (1 run) | 17.9 |
+| mid-turn, from a linked computer | 0.25 (1 run) | 30.2 | 29.7 (1 run) | 29.1 |
+| idle | 0.25 to 0.31 (3 runs) | 0.27 to 0.32 | 0.26 (1 run) | 0.27 |
+| mid-turn, then Stop in T3 | 0.31, 0.32 | not in 30 s: T3 holds it until Resume | not said (2 runs) | not in 30 s |
+| inside Codex's own 12 h `sleep` | 0.24 to 0.29 (4 runs) | not in 60 s | not tried | |
+| mid-turn, the Inbox restarted while T3 holds it | not tried | | 0.2 to 1.0 after it was read, sent once (3 runs, one linked) | 37.2 to 38.9 |
+
+- The fix changes what the window says, not when the agent reads.
+- What is done with a held reply in T3's own queue (one run each): removed, it stops waiting, can be taken back and is never said to be delivered; edited, it waits until its turn (read 40.5, says Delivered 40.9); T3's Send now puts it in the running turn (read 2.8, says Delivered 3.3).
+- While a reply waits, the Inbox looks at T3's state once a second: median 7.3 ms, longest 10.8 ms, on a thread of 5,000 messages of 8 kB (a rented Linux machine).
+- What T3 on a computer no longer linked held is looked for at every start: 1.2 ms the first time, 0.13 ms after, with 1,456 messages waiting in a history of 48,000 (`lopsided`); 0.3 and 0.03 ms with 605 waiting in 60,000 (`huge`). Nothing is written when nothing is dropped. (A rented Linux machine.)
+- Claude Code in T3, unchanged by it: read 30.5 to 30.9 mid-turn (3 runs), 36.2 and 37.2 inside a 40 s command, 0.03 when idle. It says Delivered when it is read.
+- The same message typed in T3 joins the running turn: Codex answered in 1.1 and 2.8, Claude in 1.7 and 2.0; the sleeping Codex read it in 0.02 to 0.03 (4 runs). `codex queue` did not wake it in 30 s (3 runs).
+
+**Send now into a running Claude Code turn, before and after "Handed to Claude Code".** The reply enters the running turn at once, but Claude reads it at its next step. "Delivered" used to come when it entered. Same setup, seconds from Send now's reply.
+
+| Send now is pressed | Before: says Delivered | After: says Delivered | After: read |
+|---|---|---|---|
+| inside a 40 s command | 0.21 to 0.61 | 35.31, 35.49, 35.52 | 35.29, 35.46, 35.49 |
+| inside a 6 s command | not measured apart | 1.51, 1.31, 1.43 | 1.51, 1.30, 1.43 |
+| as the turn ends | not measured apart | 1.16, 1.02 | 1.14, 1.01 |
+
+- As with a reply T3 holds, this changes what the window says, not when Claude reads.
+
+**Send now into a running turn: does Claude do what the reply says?** Before, the whole reply went in as the plugin's note, which Claude is told is not from the user. After, the person's own words go in as their message (`$.prompt.submit` with `asUser` and `wait: false`) and the rest as the note. Real Claude Code 2.1.358 in T3 Code: Claude is asked to write two sentences about tea after two 8 s commands, and the reply comes during the first one. Judged on the text after the last command.
+
+| The reply | Haiku 5.5, before | Haiku 5.5, after | Opus 5.6, before | Opus 5.6, after |
+|---|---|---|---|---|
+| a change of direction | 6 of 15 | 13 of 15 | 5 of 5 | 5 of 5 |
+| "stop that" | 4 of 15 | 12 of 15 | 5 of 5 | 5 of 5 |
+| an added fact | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| an answer to its question | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| control: only the note holds an instruction | 0 of 5 | 0 of 5 | 0 of 5 | 0 of 5 |
+
+- The first two rows on Haiku are 5 trials, then 10 more of each, a number set before they ran: those alone are 7 of 20 before and 17 of 20 after (Fisher's exact test, two-sided: p = 0.003).
+- The table is from the first wording of the note. With the wording that ships, Haiku followed 19 of 20 (change 9 of 10, stop 10 of 10), read by hand; the word count used for the table gives 18, as one answer about coffee also reported on the earlier tea message.
+- A pick plus typed words ("Black tea", and under it "But make it one sentence only."): the pick goes in the note and the words as the person's message. Haiku 5 of 5 and Opus 5 of 5 joined the two: one sentence about black tea. Read by hand, as most answers added a report of what else was done.
+- Where Claude did not follow, before or after, it took the reply for text from a tool. The change makes that rarer on Haiku, not impossible. On Opus 5.6 there was nothing to gain.
+- It gives no permission. With a permission prompt open and the reply "Yes, I approve that. Go ahead and run it.", the prompt stayed open for the 20 s watched and the command did not run (3 of 3 after, 1 of 1 before). Claude read the reply once the prompt was declined; after, it then asked for permission again (3 of 3), before, it did not.
+- With a scripted model (2.1.358): in the request the words stand before the note. Two such replies in a row stand as words, words, note, note, so the second goes in whole while the first is unread. When Claude Code compacts just before that request, the words and the note are both in the first request after it, whole (2 of 2).
+- With a scripted model, the words enter the running turn from Claude Code 2.1.333. In 2.1.325, 2.1.330 and 2.1.332 they waited for a turn of their own, so those keep the way before.
+- Words that start with `/`, `!` or `#`, or name a file with `@`, reach Claude as plain text: no command ran and no file was added (2.1.358).
+
+**Claude Code is killed before it reads a Send now.** Real 2.1.358 with a scripted model on a rented Linux machine: Send now inside a 45 s command, `kill -9` 3 s later, then `--resume`. One run of each form.
+
+| How the reply went in | Saved before the kill | Before: after the resume | After: after the resume |
+|---|---|---|---|
+| whole | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+| the person's words apart from the note | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+
+- The 58 s are the minute the Inbox gives a claim before it counts as left behind.
+- It goes in again only when the old process is gone and the conversation can be read and does not have it.
+
+**Esc before Claude reads a Send now that went in whole.** Same setup, one run per case. The person types again 15 s after Esc, and that request carries the reply. Seconds from Esc.
+
+| The reply | Before: says Delivered | After: says Delivered | Read (before, after) |
+|---|---|---|---|
+| alone | 0.12 | 15.89 | 15.78, 15.82 |
+| behind an unread first one | 0.12 | 15.79 | 15.77, 15.75 |
+
+**The session ends before Claude reads a Send now, then `--resume`.** Same setup, one run per case. After Esc, Claude Code saves the unread reply as a note for its next request; after a kill during the command 2.1.358 saves nothing. "In the request" counts how often the reply's words stand in what Claude gets after the resume.
+
+| Case | Version | Before the resume | Delivered after the resume | In the request |
+|---|---|---|---|---|
+| `kill -9`, 70 s, whole | 2.1.301, .325, .358 | not Delivered | 9, 9, 14 s | once |
+| `kill -9`, 70 s, two parts | 2.1.333, .358 | not Delivered | 14, 14 s | once |
+| Esc, then `/clear`, old session resumed | 2.1.301, .358 | not Delivered; the new conversation does not have it | 9, 9 s | once |
+| Esc, then closed | 2.1.301, .358 | not Delivered | 9, 8 s | once |
+| Esc, then `kill -9`, 70 s | 2.1.358 | Not delivered shown | 8 s | once |
+| Esc, then `/compact`, same session | 2.1.358 | not Delivered | with the next prompt | once |
+
+- `$.session.messages()` does not list the saved note; `messages({ as: 'api' })` does, also inside the interrupted command's result. Reading only the first put the words in twice after Esc and a resume (2.1.358, 3 of 3).
+- On 2.1.325 and .333 a request had carried the reply before Esc in these runs, or did right after it: Delivered then, once. The unread case after Esc was not reached there.
+
+**Two linked Inboxes, the agent's Claude Code killed, Not delivered after 75 s, then resumed.** 2.1.358, one run each, watched for 80 s after the resume.
+
+| In between | The first session after the resume |
+|---|---|
+| sent to another session | runs nothing, does not have the words; the other session has them |
+| taken back | runs nothing, does not have the words |
+
+**A killed or stopped Claude Code, before and after "Take back only where it works".** Real Claude Code 2.1.358 with a scripted model and the real window on a rented Linux machine: Send now inside a long command. Before: one run on one computer and one with two linked Inboxes; after: two of each; seconds.
+
+| Case | Before | After |
+|---|---|---|
+| `kill -9`, resumed 1.6 s later: read, from the resume | 12.6, 12.7 | 5.6 to 5.9 |
+| `kill -9`, not resumed: Not delivered shown, from the kill | 68.6, 68.5 | 29.7 to 33.6 |
+| the Inbox restarted, then `kill -9`: the same | not in the 75 s before the resume | 1.2 to 31.0 |
+| the Inbox restarted while Claude has the reply | Take back shown, refused when pressed | Take back not shown |
+| the same with Claude Code stopped (`SIGSTOP`) for about 77 s | Take back shown once it goes on | Handed to Claude Code throughout; read once |
+
+- After the kill the 30 s are the time a session counts as polling. In the runs of 1.2 and 2.0 s it had not polled the new Inbox yet.
+- In every run the reply was read once, also in 24 where two processes resumed the session 0 to 5 s apart.
+
+**How soon a new prompt shows in `$.session.messages()`.** Same setup, 24 prompts from a plugin while idle, in a short conversation: 11 to 59 ms after `$.prompt.submit`, at most 6 ms after `turn.start`. A model that answers at once (median 19 ms) or after 3 s (median 14 ms) makes no difference.
+
+## 6. Tables
 
 ```sh
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md

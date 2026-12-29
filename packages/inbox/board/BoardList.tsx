@@ -6,6 +6,7 @@ import { useBoardLayout } from './boardColumns';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
+import { ProjectName } from '../components/ProjectName';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
 import { boardLanes } from './model';
@@ -153,7 +154,7 @@ function ListRow({
       {project && (
         <RowTip lazy content={project.root ? <ProjectTipText name={project.name} root={project.root} /> : project.name}>
           <bdi className="ib-brow-proj" data-row-project="">
-            {project.name}
+            <ProjectName name={project.name} />
           </bdi>
         </RowTip>
       )}

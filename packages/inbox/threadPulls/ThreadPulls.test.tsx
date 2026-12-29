@@ -135,20 +135,13 @@ const type = async (input: HTMLInputElement, value: string) => {
 describe.skipIf(!hasDom)('the row mark', () => {
   const summary = (count: number, state: InboxThreadPullState): InboxThreadPullsSummary => ({ count, headline: { key: 'github.com/northwind/billing-svc#431', state } });
 
-  test('one PR: its state icon and no count; several: the count over the corner, "9+" past nine', () => {
-    render(<RowPullsMark threadId={THREAD} summary={summary(1, 'merged')} />);
-    const mark = host!.querySelector('[data-pr-mark]')!;
-    expect(mark.getAttribute('data-pr-mark')).toBe('merged');
-    expect(mark.querySelector('.ib-cnt')).toBeNull();
-    render(<RowPullsMark threadId={THREAD} summary={summary(3, 'open')} />);
-    expect(host!.querySelector('.ib-cnt')!.textContent).toBe('3');
-    expect(host!.querySelector('.ib-cnt')!.hasAttribute('data-wide')).toBe(false);
-    render(<RowPullsMark threadId={THREAD} summary={summary(14, 'draft')} />);
-    // Two characters take the badge's fixed wide width (whole pixels), not their text's.
-    expect(host!.querySelector('.ib-cnt')!.textContent).toBe('9+');
-    expect(host!.querySelector('.ib-cnt')!.hasAttribute('data-wide')).toBe(true);
-    // The count sits in the shared badge's host, so the icon is cut under it.
-    expect(host!.querySelector('.ib-cnt')!.parentElement!.classList.contains('ib-cnt-host')).toBe(true);
+  test('one PR or many: its state icon alone, never a number', () => {
+    for (const [count, state] of [[1, 'merged'], [14, 'draft']] as const) {
+      render(<RowPullsMark threadId={THREAD} summary={summary(count, state)} />);
+      const mark = host!.querySelector('[data-pr-mark]')!;
+      expect(mark.getAttribute('data-pr-mark')).toBe(state);
+      expect(mark.querySelector('[aria-hidden="true"]')!.textContent).toBe('');
+    }
   });
 
   test('a screen reader hears the PRs in the row: the count and the one in play', () => {

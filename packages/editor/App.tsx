@@ -7547,6 +7547,13 @@ const App: React.FC = () => {
         )}
         {/* Main Content */}
         <div data-print-region="content" className={`flex-1 flex ${usesDocumentScroll ? 'overflow-visible' : 'overflow-hidden'} relative z-0 ${isResizing ? 'select-none' : ''}`}>
+          {isResizing && (
+            <div
+              data-resize-shield="true"
+              aria-hidden="true"
+              className="fixed inset-0 z-[9999] cursor-col-resize"
+            />
+          )}
           {/* Tater sprites — inside content wrapper so z-0 stacking context applies */}
           {taterMode && <TaterSpriteRunning />}
           {/* Left Sidebar: collapsed tab flags (when sidebar is closed) */}
@@ -8208,11 +8215,11 @@ const App: React.FC = () => {
               '--normal-bg': 'var(--card)',
               '--normal-border': 'var(--border)',
               '--normal-text': 'var(--foreground)',
-              '--success-bg': 'oklch(from var(--success) l c h / 0.15)',
-              '--success-border': 'oklch(from var(--success) l c h / 0.3)',
+              '--success-bg': 'oklab(from var(--success) l a b / 0.15)',
+              '--success-border': 'oklab(from var(--success) l a b / 0.3)',
               '--success-text': 'var(--success)',
-              '--error-bg': 'oklch(from var(--destructive) l c h / 0.15)',
-              '--error-border': 'oklch(from var(--destructive) l c h / 0.3)',
+              '--error-bg': 'oklab(from var(--destructive) l a b / 0.15)',
+              '--error-border': 'oklab(from var(--destructive) l a b / 0.3)',
               '--error-text': 'var(--destructive)',
             } as React.CSSProperties,
           }}

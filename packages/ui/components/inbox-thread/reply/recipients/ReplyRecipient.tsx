@@ -178,7 +178,7 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
     <StartTile host={one.host} />
   ) : one ? (
     <span className="ib-atile">
-      <Mark host={one.host} agent={one.session} tip={false} />
+      <Mark host={one.host} agent={one.session} />
     </span>
   ) : (
     <TagStack participants={chosen} />

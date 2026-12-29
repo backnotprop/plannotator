@@ -184,7 +184,9 @@ async function undo() {
 const inPriority = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
 
 async function priorityView() {
-  const button = document.querySelector<HTMLElement>('[data-view-switch-to="priority"]')!;
+  const find = () => document.querySelector<HTMLElement>('[data-view-switch-to="priority"]');
+  await until(() => !!find(), 'Priority offered');
+  const button = find()!;
   if (button.getAttribute('aria-pressed') !== 'true') await act(async () => button.click());
   await until(() => button.getAttribute('aria-pressed') === 'true', 'the Priority view');
 }

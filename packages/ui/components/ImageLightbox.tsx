@@ -1093,6 +1093,7 @@ export const ImageLightbox: React.FC<{
                   grow(frame);
                 }}
                 onFailed={() => setUnplayable(filmId)}
+                onBack={() => setUnplayable(null)}
                 onOutside={besideCloses ? leave : undefined}
                 draftRef={setPendingEl as React.Ref<HTMLElement>}
               />

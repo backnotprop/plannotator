@@ -565,7 +565,7 @@ async function createCodeReviewBrowserSession(
 	let agentCwd: string | undefined;
 	let initialBase: string | undefined;
 	let initialBaseExplicit = false;
-	let initialFingerprint: string | undefined;
+	let initialFingerprint: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["fingerprint"];
 	let initialFileIdentities: Record<string, string> | undefined;
 	let worktreeCleanup: (() => void | Promise<void>) | undefined;
 	let worktreePool: WorktreePool | undefined;

@@ -5,8 +5,8 @@
  * ⋯, and beside an open thread Tidy… and Combine… are its first items),
  * a phone's sheet of the same actions at the bottom edge, and the items the bar's ⋯ and a picked row's menu share.
  * Every action takes the picked rows it applies to (rowPicks.ts `bulkTargets`), with one toast and one Undo
- * (bulkWrites.ts). In a narrow list (beside an open thread) the bar keeps one line: a count of 100 or more draws
- * Archive and Snooze as their icons, named for a screen reader.
+ * (bulkWrites.ts). In a narrow list (beside an open thread) the bar keeps one line: Archive and
+ * Snooze are their icons, named by a tooltip and for a screen reader.
  */
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
@@ -216,9 +216,11 @@ function BarMenu({ kind, act, phone, trigger, label, className, skip }: { kind: 
       }}
       modal={false}
     >
-      <Menu.Trigger ref={anchor} className={className} aria-label={label} data-pick-menu={kind}>
-        {trigger}
-      </Menu.Trigger>
+      <Tip content={act.narrow && kind === 'snooze' ? label : null}>
+        <Menu.Trigger ref={anchor} className={className} aria-label={label} data-pick-menu={kind}>
+          {trigger}
+        </Menu.Trigger>
+      </Tip>
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side={phone ? 'top' : 'bottom'} align={kind === 'more' ? 'end' : 'start'} sideOffset={4} data-phone={phone ? '' : undefined}>
@@ -293,7 +295,7 @@ export function PickBar({ act, all, onAll, onDone, phone }: PickBarProps) {
   const room = useBarRoom(wantsRead, n);
   const reads = wantsRead && room.fits;
   return (
-    <div ref={room.ref} className="ib-lhead ib-pickbar" role="toolbar" aria-label="Selected threads" data-pick-bar="" data-long={n >= 100 ? '' : undefined}>
+    <div ref={room.ref} className="ib-lhead ib-pickbar" role="toolbar" aria-label="Selected threads" data-pick-bar="">
       <PickBox state={all} label="Select all" onPick={onAll} />
       {/* The count is a live region: each pick is said, as the bar shows it. */}
       <span className="ib-pick-n" role="status" data-pick-count={n}>
@@ -302,10 +304,12 @@ export function PickBar({ act, all, onAll, onDone, phone }: PickBarProps) {
       {n > 0 && !phone && (
         <>
           {archives && (
-            <button type="button" className="ib-pick-btn" aria-label="Archive" data-bulk-action="archive" onClick={() => runBulk(act, 'archive')}>
-              <Icon name="archive" size={15} className="ib-pick-i" />
-              <span className="ib-pick-l">Archive</span>
-            </button>
+            <Tip content={act.narrow ? 'Archive' : null}>
+              <button type="button" className="ib-pick-btn" aria-label="Archive" data-bulk-action="archive" onClick={() => runBulk(act, 'archive')}>
+                <Icon name="archive" size={15} className="ib-pick-i" />
+                <span className="ib-pick-l">Archive</span>
+              </button>
+            </Tip>
           )}
           {snoozes && (
             <BarMenu

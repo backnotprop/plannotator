@@ -352,6 +352,7 @@ export interface ReplyMentionsScope {
  * drafts engine's: pairing rule, the part is handed only the scope the same host's engine made.
  */
 export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  /** The thread the reply answers, or with `reader` the draft's own id. */
   threadId: string;
   text: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
@@ -368,6 +369,16 @@ export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMenti
   reach?: 'all' | 'typed';
   /** The box's scope, from the drafts engine's `create`. Absent: the part's own default. */
   scope?: Scope;
+  /** The field's `mentionReader`: the words answer no thread, and go to this agent. */
+  reader?: FieldMentionReader;
+}
+
+/** Who reads words that answer no thread yet (the Inbox's New message): the agent they go to. */
+export interface FieldMentionReader {
+  /** The linked machine it works on; null: this window's own. */
+  machine: string | null;
+  /** The project it works in: "this project" in a thread list, and the one a mention's label leaves out. Null: not known. */
+  project: { id: string | null; name: string | null } | null;
 }
 
 /** What the thread-mentions part gives the field (Inbox `replyMentions.tsx` `useReplyMentions`). */
@@ -471,6 +482,8 @@ export interface FieldThreadPickerHost {
   threadMentions: FieldThreadMentions;
   /** Enter sends in this field (`enterPicks`): once a letter is typed, a row is active. */
   firstActive?: boolean;
+  /** The field's `mentionReader`: `replyThread` is a draft's id then, and the project is this agent's. */
+  reader?: FieldMentionReader;
 }
 
 /** The thread picker's state for the field: its list (null: closed) and the keys and caret reads it takes. */
@@ -716,8 +729,10 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   /** "Draft  Saved 4:51 PM  Discard" (a phone, above the box) or "Not saved …" (a computer, over the row). */
   draftStamp: ReactNode;
   draftAboveRef: RefObject<HTMLDivElement | null>;
-  /** The draft's last save did not land, or its words are longer than a draft holds. */
+  /** The words are longer than a draft holds: `draftStamp` says so. */
   draftNotSaved: boolean;
+  /** The last save did not land and is tried again: marked on the box (`data-draft-failed`), not said. */
+  draftFailed?: boolean;
   // The box.
   dropOver: boolean;
   dropHandlers: ReplyFileDrop['handlers'];

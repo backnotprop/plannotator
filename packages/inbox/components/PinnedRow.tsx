@@ -7,6 +7,7 @@ import { AuthorMark, Icon } from '../icons';
 import { pinnedLabel, pinnedRowName, pinnedState } from '../pins';
 import { rowAgent } from './InboxList';
 import { rowWho } from '../scriptAuthor';
+import { ProjectName } from './ProjectName';
 import { Tip } from './Tip';
 
 /** What a pinned row's menu does. */
@@ -120,7 +121,7 @@ export const PinnedRow = memo(function PinnedRow(props: PinnedRowProps) {
                 {label}
               </span>
               <span className="ib-pin-sub" aria-hidden="true">
-                <bdi className="ib-pin-proj">{project}</bdi>
+                <bdi className="ib-pin-proj"><ProjectName name={project} /></bdi>
                 {phoneState && <span className="ib-pin-dot">·</span>}
                 {phoneState}
               </span>

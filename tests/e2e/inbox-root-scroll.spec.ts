@@ -117,7 +117,8 @@ test('a click on a file while the panes still move after Escape leaves every pan
   await file.waitFor();
   await page.waitForTimeout(600);
   const paneTop = () => page.locator('.ib-main').evaluate((el) => el.getBoundingClientRect().top);
-  expect(await paneTop()).toBe(0);
+  // The panel stands 8 px in from the window.
+  expect(await paneTop()).toBe(8);
   for (let round = 0; round < 3; round++) {
     await file.click();
     await page.locator('.ib-view').first().waitFor();
@@ -126,7 +127,7 @@ test('a click on a file while the panes still move after Escape leaves every pan
     await page.waitForTimeout(200);
     await file.click();
     await page.waitForTimeout(500);
-    expect(await paneTop(), `round ${round + 1}`).toBe(0);
+    expect(await paneTop(), `round ${round + 1}`).toBe(8);
     expect(await page.locator('#root').evaluate((el) => el.scrollTop), `round ${round + 1}`).toBe(0);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(600);

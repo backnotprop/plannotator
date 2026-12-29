@@ -3,8 +3,9 @@ import { Popover } from '@base-ui/react/popover';
 import { Icon } from '../icons';
 import { GROUP_WORDS } from '../coordinator/CoordinatorMark';
 import { stepTime } from './RunSteps';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
+import { useListPlace } from '../coordinator/listPlace';
 import { VisibleRows } from '../coordinator/VisibleRows';
 import { useThreadSubagents } from '../data/subagents';
 import { SubagentRow, subagentLines, type SubagentLine } from './SubagentRow';
@@ -100,6 +101,8 @@ interface Props {
 export function Workers({ threadId, machine, all, marker, onJump, line, inside = false, first = null }: Props & { inside?: boolean; first?: string | null }) {
   const [open, setOpen] = useState<string | null>(first);
   const [query, setQuery] = useState('');
+  const scroller = useRef<HTMLDivElement>(null);
+  useListPlace(scroller);
   // An ordinary thread's (the checklist's panel, or the words in its place) are read for everyone.
   const held = useThreadSubagents(threadId, machine ?? null, { rows: true, open, every: true, ordinary: inside || !!line });
   const lines = useMemo(() => {
@@ -118,7 +121,7 @@ export function Workers({ threadId, machine, all, marker, onJump, line, inside =
       </div>
       {(lines.length > 5 || query) && <input className="ib-sub-search" type="search" aria-label="Find a subagent" placeholder="Find a subagent"
         value={query} onChange={e => setQuery(e.target.value)} />}
-      <div className="ib-co-scroll">
+      <div className="ib-co-scroll" ref={scroller}>
         <div className="ib-co-rows">
           {!found.length && <p>No matching subagents</p>}
           {groups.map(group => {

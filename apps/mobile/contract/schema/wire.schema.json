@@ -3158,6 +3158,9 @@
             "machine_name": {
               "type": "string"
             },
+            "machine_project": {
+              "type": "string"
+            },
             "subagent": {
               "type": "object",
               "properties": {
@@ -3490,6 +3493,10 @@
       "type": "object",
       "properties": {
         "coordinator_started": {
+          "type": "boolean",
+          "const": true
+        },
+        "started": {
           "type": "boolean",
           "const": true
         },
@@ -3835,20 +3842,7 @@
     "InboxDraft": {
       "type": "object",
       "properties": {
-        "v": {
-          "type": "number",
-          "const": 1
-        },
         "id": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "updated_at": {
-          "type": "string"
-        },
-        "body": {
           "type": "string"
         },
         "to": {
@@ -4022,17 +4016,39 @@
         },
         "start_place": {
           "$ref": "#/$defs/InboxDraftStartPlace"
+        },
+        "send": {
+          "$ref": "#/$defs/InboxDraftSend"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyMention"
+          }
         }
       },
       "required": [
-        "v",
         "id",
-        "created_at",
-        "updated_at",
-        "body",
         "to",
         "project",
-        "files"
+        "files",
+        "v",
+        "body",
+        "created_at",
+        "updated_at"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -4104,6 +4120,23 @@
       "required": [
         "at",
         "preview"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxDraftSend": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "to"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -5456,6 +5489,9 @@
             }
           ]
         },
+        "subject_line": {
+          "type": "string"
+        },
         "latest_command": {
           "type": "number"
         },
@@ -5563,6 +5599,22 @@
         "steps_waiting": {
           "type": "boolean",
           "const": true
+        },
+        "steps_count": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "done",
+            "total"
+          ],
+          "additionalProperties": true
         },
         "pulls": {
           "$ref": "#/$defs/InboxThreadPullsSummary"
@@ -5713,6 +5765,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "session": {
+              "type": "string"
             }
           },
           "required": [
@@ -6249,6 +6304,12 @@
             "type": "string"
           }
         },
+        "stuck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -6715,6 +6776,28 @@
                 "sign_in_again"
               ],
               "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_queued": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
             },
             {
               "type": "null"
@@ -8545,20 +8628,7 @@
     "InboxReplyDraft": {
       "type": "object",
       "properties": {
-        "v": {
-          "type": "number",
-          "const": 1
-        },
         "thread_id": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "updated_at": {
           "type": "string"
         },
         "files": {
@@ -8576,22 +8646,35 @@
         "quote": {
           "$ref": "#/$defs/InboxReplyQuote"
         },
-        "mentions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/InboxReplyMention"
-          }
-        },
         "tags": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxReplyDraftTag"
           }
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyMention"
+          }
         }
       },
       "required": [
-        "v",
         "thread_id",
+        "v",
         "body",
         "created_at",
         "updated_at"
@@ -9119,6 +9202,10 @@
             "sign_in_again"
           ],
           "x-open": true
+        },
+        "t3_queued": {
+          "type": "boolean",
+          "const": true
         },
         "may_have_gone": {
           "type": "boolean"
@@ -10697,6 +10784,28 @@
             }
           ]
         },
+        "t3_queued": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "joined": {
           "type": "boolean"
         },
@@ -10704,6 +10813,9 @@
           "type": "boolean"
         },
         "machine": {
+          "type": "string"
+        },
+        "machine_project": {
           "type": "string"
         },
         "cloud_wake": {

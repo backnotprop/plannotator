@@ -26,6 +26,7 @@ import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
 import { setTouchSelectionAddressSwitch } from './utils/touchSelectionSwitch';
 import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
+import { setMediaBack, type MediaBack } from './utils/mediaBack';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
 import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWithoutRepo } from './components/InlineMarkdown';
 import { setRefCardBitbucket, setRefCardForgejo, setRefCardTransport, type RefCardTransport } from './utils/refCard';
@@ -244,10 +245,9 @@ export interface PlannotatorUIConfig {
    */
   touchSelectionAddressSwitch?: boolean;
   /**
-   * Mark the page's root while a part a theme.css or comments.css `:has()` on
-   * `html` or `body` keys on is there: `<body data-pn-popout>` while a popout
-   * dialog is open, `<html data-pn-selection-chooser>` while the diff's
-   * selection chooser shows (`utils/pageMarks`). For a host that rewrites
+   * Mark the page's root while a part a theme.css `:has()` on `html` or `body`
+   * keys on is there: `<body data-pn-popout>` while a popout dialog is open
+   * (`utils/pageMarks`). For a host that rewrites
    * those `:has()` selectors to the marks in its build: on a long page each
    * such `:has()` costs a style pass over the whole document on every DOM
    * change. Default: false, nothing is marked. The Plannotator Inbox passes
@@ -330,6 +330,11 @@ export interface PlannotatorUIConfig {
    */
   diagramRemoteLoads?: boolean;
   /**
+   * Says when the server a film's `src` is on can be reached again: a film
+   * that failed then loads again at its moment. Default: it stays failed.
+   */
+  mediaBack?: MediaBack;
+  /**
    * Replace the words for a whole-page ("global") comment
    * (`utils/globalCommentLabels`). Strings only, shown as given: pass final,
    * already-translated text. `type` ("Global"): the card chip and the start
@@ -389,6 +394,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.pageMarks !== undefined) setPageMarks(config.pageMarks);
   if (config.clickAWord !== undefined) setClickAWord(config.clickAWord);
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
+  if (config.mediaBack !== undefined) setMediaBack(config.mediaBack);
   if (config.refCardTransport) setRefCardTransport(config.refCardTransport);
   if (config.refCardBitbucket !== undefined) setRefCardBitbucket(config.refCardBitbucket);
   if (config.refCardForgejo !== undefined) setRefCardForgejo(config.refCardForgejo);

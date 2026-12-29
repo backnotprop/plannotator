@@ -41,7 +41,8 @@ export function inboxDecisionExcerpt(body: string): string | null {
 }
 
 const FENCE_LINE_RE = /^\s{0,3}(?:`{3,}|~{3,})/;
-const TABLE_RULE_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+// No two `\s*` meet without a `|` between them: a long run of spaces backtracks once, not once per split.
+const TABLE_RULE_RE = /^\s*(?:\|\s*)?:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*(?:\|\s*)?$/;
 const ITEM_RE = /^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
 
 /**
@@ -60,7 +61,7 @@ function plainProse(markdown: string): string {
     line = line.replace(/^#{1,6}\s+/, "");
     const item = ITEM_RE.exec(line);
     if (item) line = line.slice(item[0].length);
-    line = inlinePlain(line.replace(/^\||\|$/g, "").replace(/\s*\|\s*/g, " · "));
+    line = inlinePlain(tableCells(line.replace(/^\||\|$/g, "")));
     if (!line) continue;
     // A heading is set off from what follows it ("Preview cleanup: I checked…"), never run into it.
     const stopped = /[.!?;:,]$/.test(out);
@@ -74,15 +75,50 @@ function plainProse(markdown: string): string {
 
 /** One line of markdown without its marks. */
 function inlinePlain(line: string): string {
-  return line
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+  return withoutLinks(withoutLinks(line, "![", () => " "), "[", (label) => label)
     .replace(/<\/?[A-Za-z][^<>]*>/g, " ")
     .replace(/`+/g, "")
     .replace(/\*\*|__|~~/g, "")
     .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([^*\n]*?\S)\*(?![\p{L}\p{N}*])/gu, "$1")
     .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, "$1")
     .trim();
+}
+
+/** A table row's cells joined with " · ", each `|` with the spaces around it, without reading a run of spaces again at each of its spaces. */
+function tableCells(line: string): string {
+  if (!line.includes("|")) return line;
+  const cells = line.split("|");
+  return cells.map((cell, n) => (n === 0 ? cell.trimEnd() : n === cells.length - 1 ? cell.trimStart() : cell.trim())).join(" · ");
+}
+
+/**
+ * Each `[label](target)` after `open` (`[` or `![`) as `to(label)`, as `/\[([^\]]*)\]\([^)]*\)/g` reads it: the label
+ * ends at the first `]`, the target at the first `)`. Each `]` and `)` is looked for once, so a run of openers costs its length.
+ */
+function withoutLinks(text: string, open: string, to: (label: string) => string): string {
+  // Openers only move right, so each mark's next place is found again only once an opener has passed it.
+  const after = (mark: string) => {
+    let at = -2;
+    return (from: number) => (at === -1 || at >= from ? at : (at = text.indexOf(mark, from)));
+  };
+  const bracket = after("]");
+  const paren = after(")");
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(open); at !== -1; ) {
+    const close = bracket(at + open.length);
+    if (close === -1) break;
+    if (text[close + 1] === "(") {
+      const end = paren(close + 2);
+      if (end === -1) break;
+      out += text.slice(from, at) + to(text.slice(at + open.length, close));
+      from = end + 1;
+      at = text.indexOf(open, from);
+      continue;
+    }
+    at = text.indexOf(open, at + 1);
+  }
+  return out + text.slice(from);
 }
 
 /**

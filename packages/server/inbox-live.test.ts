@@ -564,6 +564,10 @@ describe("the person comments on a running-app prototype", () => {
     expect((await save({ ...pin("ann-c", "x", "/", "#pay"), elementContext: { tag: "div", text: huge } })).status).toBe(422);
     expect((await save({ ...pin("ann-a", "x", "/", "#pay"), htmlAnchor: { selector: huge } })).status).toBe(422);
     expect((await save({ ...pin("ann-x", "x", "/", "#pay"), extra: huge })).status).toBe(422);
+    // What the person wrote is not.
+    expect((await save(pin("ann-long", huge, "/", "#pay"))).status).toBe(200);
+    expect((await pending(server, threadId)).map((record) => (record.annotation as { text: string }).text.length)).toEqual([huge.length]);
+    expect((await post(server, "/api/inbox/annotations/ann-long/remove", {})).status).toBe(200);
     // 40 KB: past the element cap (32 KB) but under the whole-object cap (128 KB), so only the element cap refuses it.
     const forty = "x".repeat(40 * 1024);
     for (const [key, value] of [["elementContext", { tag: "div", text: forty }], ["htmlAnchor", { selector: forty }]] as const) {

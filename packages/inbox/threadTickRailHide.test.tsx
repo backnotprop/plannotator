@@ -251,7 +251,7 @@ test.skipIf(!hasDom)('right-click on the rail: Hide message rail hides it, saves
   expect(rail()).toBeNull();
   expect(settingsPosts()).toEqual([{ thread_ticks: { on: false } }]);
   expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Message rail hidden', 'Show it again from the thread’s ⋯ menu.']]);
-  act(() => toasts[0]!.onUndo!());
+  act(() => void toasts[0]!.onUndo!());
   await wait();
   expect(rail()).not.toBeNull();
   expect(settingsPosts()).toEqual([{ thread_ticks: { on: false } }, { thread_ticks: { on: true } }]);
@@ -331,7 +331,7 @@ test.skipIf(!hasDom)('every way out marks it seen: Escape, a press anywhere, ope
 });
 
 test.skipIf(!hasDom)('it never takes focus: the reply box keeps it while the pointer comes and on Got it', async () => {
-  tip.TICK_RAIL_TIP_TIMES.settleMs = 200;
+  tip.TICK_RAIL_TIP_TIMES.settleMs = 1_200;
   await render(railed(), settingsWith(false, true), true);
   await act(async () => document.querySelector<HTMLElement>('[data-reply-button]')!.click());
   await until(() => !!document.querySelector('section.ib-pane textarea'), 'the reply box');

@@ -15,11 +15,7 @@
  */
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { INBOX_CSS_PATH, parseSheet } from '@plannotator/ui/scripts/build-inbox-thread-css';
-import { ReplacedQuestionCard } from './ReplacedQuestion';
 
 const hasDom = typeof document !== 'undefined';
 const sheet = parseSheet(readFileSync(INBOX_CSS_PATH, 'utf8'));
@@ -77,18 +73,10 @@ function cascaded(el: Element, prop: string, off: boolean): string | typeof INVA
   return best ? resolveValue((best as { value: string }).value, tokens(off)) : null;
 }
 
-const question = {
-  key: 'q-00000001', position: 0, kind: 'single', prompt: 'Keep 1,000 accounts a page, or try 5,000?', context: '',
-  choices: [{ label: '1,000', description: '', checked: false, recommended: false }],
-  recommendation: null, suggested_text: null, stopped: null, holds_up: [], asked_by_agent_id: 'ses_a', orphaned: false,
-  state: 'superseded', answer: null, revision: 0, sent_revision: 0, picked_by: null, picked_at: null, sent_reply_id: null, message_id: 'msg_1', superseded_by: null,
-} as unknown as InboxQuestion;
-
 test.skipIf(!hasDom)('each label is sentence case and unspaced in the Inbox, and today\'s capitals with the switches off', () => {
   const host = document.createElement('div');
   host.className = 'pn-inbox';
   host.innerHTML = [
-    `<div class="ib-body">${renderToStaticMarkup(createElement(ReplacedQuestionCard, { question, number: 1, total: 1, replacement: { by: null, message: { id: 'msg_2', created_at: '2026-12-06T10:00:00.000Z', author: { kind: 'agent', name: 'Codex' } as never } }, answer: null, onJump: () => {}, refRepo: null }))}</div>`,
     '<div class="ib-empty"><div class="ib-cn"><div class="ib-cn-eb"><span class="ib-cn-ebl">All set</span></div></div></div>',
     '<div data-ref-card=""><div data-ref-card-linked-label="" class="uppercase tracking-wide">Closed by</div></div>',
     // A thread's pull request popover (ThreadPulls.tsx) draws the same card with no [data-ref-card] around it.
@@ -97,21 +85,19 @@ test.skipIf(!hasDom)('each label is sentence case and unspaced in the Inbox, and
   document.body.appendChild(host);
   try {
     const labels: [string, Element][] = [
-      ['replaced card', host.querySelector('.ib-q-eye')!],
       ['empty state', host.querySelector('.ib-cn-ebl')!],
       ['ref card', host.querySelector('[data-ref-card] [data-ref-card-linked-label]')!],
       ['pull popover', host.querySelector('.ib-prpop [data-ref-card-linked-label]')!],
     ];
     expect(labels.every(([, el]) => el !== null)).toBe(true);
-    expect(labels[3]![1].closest('[data-ref-card]')).toBeNull();
-    expect(host.querySelector('.ib-q-eye')!.textContent).toContain('Question 1 of 1');
+    expect(labels[2]![1].closest('[data-ref-card]')).toBeNull();
     const caseOf = (off: boolean) => Object.fromEntries(labels.map(([name, el]) => [name, cascaded(el, 'text-transform', off)]));
-    expect(caseOf(false)).toEqual({ 'replaced card': 'none', 'empty state': 'none', 'ref card': 'none', 'pull popover': 'none' });
-    expect(caseOf(true)).toEqual({ 'replaced card': 'uppercase', 'empty state': 'uppercase', 'ref card': 'uppercase', 'pull popover': 'uppercase' });
+    expect(caseOf(false)).toEqual({ 'empty state': 'none', 'ref card': 'none', 'pull popover': 'none' });
+    expect(caseOf(true)).toEqual({ 'empty state': 'uppercase', 'ref card': 'uppercase', 'pull popover': 'uppercase' });
     // No spacing added (the empty state's label takes its eyebrow's), and today's spacing when off.
-    const tracked: [string, Element][] = [['replaced card', labels[0]![1]], ['empty state', host.querySelector('.ib-cn-eb')!], ['ref card', labels[2]![1]], ['pull popover', labels[3]![1]]];
-    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', false)]))).toEqual({ 'replaced card': '0', 'empty state': '0', 'ref card': '0', 'pull popover': '0' });
-    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', true)]))).toEqual({ 'replaced card': '0.08em', 'empty state': '0.02em', 'ref card': '0.025em', 'pull popover': '0.025em' });
+    const tracked: [string, Element][] = [['empty state', host.querySelector('.ib-cn-eb')!], ['ref card', labels[1]![1]], ['pull popover', labels[2]![1]]];
+    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', false)]))).toEqual({ 'empty state': '0', 'ref card': '0', 'pull popover': '0' });
+    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', true)]))).toEqual({ 'empty state': '0.02em', 'ref card': '0.025em', 'pull popover': '0.025em' });
   } finally {
     host.remove();
   }

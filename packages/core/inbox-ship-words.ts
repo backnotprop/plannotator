@@ -41,6 +41,7 @@ export const SHIP_NOTE_WAKE_INSTRUCTION = "This is a note from Plannotator Inbox
  */
 export const SHIP_IT_INSTRUCTION =
   "Ship it: I approve. Get this shipped (usually that means merged) without waiting for me; my rules for you still apply. When it has shipped, say so with thread_pulls (ship, kind merged, a few words on what shipped); that archives this thread. If you are blocked, say so there (kind stuck) with what you need from me. I'll remind you every 5 minutes until then.";
+/** Linked computers know the reminder by this text (inbox-far-wakes.ts): a new wording must still know this one. */
 export const SHIP_IT_REMINDER = "Reminder: you are shipping this thread. When it has shipped, say so with thread_pulls (ship, kind merged); if you are blocked, use kind stuck.";
 export const SHIP_IT_STOP_LINE = "Ship it is off for this thread: no more reminders. Stop shipping it and leave it as it is until I say more.";
 /** `plannotator inbox --help`'s second line under `thread_pulls` `ship`. */

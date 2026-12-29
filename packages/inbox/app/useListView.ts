@@ -26,7 +26,7 @@ import { broughtSections, curatedShown } from '../super/quietList';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
-import { usePriorityView } from '../priorityView/usePriorityView';
+import { useInPriority, usePriorityView } from '../priorityView/usePriorityView';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { useRecentActs } from '../recentActs';
@@ -213,6 +213,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
   const noticeGroups = noticeLatest(latestGroups, leaving);
+  const inPriority = useInPriority(latestGroups, leaving, latest?.ranking, filterList);
   const openedInView = priority ? undefined : openedHere.current;
   const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedInView, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
@@ -226,7 +227,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
           elsewhere: lines?.elsewhere ?? null,
         }
       : null;
-  return { recentEmpty, priorityEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return { recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
 /** No row outside the folded Snoozed and Done bands. */

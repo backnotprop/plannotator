@@ -179,6 +179,12 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const fresh = (await w.poll()).at(-1)!;
       expect(inboxWakeText(fresh)).toContain(APPROVED_WAKE);
 
+      setSystemTime(new Date(written + 3 * DAY - 60_000));
+      await w.personReplies("Waiting.");
+      const early = inboxWakeText((await w.poll()).at(-1)!);
+      for (const part of ["2 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(early).toContain(part);
+      expect(early).not.toContain("Ship it behind a flag");
+
       setSystemTime(new Date(written + 4 * DAY + 60_000));
       await w.personReplies("Two.");
       const stale = inboxWakeText((await w.poll()).at(-1)!);
@@ -190,6 +196,32 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       expect(Date.parse(list().updated_at)).toBe(written);
       await w.personReplies("Three.");
       expect(inboxWakeText((await w.poll()).at(-1)!)).toContain(APPROVED_WAKE);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a list whose open steps all wait on the person is stale after 3 days, and the same list sent again starts that anew", async () => {
+    const w = await world();
+    const steps = [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }];
+    const send = () => w.call("steps", { ...w.agent, thread_id: w.thread, steps });
+    await send();
+    const DAY = 24 * 60 * 60_000;
+    const written = Date.parse(w.server.store.stepsOf(w.thread, "ses_a")!.updated_at);
+    const openAt = async (at: number) => {
+      setSystemTime(new Date(at));
+      await w.personReplies(`At ${at}.`);
+      return (await w.poll()).at(-1)!.steps?.stale?.open ?? null;
+    };
+    try {
+      expect(await openAt(written + 3 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 3 * DAY)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+      setSystemTime(new Date(written + 4 * DAY));
+      await send();
+      setSystemTime(new Date(written + 6 * DAY));
+      await send();
+      expect(await openAt(written + 9 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 9 * DAY + 60_000)).toEqual([{ step: "Pick a name", status: "waiting" }]);
     } finally {
       setSystemTime();
     }
@@ -288,6 +320,24 @@ describe("the action and the field", () => {
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps.map((s) => s.status)).toEqual(["done", "doing", "todo", "dropped"]);
     const blocked = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "a", status: "blocked" }] });
     expect(blocked.isError).toBe(true);
+  });
+
+  test("a waiting step's question, \"<message id>/<key>\", is saved and shown by read_thread; any other shape is refused and nothing is written", async () => {
+    const w = await world();
+    const ref = `${w.thread}/q-1a2b3c4d`;
+    const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question: ` ${ref} ` }, { step: "Ship", status: "todo", question: "" }] });
+    expect(saved.isError).toBeFalsy();
+    const steps = w.server.store.stepsOf(w.thread, "ses_a")!.steps;
+    expect(steps[0]!.question).toBe(ref);
+    expect("question" in steps[1]!).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(read.content[0]!.text).toContain(`- waiting: Pick the retry window (on ${ref})`);
+    const before = w.server.store.cursor();
+    for (const question of ["q-1a2b3c4d", w.thread, `${w.thread}/x-1a2b3c4d`, 7]) {
+      const bad = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question }] });
+      expect(bad.isError).toBe(true);
+    }
+    expect(w.server.store.cursor()).toBe(before);
   });
 
   test("past the limits nothing is sent and nothing is written", async () => {

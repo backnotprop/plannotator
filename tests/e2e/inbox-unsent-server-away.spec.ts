@@ -54,10 +54,14 @@ const message = (page: Page, sent: Sent) => page.locator(`[data-message-id="${se
 const popover = (page: Page) => page.locator('[data-comment-popover] textarea');
 const reply = (page: Page) => page.locator('section.ib-pane [data-reply-row] textarea, section.ib-pane .ib-pfoot textarea').first();
 
-async function comment(page: Page, on: ReturnType<typeof message>, words: string): Promise<void> {
-  await on.dblclick({ position: { x: 20, y: 10 } });
+async function comment(page: Page, on: ReturnType<typeof message>, words: string, x = 20): Promise<void> {
+  await on.dblclick({ position: { x, y: 10 } });
   await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
-  await popover(page).fill(words);
+  // Set as one paste would be: Playwright's fill takes over 20 s for the longest text here.
+  await popover(page).evaluate((field, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }, words);
 }
 
 /** The person closes the tab. */
@@ -125,7 +129,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment on a message's words, pressed while it is away, is kept, and Try again saves it once`, async ({ browser }) => {
+  test(`${where}: a comment on a message's words, pressed while it is away, is saved once by itself when it is back`, async ({ browser }) => {
     const at = await thread(browser, on());
     const { page, sent } = at;
     const list = async () => {
@@ -136,16 +140,13 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await comment(page, message(page, sent), 'Say why in the docs.');
     await away(at, async () => {
       await popover(page).press('ControlOrMeta+Enter');
-      await expect(page.locator('section.ib-pane').getByText('The comment was not saved.')).toBeVisible();
+      await expect(page.locator('section.ib-pane').getByText(/^The comment on “\S+” was not saved\.$/)).toBeVisible();
     });
     await at.open();
     await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toBeVisible();
-    expect(await saved(sent)).toEqual([]);
-    const shown = await list();
-    await expect(shown).toContainText('Say why in the docs.');
-    if (process.env.PLANNOTATOR_UNSENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_UNSENT_SHOTS, `${on().name}.png`) });
-    await shown.locator('[data-comment-try-again]').click();
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await expect(await list()).toContainText('Say why in the docs.');
+    if (process.env.PLANNOTATOR_UNSENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_UNSENT_SHOTS, `${on().name}.png`) });
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
     await at.open();
     await expect(await list()).toContainText('Say why in the docs.');
@@ -203,7 +204,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment on a file, pressed while it is away, is kept, and Try again saves it once`, async ({ browser }) => {
+  test(`${where}: a comment on a file, pressed while it is away, is saved once by itself when it is back`, async ({ browser }) => {
     const at = await thread(browser, on(), ['SCOPE.md']);
     const { page, sent } = at;
     await at.open();
@@ -214,12 +215,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await page.waitForTimeout(1_500);
     });
     await at.open();
-    expect(await saved(sent)).toEqual([]);
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Why five?']);
     await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
     await expect(page.locator('[data-comments-list]')).toContainText('Why five?');
-    await page.locator('[data-comment-try-again]').click();
-    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Why five?']);
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
+    expect(await saved(sent)).toEqual(['Why five?']);
     await page.context().close();
   });
 
@@ -254,7 +254,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment not saved outlives its closed tab, and Try again in a new one saves it once`, async ({ browser }) => {
+  test(`${where}: a comment not saved outlives its closed tab, and a new one saves it once by itself`, async ({ browser }) => {
     const at = await thread(browser, on());
     const { sent } = at;
     await at.open();
@@ -262,7 +262,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await stopScratchInbox(at.on.dataDir);
     try {
       await popover(at.page).press('ControlOrMeta+Enter');
-      await expect(at.page.locator('section.ib-pane').getByText('The comment was not saved.')).toBeVisible();
+      await expect(at.page.locator('section.ib-pane').getByText(/^The comment on “\S+” was not saved\.$/)).toBeVisible();
       await closeTab(at.page);
     } finally {
       cli(at.on, '--background');
@@ -272,9 +272,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     const page = await newTab(at);
     await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
     await expect(page.locator('[data-comments-list]')).toContainText('Say why in the docs.');
-    expect(await saved(sent)).toEqual([]);
-    await page.locator('[data-comment-try-again]').click();
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
     await closeTab(page);
     const last = await newTab(at);
     await last.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
@@ -341,6 +340,36 @@ test('a Send pressed while its comment waits for a linked computer that stopped 
   await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
   await page.context().close();
 });
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: a refused comment stops a Send by key at that comment in the list, with why; removed, the same key sends the rest`, async ({ browser }) => {
+    const { page, sent, open } = await thread(browser, where === 'its own computer' ? laptop : studio);
+    await open();
+    await comment(page, message(page, sent), 'Say why in the docs.');
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    // A linked computer refuses a text past what is held for it; its own computer takes any length, so it is made to refuse.
+    const linked = where === 'a linked computer';
+    const why = linked ? '256 KB' : 'No room for this comment.';
+    if (!linked) await page.route((url) => url.pathname.endsWith('/annotations'), (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 422, json: { code: 'validation_error', error: why } }) : route.continue()));
+    await comment(page, message(page, sent), `See the crash report.${'\n0  libskia.dylib  SkFont::textToGlyphs + 12'.repeat(linked ? 6_500 : 1)}`, 200);
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect(page.locator('section.ib-pane .ib-pfoot .ib-error')).toContainText(why);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    const stoppedAt = page.locator('[data-comments-list] [data-annotation-row][aria-current]');
+    await expect(stoppedAt).toContainText('See the crash report.');
+    await expect(stoppedAt.locator('.ib-awhy')).toContainText(why);
+    await expect(stoppedAt.locator('.ib-awhy')).toBeInViewport();
+    expect(await mine(sent)).toEqual([]);
+    await stoppedAt.getByRole('button', { name: 'Remove' }).click();
+    await expect(page.locator('section.ib-pane .ib-error')).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(async () => (await mine(sent)).length, { timeout: 30_000 }).toBe(1);
+    expect((await mine(sent))[0]).toContain('Say why in the docs.');
+    expect((await mine(sent))[0]).not.toContain('See the crash report.');
+    await page.context().close();
+  });
+}
 
 test('why a comment was refused goes once Try again saves it', async ({ browser }) => {
   const at = await thread(browser, laptop);

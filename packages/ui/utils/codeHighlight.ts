@@ -413,6 +413,11 @@ function findMade(fence: Fence): string | undefined {
 /** The fence whose colours an element last showed. */
 const coloured = new WeakMap<HTMLElement, Fence>();
 
+/** Text already there is not written again: as a thread opens, Safari takes that for the fence going away and loses the place the thread opened at. */
+function writeText(el: HTMLElement, code: string): void {
+  if (el.childNodes.length !== 1 || el.firstChild!.nodeType !== Node.TEXT_NODE || el.textContent !== code) el.textContent = code;
+}
+
 /**
  * What `el` shows until `fence` is highlighted: its text, in the colours the element already has for the text that
  * did not change (a new theme, an answer still being written).
@@ -421,7 +426,7 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
   const before = coloured.get(el);
   const html = before?.lang === fence.lang ? made.get(madeKey(before)) : undefined;
   if (!before || html === undefined) {
-    el.textContent = fence.code;
+    writeText(el, fence.code);
     return;
   }
   const text = before.code.split('\n');
@@ -510,6 +515,22 @@ function writeColoured(el: HTMLElement, fence: Fence, html: string): void {
   notifyHighlightSwap(el);
 }
 
+/** Safari 27 and later: Safari's engine, with scroll anchoring of its own. */
+const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
+
+/**
+ * In Safari a swap gets a layout of its own. Laid out together with another change of the thread's view (its style, its
+ * scroll anchoring), WebKit can take the view for shorter by the fence and pull someone who is scrolling up by it.
+ */
+function swapInPlace(swap: () => void): void {
+  const layOut = () => {
+    if (safariAnchors()) document.documentElement.getBoundingClientRect();
+  };
+  layOut();
+  swap();
+  layOut();
+}
+
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
   if (job.asked) return;
   job.asked = true;
@@ -544,7 +565,9 @@ function highlightNear(): void {
     else if (highlightWorker && job.html === undefined) ask(highlightWorker, el, job);
     else if (!inUse(el)) due.push([el, job]);
   }
-  for (const [el, job] of due) highlightPending(el, job);
+  if (due.length > 0) swapInPlace(() => {
+    for (const [el, job] of due) highlightPending(el, job);
+  });
   if (farther) scheduleBacklog();
   settle();
 }
@@ -572,11 +595,13 @@ function drainBacklog(): boolean {
   }
   const end = performance.now() + BACKLOG_SLICE_MS;
   let done = 0;
-  for (const [el, job] of order) {
-    highlightPending(el, job);
-    done++;
-    if (performance.now() >= end) break;
-  }
+  if (order.length > 0) swapInPlace(() => {
+    for (const [el, job] of order) {
+      highlightPending(el, job);
+      done++;
+      if (performance.now() >= end) break;
+    }
+  });
   return done < order.length;
 }
 
@@ -688,7 +713,7 @@ export function applyHighlight(
   // #1212: a fence with no language stays plain. Never guess.
   if (!lang) {
     if (pending.has(el)) forgetPending(el);
-    el.textContent = code;
+    writeText(el, code);
     notifyHighlightSwap(el);
     return;
   }
@@ -721,7 +746,7 @@ export function applyHighlight(
     return;
   }
 
-  el.textContent = code;
+  writeText(el, code);
   notifyHighlightSwap(el);
   void ensureHighlight(grammar, theme).then((ok) => {
     if (!ok || renderSeq.get(el) !== seq || !el.isConnected) return;

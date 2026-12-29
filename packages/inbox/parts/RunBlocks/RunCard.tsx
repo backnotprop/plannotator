@@ -1,7 +1,7 @@
 /**
  * A `:::run` block's card: the command in mono with Copy, where it runs, and one Run. Pressed, it runs on the
  * computer that owns the thread (the same card from a phone or a linked machine); its output shows as it comes,
- * with Stop, then how it ended. Open in terminal is always there: the person's own terminal, in that folder, the
+ * with Stop, then how it ended. Open in terminal, where one can open: the person's own terminal, in that folder, the
  * command on that computer's clipboard. A command (or folder) with a hidden character cannot be run or copied, and
  * the card says why: it knows that from the block itself, before and without the computer's answer.
  */
@@ -134,7 +134,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
               <Icon name={main.icon} />
               {main.label}
             </button>
-            <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
+            {state?.terminal !== false && <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />}
           </div>
         </>
       )}

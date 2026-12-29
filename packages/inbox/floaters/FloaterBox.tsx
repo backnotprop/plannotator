@@ -4,8 +4,7 @@
  * the mic and the bin. It keeps no words of its own.
  *
  * - A computer: Ask's own window (`ChatFrame`), so it moves by its header, resizes by its corner grip and goes full
- *   screen exactly as Ask does. No "Draft · Saved · Discard" line: the box saves quietly and the bin discards; only
- *   "Not saved …" shows, over the row, as in the thread.
+ *   screen exactly as Ask does. No "Draft · Saved · Discard" line: the box saves quietly and the bin discards.
  * - A phone: the whole screen, T6's phone row (no bin) and T6's Draft line above the box, which keeps Discard.
  * - ⌘↵ sends (the thread box's own key). No Escape: Ask's window takes none (AskChat.tsx), and this is Ask's window.
  *
@@ -510,12 +509,6 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
           <p className="ib-rf-err" role="alert">
             {error}
           </p>
-        )}
-        {/* A computer saves without a word (T6): only "Not saved …" shows, on its own line over the row. */}
-        {!phone && draft.failed && (
-          <div className="ib-rnote" data-reply-note="">
-            <DraftStamp savedAt={draft.draft?.updated_at ?? null} failed onDiscard={discard} />
-          </div>
         )}
         <ReplyRow
           phone={phone}

@@ -600,9 +600,10 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       onSendWhileUploading: () => void send(),
       onDiscardDraft: discard,
       onClose: view ? view.close : close,
-      // "Not saved" goes in the host's own line (`slots.draftStamp`); with none, no empty line is drawn. Never beside a
-      // conflict (its own line says it), and a save that did not land says so only while the box holds something.
-      draftNotSaved: draft.conflict === null && (draft.tooLong || (draft.failed && (hasWords || files.files.length > 0))) && slots.draftStamp != null,
+      // Words longer than a draft holds say so in the host's own line (`slots.draftStamp`); with none, no empty line is
+      // drawn. A save that did not land says nothing: its words are kept and saved again.
+      draftNotSaved: draft.conflict === null && draft.tooLong && slots.draftStamp != null,
+      draftFailed: draft.conflict === null && !draft.tooLong && draft.failed && (hasWords || files.files.length > 0),
       errorLine: view ? view.errorLine : error === null ? null : (
         <div className="ib-error" role="alert">
           {error}

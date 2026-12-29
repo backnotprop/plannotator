@@ -264,6 +264,38 @@ test('the full-screen card count opens the list above the card; Escape takes the
   await page.context().close();
 });
 
+test('full screen: a refused comment stops a Send by key at that comment, above the card; from the list the same key sends the rest', async ({ browser }) => {
+  const page = await desk(browser);
+  const t = await seededThread(world);
+  await openThread(page, world, t);
+  await page.route((url) => url.pathname.endsWith('/annotations'), (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 422, json: { code: 'validation_error', error: 'No room for this comment.' } }) : route.continue()));
+  await countLink(page, t.count).click();
+  const refused = rowOf(page, t.onMessage);
+  await refused.getByRole('button', { name: 'Edit' }).click();
+  await editBox(page).fill('See the crash report.');
+  await editBox(page).press('ControlOrMeta+Enter');
+  await expect(refused).toContainText('No room for this comment.');
+
+  await page.goto(fileUrl(world, t, t.page, 'full'));
+  await page.locator('[data-fcomp] [data-fcomp-mode="reply"]').click();
+  const field = page.locator('[data-fcomp] [data-fcomp-field] textarea');
+  await field.fill('The rest is fine.');
+  await field.press('ControlOrMeta+Enter');
+  await expect(refused).toHaveAttribute('aria-current', 'true');
+  await expect(refused).toContainText('No room for this comment.');
+  const list = theList(page, t.count);
+  await onScreen(page, list);
+  const drawn = (await list.boundingBox())!;
+  expect(drawn.y + drawn.height).toBeLessThanOrEqual((await page.locator('[data-fcomp]').boundingBox())!.y);
+
+  await refused.getByRole('button', { name: 'Remove' }).click();
+  await expect(refused).toHaveCount(0);
+  await expect(page.locator('[data-comments-list]')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(page.locator('[data-fcomp-sent]')).toBeVisible();
+  await page.context().close();
+});
+
 test('over a tall card in a short window the list stays on screen, with its Close', async ({ browser }) => {
   const page = await desk(browser, 1000, 560);
   const t = await seededThread(world, 8);

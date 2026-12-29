@@ -41,7 +41,7 @@ const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as type
 const { REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
 const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
-const { openTooltips } = await import('../testing/tooltip');
+const { openTooltips, withoutTip } = await import('../testing/tooltip');
 const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
 const { SentQuoteLine } = (hasDom ? await import('../components/ReplyQuote') : {}) as typeof import('../components/ReplyQuote');
@@ -168,7 +168,8 @@ test.skipIf(!hasDom)('each kind of mark: pointing at its icon, the mark included
     expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), openTooltips()]).toEqual([words, false, []]);
     // One target over the icon and its mark (rexMark.css); the mark has none of its own.
     await pointAt(el.querySelector('.ib-mk-hit')!);
-    expect([openTooltips(), el.querySelectorAll('[data-base-ui-tooltip-trigger]').length]).toEqual([[`Claude Code, ${words}`], 1]);
+    const open = openTooltips();
+    expect([open.length, open[0]?.startsWith('billing-svcClaude Code'), open[0]?.endsWith(words), el.querySelectorAll('[data-base-ui-tooltip-trigger]').length]).toEqual([1, true, true, 1]);
     act(() => root!.unmount());
     document.body.innerHTML = '';
   }
@@ -274,7 +275,7 @@ test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {
-  const plain = draw(<HostMark status host="claude-code" agent="ses_a" />).innerHTML;
+  const plain = withoutTip(draw(<HostMark status host="claude-code" agent="ses_a" />).innerHTML);
   act(() => root!.unmount());
   document.body.innerHTML = '';
   setInboxAgents(list([agent('ses_a'), agent('ses_b', { state: 'working' })]));
@@ -286,13 +287,13 @@ test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record s
     </>,
   );
   const [a, kind, b] = [...el.children] as HTMLElement[];
-  expect(a!.outerHTML).toBe(plain);
+  expect(withoutTip(a!.outerHTML)).toBe(plain);
   expect(kind!.querySelector('.ib-rxm')).toBeNull();
   expect(b!.querySelector('.ib-rxm')).not.toBeNull();
   // The next list has no record for it (stale, or not in Rex any more): today's icon again.
   act(() => setInboxAgents(list([agent('ses_a'), agent('ses_b')])));
   expect(el.querySelector('.ib-rxm')).toBeNull();
-  expect((el.children[2] as HTMLElement).outerHTML).toBe(plain);
+  expect(withoutTip((el.children[2] as HTMLElement).outerHTML)).toBe(plain);
 });
 
 test.skipIf(!hasDom)('at rest when a page loads; a change arrives, and an answered wait pops with a check as the next one comes in', async () => {

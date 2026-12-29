@@ -40,7 +40,7 @@ import type {
  */
 export type SessionBridgeStatus = "ready" | "busy" | "blocked" | "gone";
 
-export type SessionBridgeHost = "pi" | "opencode" | "claude-code" | "t3";
+export type SessionBridgeHost = "pi" | "opencode" | "claude-code" | "t3" | "antigravity";
 
 export type SessionBridgeAskMode = "turn" | "transient";
 
@@ -142,6 +142,7 @@ const HOST_LABELS: Record<SessionBridgeHost, string> = {
 	opencode: "OpenCode",
 	"claude-code": "Claude Code",
 	t3: "T3 Code",
+	antigravity: "Antigravity",
 };
 
 export function sessionBridgeLabel(
@@ -160,6 +161,10 @@ export function sessionBridgeLabel(
 
 export const SESSION_ASK_HEADER =
 	"[Plannotator Ask AI] A question from the reviewer in Plannotator. Answer it briefly, here in the session. Do not edit files or start new work unless the question asks you to.";
+
+/** The same for a host that can't make a change for a question (Antigravity's side chat: a copy answers). */
+export const SESSION_ASK_HEADER_READ_ONLY =
+	"[Plannotator Ask AI] A question from the reviewer in Plannotator. Answer it briefly. Do not edit files or start new work.";
 
 /**
  * Added to a transient (quick-answer) question. The host answers from the

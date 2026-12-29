@@ -1,7 +1,8 @@
 /**
  * Compose's thread chip (the owner's 2026-10-16 note on #1956: "why can't I
- * just type in the little chip?"): the thread's name, a real text field drawn
- * as plain words under To's (a fill under the pointer, a ring with focus). It follows the message while the
+ * just type in the little chip?"): the thread's name, a real text field as wide
+ * as its row, with no fill or ring, like an email's subject line (the owner,
+ * 2026-12-28). It follows the message while the
  * person has not typed in it (`suggested`, compose's short suggestion), and
  * stops following once they do. Emptied, it follows the message again, but
  * only once focus leaves it, so it never refills under the person's caret; for the same reason a newer suggestion
@@ -15,8 +16,7 @@
  * button after those words, outside them so it is read once, with the
  * action's `picture` before it (compose: the thread it goes to). With an action
  * the words are an offer, not a failure (the owner, 2026-11-09): muted text
- * said politely (`role="status"`), and the chip marked with the focus ring's
- * colour (`data-offer`) instead of the error's.
+ * said politely (`role="status"`), the field marked `data-offer`.
  * Enter moves to the message; Escape is the dialog's (close or ask).
  *
  * Text pasted into it that is not a name (a line break, longer than a name
@@ -27,7 +27,7 @@
  * Room left for later: picking an existing thread before Send would be a ⌄
  * after the chip, the way To has one.
  */
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { INBOX_THREAD_NAME_MAX } from '@plannotator/core/inbox-types';
 import { shownThreadName, typeThreadName, type ThreadNameState } from './model';
 
@@ -38,16 +38,6 @@ export function capThreadName(value: string): string {
 }
 
 export const THREAD_NAME_PLACEHOLDER = 'Name this thread';
-
-/** Columns of monospace text: CJK, Hangul and emoji take two. */
-function widthOf(text: string): number {
-  let n = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x1f300 ? 2 : 1;
-  }
-  return n;
-}
 
 /** Words a pasted name may have before it reads as a sentence (dictation), not a name. */
 export const THREAD_NAME_PASTE_WORDS = 8;
@@ -67,6 +57,15 @@ export function pasteOverflows(current: string, pasted: string): boolean {
 export const THREAD_NAME_OVERFLOW_NOTE = 'Too long for a name, so it went into your message.';
 /** A paste of 32 KB or more into the chip goes to the message as a pasted text tile (approval "inbox-paste-attachment"). */
 export const THREAD_NAME_ATTACHED_NOTE = 'Too long for a name, so it was attached to your message.';
+
+/** A press anywhere on the Thread row, its label and margins too, puts the caret in the name. */
+export function focusThreadName(event: React.MouseEvent<HTMLElement>): void {
+  if ((event.target as Element).closest('input, button, .ib-cp-tname-err, .ib-cp-tname-note')) return;
+  event.preventDefault();
+  const field = event.currentTarget.querySelector<HTMLInputElement>('.ib-cp-tname-in');
+  field?.focus();
+  field?.setSelectionRange(field.value.length, field.value.length);
+}
 
 export function ThreadNameChip(props: {
   state: ThreadNameState;
@@ -89,10 +88,8 @@ export function ThreadNameChip(props: {
   // The suggestion as it was when focus came in: a newer one (worked out a moment after typing stops) never lands
   // under the caret, where it would join the words being typed. Focus leaving follows the message again.
   const [held, setHeld] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const value = clearing && !state.edited ? '' : shownThreadName(state, held ?? suggested);
   const mode = state.edited ? 'edited' : 'auto';
-  const columns = Math.min(40, Math.max(widthOf(value || THREAD_NAME_PLACEHOLDER), 4)) + 1;
   const errorId = `${idBase}-err`;
   const hintId = `${idBase}-hint`;
   const noteId = `${idBase}-note`;
@@ -107,15 +104,8 @@ export function ThreadNameChip(props: {
         data-empty={value === '' ? '' : undefined}
         data-invalid={error && !action ? '' : undefined}
         data-offer={error && action ? '' : undefined}
-        // The chip's padding (and a phone's larger hit area) puts the caret in the field.
-        onMouseDown={(event) => {
-          if (event.target === inputRef.current) return;
-          event.preventDefault();
-          inputRef.current?.focus();
-        }}
       >
         <input
-          ref={inputRef}
           type="text"
           className="ib-cp-tname-in"
           aria-label="Thread name"
@@ -128,7 +118,6 @@ export function ThreadNameChip(props: {
           enterKeyHint="next"
           dir="auto"
           value={value}
-          style={{ width: `${columns}ch` }}
           onChange={(event) => {
             const next = typeThreadName(capThreadName(event.target.value));
             setClearing(!next.edited);

@@ -154,6 +154,18 @@ test.skipIf(!hasDom)('an open note says who and when on the writer’s line, and
   expect(button.querySelector('.ib-ctxn-first')!.textContent).toBe('The retry lives here.');
 });
 
+test.skipIf(!hasDom)('a note’s Markdown is drawn: words only on the closed row, formatted when open', () => {
+  const el = mount([{ ...answer, text: 'Runs **twice** in `retry()`, see [the log](https://example.com/log).' }], {});
+  const button = el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!;
+  expect(button.querySelector('.ib-ctxn-first')!.textContent).toBe('Runs twice in retry(), see the log.');
+  act(() => button.click());
+  const words = el.querySelector('.ib-ctxn-t')!;
+  expect(words.querySelector('strong')?.textContent).toBe('twice');
+  expect(words.querySelector('code')?.textContent).toBe('retry()');
+  expect(words.querySelector('a')?.getAttribute('href')).toBe('https://example.com/log');
+  expect(words.textContent).not.toMatch(/\*\*|`/);
+});
+
 async function renderMessage(body: string, contextNotes?: { onOpen?: (note: InboxNoteBlock) => void }) {
   const message = {
     id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ',

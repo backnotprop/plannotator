@@ -26,6 +26,10 @@ Same route, new meaning, so `VERSION` did not rise. What a client should know:
 - Its exact Undo is the same route with `{ undo: true }`. It answers `{ thread, wrote }` and puts back the same Mark read, the look and the closed questions, and the agent is told nothing. If `wrote` is false, put it back the old way: `seen` capped at `through_seq`, then `read` if the thread was marked read and nothing new arrived. `{ look_only: true }` takes the look alone and leaves a standing Mark read alone; that is the Undo of Mark read on a row whose look was taken back (`read_at` set and `unseen` > 0).
 - An Inbox with this has the linked mark `unread-ends-read` in its list's `marks`. An older Inbox ignores both flags and only takes the look back. For such an Inbox, send `unread`, then `mark-unread`; the window does this (`packages/inbox/undoMarkUnread.ts`).
 
+### Contract note: a toast's name apart from its news (2026-12-28)
+
+No wire change, so `VERSION` did not rise. In `vectors/acts.json` the words after Mark read and Mark unread have the thread in `name`, without quotes, and `detail` only for news ("Claude Code was stopped"). `phoneDetail` is gone. Draw both on one line and cut `name` alone; news on a phone gets a line of its own under the lead.
+
 ### Contract note: a plan's Start and Send back (2026-12-10)
 
 Additive, so `VERSION` did not rise. `DoorReplyBody` (`scripts/mobile/door-shapes.ts`) has `plan: { outcome: "start" | "start_anyway" | "send_back", message_id }`, and the schema has `DoorThreadSessionsAnswer`, the answer of `GET threads/:id/sessions` that the door already forwarded. Section 7.68 of `adr/implementation/inbox-mobile.md` has the details:
@@ -113,7 +117,7 @@ When main moves ahead of the contract (an Inbox pull request changed a wire type
 
 - Build routes from `door.json`. Never hand-write a route. Match `health.door.routes` against each entry's `name`; `InboxDoorHealth` is in the schema.
 - Decode list rows one by one, so one bad row does not blank the list.
-- The flows are checked against the window and cite it. In the list: left swipe is Archive only, the undo banner stays 7 s, the badge counts threads with unseen agent messages, and a picked card reads "Picked <time> · in your draft".
+- The flows are checked against the window and cite it. In the list: left swipe is Archive only, the undo banner stays 7 s, the badge counts threads with unseen agent messages, and a picked card reads "Picked <time>".
 - Some features use door routes that a phone token cannot reach today (`grant: machine`: the Board, pulls, launch, open-in and more). A first slice should use only `grant: phone` routes.
 - Time words: the vectors print U+0020 before AM and PM, and iOS's en_US format prints U+202F. Normalise both sides as `vectors/time.json` `normalise.rule` says, and test in each of the fixture's zones: UTC, Asia/Kolkata (+05:30) and America/Los_Angeles (−08:00 in November, −07:00 in summer). Format in the zone the test gives, never in UTC.
 - Push: `vectors/push.json` names the push vectors file and its pushes; a client imports that file from core (`@plannotator/core/fixtures/inbox-relay-push-v2-vectors.json`).

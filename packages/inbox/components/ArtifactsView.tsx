@@ -53,6 +53,7 @@ import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
 import { threadPinnedKeys, useArtifactPins } from '../artifactPins';
+import { useShownMedia } from '../data/machineBack';
 import { markOfFile, useThreadMarks } from '../data/artifactMarks';
 import { ARTIFACT_PIN_LOOK, ArtifactPinButton } from './ArtifactPinButton';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
@@ -242,7 +243,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   const kind = readInboxAttachmentKind(attachment.kind);
   const version = readableVersion(attachment);
   const [preview, setPreview] = useState<{ text: string; html: string | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const media = useShownMedia(attachment.id, attachment.id);
   const wantsText = kind === 'markdown' || kind === 'text' || kind === 'code' || kind === 'html' || kind === 'mermaid' || kind === 'graphviz';
   const small = (attachment.current?.size ?? attachment.size) <= PREVIEW_MAX_BYTES;
   useEffect(() => {
@@ -250,7 +251,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
     let cancelled = false;
     previewOf(source, attachment).then(
       (next) => !cancelled && setPreview(next),
-      () => !cancelled && setFailed(true),
+      () => {},
     );
     return () => {
       cancelled = true;
@@ -265,15 +266,15 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   if (kind === 'image') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="image">
-        {!failed ? <img {...smallMedia(attachment.id)} src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
+        {!media.failed ? <img key={media.key} {...smallMedia(attachment.id)} src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={media.onError} /> : typed}
       </span>
     );
   }
   if (kind === 'video') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="video">
-        {!failed ? (
-          <ArtifactVideo id={attachment.id} src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
+        {!media.failed ? (
+          <ArtifactVideo key={media.key} id={attachment.id} src={source.videoUrl(attachment, version)} onError={media.onError} />
         ) : (
           typed
         )}

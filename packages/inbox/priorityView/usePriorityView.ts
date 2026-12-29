@@ -4,7 +4,8 @@ import { inboxHostName, type InboxListRow, type InboxListSection, type InboxRank
 import type { ListSort } from '../listView';
 import { useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { titleOf } from '../components/rowParts';
-import { entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
+import { noticeLatest } from '../archiveLeave';
+import { anyInPriority, entriesOf, inPriority, priorityInfos, priorityKeys, prioritySections, withOwnAdds, type PriorityInfo, type PriorityNames } from './model';
 
 export interface PriorityView {
   sort: ListSort;
@@ -46,6 +47,11 @@ export function usePriorityView(on: boolean, ranking: readonly InboxRankedThread
         : null,
     [key, listSort, now, held, names],
   );
+}
+
+/** Something is in this list's Priority as of the latest read, a thread behind "N new" too; one archived here is out at once. */
+export function useInPriority(latest: InboxListSection[], leaving: ReadonlySet<string> | undefined, ranking: readonly InboxRankedThread[] | undefined, cut: (sections: InboxListSection[]) => InboxListSection[]): boolean {
+  return useMemo(() => anyInPriority(noticeLatest(latest, leaving), ranking, cut), [latest, leaving, ranking, cut]);
 }
 
 /** Every agent the list knows, by session id and by its name. */

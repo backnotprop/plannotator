@@ -5,6 +5,7 @@ import { rowSlot, type SlotNames } from '../rowSlot';
 import { labelOf, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { useSessionTitles } from '../sessionTitles';
 import { projectKey, useRowSessions, type RowSessions } from '../severalSessions';
+import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { scheduledOf } from '../scheduled/rowLook';
 import { superOf } from '../super/rowLook';
@@ -88,7 +89,7 @@ function drawRowSlot({ row, session, project, tip = true }: RowSlotProps, { labe
   const slot = rowSlot({ project, session: now, names, several: sessions.several.has(key), peers: agents.map((agent) => ({ session: agent.session, ...namesOf(agent.session) })) });
   const text = (
     <span className="ib-p" dir="auto" {...(slot.kind === 'name' ? { 'data-session-slot': '' } : {})}>
-      {slot.text}
+      {slot.kind === 'name' && !slot.path ? slot.text : <ProjectName name={slot.text} />}
     </span>
   );
   if (!tip) return text;

@@ -185,10 +185,24 @@ describe('the rules (steps/model.ts)', () => {
     const q = (messageId: string, key: string) => ({ messageId, key }) as OpenQuestion;
     const a = (messageId: string, key: string) => ({ messageId, key }) as OpenActionItem;
     const sessionOf = (messageId: string) => (messageId === M2 ? 'ses_b' : 'ses_a');
-    expect(stepsWaitTarget('ses_a', [q(M2, 'q-b'), q(M3, 'q-a')], [], sessionOf)).toEqual({ kind: 'question', messageId: M3, key: 'q-a' });
-    expect(stepsWaitTarget('ses_a', [q(M2, 'q-b')], [a(M3, 'a-a')], sessionOf)).toEqual({ kind: 'action', messageId: M3, key: 'a-a' });
-    expect(stepsWaitTarget('ses_a', [q(M2, 'q-b')], [], sessionOf)).toEqual({ kind: 'question', messageId: M2, key: 'q-b' });
-    expect(stepsWaitTarget('ses_a', [], [], sessionOf)).toBeNull();
+    expect(stepsWaitTarget(null, 'ses_a', [q(M2, 'q-b'), q(M3, 'q-a')], [], sessionOf)).toEqual({ kind: 'question', messageId: M3, key: 'q-a' });
+    expect(stepsWaitTarget(null, 'ses_a', [q(M2, 'q-b')], [a(M3, 'a-a')], sessionOf)).toEqual({ kind: 'action', messageId: M3, key: 'a-a' });
+    expect(stepsWaitTarget(null, 'ses_a', [q(M2, 'q-b')], [], sessionOf)).toEqual({ kind: 'question', messageId: M2, key: 'q-b' });
+    expect(stepsWaitTarget(null, 'ses_a', [], [], sessionOf)).toBeNull();
+  });
+
+  test('"Waiting on you" goes to the open ask the step names, while it is open; else as before', () => {
+    const q = (messageId: string, key: string) => ({ id: `${messageId}/${key}`, messageId, key }) as OpenQuestion;
+    const a = (messageId: string, key: string) => ({ id: `${messageId}/${key}`, messageId, key }) as OpenActionItem;
+    const sessionOf = (messageId: string) => (messageId === M2 ? 'ses_b' : 'ses_a');
+    const questions = [q(M3, 'q-11111111'), q(M2, 'q-22222222')];
+    // Another session's question, named by the step, wins over the session's own.
+    expect(stepsWaitTarget({ question: `${M2}/q-22222222` }, 'ses_a', questions, [], sessionOf)).toEqual({ kind: 'question', messageId: M2, key: 'q-22222222' });
+    // An action item named by the step wins over the session's open question.
+    expect(stepsWaitTarget({ question: `${M2}/a-33333333` }, 'ses_a', questions, [a(M2, 'a-33333333')], sessionOf)).toEqual({ kind: 'action', messageId: M2, key: 'a-33333333' });
+    // The named ask is answered (no longer open): the session's own open question, as before.
+    expect(stepsWaitTarget({ question: `${M2}/q-44444444` }, 'ses_a', questions, [], sessionOf)).toEqual({ kind: 'question', messageId: M3, key: 'q-11111111' });
+    expect(stepsWaitTarget({}, 'ses_a', questions, [], sessionOf)).toEqual({ kind: 'question', messageId: M3, key: 'q-11111111' });
   });
 
   test('the pie: no wedge at none, a wedge past the half takes the large arc, a full disc at all', () => {
@@ -497,6 +511,26 @@ test.skipIf(!hasDom)('the name shimmers only while the session works on that ste
   expect(live(list('working'))).toEqual([]);
   expect(live(withStatuses(['done', 'todo', 'todo']))).toEqual([]);
   expect(live(withStatuses(['done', 'doing', 'todo'], 'idle'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("each waiting step's link goes by its own step, in a thread's checklist and in the coordinator's chat", () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const two = withStatuses(['waiting', 'waiting', 'todo']);
+  two.steps = two.steps.map((step, i) => (i < 2 ? { ...step, question: `${M1}/q-${i}1111111` } : step));
+  for (const chat of [false, true]) {
+    const went: (string | undefined)[] = [];
+    act(() => void (root = createRoot(host!)));
+    act(() => root!.render(<StepsButton lists={[two]} chat={chat} phone={false} onWaiting={(_list, step) => () => void went.push(step?.question)} />));
+    for (const i of [0, 1]) {
+      act(() => button()!.click());
+      act(() => document.querySelectorAll<HTMLElement>('[data-steps-waiting]')[i]!.click());
+    }
+    expect(went).toEqual([`${M1}/q-01111111`, `${M1}/q-11111111`]);
+    act(() => root!.unmount());
+  }
+  root = null;
 });
 
 test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2 px a character; no band off the working step", () => {

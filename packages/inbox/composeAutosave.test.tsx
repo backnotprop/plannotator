@@ -34,6 +34,8 @@ let drafts: Map<string, DraftView>;
 let savesHeld: Promise<void> | null;
 /** The next saves that land without their answer reaching the window. */
 let loseAnswers = 0;
+/** The next Sends whose answer never comes. */
+let loseSends = 0;
 let stamp = 0;
 
 beforeEach(() => {
@@ -45,6 +47,7 @@ beforeEach(() => {
   drafts = new Map();
   savesHeld = null;
   loseAnswers = 0;
+  loseSends = 0;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -69,7 +72,7 @@ beforeEach(() => {
       }
       stamp += 1;
       const now = new Date(Date.UTC(2026, 10, 24, 9, 0, 0, stamp)).toISOString();
-      const view = { v: 1, id, created_at: existing?.created_at ?? now, updated_at: now, body: body.body, to: body.to ?? null, project: body.project ?? null, files: [], status: 'none' } as unknown as DraftView;
+      const view = { v: 1, id, created_at: existing?.created_at ?? now, updated_at: now, body: body.body, to: body.to ?? null, project: body.project ?? null, files: [], send: body.send, status: 'none' } as unknown as DraftView;
       drafts.set(id, view);
       save.status = 200;
       // Landed, but its answer never reaches the window (the link dropped, a phone froze the page).
@@ -142,6 +145,7 @@ async function open(request: ComposeRequest = {}, strict = false) {
           }),
           startThread: async (input: StartThreadInput) => {
             sent.push(input);
+            if (loseSends > 0 && loseSends--) throw new TypeError('Load failed');
             return { thread_id: 't1' };
           },
           drafts: true,
@@ -348,6 +352,32 @@ test.skipIf(!hasDom)('a Send after a pause saved the words takes that draft, and
   const after = saves.length;
   await wait(COMPOSE_AUTOSAVE_MS + 200);
   expect(saves.length).toBe(after);
+});
+
+test.skipIf(!hasDom)("a Send's answer lost, the page reloaded: the draft sent again is the same Send; with other words it is another", async () => {
+  const press = () =>
+    act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+  const reopen = async () => {
+    act(() => root?.unmount());
+    host?.remove();
+    await open({ draft: [...drafts.values()][0]! });
+  };
+  loseSends = 3;
+  await open({ session: 'ses_1' });
+  await type('Ship it.');
+  await press();
+  await until(() => sent.length === 1 && drafts.size === 1, 'the draft kept after the lost answer', COMPOSE_AUTOSAVE_MS + 1500);
+  await reopen();
+  await press();
+  await until(() => sent.length === 2, 'the draft sent');
+  expect(sent[1]!.idempotency_key).toBe(sent[0]!.idempotency_key);
+  await reopen();
+  await type('Ship it on Friday.');
+  await press();
+  await until(() => sent.length === 3, 'the other words sent');
+  expect(sent[2]!.idempotency_key).not.toBe(sent[0]!.idempotency_key);
 });
 
 test.skipIf(!hasDom)('a Send after a pause save that landed without its answer still names that draft, so it does not stay behind', async () => {

@@ -64,6 +64,8 @@ test("deliveries that fail at random, over restarts: every reply arrives once an
     const session = crypto.randomUUID();
     let clock = Date.now();
     let failing = true;
+    let tries = 0;
+    let flying = 0;
     const went: string[] = [];
     const start = () => {
       const store = InboxStore.open(join(root, "data"));
@@ -73,7 +75,10 @@ test("deliveries that fail at random, over restarts: every reply arrives once an
         environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: "/usr/bin:/bin" } }),
         commandOf: (item) => ({ type: "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "" }),
         deliver: async (_session, _text, item) => {
+          tries += 1;
+          flying += 1;
           await Bun.sleep(1);
+          flying -= 1;
           const roll = failing ? chance() : 1;
           if (roll < 0.4) return { failed: "connection reset" };
           if (roll < 0.5) return "hold";
@@ -88,6 +93,17 @@ test("deliveries that fail at random, over restarts: every reply arrives once an
       return { store, wake };
     };
     let run = start();
+    /**
+     * Until nothing is being delivered. A stop before that leaves two wakes at work on one store, which is not what this
+     * test is about; and the clock's last leap would pass the 15 minutes a reply waits behind a failed one mid-pass.
+     */
+    const idle = async () => {
+      for (let seen = -1; seen !== tries || flying > 0; ) {
+        seen = tries;
+        await Bun.sleep(5);
+        await run.wake.sweep();
+      }
+    };
     const project = run.store.ensureProject({ name: "ledger", root });
     const threads = ["a", "b"].map((name) => run.store.startPersonThread({ project_id: project.id, body: `${name}0`, to: { host: "codex", session }, idempotency_key: name, thread_name: name }).message.id);
     const wanted: Record<string, string[]> = { a: ["a0"], b: ["b0"] };
@@ -100,11 +116,12 @@ test("deliveries that fail at random, over restarts: every reply arrives once an
       await Bun.sleep(chance() * 12);
       clock += chance() * 60_000;
       if (chance() < 0.15) {
-        await Bun.sleep(30);
+        await idle();
         run.wake.stop();
         run = start();
       }
     }
+    await idle();
     failing = false;
     clock += 700_000;
     await run.wake.sweep();

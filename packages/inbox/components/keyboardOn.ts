@@ -58,3 +58,8 @@ export function useKeyboardOn(of: RefObject<Element | null>): boolean {
   };
   return useSyncExternalStore(listen, read, () => false);
 }
+
+/** The control keyboard focus is on, or null: for the one tooltip shown for whichever it is (agents/AgentTip.tsx). */
+export function useKeyboardHeld(): Element | null {
+  return useSyncExternalStore(listen, () => held, () => null);
+}

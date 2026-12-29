@@ -47,7 +47,7 @@ const TAGGABLE = {
     { session: 'ses_claude', host: 'claude-code', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: true, idle_since: null, taggable: true, owner: true, wrote_thread: true },
     { session: 'ses_codex', host: 'codex', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: true },
     { session: 'ses_pi', host: 'pi', kind: 'live', name: null, project: { id: PROJECT.id, name: 'ledger', root: '/work/ledger' }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false },
-    { session: 'ses_qwen', host: 'qwen', kind: 'live', name: null, project: { id: null, name: 'ledger', root: null }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, machine: MACMINI, machine_name: 'Mac mini' },
+    { session: 'ses_qwen', host: 'qwen', kind: 'live', name: null, project: { id: null, name: 'ledger', root: null }, started_at: null, last_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, started: true, machine: MACMINI, machine_name: 'Mac mini' },
   ],
 };
 
@@ -75,7 +75,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 let served: InboxThreadSwarm = SWARM;
-let toasts: { lead: string; onUndo?: () => void }[] = [];
+let toasts: { lead: string; name?: string; onUndo?: () => void }[] = [];
 let thread: InboxThread;
 
 beforeEach(() => {
@@ -135,7 +135,7 @@ function draw() {
             thread = { ...thread, swarm: served };
             draw();
           }}
-          onToast={(toast) => toasts.push(toast as { lead: string; onUndo?: () => void })}
+          onToast={(toast) => toasts.push(toast as { lead: string; name?: string; onUndo?: () => void })}
           onClose={() => {}}
           file={null}
           onOpenFile={() => {}}
@@ -234,7 +234,7 @@ test.skipIf(!hasDom)('Remove on a member posts main\'s remove-agent for it, toas
   served = { ...served, members: served.members.filter((m) => m.session !== 'ses_codex') };
   await press(remove);
   expect(posts.find((p) => p.path.includes(`/threads/${ROOT_ID}/remove-agent`))?.body).toMatchObject({ session: 'ses_codex' });
-  expect(toasts.map((t) => t.lead)).toEqual(['Removed Codex']);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Removed', 'Codex']]);
   expect(typeof toasts[0]!.onUndo).toBe('function');
   expect(members()).toEqual([['ses_claude', 'working']]);
 });

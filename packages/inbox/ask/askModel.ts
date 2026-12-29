@@ -10,6 +10,7 @@
  * the Inbox kept.
  */
 import type { ChatMessage, ChatTextPart } from '@plannotator/ui/components/chat';
+import { SESSION_ASK_ERROR_CODES } from '@plannotator/ui/utils/aiProvider';
 import { inboxReviewLines } from '@plannotator/core/inbox-review';
 import type { InboxAskChat, InboxAskConversationWire, InboxAskTurnWire } from '../api';
 import { monthDay } from '../format';
@@ -96,12 +97,13 @@ export function askStopped(conversation: InboxAskConversationWire | null): Reado
   return new Set((conversation?.turns ?? []).filter((turn) => turn.stopped && turn.answer).map((turn) => askAnswerId(turn.id)));
 }
 
-/** The note under a turn the file says did not end well, or null. */
+/** The note under a turn the file says did not end well, or null: no answer, or only part of one. */
 export function askTurnNote(turn: InboxAskTurnWire, agent: string): string | null {
   if (turn.failure === 'gone') return `${agent} went away before it finished.`;
   if (turn.failure === 'taken_over') return 'Another message took over the session, so this answer stops here.';
   if (turn.failure === 'failed') return `${agent} could not finish this answer.`;
-  return null;
+  if (turn.answer !== undefined || !turn.unanswered) return null;
+  return turn.unanswered.code === SESSION_ASK_ERROR_CODES.agentBusy ? `${agent} is working on something else.` : turn.unanswered.error;
 }
 
 /** The turn asked with no answer and nothing running: what the person can do about it. */

@@ -322,6 +322,10 @@ test('the sent reply shows one line per agent (Lines): delivered, queued with it
   const { page } = world;
   // The owner took its copy of the Dead-letter queue reply; Pi is working; Codex reads only.
   expect(await connection(S.owner).deliver(world.tags.ids.r2)).toBe(200);
+  // The row counts its copies on its preview line.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(`${world.url}#thread=${world.tags.ids.t2}`);
   const lines = page.locator('[data-tag-lines] > li');
   await expect(lines).toHaveCount(3);

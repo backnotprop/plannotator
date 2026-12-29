@@ -1,16 +1,16 @@
 /**
  * The + button on a line of a guide's diff in the Inbox (#3718: "the + does nothing in split view"), in a real
  * browser against the compiled binary. The + is the diff's line-comment button; in the Inbox's code review a press
- * on it opens the Comment · Ask bar for that line first (review-editor's SelectionChooser).
+ * on it opens the comment box for that line, with Ask in it (review-editor's AnnotationToolbar).
  *
  * What regresses if these fail: a press on the + opens nothing a person can see, in one layout or the other (the
- * bar never opens, opens hidden, or closes again at once). Each case says which in its failure message.
+ * box never opens, opens hidden, or closes again at once). Each case says which in its failure message.
  *
- *  1. Unified, lines scroll sideways: the + opens the bar, and it stays.
+ *  1. Unified, lines scroll sideways: the + opens the comment box, and it stays.
  *  2. Split, lines scroll sideways: the same.
  *  3. Split, Wrap long lines on: the same.
  *  4. Unified, Wrap long lines on: the same.
- *  5. Split: a click on the line number opens the bar too (the control: the bar itself works in Split).
+ *  5. Split: a click on the line number opens the box too (the control: the box itself works in Split).
  *
  * HOME is a scratch folder and the sandbox env keeps the binary off the person's agents; the agent is scripted
  * (tests/helpers/inbox-ask-agent.ts). Build the binary first (see inbox.spec.ts), then
@@ -171,20 +171,18 @@ async function setWrap(page: Page, wrap: boolean): Promise<void> {
   await page.waitForTimeout(300);
 }
 
-/** Everything the bar's showing depends on, read in the page: the failure message of every case. */
+/** Everything the box's showing depends on, read in the page: the failure message of every case. */
 const state = (page: Page) =>
   page.evaluate(() => {
-    const pop = document.querySelector<HTMLElement>('.review-selpop');
+    const pop = document.querySelector<HTMLElement>('.review-toolbar');
     const painted = [...document.querySelectorAll('diffs-container')].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-selected-line]') ?? [])]);
     const side = (el: Element) => (el.closest('[data-code]')?.hasAttribute('data-additions') ? 'additions' : el.closest('[data-code]')?.hasAttribute('data-deletions') ? 'deletions' : 'unified');
     const r = pop?.getBoundingClientRect();
     const pre = document.querySelector('diffs-container')?.shadowRoot?.querySelector('pre');
     return {
-      barMounted: !!pop,
-      barVisibility: pop ? getComputedStyle(pop).visibility : null,
-      barShowing: !!pop?.hasAttribute('data-selection-chooser'),
-      barBox: r ? { top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height) } : null,
-      commentBox: document.querySelectorAll('.review-toolbar').length,
+      boxMounted: !!pop,
+      boxVisibility: pop ? getComputedStyle(pop).visibility : null,
+      boxAt: r ? { top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height) } : null,
       painted: painted.map((el) => `${el.getAttribute('data-line') ?? `#${el.getAttribute('data-column-number')}`}@${side(el)}`),
       diffType: pre?.getAttribute('data-diff-type') ?? null,
       overflow: pre?.getAttribute('data-overflow') ?? null,
@@ -192,24 +190,24 @@ const state = (page: Page) =>
     };
   });
 
-/** The bar is on screen, a person can see it, and it is still there a moment later. */
-async function barShowsAndStays(page: Page, what: string): Promise<void> {
+/** The box is on screen, a person can see it, and it is still there a moment later. */
+async function boxShowsAndStays(page: Page, what: string): Promise<void> {
   const shows = async () => {
     const s = await state(page);
-    return s.barMounted && s.barShowing && s.barVisibility === 'visible' && (s.barBox?.width ?? 0) > 0;
+    return s.boxMounted && s.boxVisibility === 'visible' && (s.boxAt?.width ?? 0) > 0;
   };
   const deadline = Date.now() + 5_000;
   while (!(await shows()) && Date.now() < deadline) await page.waitForTimeout(100);
-  expect(await shows(), `${what}: the bar opened and shows. Page: ${JSON.stringify(await state(page))}`).toBe(true);
+  expect(await shows(), `${what}: the box opened and shows. Page: ${JSON.stringify(await state(page))}`).toBe(true);
   await page.waitForTimeout(800);
-  expect(await shows(), `${what}: the bar still shows a moment later. Page: ${JSON.stringify(await state(page))}`).toBe(true);
-  await expect(page.locator('[data-selection-chooser]').getByRole('button', { name: 'Comment' })).toBeVisible();
+  expect(await shows(), `${what}: the box still shows a moment later. Page: ${JSON.stringify(await state(page))}`).toBe(true);
+  await expect(page.locator('.review-toolbar').getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
 }
 
-/** Dismiss the bar as a person does: a press on nothing. */
-async function closeBar(page: Page): Promise<void> {
+/** Dismiss the box as a person does: a press on nothing. */
+async function closeBox(page: Page): Promise<void> {
   await page.mouse.click(4, 4);
-  await expect(page.locator('.review-selpop')).toHaveCount(0);
+  await expect(page.locator('.review-toolbar')).toHaveCount(0);
 }
 
 /** Hover line `n`'s number, then press the + the diff shows on that line. */
@@ -230,18 +228,18 @@ for (const { style, wrap } of [
   { style: 'unified', wrap: true },
 ] as const) {
   const name = `${style === 'split' ? 'Split' : 'Unified'}${wrap ? ', Wrap long lines on' : ''}`;
-  test(`${name}: the + on a line opens the Comment · Ask bar, and it stays`, async () => {
+  test(`${name}: the + on a line opens the comment box, and it stays`, async () => {
     const { page } = world;
     await openReview(page);
     await setStyle(page, style);
     await setWrap(page, wrap);
     await pressPlus(page, 17);
-    await barShowsAndStays(page, `${name}, the +`);
-    await closeBar(page);
+    await boxShowsAndStays(page, `${name}, the +`);
+    await closeBox(page);
   });
 }
 
-test('Split: a click on a line number opens the bar too (the control)', async () => {
+test('Split: a click on a line number opens the box too (the control)', async () => {
   const { page } = world;
   await openReview(page);
   await setStyle(page, 'split');
@@ -250,6 +248,6 @@ test('Split: a click on a line number opens the bar too (the control)', async ()
   await number.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(300);
   await number.click();
-  await barShowsAndStays(page, 'Split, the line number');
-  await closeBar(page);
+  await boxShowsAndStays(page, 'Split, the line number');
+  await closeBox(page);
 });

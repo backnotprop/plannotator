@@ -6,6 +6,8 @@ export type CloudPostResult =
   | { kind: "timeout" }
   | { kind: "unreachable" };
 
+/** Whether a failed `fetch` never reached the other end, so nothing of it was sent. */
+export const neverConnected = (error: unknown): boolean => NEVER_CONNECTED.test(`${(error as { code?: unknown })?.code ?? ""} ${error instanceof Error ? error.message : String(error)}`);
 const NEVER_CONNECTED = /ConnectionRefused|ECONNREFUSED|FailedToOpenSocket|ENOTFOUND|EAI_AGAIN|DNS|getaddrinfo|Unable to connect|UnknownHost/i;
 
 export async function postCloudWebhook(
@@ -35,8 +37,7 @@ export async function postCloudWebhook(
     return { kind: "answered", status: response.status, retryAfter: response.headers.get("retry-after"), body: parsed };
   } catch (error) {
     if (controller.signal.aborted) return { kind: "timeout" };
-    const said = `${(error as { code?: unknown })?.code ?? ""} ${error instanceof Error ? error.message : String(error)}`;
-    return NEVER_CONNECTED.test(said) ? { kind: "unreachable" } : { kind: "timeout" };
+    return neverConnected(error) ? { kind: "unreachable" } : { kind: "timeout" };
   } finally {
     clearTimeout(timer);
   }

@@ -28,6 +28,7 @@ import { INBOX_WAKE_INSTRUCTION, inboxContinuesLine } from "@plannotator/shared/
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { createInboxCompose } from "./inbox-compose";
 import type { InboxGitRunner } from "./inbox-project-root";
 
 /** git with no user or system config, for the worktree tests' own repositories. */
@@ -687,6 +688,44 @@ describe("drafts", () => {
     expect(after.map((d) => d.id)).toEqual([ended]);
     expect(((await (await post(server, `/api/inbox/drafts/${ended}/delete`, {})).json()) as { deleted: boolean }).deleted).toBe(true);
     expect(((await (await fetch(`${base(server)}/api/inbox/drafts`)).json()) as { drafts: InboxDraft[] }).drafts).toEqual([]);
+  });
+
+  test("one whose Send went is no draft: not listed, and saved with other words it is a draft again", async () => {
+    const { server, billing } = await setup();
+    await poll(server, "ses-pi", "pi", billing);
+    const url = `/api/inbox/drafts/${inboxId("drf")}`;
+    const listed = async () => ((await (await fetch(`${base(server)}/api/inbox/drafts`)).json()) as { drafts: InboxDraft[] }).drafts.map((d) => [d.body, d.send?.key]);
+    expect((await post(server, "/api/inbox/messages", { to: { session: "ses-pi" }, body: "Split the export.", idempotency_key: "s1" })).status).toBe(200);
+    // The answer got lost: the window keeps the words, with the key they went under.
+    expect((await post(server, url, { body: "Split the export.", send: { key: "s1", to: "ses-pi" }, base: null })).status).toBe(200);
+    expect(await listed()).toEqual([]);
+    expect((await post(server, url, { body: "Split the export by month.", send: { key: "s2", to: "ses-pi" }, base: null })).status).toBe(200);
+    expect(await listed()).toEqual([["Split the export by month.", "s2"]]);
+  });
+
+  test("one whose Send waits for its linked computer is not listed; ended unsent, it is a draft again, and a new Send", async () => {
+    const { server } = await setup();
+    let state: "queued" | "delivered" | "refused" = "queued";
+    const compose = createInboxCompose({
+      store: server.store,
+      serverSession: "srv",
+      live: { isSessionLive: () => false } as never,
+      resolveProject: async () => null as never,
+      readBody: async (req) => (await req.json()) as Record<string, unknown>,
+      json: (body, status) => Response.json(body, { status: status ?? 200 }),
+      heldSend: (key) => (key === "far-1" ? { state } : null),
+    });
+    const ask = async (path: string, init?: RequestInit) => {
+      const url = new URL(`http://127.0.0.1${path}`);
+      return (await compose.route(new Request(url, init), url))!;
+    };
+    await ask(`/api/inbox/drafts/${inboxId("drf")}`, { method: "POST", body: JSON.stringify({ serverSession: "srv", body: "Count the retries.", send: { key: "far-1", to: "ses-far" }, base: null }) });
+    const listed = async () => ((await (await ask("/api/inbox/drafts")).json()) as { drafts: InboxDraft[] }).drafts.map((d) => [d.body, d.send]);
+    expect(await listed()).toEqual([]);
+    state = "delivered";
+    expect(await listed()).toEqual([]);
+    state = "refused";
+    expect(await listed()).toEqual([["Count the retries.", undefined]]);
   });
 
   test("a draft saved, deleted or sent tells every window's stream (event: drafts, compose); a refused save, a delete of nothing and the phone's stream hear nothing", async () => {

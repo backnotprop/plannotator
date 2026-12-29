@@ -119,7 +119,7 @@ export interface HoldAsk {
   atTop: boolean;
   /** At the end, and only drawing: rows measured for the first time there would push the last one down. News keeps the rows. */
   drawsEnd: boolean;
-  /** Show, news straight in, or Refresh under the mouse. */
+  /** Refresh under the mouse. */
   keepsRows: boolean;
 }
 /** The first that applies, chosen once for all the passes of a change. */

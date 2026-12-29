@@ -15,7 +15,7 @@ test('what a change holds: the first that applies', () => {
   // At the very top the list stays there, unless the opened row would leave the view.
   expect(ask({ turned: true, opened, atTop: true })).toBe('top');
   expect(ask({ turned: true, opened: { ...opened, stays: false }, atTop: true })).toEqual(row);
-  // New rows come into view at the very top; with Show the rows there stay.
+  // New rows come into view at the very top; with a Refresh under the mouse the rows there stay.
   expect(ask({ atTop: true })).toBe('top');
   expect(ask({ atTop: true, keepsRows: true })).toBe('rows');
   expect(ask({ drawsEnd: true })).toBe('end');

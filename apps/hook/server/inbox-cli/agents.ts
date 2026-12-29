@@ -35,7 +35,7 @@ export interface AgentShape {
   thread: { id: string; name: string } | null;
   model: string | null;
   effort: string | null;
-  /** Started from the Inbox (New message): its run line's state, or null while it rests. Absent: started elsewhere. */
+  /** Started from the Inbox (New thread): its run line's state, or null while it rests. Absent: started elsewhere. */
   run?: InboxRunState | null;
   /** What the window offers on it now: Stop, Try again. */
   can: ("stop" | "try_again")[];
@@ -182,14 +182,14 @@ const START: Command<AgentRef> = {
   flags: ["--project", "--thread", ...CHOICES, "--name", "--key"],
   route: { method: "POST", path: "messages" },
   also: ["threads/:id/tell"],
-  help: "Start an agent as New message does: in a project with the agent, model, effort and place New message offers (agents choices lists them; --computer for a linked one), or in a thread, whose agent then goes on. The thread says which agent started it; the agent reads that the words are yours, not the person's. Same --key again: nothing starts twice.",
+  help: "Start an agent as New thread does: in a project with the agent, model, effort and place New thread offers (agents choices lists them; --computer for a linked one), or in a thread, whose agent then goes on. The thread says which agent started it; the agent reads that the words are yours, not the person's. Same --key again: nothing starts twice.",
   example: 'start "Fix the flaky login test" --project api --agent claude-code',
   check: (a) => {
     const project = a.flags.has("--project");
     const thread = a.flags.has("--thread");
     if (project === thread) return "agents start takes --project <p> (with --agent) or --thread <t>.";
     if (thread && CHOICES.some((f) => a.flags.has(f))) return "--agent, --model, --effort and --in go with --project: in a thread, its own agent goes on.";
-    if (project && !a.flags.has("--agent")) return "agents start --project takes --agent: the agent New message would start. agents choices lists them, with the --model, --effort and --in each takes, per computer.";
+    if (project && !a.flags.has("--agent")) return "agents start --project takes --agent: the agent New thread would start. agents choices lists them, with the --model, --effort and --in each takes, per computer.";
     return null;
   },
   run: async (a, ctx) => {

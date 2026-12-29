@@ -1693,7 +1693,7 @@ describe('register', () => {
     })
   }
 
-  test('Send now while a turn runs: the poll says the engine can, and the reply goes into the running turn as one user row ($.session.append), with no turn submitted', async ($: any, on: any) => {
+  test('Send now while a turn runs: the poll says the engine can, and the reply goes into the running turn as one user row ($.session.append), with no turn submitted; Delivered once the next model request carries it', async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
     let delivered = false
     const reply = { type: 'reply', id: 'msg_reply', thread_id: 'msg_1', reply_to: 'msg_1', subject: 'Ship it?', body: 'Yes, now.', url: 'http://localhost:5150/#thread=msg_1', now: true }
@@ -1710,6 +1710,9 @@ describe('register', () => {
     const session = mock.session(on)
     on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
     // An engine whose API has `$.session.append` (the version decides: validate refuses testing the noun itself).
+    on('turn.step', async function* ($: any, e: any) {
+      return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' }
+    })
     on('session.version', () => ({ value: { version: '2.1.302', base: '2.1.302' } }))
     await $.session.start(SESSION)
     // A main-loop turn starts and keeps running (a subagent's start alone would not count).
@@ -1722,6 +1725,9 @@ describe('register', () => {
     expect(rows).toHaveLength(1)
     expect(JSON.stringify(rows[0]!.message.content)).toContain('Plannotator Inbox: Ship it? (msg_reply)')
     expect(JSON.stringify(rows[0]!.message.content)).toContain('Yes, now.')
+    expect(delivered).toBe(false)
+    for await (const _ of $.turn.step({ turnId: 'turn-1', index: 1, model: 'claude-haiku-4-5', messageCount: 3 }));
+    await w.clock.advance(1_000)
     expect(delivered).toBe(true)
   })
 

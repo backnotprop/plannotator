@@ -11,14 +11,36 @@ const NO_REPLIES: InboxReplyDraftRow[] = [];
 /** Per window's client, when the drafts list that it holds now was asked for (absent: never read). */
 const repliesAskedAt = new WeakMap<QueryClient, number>();
 
+/** The reads of the drafts list by number: the last to start, and the newest whose answer (or failure) counts. */
+const reads = new WeakMap<QueryClient, { started: number; shown: number }>();
+const readsOf = (client: QueryClient) => {
+  const held = reads.get(client) ?? { started: 0, shown: 0 };
+  reads.set(client, held);
+  return held;
+};
+
+/** Reads overlap: an answer asked for before the one shown never replaces it. */
 export async function readDrafts(client: QueryClient): Promise<void> {
+  const order = readsOf(client);
+  const mine = ++order.started;
   const asked = Date.now();
-  const next = await throughDraftChanges(client, inboxApi.drafts, applyDraftReply);
+  let next: DraftsModel;
+  try {
+    next = await throughDraftChanges(client, inboxApi.drafts, applyDraftReply);
+  } catch (cause) {
+    if (mine <= order.shown) return;
+    throw cause;
+  }
+  if (mine <= order.shown) return;
+  order.shown = mine;
   client.setQueryData<DraftsModel>(inboxKeys.drafts(), next);
-  repliesAskedAt.set(client, Math.max(asked, repliesAskedAt.get(client) ?? 0));
+  repliesAskedAt.set(client, asked);
 }
 
+/** A draft saved, sent or deleted here. The reads out now were asked for before it: the caller reads again. */
 export function changeDrafts(client: QueryClient, change: (drafts: DraftView[]) => DraftView[]): void {
+  const order = readsOf(client);
+  order.shown = order.started;
   client.setQueryData<DraftsModel>(inboxKeys.drafts(), (held) => (held ? { ...held, drafts: change(held.drafts) } : { serverSession: '', drafts: change([]), replies: NO_REPLIES }));
 }
 

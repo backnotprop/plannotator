@@ -3,6 +3,33 @@ import type { InboxEvent, ListModel } from '../../api';
 
 const withoutThread = (rows: readonly InboxListRow[], threadId: string) => rows.filter((row) => row.thread_id !== threadId);
 
+/** A look or Send already answered. Keep its row visible until the list catches up, without
+ * moving the row or advancing the list cursor past records we haven't seen. */
+export function withConfirmedRows(list: ListModel, answers: ReadonlyMap<string, InboxListRow>): ListModel {
+  if (!answers.size) return list;
+  let changed = false;
+  const patch = (rows: InboxListRow[]) => {
+    let copy: InboxListRow[] | undefined;
+    rows.forEach((row, i) => {
+      const answer = answers.get(row.thread_id);
+      if (!answer || row.last_at > answer.last_at || row.message_count > answer.message_count) return;
+      if (row.last_at === answer.last_at && row.message_count === answer.message_count && row.unseen <= answer.unseen) return;
+      changed = true;
+      // Keep list-only details such as the linked machine, tags and pin.
+      const { unseen, unread, last_at, last_author, last_agent_at, message_count, latest_preview, latest_command, sent } = answer;
+      (copy ??= rows.slice())[i] = { ...row, unseen, unread, last_at, last_author, last_agent_at, message_count, latest_preview, latest_command, sent };
+    });
+    return copy ?? rows;
+  };
+  const sections = list.sections.map((section) => {
+    const threads = patch(section.threads);
+    return threads === section.threads ? section : { ...section, threads };
+  });
+  const snoozed = list.snoozed && patch(list.snoozed);
+  const pins = list.pins && patch(list.pins);
+  return changed ? { ...list, sections, snoozed, pins } : list;
+}
+
 export function applyListRecord(list: ListModel, event: InboxEvent): ListModel | null {
   if (event.kind !== 'message' || event.seq <= list.cursor) return null;
   const record = event.message;

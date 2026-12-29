@@ -16,7 +16,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { onTakenOver, readKept, writeKept } from './tabKept';
-import { joinDrafts, joinWords, type DraftMark, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { isKeptByHost, joinDrafts, joinWords, type DraftMark, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
 import { isSpentDraft } from './spentDrafts';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
@@ -120,7 +120,8 @@ function joined(first: FileCommentDraft, then: FileCommentDraft): FileCommentDra
   };
 }
 
-const isSpent = (one: FileCommentDraft): boolean => one.kind === 'comment' && isSpentDraft(one.mark) && !one.files?.length;
+/** Sent or thrown away; or a held comment's own words, which heldComments.ts has until they arrive. */
+const isSpent = (one: FileCommentDraft): boolean => one.kind === 'comment' && (isKeptByHost(one) || isSpentDraft(one.mark)) && !one.files?.length;
 
 /** One box opens on a thing, and saving it uses up what it shows: the words several tabs left there are one draft. */
 function onePerSpot(kept: readonly FileCommentDraft[]): FileCommentDraft[] {

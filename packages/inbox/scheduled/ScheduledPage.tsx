@@ -8,7 +8,7 @@ import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types'
 import type { SettingsModel } from '../api';
 import type { Route } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
 import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
@@ -29,7 +29,7 @@ export { RoutineChangedLine } from './ChangedLine';
 /** The capability switch: `loading` until the settings are read. */
 export type ScheduledSwitch = 'on' | 'off' | 'loading';
 
-type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
+type Toast = (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
 
 export interface ScheduledPageProps {
   /** The open one's id, `new` for a new one, or null for the table alone. */
@@ -128,7 +128,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
         (answer) => putScheduled(answer.scheduled),
         (cause: unknown) => props.onToast?.({ icon: 'warn', wrap: true, lead: `${row.name} could not be brought back. ${errorText(cause, 'Try again.')}` }),
       );
-    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
+    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', name: row.name, onUndo: undo });
   };
   const acts: RowActs = {
     computer: (row) => routineComputer(snap, row),

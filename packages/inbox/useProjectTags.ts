@@ -13,7 +13,7 @@ import type { MachinesModel } from './machines';
 import { projectTagMap, withProjectTags, type ProjectTagMap } from './projectTags';
 import { tagWrite, type ListTag, type ProjectTagsHost, type RowTags } from './threadTags';
 import { tagWrites } from './tagWrites';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import { because } from './readCauses';
 
 interface Inputs {
@@ -21,9 +21,8 @@ interface Inputs {
   machines: Pick<MachinesModel, 'self' | 'linked'>;
   /** A row's own tags (rowTagsHere). */
   tagsOfRow: RowTags;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
 }
 
@@ -32,7 +31,7 @@ function farOf(project: ProjectFolder | undefined, self: string | null): string 
   return project?.machine && project.machine !== self ? project.machine : null;
 }
 
-export function useProjectTags({ projects, machines, tagsOfRow, showError, showToast, dismissToast, refreshList }: Inputs) {
+export function useProjectTags({ projects, machines, tagsOfRow, showError, showToast, refreshList }: Inputs) {
   const [patches, setPatches] = useState<ProjectTagMap>(() => new Map());
   const [writes] = useState(tagWrites);
   const map = useMemo(() => projectTagMap(projects, patches), [projects, patches]);
@@ -61,20 +60,16 @@ export function useProjectTags({ projects, machines, tagsOfRow, showError, showT
       await post<{ tags: string[] }>(inboxUrl(`/projects/${encodeURIComponent(projectId)}/tags`, undefined, far), { ...body, on });
     } catch (cause) {
       unpatch();
-      showError(cause);
-      return;
+      return showError(cause);
     }
     because('own-act'); await refreshList(false).finally(unpatch);
-    if (!undo) {
-      dismissToast();
-      return;
-    }
+    if (!undo) return;
     showToast({
       icon: 'check',
       lead: on ? 'Tagged' : 'Removed',
-      detail: on ? tag.name : `from ${tag.name}`,
+      name: on ? tag.name : `from ${tag.name}`,
       speech: on ? `Tagged ${tag.name}.` : `Removed from ${tag.name}.`,
-      onUndo: () => void setRef.current(projectId, tag, !on, false),
+      onUndo: () => setRef.current(projectId, tag, !on, false),
     });
   };
   const setRef = useRef(set);

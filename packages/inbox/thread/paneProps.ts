@@ -15,6 +15,7 @@ import type { TagOption } from '../tags';
 import type { Signal } from '../signal';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import type { PaneOnScreen } from '../panes/onScreen';
 import type { QuestionsExtra } from './questionsOnlyModel';
 
 export interface ThreadPaneProps {
@@ -69,7 +70,7 @@ export interface ThreadPaneProps {
   covered?: boolean;
   /** Kept off the page by a free layout (ThreadPanes): a recording in its reply box stops. */
   parked?: boolean;
-  onScreenChange?: (state: { threadId: string; covered: boolean } | null) => void;
+  onScreenChange?: (state: PaneOnScreen | null) => void;
   row?: InboxListRow | null;
   drawn?: InboxListGroupId | null;
   onMarkRead?: (read: boolean) => void;

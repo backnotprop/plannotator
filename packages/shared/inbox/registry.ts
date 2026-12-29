@@ -17,7 +17,8 @@
  *    request but does not answer in time; callers wait, never start a second
  *    writer on the store. Out of reach (`inboxOutOfReach`): stopped with a
  *    live pid, read by a process that cannot reach loopback (an agent's
- *    sandbox); callers refuse to start one.
+ *    sandbox), or a record it may not read (`inboxUnreachable`); callers
+ *    refuse to start one.
  *
  * The Inbox never registers in `sessions/`, so it never holds auto-update back
  * (auto-update skips while another live pid is registered there).
@@ -399,12 +400,31 @@ function defaultLoopback(): Promise<boolean> {
   return loopbackReachable();
 }
 
-/** A start or restart refused because the running Inbox is out of this process's reach (`inboxOutOfReach`). */
+/** Refused because the Inbox is out of this process's reach (`inboxUnreachable`). */
 export class InboxUnreachableError extends Error {
-  constructor(readonly detail: string) {
-    super(`Could not reach the running Inbox: ${detail}`);
+  constructor(readonly detail: string, what = "the running Inbox") {
+    super(`Could not reach ${what}: ${detail} (if you are in a sandbox, it blocks this: run this command outside the sandbox)`);
     this.name = "InboxUnreachableError";
   }
+}
+
+/** The error when `path` is there but this process may not read it (an agent's sandbox, file modes), else null. */
+export function readBlocked(path: string): InboxUnreachableError | null {
+  try {
+    readFileSync(path);
+    return null;
+  } catch (error) {
+    const code = errnoOf(error);
+    return code === "EPERM" || code === "EACCES" ? new InboxUnreachableError((error as Error).message, "the Inbox") : null;
+  }
+}
+
+/** Why the Inbox `status` was read for is out of this process's reach: its record may not be read, or `inboxOutOfReach`. Null when it is not. */
+export async function inboxUnreachable(dataDir: string, status: InboxStatus): Promise<InboxUnreachableError | null> {
+  if (status.state === "missing") return readBlocked(inboxRegistryPath(dataDir));
+  if (status.state !== "stopped" || status.reason !== "no_answer") return null;
+  const detail = await inboxOutOfReach(status.entry);
+  return detail === null ? null : new InboxUnreachableError(detail);
 }
 
 /** What a command says when the Inbox it needs could not be had (its `ensureRunning` threw). */

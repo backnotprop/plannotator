@@ -31,6 +31,7 @@ function useInboxThreadPicker(host: FieldThreadPickerHost): InboxThreadPicker {
     replace: replace ?? NO_REPLACE,
     mentions: own.mentions ?? NO_MENTIONS,
     firstActive: host.firstActive,
+    reader: host.reader,
   });
 }
 

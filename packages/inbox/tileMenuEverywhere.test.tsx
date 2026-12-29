@@ -149,13 +149,13 @@ test.skipIf(!hasDom)('Add to your reply from the ⋯ adds the file as the button
   expect(menu.querySelector(`[data-tile-reuse="${plan.id}"]`)!.getAttribute('data-reuse-state')).toBe('idle');
 });
 
-test.skipIf(!hasDom)("an archived thread's tile offers New message with this; another machine's thread has no Add, and Download still leads", async () => {
+test.skipIf(!hasDom)("an archived thread's tile offers New thread with this; another machine's thread has no Add, and Download still leads", async () => {
   await render(
     <Reply toggles={[]} target="new">
       <AttachmentTiles attachments={[plan]} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" />
     </Reply>,
   );
-  expect(labelsOf(await openDots(plan))[0]).toBe('New message with this');
+  expect(labelsOf(await openDots(plan))[0]).toBe('New thread with this');
   await closeMenu(plan);
   act(() => root!.unmount());
   host!.remove();
@@ -172,6 +172,7 @@ test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu be
   const listeners = new Set<() => void>();
   const arms: MessageArms = {
     armed: () => isArmed,
+    reached: () => null,
     subscribe: (_id, listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -183,7 +184,7 @@ test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu be
       isArmed = true;
       for (const listener of listeners) listener();
     },
-    settled: () => {},
+    settled: () => {}, words: () => null, back: () => false, drawn: () => {}, refit: () => {},
     disconnect: () => {},
   };
   await render(

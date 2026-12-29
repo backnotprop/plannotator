@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { derivePersonThreadSubject, PERSON_THREAD_SUBJECT_COLUMNS } from "./inbox-questions";
 import { deriveInboxSubject } from "./inbox-questions";
+import { inboxThreadMentionWords } from "./inbox-thread-mention";
 
 /** Display columns as the rule counts them (CJK and emoji two). */
 function columns(text: string): number {
@@ -19,6 +20,12 @@ describe("derivePersonThreadSubject: a thread the person starts gets a short nam
     expect(derivePersonThreadSubject(body)).toBe("I want to explore what adding a board would look like");
     // Agents' subjects keep today's rule: the whole first line, cut at 120.
     expect(deriveInboxSubject(body, [])!.length).toBe(120);
+  });
+
+  test("a mentioned thread is named by its title, never by the reference the agent reads", () => {
+    const thread_id = "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const body = inboxThreadMentionWords("Read Retry worker first", [{ thread_id, title: "Retry worker", label: "Retry worker", at: 5 }]);
+    expect(derivePersonThreadSubject(body)).toBe("Read Retry worker first");
   });
 
   test("a first sentence that fits is whole, with no ellipsis; a question keeps its mark", () => {

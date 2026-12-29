@@ -4,7 +4,7 @@
  * viewer's box, open or closed, with its spot or moment. A reload or a closed tab keeps them, as it keeps the file's
  * drafts (tabKept.ts).
  */
-import { draftsWaitOn, joinDrafts, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import { draftsWaitOn, isKeptByHost, joinDrafts, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts, readRowWords, SCOPE } from './fileCommentDrafts';
@@ -66,7 +66,7 @@ function store(open: ReadonlySet<string>): void {
       marks: [...marks, ...messages.marks],
       places,
       on: [...shaOf].filter(([scope]) => draftsWaitOn(scope)),
-      boxes: [...boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)), ...onMessages],
+      boxes: [...boxes.filter(([key, draft]) => !isKeptByHost(draft) && (inViewer(key) || !open.has(draft.text))), ...onMessages],
     };
     writeKept(STORED, kept.boxes.length > 0 ? JSON.stringify(kept) : null);
   } catch {
@@ -81,7 +81,7 @@ function putBack(text: string): boolean {
     const here = new Map([SCOPE, MESSAGE].flatMap((scope) => keptCommentDrafts(scope).boxes));
     putBackCommentDrafts({
       ...rest,
-      boxes: boxes.filter(([, draft]) => !isSpentDraft(draft.mark)).map(([key, draft]) => [key, joinDrafts(here.get(key), draft)]),
+      boxes: boxes.filter(([, draft]) => !isKeptByHost(draft) && !isSpentDraft(draft.mark)).map(([key, draft]) => [key, joinDrafts(here.get(key), draft)]),
     });
     for (const [scope, sha] of on) if (!shaOf.has(scope)) shaOf.set(scope, sha);
   } catch {

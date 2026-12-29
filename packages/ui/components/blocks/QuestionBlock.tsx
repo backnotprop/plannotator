@@ -686,6 +686,25 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     ? recommendedChoices[0]!.label
     : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
+  const cardState = layout === 'ledger' && statusTag !== 'none' ? footTools?.state?.(indexed, answer, status) ?? null : null;
+  const closed = !!cardState?.closed;
+  const [unfolded, setUnfolded] = useState(false);
+  const [wasClosed, setWasClosed] = useState(closed);
+  // One that ends while it is on screen keeps its size: what the person reads under it must not jump.
+  if (wasClosed !== closed) {
+    setWasClosed(closed);
+    setUnfolded(closed && !!ended);
+  }
+  const folded = closed && !unfolded;
+  const foldRef = useRef<HTMLButtonElement>(null);
+  // Skip leaves with the rest of the card: the keyboard goes to the arrow that opens it again.
+  const skippedHere = useRef(false);
+  useEffect(() => {
+    if (!folded || !skippedHere.current) return;
+    skippedHere.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || cardRef.current?.contains(at)) foldRef.current?.focus({ preventScroll: true });
+  });
   const base = answer ?? emptyQuestionAnswer(indexed);
 
   const commit = (written: QuestionAnswer) => {
@@ -778,6 +797,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   };
 
   const toggleSkip = () => {
+    skippedHere.current = !base.skipped;
     supersedeOther();
     replacedOtherRef.current = null;
     if (base.skipped) {
@@ -1168,7 +1188,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // A settled choice keeps its word: a check alone would read as the person's answer.
   const statusMark = !ledger ? undefined : hostStatus ? hostStatus.mark : status === 'settled' ? undefined : status;
-  const statusNode = statusTag !== 'none' && (statusMark
+  const statusNode = statusTag !== 'none' && !cardState && (statusMark
     ? <QuestionStatusIcon mark={statusMark} label={hostStatus?.label ?? statusMark[0]!.toUpperCase() + statusMark.slice(1)} />
     : hostStatus
     ? <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>
@@ -1208,6 +1228,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       data-question-key={question.key}
       data-question-status={status}
       data-question-ended={ended ? '' : undefined}
+      data-question-folded={folded ? '' : undefined}
+      data-question-answered={cardState?.answered ? '' : undefined}
+      onClick={folded ? (event) => {
+        if ((event.target as Element).closest('a, button, mark') || !window.getSelection()?.isCollapsed) return;
+        setUnfolded(true);
+      } : undefined}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
       // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
@@ -1221,7 +1247,27 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       data-question-decision-recording={recordingAttr}
       {...sourceLineAttrs(sourceBlock)}
     >
-      {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
+      {cardState && (
+        <div className="annotation-exclude select-none" data-pinpoint-ignore="" data-question-status-line="">
+          <span data-question-status-word="">{cardState.word}</span>
+          {cardState.time && <span data-question-status-time="">{cardState.time}</span>}
+        </div>
+      )}
+      {closed && (
+        <button
+          ref={foldRef}
+          type="button"
+          className="annotation-exclude select-none"
+          aria-expanded={!folded}
+          aria-label={folded ? 'Show the whole question' : 'Show only the answer'}
+          onClick={() => setUnfolded(folded)}
+          data-pinpoint-ignore=""
+          data-question-fold=""
+        >
+          <PlanIcon name="chevR" />
+        </button>
+      )}
+      {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="" data-question-eyebrow={layout === 'ledger' ? '' : undefined}>
         {hostEyebrow
           ? <span className={COMPACT_EYEBROW}>{hostEyebrow}</span>
           : <span className={EYEBROW}>{eyebrow}</span>}
@@ -1289,6 +1335,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {headingEnd}
         </div>
       ) : promptNode}
+      {folded && cardState?.said && <p className="annotation-exclude m-0" dir="auto" data-pinpoint-ignore="" data-question-said="">{cardState.said}{cardState.note && <span data-question-said-note=""> · {cardState.note}</span>}</p>}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
       {grouped && contextNode}
       {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} roomy={seen.length > 0} />}

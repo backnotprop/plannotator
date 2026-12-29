@@ -14,6 +14,7 @@ import path from "node:path";
 import {
   OPEN_IN_WIN_INSTALL_ROOTS,
   isWindowsExePath,
+  linuxHasDisplay,
   openInCandidateNames,
   type OpenInApp,
   type OpenInPlatform,
@@ -66,7 +67,8 @@ export function macAppFolders(home: string): string[] {
  *  - mac: the bundle name to hand `open -a` (the first of `appName`, `also` found);
  *  - win/linux: the binary to spawn. An `exeOnly` app on Windows answers the
  *    absolute path of a real `.exe` (on PATH, else in an install folder), never
- *    a `.cmd`/`.bat`; other apps answer their catalog name, as before.
+ *    a `.cmd`/`.bat`; other apps answer their catalog name, as before. A Linux
+ *    terminal needs a screen: none (a server, an SSH login) is not installed.
  */
 export function locateOpenInApp(app: OpenInApp, deps: OpenInLocateDeps): string | null {
   const exists = deps.exists ?? defaultExists;
@@ -104,6 +106,7 @@ export function locateOpenInApp(app: OpenInApp, deps: OpenInLocateDeps): string 
     return null;
   }
 
+  if (deps.platform === "linux" && app.kind === "terminal" && !linuxHasDisplay(deps.env ?? process.env)) return null;
   for (const name of names) {
     if (deps.which(name)) return name;
   }

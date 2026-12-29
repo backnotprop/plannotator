@@ -10,6 +10,8 @@
  * goes stale redraws without the diff rebuilding.
  */
 import { createContext, Fragment, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { cleanInline } from '@plannotator/core/inbox-folding';
+import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { ContextNoteAnchor } from '@plannotator/review-editor/utils/contextNoteAnchor';
 import { noteTime, staleWords, writerWord, type ContextNote } from './model';
 
@@ -198,7 +200,7 @@ export function ContextNoteRow({ id }: { id: string }) {
         {!open && (
           <span className="ib-ctxn-first" dir="auto">
             {note.stale ? 'Changed since · ' : ''}
-            {note.text}
+            {cleanInline(note.text)}
           </span>
         )}
         <svg className="ib-ctxn-chev" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -209,9 +211,9 @@ export function ContextNoteRow({ id }: { id: string }) {
         {open && (
           <>
             <NoteByForReaders note={note} />
-            <p className="ib-ctxn-t" dir="auto">
-              {note.text}
-            </p>
+            <div className="ib-ctxn-t" dir="auto">
+              <InlineMarkdown text={note.text} />
+            </div>
             <NoteActions note={note} api={api} />
           </>
         )}

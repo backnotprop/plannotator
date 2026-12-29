@@ -25,6 +25,7 @@ realProcessTimeout();
 type Json = Record<string, any>;
 interface Machine {
   name: string;
+  start: () => Promise<InboxServer>;
   server: InboxServer;
   id: string;
   t3: FakeT3Home;
@@ -88,8 +89,7 @@ beforeAll(async () => {
     db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p-claude', NULL, NULL, ?)").run(thread, JSON.stringify({ ...ON_CLAUDE, id: thread, settledAt: null, settledOverride: null }));
     db.query("INSERT INTO orchestration_v2_projection_provider_threads SELECT 'p-claude', NULL, NULL, 'claudeAgent', 'claudeAgent', 'claudeAgent', NULL, 'idle', 2, 2, '', ?").run(JSON.stringify({ driver: "claudeAgent", providerInstanceId: "claudeAgent" }));
     // Its turn is over there, whether or not its agent answered in the Inbox.
-    db.run("CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL)");
-    db.query("INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', ?, 1, 'completed')").run(thread);
+    db.query("INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status) VALUES ('run-1', ?, 1, 'completed')").run(thread);
     db.run("CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL, node_id TEXT NOT NULL, run_attempt_id TEXT, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL)");
     for (const [ordinal, usedTokens] of [[1, 20_000], [2, 84_000]] as const) {
       db.query("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, 'p-claude', 'n', NULL, ?, 'completed', ?, ?, ?)").run(`turn-${ordinal}`, thread, ordinal, ACTIVE_AT, ACTIVE_AT, JSON.stringify({ tokenUsage: { usedTokens, maxTokens: 200_000, updatedAt: ACTIVE_AT } }));
@@ -105,12 +105,12 @@ beforeAll(async () => {
     seed.sendMessage({ project_id: project.id, reply_to: asked.id, author: { kind: "agent", host: "codex", session: codex, name: "Codex" }, body: "Fixed.", wakes: true });
     const other = seed.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-desk-${n}`, name: "Claude Code" }, subject: "Desk", body: "Who can check this?", wakes: true }).message;
 
-    const server = await startInboxServer({
+    const start = () => startInboxServer({
       dataDir, binaryPath: null, phones: false, windowGraceMs: 200, tailscale,
       agentEnvironment: createAgentEnvironmentFor({ homeDir: home, env: { PATH: `${join(t3.dir, "bin")}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), T3CODE_HOME: t3.dir, PLANNOTATOR_TEST_SANDBOX: "1" } }),
     });
-    undo.push(() => server.stop());
-    const m: Machine = { name, server, id: "", t3, codex, thread, root: asked.thread_id, other: other.thread_id };
+    const m: Machine = { name, start, server: await start(), id: "", t3, codex, thread, root: asked.thread_id, other: other.thread_id };
+    undo.push(() => m.server.stop());
     m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
     machines.push(m);
   }
@@ -158,6 +158,91 @@ test("both tagged from a thread on the other computer: one turn", async () => {
   }
 }, 90_000);
 
+test("a reply in the other computer's thread that T3 holds behind its running turn waits there on both, until its turn", async () => {
+  for (const [here, there] of pairs()) {
+    const root = here.server.store.message(here.other)!;
+    const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+    there.t3.setState("busy");
+    const words = `Yes, from ${here.name}.`;
+    const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+    const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: `q-${here.name}`, seen_through_seq: seen, words });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const reply = ((await sent.json()) as Json).reply.id as string;
+    const read = async (m: Machine) => ((await getJson(m, m === here ? `/api/inbox/threads/${here.other}` : `/api/inbox/m/${here.id}/threads/${here.other}`)).thread.messages as Json[]).find((one) => one.id === reply)!;
+    for (const m of [here, there]) await waitFor(`${m.name} says it waits in T3`, async () => (await read(m)).t3_queued === true);
+    expect((await read(here)).delivery ?? null).toBeNull();
+    expect(() => here.server.store.takeBack(reply)).toThrow("already has");
+    there.t3.startQueued();
+    there.t3.setState("up");
+    for (const m of [here, there]) await waitFor(`${m.name} says it is delivered`, async () => !!(await read(m)).delivery);
+    expect((await read(here)).t3_queued ?? null).toBeNull();
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
+/** A thread on `here` in which `there`'s T3 agent asked, and the person's reply to it, held in T3. */
+const heldIn = async (here: Machine, there: Machine, words: string): Promise<string> => {
+  const root = here.server.store.message(here.other)!;
+  const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+  there.t3.setState("busy");
+  const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+  const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words });
+  expect(sent.status, await sent.clone().text()).toBe(200);
+  const reply = ((await sent.json()) as Json).reply.id as string;
+  await waitFor("held in T3", () => here.server.store.message(reply)?.t3_queued === true);
+  return reply;
+};
+const rowOf = async (m: Machine, here: Machine) =>
+  ((await getJson(m, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((section) => section.threads as Json[]).find((row) => row.thread_id === here.other)?.delivery as Json | undefined;
+
+test("taken back before the other computer could say T3 holds it: that computer keeps it and says when its turn ran", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Never mind, from ${here.name}.`;
+    const reply = await heldIn(here, there, words);
+    // As if the link was down when T3 took it.
+    here.server.store.recordT3Wait(reply, null, there.thread);
+    here.server.store.takeBack(reply);
+    await Bun.sleep(2_500);
+    there.t3.startQueued();
+    for (const m of [here, there]) m.t3.setState("up");
+    await waitFor("its delivery is told", () => !!here.server.store.message(reply)!.delivery);
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
+test("removed from T3's queue on the other computer: saved on the thread's computer, and can be taken back", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Later, from ${here.name}.`;
+    const reply = await heldIn(here, there, words);
+    there.t3.removeQueued();
+    there.t3.setState("up");
+    await waitFor("removal told", () => here.server.store.message(reply)?.t3_removed === true);
+    for (const m of [here, there]) await waitFor(`saved, on ${m.name}`, async () => (await rowOf(m, here))?.state === "saved");
+    const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
+    expect(back.status, await back.clone().text()).toBe(200);
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
+test("a reply that only tags the other computer's agent: held in T3 its tag says so and it stays sent; then delivered", async () => {
+  for (const [here, there] of pairs()) {
+    there.t3.setState("busy");
+    const words = `And you, from ${here.name}?`;
+    const root = here.server.store.threadMessageIds(here.other)[0]!;
+    const sent = await fromWindow(here, `/api/inbox/messages/${root}/reply`, { idempotency_key: `h-${here.name}`, words, seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor, tags: [{ host: "t3", session: there.thread, machine: there.id }] });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const reply = ((await sent.json()) as Json).reply.id as string;
+    const tag = () => here.server.store.message(reply)!.tags![0]!;
+    await waitFor("its tag waits in T3", () => tag().t3_queued === true);
+    expect(() => here.server.store.takeBack(reply)).toThrow("already has");
+    there.t3.startQueued();
+    for (const m of [here, there]) m.t3.setState("up");
+    await waitFor("its tag is delivered", () => !!tag().delivery);
+    expect(tag().t3_queued ?? null).toBeNull();
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
 test("each computer lists what T3 says it runs now, and follows a change to another agent", async () => {
   for (const [here, there] of pairs()) {
     for (const m of [there, here]) {
@@ -180,3 +265,57 @@ test("settled in T3, it leaves the sidebar on both computers", async () => {
     await waitFor("gone on both", async () => !(await listed(there, there)) && !(await listed(here, there)));
   }
 }, 60_000);
+
+test("T3 runs on both, closed on the agent's computer: this computer's T3 never takes the other's session, so its reply can be taken back", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Not yet, from ${here.name}.`;
+    const root = here.server.store.message(here.other)!;
+    const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+    there.t3.setState("down");
+    const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+    const sent = (await (await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words })).json()) as Json;
+    await waitFor("T3 is closed there", () => here.server.store.message(sent.reply.id)?.t3_wait === "closed");
+    // Long enough for this computer's own T3 to have been tried, had it been.
+    await Bun.sleep(4_000);
+    expect(turnsWith(here, words)).toBe(0);
+    const back = await fromWindow(here, `/api/inbox/messages/${sent.reply.id}/take-back`, {});
+    expect(back.status, await back.clone().text()).toBe(200);
+    there.t3.setState("up");
+    await Bun.sleep(2_500);
+    expect(turnsWith(there, words) + turnsWith(here, words)).toBe(0);
+  }
+}, 90_000);
+
+// Last: it unlinks the two.
+test("unlinked while T3 on the other computer holds a reply, or its tag: neither waits in T3 any more and it can be taken back; linked again, what T3 still holds is said again", async () => {
+  const [here, there] = [studio, laptop];
+  // The oldest T3 holds: the one it starts first.
+  const ran = await heldIn(here, there, "Runs while unlinked.");
+  const reply = await heldIn(here, there, "Before the unlink.");
+  const kept = await heldIn(here, there, "Still held after.");
+  const root = here.server.store.threadMessageIds(here.other)[0]!;
+  const tagging = (await (await fromWindow(here, `/api/inbox/messages/${root}/reply`, { idempotency_key: "u-tag", words: "You too?", seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor, tags: [{ host: "t3", session: there.thread, machine: there.id }] })).json()) as Json;
+  const tag = () => here.server.store.message(tagging.reply.id)!.tags![0]!;
+  await waitFor("its tag waits in T3", () => tag().t3_queued === true);
+
+  expect((await fromWindow(here, `/api/inbox/machines/${there.id}/unlink`, {})).status).toBe(200);
+  for (const id of [reply, kept]) expect(here.server.store.message(id)!.t3_queued ?? null).toBeNull();
+  expect(tag().t3_queued ?? null).toBeNull();
+  const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
+  expect(back.status, await back.clone().text()).toBe(200);
+
+  const line = async () => ((await getJson(here, `/api/inbox/threads/${here.other}/sessions?asker=${encodeURIComponent(there.thread)}`)).asker);
+  expect(await line()).toMatchObject({ live: true, connection: null });
+  await here.server.stop();
+  here.server = await here.start();
+  expect(await line()).toMatchObject({ live: true, connection: null });
+  there.t3.startQueued();
+  await Bun.sleep(4_000);
+  expect(here.server.store.message(ran)!.delivery ?? null).toBeNull();
+
+  const offered = (await (await post(there, "/api/inbox/machines/offer", {})).json()) as Json;
+  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: at(there), back: at(here) })).status).toBe(201);
+  await waitFor("held in T3, said again", () => here.server.store.message(kept)!.t3_queued === true);
+  expect(here.server.store.message(reply)!.t3_queued ?? null).toBeNull();
+  await waitFor("delivered, said on linking again", () => !!here.server.store.message(ran)!.delivery);
+}, 90_000);
