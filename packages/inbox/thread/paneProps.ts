@@ -78,6 +78,8 @@ export interface ThreadPaneProps {
   onAck?: (messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => void;
   onAction?: (messageId: string, key: string, mark: ActionMark | null, threadId: string) => Promise<InboxQuestion[] | null>;
   onArchive?: (archived: boolean) => void;
+  inDone?: boolean;
+  onDone?: (done: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
   priority?: { label: string; icon: IconName; onToggle: () => void };

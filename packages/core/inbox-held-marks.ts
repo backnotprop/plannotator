@@ -1,9 +1,9 @@
 /**
- * The person's Archive, Unarchive, Mark read and Mark unread on a linked computer's threads, drawn on that computer's
+ * The person's Archive, Unarchive, Mark read, Mark unread, Done and Not done on a linked computer's threads, drawn on that computer's
  * list here while the write waits to reach it (it is away or slow), and until a list read after it landed says so
  * itself. One place (inbox-peer-link.ts `draw`), so the list, the counts, the sidebar's agents and every window agree.
  */
-import { inboxRowArchived, inboxSectionWaitsOnPerson, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from "./inbox-types";
+import { inboxRowArchived, inboxRowMovedToDone, inboxRowOutOfDone, inboxSectionWaitsOnPerson, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from "./inbox-types";
 import { inboxSectionOf } from "./inbox-list";
 import { inboxRowSnoozed } from "./inbox-snooze";
 
@@ -27,7 +27,7 @@ interface FarList {
   agents: InboxAgentsGroup | null;
 }
 
-const MARK_ROUTE = /^(?:messages\/([^/]+)\/(resolve)|threads\/([^/]+)\/(read|unread|mark-unread)|projects\/([^/]+)\/(read|unread|resolve))$/;
+const MARK_ROUTE = /^(?:messages\/([^/]+)\/(resolve)|threads\/([^/]+)\/(read|unread|mark-unread|done)|projects\/([^/]+)\/(read|unread|resolve))$/;
 
 export const isMarkRoute = (route: string): boolean => MARK_ROUTE.test(route);
 
@@ -58,6 +58,7 @@ type Look = { kind: "read"; at: string; questions: boolean } | { kind: "unread";
 interface Mark {
   archived?: string | false;
   look?: Look;
+  done?: { at: string; press: unknown } | false;
 }
 
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
@@ -86,6 +87,14 @@ function marksOf(rows: readonly FarRow[], held: readonly HeldMarkWrite[]): Map<s
     if (at(id).look?.kind === "read") delete at(id).look;
     else at(id).look = { kind: "unread", moveBack: true };
   };
+  const done = (id: string, write: HeldMarkWrite) => {
+    const { body } = write;
+    if (body.undo !== undefined) {
+      const mark = at(id);
+      if (mark.done && mark.done.press === body.undo) delete mark.done;
+    } else if (body.done === false) at(id).done = false;
+    else if (!movedOn(byId.get(id), write)) at(id).done = { at: write.queued_at, press: body.press };
+  };
   for (const write of held) {
     const m = MARK_ROUTE.exec(write.route);
     if (!m) continue;
@@ -93,7 +102,8 @@ function marksOf(rows: readonly FarRow[], held: readonly HeldMarkWrite[]): Map<s
     if (m[1]) (body.resolved === false ? unarchive(m[1]) : archive(m[1], write));
     else if (m[3]) {
       const id = m[3];
-      if (m[4] === "read") read(id, write);
+      if (m[4] === "done") done(id, write);
+      else if (m[4] === "read") read(id, write);
       else if (m[4] === "unread") unread(id);
       else if (body.undo !== true) at(id).look = { kind: "unread" };
       else if (at(id).look?.kind === "unread") delete at(id).look;
@@ -117,7 +127,7 @@ function marksOf(rows: readonly FarRow[], held: readonly HeldMarkWrite[]): Map<s
 
 const agentWrote = (row: FarRow) => row.author.kind === "agent" || row.last_author === "agent" || (row.participants?.length ?? 0) > 0;
 
-function drawn(row: FarRow, { archived, look }: Mark): FarRow {
+function drawn(row: FarRow, { archived, look, done }: Mark): FarRow {
   let out = row;
   if (look?.kind === "read") {
     const questions = look.questions ? { ...out.questions, open: 0, holds_up: [], stopped: false, prompt: null, actions: undefined, approvals: undefined } : out.questions;
@@ -127,6 +137,8 @@ function drawn(row: FarRow, { archived, look }: Mark): FarRow {
   } else if (look?.kind === "unread" && (!inboxRowArchived(row) || (look.moveBack && row.agent_after_archive)) && agentWrote(row)) {
     out = { ...out, read_at: null, unread: true, unseen: Math.max(1, out.unseen), ...(inboxRowArchived(row) ? { back_from_archive: true } : {}) };
   }
+  if (done) out = inboxRowMovedToDone(out, done.at);
+  else if (done === false && out.done) out = inboxRowOutOfDone(out);
   if (archived) out = { ...out, resolved_at: out.resolved_at ?? archived, unread: false, back_from_archive: undefined, snoozed: undefined };
   else if (archived === false) out = { ...out, resolved_at: null, back_from_archive: undefined };
   return out === row ? row : { ...out, section: inboxSectionOf(out) };

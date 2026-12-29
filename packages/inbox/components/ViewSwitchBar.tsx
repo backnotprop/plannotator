@@ -1,14 +1,14 @@
 /**
  * The views' row (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): quiet words directly above the
- * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Priority
- * (only while something is in it, or it is on), Recent and Not seen, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
+ * list, in line with the rows' left edge. Priority, Recent, Not seen and Done, Last sent only while it is on (picked from
+ * the funnel's menu), then All (every thread, lit while no view is on). No number is drawn:
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
- * one on has full ink and its bold; pressing it again refreshes the list, and New gives back the plain one. Names keep room for their
+ * one on has full ink and its bold; pressing it again refreshes the list, and All gives back every thread. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
  * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
  * refresh (the title's `onRefresh`), its turn the title's.
  */
-import { useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Tip } from './Tip';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
@@ -23,13 +23,16 @@ const Name = ({ text }: { text: string }) => (
   </span>
 );
 
-const NEW_LABEL = 'New';
+const ALL_LABEL = 'All';
+/** The set's own room at each end, where the fade is. */
+const EDGE = 16;
 /** The tooltip sits in the room between the row and the first thread's words, never over them. */
 const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
-  priority: 'agents ranked for you',
+  priority: 'that wait on you, what agents ranked first',
+  done: 'you moved here, or with every pull request merged or closed',
   sent: 'you sent in, by your last message',
 };
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
@@ -71,9 +74,21 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
     ...(offered ? [{ key: 'priority' as const, label: PRIORITY_LABEL, count: null }] : []),
     { key: 'recent', label: LIST_VIEWS[0]!.short, count: null },
     { key: 'notSeen', label: LIST_VIEWS[1]!.short, count: unseen },
-    ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[2]!.label, count: null }] : []),
+    { key: 'done', label: LIST_VIEWS[2]!.short, count: null },
+    ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[3]!.label, count: null }] : []),
   ];
   const plain = !anyViewOn(on);
+  // Short of room (large text) the row scrolls: the name that is on is never under its fade.
+  const row = useRef<HTMLDivElement>(null);
+  const lit = plain ? 'all' : views.find((v) => on[v.key])?.key;
+  useLayoutEffect(() => {
+    const set = row.current;
+    const name = set?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!set || !name) return;
+    const [box, at] = [set.getBoundingClientRect(), name.getBoundingClientRect()];
+    if (at.right > box.right - EDGE) set.scrollLeft += at.right - box.right + EDGE;
+    else if (at.left < box.left + EDGE) set.scrollLeft -= box.left + EDGE - at.left;
+  }, [lit]);
   const pick = (key: ListViewKey | null) => {
     // The view already on refreshes and stays (the owner, 2026-12-28).
     if (key === null ? plain : on[key]) return onRefresh?.();
@@ -81,13 +96,7 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
   };
   return (
     <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
-      <div className="ib-vsw-set" onPointerDown={holdThroughPress}>
-        <span className="ib-vsw-i">
-          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={() => pick(null)} data-view-switch-new="">
-            <Name text={NEW_LABEL} />
-          </button>
-        </span>
-        <span className="ib-vsw-div" aria-hidden="true" />
+      <div ref={row} className="ib-vsw-set" onPointerDown={holdThroughPress}>
         {views.map((v) => (
           <span key={v.key} className="ib-vsw-i">
             <Tip content={viewTip(v.key, v.count)} side="bottom" align="start" sideOffset={TIP_GAP}>
@@ -104,6 +113,11 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
             </Tip>
           </span>
         ))}
+        <span className="ib-vsw-i">
+          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={() => pick(null)} data-view-switch-new="">
+            <Name text={ALL_LABEL} />
+          </button>
+        </span>
       </div>
       {onRefresh && (
         <button type="button" className="ib-vsw-re" aria-label="Refresh the list" onClick={onRefresh} data-view-refresh="" data-refreshing={refreshSpin != null ? '' : undefined}>

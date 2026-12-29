@@ -1,7 +1,7 @@
 /**
  * The list's places for a dragged thread (approval "inbox-drag-threads", drag-system.html; listDrops.tsx) and the
  * empty thread panel as a place (EmptyThreadPanel.tsx), as the person does it: a row pressed and carried by the
- * window's one thread drag (../threadDrag.ts) onto Archive or Mark read at the list's bottom, held on
+ * window's one thread drag (../threadDrag.ts) onto Done or Mark read at the list's bottom, held on
  * another row, or onto the empty panel.
  *
  * What regresses: a place showing when nothing is carried, or staying after; a drop that two places take, or that
@@ -119,7 +119,7 @@ function bulk(): BulkWrites {
     rowWrites: { draw: () => ({ failed: () => {}, done: () => {} }) } as unknown as Parameters<typeof bulkWrites>[0]['rowWrites'],
     setShown: () => {},
     shownRef: { current: null },
-    latestRef: { current: null },
+    latestRef: { current: null }, putLatest: () => {},
     routeRef: { current: {} },
     listCovered: () => false,
     armSlide: () => {},
@@ -204,7 +204,7 @@ const live = () => document.querySelector('[data-thread-drag-live]')?.textConten
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
 /**
- * Where the pointer is: the list's rows are 100 px tall from y 0 (in ALL's order); below them (y > 2000) Archive (x < 200) or Mark read; right of it (x > 1000) the empty panel.
+ * Where the pointer is: the list's rows are 100 px tall from y 0 (in ALL's order); below them (y > 2000) Done (x < 200) or Mark read; right of it (x > 1000) the empty panel.
  */
 function standIn() {
   ALL.forEach((row, i) => {
@@ -212,7 +212,7 @@ function standIn() {
   });
   setThreadDragHitTestForTests((x, y) => {
     if (x > 1000) return document.querySelector('.ib-pempty');
-    if (y > 2000) return x < 200 ? slot('archive') : slot('quiet');
+    if (y > 2000) return x < 200 ? slot('done') : slot('quiet');
     const row = ALL[Math.floor(y / 100)];
     return row ? rowEl(row.thread_id).querySelector('.ib-title') : null;
   });
@@ -249,32 +249,32 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(document.querySelector('.ib-tedge')).toBeNull();
     pickUp(RATE.thread_id);
     expect(threadDragging()).toBe(true);
-    expect(slot('archive')?.textContent).toBe('Archive');
+    expect(slot('done')?.textContent).toBe('Done');
     expect(slot('quiet')?.textContent).toBe('Mark read');
-    // Archive left of Mark read, as the phone's swipe pairs them.
-    expect([...document.querySelectorAll('.ib-tedge-bottom [data-thread-place]')].map((el) => el.getAttribute('data-thread-place'))).toEqual(['archive', 'quiet']);
+    // Done left of Mark read, as the phone's swipe pairs them.
+    expect([...document.querySelectorAll('.ib-tedge-bottom [data-thread-place]')].map((el) => el.getAttribute('data-thread-place'))).toEqual(['done', 'quiet']);
     release(500, 1500);
     expect(document.querySelector('.ib-tedge')).toBeNull();
   });
 
-  test('Archive and Mark read: each drop runs its menu action once; Archive is red only under the pointer', async () => {
+  test('Done and Mark read: each drop runs its menu action once; Done lights only under the pointer', async () => {
     draw();
     pickUp(SEARCH.thread_id);
     move(100, 2100);
-    expect(slot('archive')!.hasAttribute('data-hot')).toBe(true);
+    expect(slot('done')!.hasAttribute('data-hot')).toBe(true);
     expect(slot('quiet')!.hasAttribute('data-hot')).toBe(false);
     move(400, 2100);
-    expect(slot('archive')!.hasAttribute('data-hot')).toBe(false);
+    expect(slot('done')!.hasAttribute('data-hot')).toBe(false);
     expect(slot('quiet')!.hasAttribute('data-hot')).toBe(true);
     expect(ghostWord()).toBe('Mark read');
     release(400, 2100);
     pickUp(RATE.thread_id);
     move(100, 2100);
-    expect(ghostWord()).toBe('Archive');
+    expect(ghostWord()).toBe('Done');
     release(100, 2100);
     expect(actions).toEqual([
       [SEARCH.thread_id, 'read'],
-      [RATE.thread_id, 'archive'],
+      [RATE.thread_id, 'done'],
     ]);
   });
 
@@ -291,12 +291,12 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
 
   test('a place that cannot take the thread shows greyed and says why; a drop there changes nothing and says so', async () => {
     draw();
-    // An archived thread (the Archived group's row): Archive and Mark read each say why.
+    // An archived thread (the Archived group's row): Done and Mark read each say why.
     pickUp(OLD.thread_id);
-    expect(slot('archive')!.textContent).toBe('ArchiveAlready archived');
+    expect(slot('done')!.textContent).toBe('DoneAlready archived');
     expect(slot('quiet')!.textContent).toBe('Mark readArchived: nothing to mark read');
     move(100, 2100);
-    expect(slot('archive')!.hasAttribute('data-hot')).toBe(false);
+    expect(slot('done')!.hasAttribute('data-hot')).toBe(false);
     expect(ghost()!.hasAttribute('data-refused')).toBe(true);
     expect(ghostWord()).toBe('');
     release(100, 2100);
@@ -311,19 +311,19 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     cmdClick(SEARCH.thread_id);
     pickUp(SEARCH.thread_id);
     expect(ghost()!.classList.contains('ib-tdrag-stack')).toBe(true);
-    const unarchived = () => writes.filter((w) => w.includes('/resolve') && w.includes('"resolved":false')).map((w) => ALL.find((row) => w.includes(row.thread_id))?.thread_id);
+    const undone = () => writes.filter((w) => w.includes('/done') && w.includes('"undo"')).map((w) => ALL.find((row) => w.includes(row.thread_id))?.thread_id);
     move(100, 2100);
     release(100, 2100);
     await wait(20);
     expect(actions).toEqual([]);
-    expect(toasts.map((t) => t.lead)).toEqual(['Archived 2 threads']);
+    expect(toasts.map((t) => t.lead)).toEqual(['Moved 2 threads to Done']);
     writes = [];
     act(() => void toasts[0]!.onUndo!());
     await wait(20);
-    expect(unarchived().sort()).toEqual([RATE.thread_id, SEARCH.thread_id].sort());
+    expect(undone().sort()).toEqual([RATE.thread_id, SEARCH.thread_id].sort());
     // The drop ended picking (drag-system.html: picks clear after any drop).
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
-    // Picked again: exactly those two go to the archive together, and picking ends again.
+    // Picked again: exactly those two go to Done together, and picking ends again.
     writes = [];
     cmdClick(RATE.thread_id);
     cmdClick(FLAKY.thread_id);
@@ -331,9 +331,9 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     move(100, 2100);
     release(100, 2100);
     await wait(20);
-    const archived = writes.filter((w) => w.includes('/resolve')).map((w) => ALL.find((row) => w.includes(row.thread_id))?.thread_id);
-    expect(archived.sort()).toEqual([FLAKY.thread_id, RATE.thread_id].sort());
-    expect(toasts.map((t) => t.lead)).toEqual(['Archived 2 threads', 'Archived 2 threads']);
+    const moved = writes.filter((w) => w.includes('/done')).map((w) => ALL.find((row) => w.includes(row.thread_id))?.thread_id);
+    expect(moved.sort()).toEqual([FLAKY.thread_id, RATE.thread_id].sort());
+    expect(toasts.map((t) => t.lead)).toEqual(['Moved 2 threads to Done', 'Moved 2 threads to Done']);
     expect(actions).toEqual([]);
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
   });
@@ -347,7 +347,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     move(100, 2100);
     release(100, 2100);
     await wait(20);
-    expect(actions).toEqual([[FLAKY.thread_id, 'archive']]);
+    expect(actions).toEqual([[FLAKY.thread_id, 'done']]);
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
   });
 
@@ -423,11 +423,11 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
   });
 
-  test('Escape while over Archive: nothing is archived, the places go, and it says so', async () => {
+  test('Escape while over Done: nothing is moved, the places go, and it says so', async () => {
     draw();
     pickUp(RATE.thread_id);
     move(100, 2100);
-    expect(slot('archive')!.hasAttribute('data-hot')).toBe(true);
+    expect(slot('done')!.hasAttribute('data-hot')).toBe(true);
     act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
     expect(document.querySelector('.ib-tedge')).toBeNull();
     await wait(60);
@@ -451,7 +451,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     setThreadDragHitTestForTests(null);
     const realStack = document.elementsFromPoint;
     document.elementsFromPoint = ((x: number, y: number) => {
-      if (y > 2000) return [undo, toast, x < 200 ? slot('archive') : slot('quiet'), document.body].filter(Boolean) as Element[];
+      if (y > 2000) return [undo, toast, x < 200 ? slot('done') : slot('quiet'), document.body].filter(Boolean) as Element[];
       const row = ALL[Math.floor(y / 100)];
       return row ? [rowEl(row.thread_id).querySelector('.ib-title')!, document.body] : [document.body];
     }) as typeof document.elementsFromPoint;
@@ -488,7 +488,7 @@ describe.skipIf(!hasDom)("the drop's own click, and the person's next one", () =
     move(100, 2100);
     // The place under the release leaves with the drop, so the browser fires no click of its own.
     act(() => void window.dispatchEvent(new PointerEvent('pointerup', at(100, 2100, 0))));
-    expect(actions).toEqual([[RATE.thread_id, 'archive']]);
+    expect(actions).toEqual([[RATE.thread_id, 'done']]);
     clickAt(undo, 700, 2300);
     expect(pressed.count).toBe(1);
   });
@@ -672,12 +672,12 @@ describe.skipIf(!hasDom)("a row's drag role and help: only where a drag can happ
     const row = menu({ canMarkRead: false });
     expect(row.getAttribute('aria-roledescription')).toBe('draggable thread');
     expect(row.getAttribute('aria-describedby')).toBe('ib-badge-words ib-thread-drag-help');
-    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, or to the bottom for Archive. Or open the menu with Shift F10.');
+    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, or to the bottom for Done. Or open the menu with Shift F10.');
   });
 
   test('the full list (Mark read, Combine): the help names Mark read and Combine', () => {
     draw();
-    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the bottom for Mark read or Archive, or hold over another thread to combine. Or open the menu with Shift F10.');
+    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the bottom for Mark read or Done, or hold over another thread to combine. Or open the menu with Shift F10.');
   });
 
   test('no row actions: no role words, no help, the badge words kept, and no id pointing at nothing', () => {

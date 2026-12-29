@@ -347,6 +347,7 @@ function unsentWhat(route: string): string {
   if (/\/picks$/.test(route)) return 'A pick';
   if (/\/(read|seen)$/.test(route)) return 'Mark read';
   if (/\/resolve$/.test(route)) return 'Archive';
+  if (/\/done$/.test(route)) return 'Done';
   return 'A change';
 }
 

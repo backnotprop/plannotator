@@ -3,11 +3,12 @@
  * from the person, so one quiet line in place of the message, as a Tidy's ("Tidy sent to Claude Code · 8:54 AM"). What
  * it told the agent is in the ship log.
  */
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { Tip } from '../components/Tip';
 import { SailGlyph } from './ShipRow';
 
 /** `remind`: Ship it's reminder to the agent shipping the thread (thread/ShipItFoot.tsx). */
-export function ShipNote({ kind, agent, time, fullWhen }: { kind: 'watch' | 'stop' | 'remind'; agent: string; time: string; fullWhen: string }) {
+export function ShipNote({ kind, agent, time, fullWhen }: { kind: NonNullable<InboxMessageWire['ship_note']>['kind']; agent: string; time: string; fullWhen: string }) {
   return (
     <p className="ib-tidy-mark" data-ship-note={kind}>
       <SailGlyph size={14} />

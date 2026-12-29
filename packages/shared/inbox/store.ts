@@ -241,6 +241,7 @@ import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef }
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes, type InboxSnoozeBacks } from "./snoozes";
 import { compareRanked } from "@plannotator/core/inbox-priority";
+import { readInboxDoneMarks, writeInboxDoneMarks, type InboxDoneRecord } from "./done-marks";
 import { checkInboxPriorityRestore, INBOX_PRIORITY_NOT_YOURS, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
@@ -1554,6 +1555,11 @@ function normalizeStoredMessage(record: InboxMessage): void {
   }
 }
 
+const isoOrNull = (at: string | null): string | null => (at !== null && Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : null);
+
+/** Done's marks go to disk at once, then at most this often while more come: Done on many threads writes the file a few times, not once each. */
+const DONE_MARKS_WRITE_MS = 250;
+
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 // Kept from one listRows() to the next (`recordingPresence`). Made out here because a closure made inside a read keeps that
@@ -1849,6 +1855,10 @@ export class InboxStore {
    * never carries it (the server's list model does).
    */
   private priorityState: InboxPriorityState = { threads: [], off: [], items: [], added: [] };
+  /** The person's Done and Not done (done-marks.ts), by thread: a file outside the event log. */
+  private doneMarks: ReadonlyMap<string, InboxDoneRecord> = new Map();
+  private doneMarksWritten = -Infinity;
+  private doneMarksTimer: ReturnType<typeof setTimeout> | null = null;
   /** The last `priorityRanking()`: every list read asks for it, and only a store line, the Priority file or a snooze moves it. */
   private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
   /** `priorityState.added` by thread. */
@@ -2258,6 +2268,7 @@ export class InboxStore {
       this.loadArtifactPins();
       this.loadSnoozes();
       this.loadPriority();
+      this.loadDoneMarks();
       this.loadThreadTags();
     }
     if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
@@ -3791,6 +3802,56 @@ export class InboxStore {
     const iso = (at: string | null) => (at === null ? null : new Date(at).toISOString());
     this.commitPerson(threadId, { at: iso(restore.at), off_at: iso(restore.off_at) });
     return before;
+  }
+
+  private loadDoneMarks(): void {
+    this.doneMarks = new Map([...readInboxDoneMarks(this.dir)].filter(([id]) => this.isThreadRoot(id)));
+  }
+
+  /** The person's Done or Not done on the thread (done-marks.ts writes both), or null. */
+  doneMark(threadId: string): InboxDoneRecord | null {
+    return this.doneMarks.get(threadId) ?? null;
+  }
+
+  /** `at`: an earlier mark's own time (Undo). Writes no store line; the windows and linked machines read the list again, as for a pin. */
+  setDoneMark(threadId: string, mark: Omit<InboxDoneRecord, "at"> | null, at = this.now().toISOString()): void {
+    const marks = new Map(this.doneMarks);
+    if (mark) marks.set(threadId, { ...mark, at });
+    else marks.delete(threadId);
+    const wait = this.doneMarksWritten + DONE_MARKS_WRITE_MS - performance.now();
+    if (!this.doneMarksTimer && wait <= 0) this.writeDoneMarks(marks);
+    else this.doneMarksTimer ??= setTimeout(() => this.flushDoneMarks(), wait);
+    this.doneMarks = marks;
+    this.pinsChanged();
+  }
+
+  private writeDoneMarks(marks: ReadonlyMap<string, InboxDoneRecord>): void {
+    writeInboxDoneMarks(this.dir, marks);
+    this.doneMarksWritten = performance.now();
+  }
+
+  /** What waits for the file goes to it now (the Inbox stopping). */
+  flushDoneMarks(): void {
+    if (!this.doneMarksTimer) return;
+    clearTimeout(this.doneMarksTimer);
+    this.doneMarksTimer = null;
+    try {
+      this.writeDoneMarks(this.doneMarks);
+    } catch (error) {
+      process.stderr.write(`Inbox: Done's marks were not saved: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  }
+
+  /** The standing Mark read closed a question that has not been replaced since. */
+  readClosedQuestions(threadId: string): boolean {
+    const root = this.messages.get(threadId);
+    return !!root && this.threadMessages(threadId).some((m) => m.author.kind === "agent" && this.questionRecords(m.id).some((q) => !q.superseded_by && this.closedByThisRead(q, root)));
+  }
+
+  /** When the plan that waits on the person in the thread was sent; null when none does. */
+  waitingPlanAt(threadId: string): string | null {
+    const plan = inboxPlanWaiting(this.threadMessages(threadId), isInboxNote);
+    return plan ? (this.messages.get(plan.message_id)?.created_at ?? null) : null;
   }
 
   /** A thread's reply draft was saved or deleted: its row's `unsent` (and section) changed with no store line. */
@@ -11838,6 +11899,8 @@ export class InboxStore {
     if (held(this.artifactPinList)) this.loadArtifactPins();
     if (held(this.snoozeList) || [...gone].some((id) => this.snoozeBackAt.has(id))) this.loadSnoozes();
     if (held(this.priorityState.threads) || held(this.priorityState.off) || held(this.priorityState.items) || held(this.priorityState.added)) this.loadPriority();
+    this.flushDoneMarks();
+    if ([...gone].some((id) => this.doneMarks.has(id))) this.loadDoneMarks();
     if ([...gone].some((id) => this.threadTagMarks.has(id))) this.loadThreadTags();
   }
 
@@ -13344,7 +13407,7 @@ export class InboxStore {
     if (!root?.to || !lost || root.launch!.session !== root.to.session) return;
     const to = { host: root.to.host, session: root.to.session };
     for (const session of lost) {
-      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !(m.launch && this.isOwner(m, session)) && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
+      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !(m.launch && this.isOwner(m, session)) && !m.moved_note && m.ship_note?.kind !== "stop" && m.ship_note?.kind !== "done" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
       const byThread = new Map<string, InboxMessage[]>();
       for (const message of waiting) byThread.set(message.thread_id, [...(byThread.get(message.thread_id) ?? []), message]);
       for (const [thread, list] of byThread) {
@@ -13738,7 +13801,7 @@ export class InboxStore {
     let value: InboxTurnLast | null = null;
     for (let i = ids.length - 1; i >= 0; i--) {
       const message = this.messages.get(ids[i]!);
-      if (!message || message.moved_note || message.ship_note?.kind === "stop") continue;
+      if (!message || message.moved_note || message.ship_note?.kind === "stop" || message.ship_note?.kind === "done") continue;
       value = { person: message.author.kind === "person", to: message.to?.session ?? null, scheduledRun: !!message.scheduled_run };
       break;
     }
@@ -14559,7 +14622,7 @@ export class InboxStore {
     threadId: string,
     key: string,
     /** `read_at`: when another thread's coupling read it (a state copied from there keeps its time). */
-    read: { state: InboxThreadPullState; title: string | null; base: string | null; head: string | null; read_at?: string | null },
+    read: { state: InboxThreadPullState; title: string | null; base: string | null; head: string | null; read_at?: string | null; ended_at?: string | null },
   ): InboxThreadPull | null {
     const root = this.messageThread(threadId) ?? threadId;
     const prev = this.pullsById.get(`${root}:${key}`);
@@ -14568,13 +14631,17 @@ export class InboxStore {
     const title = read.title ?? prev.title;
     const base = read.base ?? prev.base;
     const head = read.head ?? prev.head;
-    if (prev.state === read.state && prev.title === title && prev.base === base && prev.head === head) return null;
+    const over = read.state === "merged" || read.state === "closed";
+    const kept = over && prev.state === read.state ? prev.ended_at : undefined;
+    const endedAt = !over || read.ended_at === undefined ? kept : (isoOrNull(read.ended_at) ?? kept ?? null);
+    if (prev.state === read.state && prev.title === title && prev.base === base && prev.head === head && prev.ended_at === endedAt) return null;
     const project = this.projectsById.get(prev.project_id);
     if (!project) return null;
     const at = this.now().toISOString();
-    // A merged or closed PR keeps the time it ended: a later title or branch change does not move it (the Done pile's end).
-    const ended = prev.state === read.state && (prev.state === "merged" || prev.state === "closed") && prev.read_at !== null;
-    const record: InboxThreadPull = { ...prev, state: read.state, title, base, head, read_at: ended ? prev.read_at : (read.read_at ?? at) };
+    // A merged or closed PR keeps when it was first read so: a later title or branch change does not move it.
+    const ended = prev.state === read.state && over && prev.read_at !== null;
+    const { ended_at: _was, ...rest } = prev;
+    const record: InboxThreadPull = { ...rest, state: read.state, title, base, head, read_at: ended ? prev.read_at : (read.read_at ?? at), ...(endedAt === undefined ? {} : { ended_at: endedAt }) };
     this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "thread_pull", id: record.id, record });
     return record;
   }

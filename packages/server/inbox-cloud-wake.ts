@@ -15,6 +15,7 @@ import { agentCommandNotice, assistantRelayBody, assistantRelayNotice, coordinat
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
+import { doneNoticeOf } from "./inbox-done-route";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
 
 const RETRY_FIRST_MS = 30_000;
@@ -135,10 +136,10 @@ export function createInboxCloudWake(options: {
   };
 
   // Where the person wrote it, when away from this computer (inbox-sent-from.ts): the one line under their words.
-  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them.
+  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them. Done's note too.
   const wakeItem = (item: InboxMessage, session: string): InboxCloudWakeItem => {
     const from = inboxSentFromLine(item);
-    const notice = swarmNoticeOf(store, item);
+    const notice = swarmNoticeOf(store, item) ?? doneNoticeOf(store, item);
     const relayed = item.coordinator_note?.kind === "assistant";
     // The assistant's words between their fence lines (coordinator-words.ts), as every connection hands them.
     const words = relayed ? assistantRelayBody(item.body, item.id) : item.body;
@@ -244,7 +245,7 @@ export function createInboxCloudWake(options: {
       // The note that a session's questions moved never starts a run: it is for a session that comes on its own. Nor do
       // Ship's stop and closed lines (`ship_note` `stop`): a run started only to be told to stop would act on the PR.
       // Ship's update note (`watch`) wakes a shipping cloud agent as any reply would.
-      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && !inboxCloudWakeSettled(wakeNow(item)));
+      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && item.ship_note?.kind !== "done" && !inboxCloudWakeSettled(wakeNow(item)));
       const byThread = new Map<string, InboxMessage[]>();
       for (const item of open) (byThread.get(item.thread_id) ?? byThread.set(item.thread_id, []).get(item.thread_id)!).push(item);
       for (const [threadId, items] of byThread) {

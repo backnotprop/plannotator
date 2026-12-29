@@ -121,7 +121,8 @@ for (const way of ['MacBook away from Studio', 'Studio away from MacBook'] as co
 
     await watch(page, ids);
     await pickAll(page, ids.slice(0, 3));
-    await page.locator('[data-pick-bar] [data-bulk-action="archive"]').click();
+    await page.locator('[data-pick-bar] [data-pick-menu="more"]').click();
+    await page.locator('[data-pick-popup="more"] [data-bulk-action="archive"]').click();
     await expect(row(page, ids[0]!)).toHaveCount(0);
     await act(page, ids[3]!, 'archive');
     await expect(row(page, ids[3]!)).toHaveCount(0);
@@ -193,7 +194,8 @@ test('an agent writes there after the press: the thread is in both lists once th
   await stopScratchInbox(macbook.dataDir);
   await away(studio, macbook);
   await pickAll(page, ids);
-  await page.locator('[data-pick-bar] [data-bulk-action="archive"]').click();
+  await page.locator('[data-pick-bar] [data-pick-menu="more"]').click();
+    await page.locator('[data-pick-popup="more"] [data-bulk-action="archive"]').click();
   for (const id of ids) await expect(row(page, id)).toHaveCount(0);
   await mustSignalInbox(inboxEntryOf(studio.dataDir), studio.root, 'SIGSTOP');
   try {
