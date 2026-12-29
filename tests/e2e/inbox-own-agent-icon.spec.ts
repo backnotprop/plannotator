@@ -466,7 +466,10 @@ test('a moving SVG made of moving groups plays in still layers, never beside its
   const id = (await agentIds(page))[AGENTS.findIndex((a) => a.key === 'photo')]!;
   await upload(page, id, world.files.layered!, '.am-lays');
   const side = sidebarMark(page, id);
-  await expect(side.locator('img[data-own]')).toBeHidden();
+  // The picture it showed before stays on its other face.
+  const own = await side.locator('[data-agent-mark]').getAttribute('data-face');
+  const whole = side.locator(`img[data-own="${own}"]`);
+  await expect(whole).toBeHidden();
   expect(await side.locator('.am-lays img').evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
   const poses = await side.locator('.am-lays').evaluate(async (el) => {
     const seen = new Set<string>();
@@ -479,8 +482,8 @@ test('a moving SVG made of moving groups plays in still layers, never beside its
   expect(poses).toBeGreaterThan(3);
   await shot(page, 'layered-sidebar', side);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(side.locator('img[data-own]')).toHaveAttribute('src', /\?still=1$/);
-  await expect(side.locator('img[data-own]')).toBeVisible();
+  await expect(whole).toHaveAttribute('src', /\?still=1$/);
+  await expect(whole).toBeVisible();
   await expect(side.locator('.am-lays')).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(side.locator('.am-lays')).toHaveCount(1);
