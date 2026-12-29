@@ -12246,6 +12246,12 @@ export class InboxStore {
       const tags = message.tags?.flatMap((t) => (t !== tag || !t.delivery ? [t] : has ? [] : [{ ...t, session, delivery: { ...t.delivery, session } }]));
       this.appendMessage({ ...message, ...(owned ? { to: { ...message.to!, session }, delivery: { ...message.delivery!, session } } : {}), ...(tags ? { tags } : {}) }, this.stamp());
     }
+    const names = this.messages.get(threadId)?.agent_names;
+    if (!names) return;
+    const at = (one: string) => names.findIndex((name) => name.session === one);
+    // One agent, one name: the one it had there first, the environment's or its own.
+    const own = at(session) >= 0 && at(session) < at(from) ? agentNameMoved(names, session, from, false) : names;
+    this.writeAgentNames(threadId, agentNameMoved(own, from, session, false));
   }
 
   recordCloudWake(messageId: string, wake: InboxCloudWake, session?: string, host = "cloud"): InboxMessage {
