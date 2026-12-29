@@ -169,7 +169,7 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
       </SidebarProvider>,
     ),
   );
-  const entry = host.querySelector<HTMLButtonElement>('.ib-side [data-open-search]')!;
+  const entry = host.querySelector<HTMLButtonElement>('[data-window-strip] [data-open-search]')!;
   // The chord, and `/` (an extra, on).
   expect(entry.getAttribute('aria-keyshortcuts')).toBe(`${shortcut.openSearchAriaKeys()} /`);
   expect(entry.getAttribute('aria-label')).toBe('Search');

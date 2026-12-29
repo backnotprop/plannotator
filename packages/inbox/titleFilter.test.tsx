@@ -292,7 +292,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect(rows[1]!.hasAttribute('data-list-filter-not-seen')).toBe(true);
     await click(rows[0]!);
     expect($('[data-list-filter-menu]')).toBeNull();
-    expect(el.querySelector('.ib-lhead')!.textContent).toBe('Inbox');
+    expect(el.querySelectorAll('.ib-lhead :is([data-title-filter], [data-list-filter-count])')).toHaveLength(0);
     expect(funnel().hasAttribute('data-set')).toBe(false);
   });
 
@@ -307,8 +307,8 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect($('[data-title-filter-close]')!.getAttribute('aria-label')).toBeTruthy();
     // Under the header, above the list's body.
     const box = $('[data-title-filter]')!;
-    expect(box.previousElementSibling?.hasAttribute('data-view-bar')).toBe(true);
-    expect(box.previousElementSibling?.previousElementSibling?.classList.contains('ib-lhead')).toBe(true);
+    expect(box.previousElementSibling?.classList.contains('ib-lhead')).toBe(true);
+    expect(box.previousElementSibling?.querySelector('[data-view-bar]')).not.toBeNull();
     expect(el.querySelector('.ib-lhead [data-title-filter]')).toBeNull();
     expect(rowIds(el)).toEqual(ALL);
   });

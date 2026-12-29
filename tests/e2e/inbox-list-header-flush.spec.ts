@@ -1,7 +1,7 @@
 /**
  * The list header's right-hand icons sit on the rows' text (the owner's "Icons on the row text", 2026-11-29): the ⋮
  * dots' drawn ink ends on the same x as the dates' right edge in the rows below, at a wide and a narrow list, with
- * the sidebar open and closed; and at the left end the title leads on the heads' shared edge (the window strip).
+ * the sidebar open and closed; and at the left end the views lead on the heads' shared edge.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -74,9 +74,9 @@ async function edges(page: Page) {
         for (const rect of range.getClientRects()) if (rect.width > 0 && rect.right <= edge + 0.5) date = Math.max(date, rect.right);
       }
     }
-    const title = head.querySelector('h1')!.getBoundingClientRect().left;
+    const title = head.querySelector('.ib-vsw-set')!.getBoundingClientRect().left;
     const box = last.getBoundingClientRect().right;
-    // The left end: no toggle in the head (the window strip has it); the title leads on the heads' shared edge.
+    // The left end: no toggle in the head (the window strip has it); the views lead on the heads' shared edge.
     const headToggles = head.querySelectorAll('[data-sidebar="trigger"]').length;
     return { ink, date, title, box, colRight: col.getBoundingClientRect().right, label: last.getAttribute('aria-label'), headToggles, colLeft: col.getBoundingClientRect().left };
   });
@@ -95,16 +95,15 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   expect(wide.headToggles).toBe(0);
   expect(Math.round(wide.title - wide.colLeft)).toBe(22);
 
-  // Sidebar closed: Search and New message join the header; the last icon is still the ⋮ and still lines up.
+  // Sidebar closed: nothing joins the header; Search and New thread are in the window's bar.
   await page.locator('[data-window-strip] [data-sidebar="trigger"]').click();
-  await expect(page.locator('.ib-lhead [data-open-compose]')).toBeVisible();
-  await expect.poll(async () => Math.round((await edges(page)).title)).toBe(116);
+  await expect.poll(async () => Math.round((await edges(page)).colLeft)).toBe(8);
+  await expect(page.locator('.ib-lhead :is([data-open-search], [data-open-compose])')).toHaveCount(0);
   const closed = await edges(page);
   expect(closed.label).toBe('More');
   expect(Math.abs(closed.ink - closed.date)).toBeLessThanOrEqual(0.5);
-  expect(Math.round(closed.title)).toBe(116);
+  expect(Math.round(closed.title - closed.colLeft)).toBe(22);
   await page.locator('[data-window-strip] [data-sidebar="trigger"]').click();
-  await expect(page.locator('.ib-lhead [data-open-compose]')).toBeHidden();
 
   // A thread open: the list is the narrow column beside it.
   await page.locator('.ib-listcol [data-thread-id]').first().click();
@@ -113,6 +112,6 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   expect(Math.abs(narrow.ink - narrow.date)).toBeLessThanOrEqual(0.5);
   expect(narrow.box).toBeLessThan(narrow.colRight);
   expect(narrow.headToggles).toBe(0);
-  // The title keeps its place at every width.
+  // The views keep their place at every width.
   expect(narrow.title - narrow.colLeft).toBe(wide.title - wide.colLeft);
 });

@@ -1,18 +1,18 @@
 /**
- * The window strip in a browser (shell/WindowStrip.tsx, windowStrip.css), against the compiled binary:
+ * The window's bar in a browser (shell/WindowStrip.tsx, windowStrip.css), against the compiled binary:
  *
- *  - on a computer the sidebar button lives only in the strip: no page head draws its own, on any page;
- *  - the strip never moves: open, the button at 10 and Forward ending at the sidebar's right edge less 10; closed or
- *    peeking, 10, 42, 72;
- *  - every page's head leads on one edge, two values only: 26 px into the pane open, 112 closed, at five widths;
+ *  - on a computer the sidebar button, Search and New thread live only in the bar: no page head draws its own, on any page;
+ *  - nothing in the bar moves, whatever page is open, the sidebar open, closed or peeking; Search is right before New thread;
+ *  - every page starts under the bar, its head's lead 22 px into the panel, at five widths;
  *  - Back and Forward are the browser's own history, dimmed at its ends, and agree with the browser's back;
- *  - Tab from a fresh load: Skip to the list, the strip (a dimmed arrow skipped), then the page; ⌘/Ctrl+B still toggles;
+ *  - Tab from a fresh load: Skip to the list, the bar left to right (a dimmed arrow skipped), then the page; each stop
+ *    shows a focus ring; "Inbox" is the page's heading; ⌘/Ctrl+B still toggles;
  *  - a phone keeps the button in its list head and draws no strip.
  *
  * Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type BrowserContext, type Page } from './inbox-test';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeInboxScratch } from './inbox-scratch';
 import { openFullScreenFile, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
@@ -62,23 +62,26 @@ async function go(page: Page, hash: string): Promise<void> {
   }
 }
 
-/** The strip's buttons, the sidebar's width, the lead of the heads on the heads' line, and any other visible toggle. */
+/** The bar's buttons, the panel's edge, the lead of the heads on their line, and any other visible toggle, Search or New thread. */
 const corner = (page: Page) =>
   page.evaluate(() => {
     const vis = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert]') && r.right > 0 && r.left < innerWidth; };
     const x = (s: string) => { const el = document.querySelector(s); return el ? Math.round(el.getBoundingClientRect().left * 10) / 10 : null; };
-    const inHead = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 < 54 && !el.closest('.ib-drail, .ib-peek, .ib-sb'); };
+    const inHead = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 < 90 && !el.closest('.ib-drail, .ib-peek, .ib-sb, .ib-lhead-h'); };
     const main = document.querySelector('.ib-main')!;
     const leads = [...main.querySelectorAll('button, a, h1, h2, [role="tab"]')].filter(vis).filter(inHead).map((el) => el.getBoundingClientRect().left);
-    const fwd = document.querySelector('[data-window-strip] [data-history-forward]');
+    const search = document.querySelector('[data-window-strip] [data-open-search]')!.getBoundingClientRect();
+    const fresh = document.querySelector('[data-window-strip] [data-open-compose]')!.getBoundingClientRect();
     return {
-      side: Math.round(document.querySelector('.ib-sb-gap')?.getBoundingClientRect().width ?? 0),
+      panel: main.getBoundingClientRect().left,
+      top: Math.min(...[...main.querySelectorAll('button, a, h1, h2, input')].filter(vis).filter((el) => !el.closest('.ib-lhead-h')).map((el) => el.getBoundingClientRect().top)),
+      search: [Math.round(search.width), Math.round(fresh.left - search.right)],
+      freshRight: Math.round(fresh.right),
       btn: x('[data-window-strip] .ib-sb-trigger'),
       back: x('[data-window-strip] [data-history-back]'),
       fwd: x('[data-window-strip] [data-history-forward]'),
-      fwdRight: fwd ? Math.round(fwd.getBoundingClientRect().right) : null,
       lead: leads.length ? Math.round(Math.min(...leads) * 10) / 10 : null,
-      others: [...document.querySelectorAll('[data-sidebar="trigger"]')].filter((el) => !el.closest('[data-window-strip]')).filter(vis).length,
+      others: [...document.querySelectorAll('[data-sidebar="trigger"], [data-open-search], [data-open-compose]')].filter((el) => !el.closest('[data-window-strip]')).filter(vis).length,
     };
   });
 
@@ -137,7 +140,7 @@ test('stacking (windowStrip.css): a dialog, a menu and a full-screen file cover 
   await page.close();
 });
 
-test('every page: the toggle only in the strip, the strip fixed, the heads on one edge open and closed, at five widths', async () => {
+test('every page: the bar\'s buttons only in the bar, the bar fixed, the page under it, the heads on one edge, at five widths', async () => {
   test.setTimeout(900_000);
   const page = await ctx.newPage();
   await page.goto(world.url);
@@ -150,16 +153,11 @@ test('every page: the toggle only in the strip, the strip fixed, the heads on on
         await go(page, hash === 'thread' ? `thread=${world.thread}` : hash);
         const at = await corner(page);
         const where = `${name} at ${width}, ${want}`;
-        console.log(`${where}: lead ${at.lead} strip ${at.btn},${at.back},${at.fwd} side ${at.side}`);
+        console.log(`${where}: lead ${at.lead} panel ${at.panel} top ${at.top} bar ${at.btn},${at.back},${at.fwd},${at.search},${at.freshRight}`);
         expect(at.others, where).toBe(0);
-        expect(at.btn, where).toBe(10);
-        if (want === 'collapsed') {
-          expect([at.back, at.fwd], where).toEqual([42, 72]);
-          expect(at.lead, where).toBe(116);
-        } else {
-          expect(at.fwdRight, where).toBe(at.side - 10);
-          expect(at.lead, where).toBe(at.side + 22);
-        }
+        expect([at.btn, at.back, at.fwd, ...at.search, at.freshRight], where).toEqual([8, 38, 68, 224, 10, width - 8]);
+        expect(at.top, where).toBeGreaterThanOrEqual(44);
+        expect(at.lead! - at.panel, where).toBe(22);
       }
     }
   }
@@ -235,12 +233,12 @@ test('Back and Forward: the browser\'s own history, dimmed at its ends', async (
 
 test('Tab, from a fresh load: Skip to the list, then the strip, a dimmed arrow skipped, then the page; ⌘/Ctrl+B still toggles', async () => {
   const stops = async (on: Page, count: number) => {
-    const out: { label: string; inStrip: boolean }[] = [];
+    const out: { label: string; inStrip: boolean; ring: boolean }[] = [];
     for (let i = 0; i < count; i++) {
       await on.keyboard.press('Tab');
       out.push(await on.evaluate(() => {
         const el = document.activeElement;
-        return { label: el?.getAttribute('aria-label') ?? el?.textContent?.trim().slice(0, 30) ?? '', inStrip: !!el?.closest('[data-window-strip]') };
+        return { label: el?.getAttribute('aria-label') ?? el?.textContent?.trim().slice(0, 30) ?? '', inStrip: !!el?.closest('[data-window-strip]'), ring: !!el && getComputedStyle(el).outlineStyle === 'solid' && parseFloat(getComputedStyle(el).outlineWidth) >= 2 };
       }));
     }
     return out;
@@ -249,10 +247,12 @@ test('Tab, from a fresh load: Skip to the list, then the strip, a dimmed arrow s
   const cold = await ctx.newPage();
   await cold.goto(world.url);
   await cold.locator('.pn-inbox .ib-main').waitFor();
-  const first = await stops(cold, 3);
+  const first = await stops(cold, 5);
   expect(first[0]!.label).toBe('Skip to the list');
   expect(first[1]!.label).toMatch(/^Toggle Sidebar/);
-  expect(first[2]!.inStrip).toBe(false);
+  expect(first.slice(2, 4).map(({ label }) => label)).toEqual(['Search', 'New thread']);
+  expect(first[4]!.inStrip).toBe(false);
+  await expect(cold.getByRole('heading', { level: 1 })).toHaveText('Inbox');
   await cold.close();
   // Reloaded with a page behind it: Back takes its stop, Forward (dimmed) does not.
   const page = await ctx.newPage();
@@ -263,9 +263,10 @@ test('Tab, from a fresh load: Skip to the list, then the strip, a dimmed arrow s
   await page.locator('.pn-inbox .ib-main').waitFor();
   await expect(page.locator('[data-window-strip] [data-history-back]')).toBeEnabled();
   await expect(page.locator('[data-window-strip] [data-history-forward]')).toBeDisabled();
-  const names = await stops(page, 4);
-  expect(names.map(({ label }) => label).slice(0, 3)).toEqual(['Skip to the list', expect.stringMatching(/^Toggle Sidebar/), 'Back']);
-  expect(names[3]!.inStrip).toBe(false);
+  const names = await stops(page, 6);
+  expect(names.map(({ label }) => label).slice(0, 5)).toEqual(['Skip to the list', expect.stringMatching(/^Toggle Sidebar/), 'Back', 'Search', 'New thread']);
+  expect(names.slice(1, 5).every(({ ring }) => ring)).toBe(true);
+  expect(names[5]!.inStrip).toBe(false);
   await page.mouse.move(900, 600);
   const before = await state(page);
   await page.keyboard.press('ControlOrMeta+b');
@@ -273,6 +274,70 @@ test('Tab, from a fresh load: Skip to the list, then the strip, a dimmed arrow s
   await page.keyboard.press('ControlOrMeta+b');
   await expect.poll(() => state(page)).toBe(before);
   await page.close();
+});
+
+/** Nothing of the page is drawn in the bar's row, the bar's buttons are apart and whole, and nothing runs past the window. */
+const barIsClear = (page: Page) =>
+  page.evaluate(() => {
+    const strip = document.querySelector<HTMLElement>('[data-window-strip]')!;
+    const row = strip.getBoundingClientRect();
+    const buttons = [...strip.querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0);
+    const under = [...document.querySelectorAll<HTMLElement>('.ib-main :is(button, a[href], input, h1, h2)')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 2 && r.height > 2 && r.right > 0 && el.checkVisibility({ visibilityProperty: true }) && r.top < row.bottom - 0.5 && r.bottom > row.top + 0.5;
+    });
+    return {
+      under: under.map((el) => el.getAttribute('aria-label') ?? el.textContent!.trim().slice(0, 40)),
+      apart: buttons.every((r, i) => r.right <= innerWidth && (i === 0 || r.left >= buttons[i - 1]!.right)),
+      sideways: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+
+test('a project\'s list, a thread with the list hidden, a pull request\'s page and the tour, light and dark, at 1900, 1024 and 390, and Desktop at 600: the page is under the bar', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const shots = join(repo, '.local/proof/window-bar');
+  mkdirSync(shots, { recursive: true });
+  const { projects } = (await (await fetch(`${new URL(world.url).origin}/api/inbox/projects`)).json()) as { projects: { id: string }[] };
+  const screens = [
+    ['project', `#project=${projects[0]!.id}`, '.ib-lhead'],
+    ['thread', `#thread=${world.thread}`, '.ib-phead'],
+    ['pull-request', '#reviews&stack=none&layer=none', '.ib-prreview .ib-vhead'],
+    ['tour', '#tour=2', '[data-tour-bar]'],
+  ] as const;
+  for (const scheme of ['light', 'dark'] as const) {
+    for (const width of [1900, 1024, 390]) {
+      const small = width === 390;
+      const context = await browser.newContext({ viewport: { width, height: small ? 844 : 1000 }, colorScheme: scheme, reducedMotion: 'reduce', isMobile: small, hasTouch: small });
+      await context.route((url) => !['127.0.0.1', 'localhost'].includes(url.hostname), (route) => route.abort());
+      for (const [name, hash, head] of screens) {
+        const page = await context.newPage();
+        await page.goto(`${world.url}${hash}`);
+        await page.locator(head).first().waitFor();
+        await page.waitForTimeout(700);
+        const where = `${name}-${scheme}-${width}`;
+        if (name === 'thread' && !small) {
+          await page.locator('.ib-listcol [role="separator"][aria-label="List width"]').focus();
+          await page.keyboard.press('Enter');
+          await expect(page.locator('.ib-listcol .ib-lhead')).toBeHidden();
+          await page.waitForTimeout(400);
+        }
+        await page.screenshot({ path: join(shots, `${where}.png`) });
+        if (small) await expect(page.locator('[data-window-strip]'), where).toHaveCount(0);
+        else expect(await barIsClear(page), where).toEqual({ under: [], apart: true, sideways: false });
+        await page.close();
+      }
+      await context.close();
+    }
+  }
+  const desktop = await browser.newContext({ viewport: { width: 600, height: 800 }, colorScheme: 'light', reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 PlannotatorDesktop/0.1.0' });
+  await desktop.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }));
+  const page = await desktop.newPage();
+  await page.goto(world.url);
+  await page.locator('.ib-listcol [data-thread-id]').first().waitFor();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shots, 'desktop-light-600.png') });
+  expect(await page.locator('[data-window-strip] button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')))).toEqual([expect.stringMatching(/^Toggle Sidebar/), 'Back', 'Forward']);
+  await desktop.close();
 });
 
 test('a phone keeps the button in its list head and draws no strip', async ({ browser }) => {

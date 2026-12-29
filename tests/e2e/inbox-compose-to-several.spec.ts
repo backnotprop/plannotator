@@ -317,7 +317,7 @@ test.describe('four agents, then eight', () => {
     await page.goto(live().url);
     const drafted = () => page.evaluate(async () => ((await (await fetch('/api/inbox/drafts')).json()) as { drafts: { body: string }[] }).drafts.map((draft) => draft.body));
     const words = 'Write down which berths the scheduler skips.';
-    await page.locator('.ib-side [data-open-compose]').first().click();
+    await page.locator('[data-window-strip] [data-open-compose]').first().click();
     const dialog = page.locator('dialog[data-compose]');
     const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
     await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
@@ -359,7 +359,7 @@ function fourThenEight(width: number, height: number): void {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.goto(live().url);
-    await page.locator('.ib-side [data-open-compose]').first().click();
+    await page.locator('[data-window-strip] [data-open-compose]').first().click();
     const dialog = page.locator('dialog[data-compose]');
     const to = dialog.locator('.ib-cp-tobtn').first();
     await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
@@ -443,7 +443,7 @@ test.describe('a new session in To', () => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
       await page.goto(live().url);
-      await page.locator('.ib-side [data-open-compose]').first().click();
+      await page.locator('[data-window-strip] [data-open-compose]').first().click();
       const dialog = page.locator('dialog[data-compose]');
       const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
       await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
@@ -568,7 +568,7 @@ test.describe('twins in two worktrees', () => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.goto(live().url);
-    await page.locator('.ib-side [data-open-compose]').first().click();
+    await page.locator('[data-window-strip] [data-open-compose]').first().click();
     const dialog = page.locator('dialog[data-compose]');
     const to = dialog.locator('.ib-cp-tobtn').first();
     await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });

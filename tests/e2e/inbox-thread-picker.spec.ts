@@ -143,7 +143,8 @@ test('an archived thread is offered after the open ones and picks as a grey ment
   await rowButton(page, threads.cookie).click({ button: 'right' });
   await page.locator('[data-row-action="archive"]').click();
   await expect(page.locator('[data-inbox-toast]')).toContainText('Archived');
-  await page.locator('[data-list-refresh]').click();
+  await page.locator('.ib-listcol .ib-lhead').hover();
+  await page.locator('[data-view-refresh]').click();
   await expect(rowButton(page, threads.cookie)).toHaveCount(0);
   const field = await openReply(page, true);
   await field.fill('');
