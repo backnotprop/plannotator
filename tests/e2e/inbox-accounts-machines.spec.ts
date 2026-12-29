@@ -235,7 +235,7 @@ test('Settings: one block per machine, this one first, each with its own list', 
   await context.close();
 });
 
-test('a login in use on a linked machine says so on both machines, and no address or account id crosses', async ({ browser }) => {
+test('a login in use on a linked machine says so on both machines, and nothing from the login's own file crosses', async ({ browser }) => {
   test.setTimeout(120_000);
   const noteOf = (page: Page, machineName: string, account: RegExp) => rowOf(page, machineName).locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: account }) }).locator('.ib-acct-on');
   const { context, page } = await desktop(browser);
