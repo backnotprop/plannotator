@@ -37,6 +37,7 @@
  * thread's ⋯ sheet on a phone, and the row menu and hover action elsewhere.
  */
 
+import { DONE_ITEMS, doneAction, type DoneAction } from './doneMenu';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { watchListShift } from './rowSwipeShift';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
@@ -45,7 +46,6 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 export const SWIPE_READ_LABEL = 'Mark read';
 /** On a read row, the hover action's own word. */
 export const SWIPE_UNREAD_LABEL = 'Mark unread';
-export const SWIPE_ARCHIVE_LABEL = 'Archive';
 
 /** The finger moves this far before the swipe is decided either way. */
 export const SWIPE_DECIDE_PX = 10;
@@ -79,19 +79,21 @@ const REDUCED_MS = 140;
 const FADE_IN_MS = 200;
 
 export type SwipeLead = 'read' | 'mark-unread';
-export type SwipeAction = SwipeLead | 'archive';
+export type SwipeAction = SwipeLead | DoneAction;
 
 export interface RowSwipeActions {
   /** The right swipe (under the row's left edge): Mark read (Quiet), Mark unread, or none. */
   lead: SwipeLead | null;
-  /** The left swipe: Archive, or none. */
-  trail: 'archive' | null;
+  /** The left swipe: Done, Not done on a row in Done, or none. */
+  trail: DoneAction | null;
+  /** The row keeps its place in this list (All): it springs back instead of sliding away. */
+  stays?: boolean;
 }
 
 /**
  * What a row's swipes do: the right swipe is the row's hover action (InboxList.tsx `RowWithAction`): Mark unread on
  * a read row (`canMarkUnread`), else Mark read where it is offered (`offersRowMarkRead`); the left swipe is the row
- * menu's Archive, on a row not archived already (rowMenu.ts). An archived row shown in place has neither.
+ * menu's Done or Not done (doneMenu.ts). An archived row shown in place has neither.
  */
 export function rowSwipeActions(
   row: InboxListRow,
@@ -100,7 +102,7 @@ export function rowSwipeActions(
 ): RowSwipeActions {
   const unread = can.markUnread && canMarkUnread(row);
   const read = !unread && can.markRead && offersRowMarkRead(row, drawn);
-  return { lead: unread ? 'mark-unread' : read ? 'read' : null, trail: row.resolved_at === null ? 'archive' : null };
+  return { lead: unread ? 'mark-unread' : read ? 'read' : null, trail: doneAction(row) };
 }
 
 /** Once the finger has moved (`dx`, `dy` from where it went down): wait, a swipe, or the page's (a scroll). */
@@ -418,7 +420,9 @@ export function attachRowSwipe(body: HTMLElement, layer: HTMLElement, options: R
     if (c.actions.lead) layer.dataset.lead = c.actions.lead;
     else delete layer.dataset.lead;
     lead?.setAttribute('aria-label', `${c.actions.lead === 'mark-unread' ? SWIPE_UNREAD_LABEL : SWIPE_READ_LABEL}: ${title}`);
-    trail?.setAttribute('aria-label', `${SWIPE_ARCHIVE_LABEL}: ${title}`);
+    if (c.actions.trail) layer.dataset.trail = c.actions.trail;
+    else delete layer.dataset.trail;
+    trail?.setAttribute('aria-label', `${DONE_ITEMS[c.actions.trail ?? 'done'].label}: ${title}`);
   };
 
   /** Takes the layer for a row (another row holding it goes to rest at once). */
@@ -480,11 +484,17 @@ export function attachRowSwipe(body: HTMLElement, layer: HTMLElement, options: R
   };
 
   const runTrail = (c: Current, velocity: number, tap = false) => {
-    if (!c.actions.trail) return close(velocity, !tap);
+    const action = c.actions.trail;
+    if (!action) return close(velocity, !tap);
     setOpen(false);
+    if (c.actions.stays) {
+      c.spring.to(0, velocity, { bounce: !tap, done: () => rest(c) });
+      options.onAction(c.id, action);
+      return;
+    }
     const face = c.face;
     const written = Promise.resolve()
-      .then(() => options.onAction(c.id, 'archive'))
+      .then(() => options.onAction(c.id, action))
       .catch(() => {});
     const back = () => {
       // The list takes the row away as the archive starts (archiveLeave.ts); a row still here once the write has

@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { leaveRecentView, recentViewShown } from '../listRecentView';
+import { filterViewShown, leaveFilterView } from '../listFilter';
 import { leaveSentView, sentViewShown } from '../listSentView';
 import type { Route } from './route';
 import { listPlaceOf } from './useListView';
@@ -43,13 +44,13 @@ export function escapeOwnedElsewhere(from: Element | null): boolean {
 }
 
 /**
- * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): Recent
- * activity's view goes, or Last sent's. Not while something else may own the key or used it already, and not on a
+ * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): the
+ * open view (Priority, Recent, Not seen, Done, Last sent) goes back to All. Not while something else may own the key or used it already, and not on a
  * held key's repeats (the press that closed a thread runs on no further). Focus that the swap back to the groups would
  * drop goes to the same thread's row where they draw it, else to the filter button.
  */
 export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): void {
-  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
+  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown() || filterViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
   const from = keyTarget(event);
   if (escapeOwnedElsewhere(from)) return;
@@ -57,7 +58,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   const column = from?.closest('.ib-listcol') ?? null;
   const row = from?.closest('[data-thread-id]')?.getAttribute('data-thread-id') ?? null;
   // Drawn now, so focus can follow before the frame paints.
-  flushSync(() => (leaveRecentView(), leaveSentView()));
+  flushSync(() => (leaveRecentView(), leaveSentView(), leaveFilterView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
   if (row) bringRow(column.querySelector('.ib-lbody')!, row);
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.

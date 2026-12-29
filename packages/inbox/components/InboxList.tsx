@@ -29,8 +29,7 @@ import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
 import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
-import { RowPlace } from './rowWriters';
-import { listParts, PartHead } from '../priorityView/parts';
+import { RowPlace } from './rowWriters'; import { listParts, PartHead } from '../priorityView/parts';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -758,8 +757,7 @@ export function InboxList(props: InboxListProps) {
   );
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
-  }, [flat]);
-  const parts = useMemo(() => (flat ? listParts(flat.rows, props.sort) : []), [flat, props.sort]);
+  }, [flat]); const parts = useMemo(() => (flat ? listParts(flat.rows, props.sort) : []), [flat, props.sort]);
   // List draws the Snoozed and Done bands folded, under the rows. Agents keeps Done rows under their agent.
   const listBands = visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed'));
   // The rows as data, for what steps through the list or asks what is in it (listRows.ts).
@@ -1025,7 +1023,7 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? props.sort?.since : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
           <div data-list-lead="" aria-hidden="true" />
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.

@@ -131,8 +131,6 @@ export interface ListFilter {
   priority?: boolean;
   /** The Done list is on (held.ts `doneSections`): a view, as Priority is. */
   done?: boolean;
-  /** All was picked, so the list does not open on Priority. */
-  all?: boolean;
   /** The list Not seen, Priority or Done was turned on in (`listPlaceOf`): in any other they are off. */
   viewIn?: string;
   /** Tag ids; empty: every thread. */
@@ -312,10 +310,12 @@ function safeGet(): string | null {
 
 /** The filter with none of Not seen, Priority and Done on. */
 export function withoutView(filter: ListFilter): ListFilter {
-  if (!filter.notSeen && !filter.priority && !filter.done && !filter.all) return filter;
-  const { priority: _, done: __, viewIn: ___, all: ____, ...rest } = filter;
+  if (!filter.notSeen && !filter.priority && !filter.done) return filter;
+  const { priority: _, done: __, viewIn: ___, ...rest } = filter;
   return { ...rest, notSeen: false };
 }
+
+export const filterViewShown = (): boolean => withoutView(read()) !== read();
 
 /** Not seen, Priority or Done goes, the picks and the cookie as they are. */
 export function leaveFilterView(): void {
@@ -362,7 +362,7 @@ export function useListFilter(remember = true): [ListFilter, (next: ListFilter) 
 /** The filter of the list at `place` (null: no list on screen); a view turned on in another list is off, and ends. */
 export function useListFilterAt(place: string | null): [ListFilter, (next: ListFilter) => void] {
   const [filter, write] = useListFilter();
-  const away = (filter.notSeen || filter.priority === true || filter.done === true || filter.all === true) && filter.viewIn !== place;
+  const away = (filter.notSeen || filter.priority === true || filter.done === true) && filter.viewIn !== place;
   useEffect(() => {
     if (away) leaveFilterView();
   }, [away]);

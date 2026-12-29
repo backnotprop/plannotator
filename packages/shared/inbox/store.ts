@@ -241,6 +241,7 @@ import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef }
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes, type InboxSnoozeBacks } from "./snoozes";
 import { compareRanked } from "@plannotator/core/inbox-priority";
+import { readInboxDoneMarks, writeInboxDoneMarks, type InboxDoneRecord } from "./done-marks";
 import { checkInboxPriorityRestore, INBOX_PRIORITY_NOT_YOURS, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
@@ -1847,6 +1848,8 @@ export class InboxStore {
    * never carries it (the server's list model does).
    */
   private priorityState: InboxPriorityState = { threads: [], off: [], items: [], added: [] };
+  /** The person's Done and Not done (done-marks.ts), by thread: a file outside the event log. */
+  private doneMarks: ReadonlyMap<string, InboxDoneRecord> = new Map();
   /** The last `priorityRanking()`: every list read asks for it, and only a store line, the Priority file or a snooze moves it. */
   private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
   /** `priorityState.added` by thread. */
@@ -2256,6 +2259,7 @@ export class InboxStore {
       this.loadArtifactPins();
       this.loadSnoozes();
       this.loadPriority();
+      this.loadDoneMarks();
       this.loadThreadTags();
     }
     if (Number.isFinite(this.cache.limits.maxThreads) || Number.isFinite(this.cache.limits.maxBytes)) {
@@ -3789,6 +3793,37 @@ export class InboxStore {
     const iso = (at: string | null) => (at === null ? null : new Date(at).toISOString());
     this.commitPerson(threadId, { at: iso(restore.at), off_at: iso(restore.off_at) });
     return before;
+  }
+
+  private loadDoneMarks(): void {
+    this.doneMarks = new Map([...readInboxDoneMarks(this.dir)].filter(([id]) => this.isThreadRoot(id)));
+  }
+
+  /** The person's Done or Not done on the thread (done-marks.ts writes both), or null. */
+  doneMark(threadId: string): InboxDoneRecord | null {
+    return this.doneMarks.get(threadId) ?? null;
+  }
+
+  /** `at`: an earlier mark's own time (Undo). Writes no store line; the windows and linked machines read the list again, as for a pin. */
+  setDoneMark(threadId: string, mark: Omit<InboxDoneRecord, "at"> | null, at = this.now().toISOString()): void {
+    const marks = new Map(this.doneMarks);
+    if (mark) marks.set(threadId, { ...mark, at });
+    else marks.delete(threadId);
+    writeInboxDoneMarks(this.dir, marks);
+    this.doneMarks = marks;
+    this.pinsChanged();
+  }
+
+  /** The standing Mark read closed a question that has not been replaced since. */
+  readClosedQuestions(threadId: string): boolean {
+    const root = this.messages.get(threadId);
+    return !!root && this.threadMessages(threadId).some((m) => m.author.kind === "agent" && this.questionRecords(m.id).some((q) => !q.superseded_by && this.closedByThisRead(q, root)));
+  }
+
+  /** When the plan that waits on the person in the thread was sent; null when none does. */
+  waitingPlanAt(threadId: string): string | null {
+    const plan = inboxPlanWaiting(this.threadMessages(threadId), isInboxNote);
+    return plan ? (this.messages.get(plan.message_id)?.created_at ?? null) : null;
   }
 
   /** A thread's reply draft was saved or deleted: its row's `unsent` (and section) changed with no store line. */
@@ -11832,6 +11867,7 @@ export class InboxStore {
     if (held(this.artifactPinList)) this.loadArtifactPins();
     if (held(this.snoozeList) || [...gone].some((id) => this.snoozeBackAt.has(id))) this.loadSnoozes();
     if (held(this.priorityState.threads) || held(this.priorityState.off) || held(this.priorityState.items) || held(this.priorityState.added)) this.loadPriority();
+    if ([...gone].some((id) => this.doneMarks.has(id))) this.loadDoneMarks();
     if ([...gone].some((id) => this.threadTagMarks.has(id))) this.loadThreadTags();
   }
 

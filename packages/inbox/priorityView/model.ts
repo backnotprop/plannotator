@@ -43,14 +43,14 @@ export function withOwnAdds(held: PriorityEntries, now: PriorityEntries): Priori
 
 /**
  * The sections with only Priority's rows. A folded band's row is drawn in its own section: this view has no bands.
- * A done thread is not in it, unless the person added it.
+ * A done thread is not in it, unless the person added it (since their Done, where they moved it there).
  */
 export function prioritySections(sections: readonly InboxListSection[], now: PriorityEntries, held: PriorityEntries): InboxListSection[] {
   const out: InboxListSection[] = [];
   const folded: InboxListRow[] = [];
   const done = new Set(doneRowsOf(sections));
   for (const section of sections) {
-    const threads = section.threads.filter((row) => waitsHere(row, section.id) || inPriority(row, now, held) && (!done.has(row) || (now.get(row.thread_id) ?? held.get(row.thread_id))?.added !== undefined));
+    const threads = section.threads.filter((row) => waitsHere(row, section.id) || inPriority(row, now, held) && (!done.has(row) || ((now.get(row.thread_id) ?? held.get(row.thread_id))?.added ?? '') > (row.done?.marked_at ?? '')));
     if (foldedBand(section.id)) folded.push(...threads);
     else out.push({ ...section, threads });
   }

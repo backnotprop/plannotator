@@ -31,10 +31,10 @@ export const inboxThreadShortcuts = defineShortcutScope({
     // second key of G B (Go to the Board), so a G that lapsed would turn into a snooze; H is the approval's fallback.
     archive: {
       // App.tsx, beside E: the row the keyboard is on, else the open thread; Z undoes, as the toast's Undo.
-      description: 'Archive',
+      description: 'Done',
       bindings: ['Shift+E'],
       section: 'List',
-      hint: 'The row the keyboard is on, else the open thread. Z undoes.',
+      hint: 'The row the keyboard is on, else the open thread. In Done: Not done. Z undoes.',
       preventDefault: true,
       displayOrder: 5.1,
     },

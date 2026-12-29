@@ -4026,8 +4026,8 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 .ib-swa-trail { justify-content: flex-end; }
 .ib-swa-in { display: flex; align-items: center; justify-content: center; width: 96px; flex: none; }
 .ib-swa-v { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; line-height: 1.2; white-space: nowrap; }
-.ib-swa-lead .ib-swa-v { display: none; }
-.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"] { display: flex; }
+.ib-swa .ib-swa-v { display: none; }
+.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"], .ib-swl[data-trail="done"] .ib-swa-trail .ib-swa-v[data-v="done"], .ib-swl[data-trail="not-done"] .ib-swa-trail .ib-swa-v[data-v="not-done"] { display: flex; }
 .ib-swa-v svg { transition: scale 150ms ease-out; }
 .ib-swl[data-armed] .ib-swa-v svg { scale: 1.15; }
 /* The right swipe's look (Quiet): a calm neutral tint, quieter than Archive's. */
@@ -11599,7 +11599,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* `archive`: Archive is in the thread's ⋯ sheet. `send`: "Send to…". The words it drops stay as hidden text, so
    the name is whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes the reply), as it
    does with `archive` when Archive was all it held. */
-.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+.ib-footrow[data-fit~="done"] [data-ended-done], .ib-footrow[data-fit~="done"] .ib-footended[data-done-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
 .ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 /* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
    before 17.4 drops. */
@@ -13718,8 +13718,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-tslot-sub { font-weight: 400; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tslot[data-hot] { background: color-mix(in srgb, var(--primary) 18%, var(--popover)); }
 .ib-tslot[data-hot] .ib-tslot-ic { background: var(--primary); color: var(--primary-foreground); }
-.ib-tslot[data-thread-place="archive"][data-hot] { background: color-mix(in srgb, var(--destructive) 15%, var(--popover)); }
-.ib-tslot[data-thread-place="archive"][data-hot] .ib-tslot-ic { background: var(--destructive); color: oklch(0.98 0 0); }
 .ib-tslot[data-refused] { color: var(--muted-foreground); }
 .ib-tslot[data-refused] .ib-tslot-ic { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {

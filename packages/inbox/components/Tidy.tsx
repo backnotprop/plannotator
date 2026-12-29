@@ -377,7 +377,7 @@ export function TidyMenu({
                 )}
                 {markAllRead && (
                   <Menu.Item className="ib-pmi" label="Mark all as read" disabled={markAllRead.disabled} data-list-mark-all-read="" onClick={markAllRead.onClick}>
-                    <Icon name="checkCircle" size={15} />
+                    <Icon name="mailOpen" size={15} />
                     Mark all as read
                   </Menu.Item>
                 )}

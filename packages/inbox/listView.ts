@@ -104,6 +104,8 @@ export interface ListSort {
   priority?: ReadonlyMap<string, PriorityInfo>;
   /** Priority's rows below the ranked ones: those waiting under two weeks, then the older. */
   waiting?: (row: InboxListRow) => 'waiting' | 'old' | null;
+  /** Priority: when each row below the ranked ones began to wait, the time it shows; empty for a ranked one. */
+  since?: (row: InboxListRow) => string;
   /** All: no folded band, Shipping's rows by their time too. */
   whole?: boolean;
 }

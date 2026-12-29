@@ -5,7 +5,7 @@
  */
 
 import { beforeDrafts } from '../data/apply/draft';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useCoordinatorListIds, withoutCoordinators } from '../coordinator/coordinatorStore';
 import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
@@ -24,7 +24,6 @@ import { broughtSections, curatedShown } from '../super/quietList';
 import { useRecentActivity } from '../listFilterRecent';
 import { recentViewSections, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
-import { anyInPriority } from '../priorityView/model';
 import { useInPriority, usePriorityView } from '../priorityView/usePriorityView';
 import { useRecentActs } from '../recentActs';
 import { listCovered } from './focus';
@@ -130,17 +129,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // The list's filter (listFilter.ts): this browser's picks; on a project's page its Project picks step aside, on a
   // tag's list its Tag picks. The day is in the keys so Today and the last N days move on at midnight.
   const viewPlace = listPlaceOf(route);
-  const [picksKept, setListFilter] = useListFilterAt(viewPlace);
+  const [listFilterPicks, setListFilter] = useListFilterAt(viewPlace);
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
-  // The list opens on Priority, or on All with nothing in it: decided once each time it is opened.
-  const opens = useRef<{ place: string | null; priority: boolean }>({ place: null, priority: false });
-  if (viewPlace === null) opens.current = { place: null, priority: false };
-  else if (latest && opens.current.place !== viewPlace) opens.current = { place: viewPlace, priority: anyInPriority(latestGroups, latest.ranking, filterList) };
-  const onPriority = opens.current.priority && !recentView && !sentView && !picksKept.notSeen && !picksKept.done && !picksKept.priority && !picksKept.all;
-  const listFilterPicks = useMemo(() => (onPriority ? { ...picksKept, priority: true, viewIn: viewPlace ?? '' } : picksKept), [picksKept, onPriority, viewPlace]);
   const listFilterScoped = listProject !== null;
   const listFilterDay = localDay(Date.now());
   // Until the list is read its tags are not known: the Tag picks hold (no moment of unfiltered rows).

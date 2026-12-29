@@ -56,10 +56,10 @@ function asRead(row: InboxListRow): InboxListRow {
   return quiet;
 }
 
-/** All: every thread in its own section, the snoozed and the finished too, so one run draws them by their time. */
+/** All: every thread in its own section, the finished too, so one run draws them by their time. The snoozed keep their folded band under it. */
 export function allSections(sections: readonly InboxListSection[]): InboxListSection[] {
-  const folded = sections.filter((section) => foldedBand(section.id)).flatMap((section) => (section.id === INBOX_DONE_BAND.id ? section.threads.map(asRead) : section.threads));
-  return sections.filter((section) => !foldedBand(section.id)).map((section) => ({ ...section, threads: [...section.threads, ...folded.filter((row) => row.section === section.id)] }));
+  const folded = sections.filter((section) => section.id === INBOX_DONE_BAND.id).flatMap((section) => section.threads.map(asRead));
+  return sections.filter((section) => section.id !== INBOX_DONE_BAND.id).map((section) => ({ ...section, threads: [...section.threads, ...folded.filter((row) => row.section === section.id)] }));
 }
 
 /** The Done list's order (listView.ts `ListSort.by`): when each ended. */
@@ -413,10 +413,14 @@ function soonestBack(left: InboxListRow, right: InboxListRow): number {
  */
 export function settleThread(shown: readonly InboxListSection[], latest: readonly InboxListSection[], threadId: string): InboxListSection[] {
   const next = rowsById(latest).get(threadId);
-  if (!next) return shown.map((section) => ({ ...section }));
+  return next ? settleRow(shown, next) : shown.map((section) => ({ ...section }));
+}
+
+/** One row put where its own state places it, the rest of the list held. */
+export function settleRow(shown: readonly InboxListSection[], next: InboxListRow): InboxListSection[] {
   const place = groupOf(next);
   return shown.map((section) => {
-    const threads = section.threads.filter((row) => row.thread_id !== threadId);
+    const threads = section.threads.filter((row) => row.thread_id !== next.thread_id);
     if (section.id !== place) return { ...section, threads };
     const at = threads.findIndex((row) => orderOf(place)(next, row) < 0);
     threads.splice(at < 0 ? threads.length : at, 0, next);

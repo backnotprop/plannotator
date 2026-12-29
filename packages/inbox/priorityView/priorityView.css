@@ -67,6 +67,8 @@
 
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-rk-open::before { inset: -14px -8px; }
+  /* In line with the rows below, which the phone draws at 16px. */
+  .ib-listcol:not([data-picking]) .ib-nrow.ib-rk { --ib-rk-in: 16px; }
 }
 @container ib-rk-list (max-width: 620px) {
   .ib-rk-more { grid-template-columns: minmax(0, 1fr); gap: 4px; }

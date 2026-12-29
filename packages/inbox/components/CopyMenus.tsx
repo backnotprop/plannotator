@@ -10,6 +10,7 @@ import { isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
+import { DONE_ITEMS, type DoneAction } from '../doneMenu';
 import { Icon, type IconName } from '../icons';
 import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
@@ -345,7 +346,7 @@ export function ThreadMore(
     markRead?: () => void;
     canMarkRead?: boolean;
     markUnread?: () => void;
-    archive?: { archived: boolean; onToggle: () => void };
+    archive?: { archived: boolean; onToggle: () => void; done?: { action: DoneAction; onPick: () => void } };
     snooze?: ThreadSnoozeProps;
     /** H (Thread.tsx): each new request opens the menu at Snooze's times. */
     snoozeRequest?: number;
@@ -711,6 +712,12 @@ export function ThreadMore(
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
+                    {archive.done && (
+                      <Menu.Item className="ib-pmi" label={DONE_ITEMS[archive.done.action].label} onClick={archive.done.onPick} data-thread-done-item={archive.done.action}>
+                        <Icon name={DONE_ITEMS[archive.done.action].icon} size={15} />
+                        {DONE_ITEMS[archive.done.action].label}
+                      </Menu.Item>
+                    )}
                     <Menu.Item
                       className="ib-pmi"
                       label={archive.archived ? 'Unarchive thread' : 'Archive thread'}

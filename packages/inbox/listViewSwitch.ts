@@ -73,8 +73,10 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
-  const rest = withoutView(source.filter);
-  source.onChange(next === null || next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next ?? 'all']: true, viewIn: place } : rest);
+  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true) || (next === 'done') !== (source.filter.done === true)) {
+    const rest = withoutView(source.filter);
+    source.onChange(next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next]: true, viewIn: place } : rest);
+  }
   if (next === 'notSeen') {
     notSeenTurns += 1;
     for (const listener of [...listeners]) listener();
