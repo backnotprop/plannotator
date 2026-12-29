@@ -6,16 +6,17 @@
  *
  * In Chromium and WebKit. HANDS_SHOTS: where to keep pictures.
  */
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { expect, test, type Browser, type Page } from './inbox-test';
-import { base, binary, computer, stopComputers, type Computer } from './linked-computers';
+import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
 import { finger, png } from './phone-touch';
 
 const shots = process.env.HANDS_SHOTS;
 const FILES = ['walkthrough.mp4', 'orders.png', 'broken.mp4', 'page.png'];
 let laptop: Computer;
+let studio: Computer;
 let claude: SimAgent;
 let project = '';
 
@@ -24,6 +25,8 @@ test.use({ actionTimeout: 20_000 });
 
 test.beforeAll(async () => {
   laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
+  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' });
+  await link(studio, laptop);
   project = scratchProject(join(laptop.root, 'code'), 'harbor');
   copyFileSync(resolve(__dirname, '../../packages/inbox/tour/content/film-clip.mp4'), join(project, 'walkthrough.mp4'));
   // A film by its first bytes, and nothing to play.
@@ -187,3 +190,76 @@ test('the file changes while a comment is written: once saved, the picture it is
   await expect.poll(() => image.getAttribute('src')).not.toBe(src);
   await page.context().close();
 });
+
+for (const where of ['its own computer', 'a linked computer'] as const)
+  test(`${where}: a file that changes just after a comment was saved on it: the picture and the film stay, a text takes the newer words and keeps the comment`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    const folder = scratchProject(join(laptop.root, 'code', on === laptop ? 'after-one' : 'after-two'), 'harbor');
+    const [shot, film, plan] = ['orders.png', 'walkthrough.mp4', 'plan.md'].map((name) => join(folder, name)) as [string, string, string];
+    const text = (berths: string) => `# Plan\n\nThe crane stops at noon.\n\nWe have ${berths} berths.\n`;
+    writeFileSync(shot, png(1200, 800, [90, 120, 200]));
+    copyFileSync(resolve(__dirname, '../../packages/inbox/tour/content/film-clip.mp4'), film);
+    writeFileSync(plan, text('four'));
+    const sent = (await claude.send({ project_path: folder, subject: 'The orders page', thread: `after ${where}`, body: 'The film and the pages.', attachments: ['walkthrough.mp4', 'orders.png', 'plan.md'] })) as { thread_id: string; message_id: string };
+    const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+    await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
+    const page = await context.newPage();
+    await page.goto(`${base(on)}/#thread=${sent.thread_id}`);
+    const card = (name: string) => page.locator(`.ib-att-t[data-attachment-name="${name}"]`).first();
+    const reply = () => claude.send({ project_path: folder, reply_to: sent.message_id, body: 'I changed it.' });
+    const save = async (said: string) => {
+      await words(page).fill(said);
+      await words(page).press('ControlOrMeta+Enter');
+      await expect(words(page)).toHaveCount(0);
+    };
+
+    await card('orders.png').click({ timeout: 30_000 });
+    const image = viewer(page).locator('[data-lightbox-image]').first();
+    await expect(image).toHaveAttribute('src', /^(?!.*[?&]w=)/);
+    const src = await image.getAttribute('src');
+    const small = await card('orders.png').locator('img').first().getAttribute('src');
+    await comment(page).click();
+    const at = (await image.boundingBox())!;
+    await page.mouse.click(at.x + at.width / 3, at.y + at.height / 2);
+    await save('Move this up.');
+    writeFileSync(shot, png(1200, 800, [220, 90, 60]));
+    await reply();
+    await expect.poll(() => card('orders.png').locator('img').first().getAttribute('src'), { timeout: 40_000 }).not.toBe(small);
+    await page.waitForTimeout(3000);
+    expect(await image.getAttribute('src')).toBe(src);
+    await expect(viewer(page).locator('[data-region-box]')).toHaveCount(1);
+
+    await page.keyboard.press('[');
+    await playable(page);
+    await comment(page).click();
+    const frame = (await viewer(page).locator('[data-video-film]').boundingBox())!;
+    await page.mouse.click(frame.x + frame.width / 3, frame.y + frame.height / 2);
+    await save('Slower here.');
+    // A film changed on disk is another element (its key), under the same address.
+    const video = viewer(page).locator('video');
+    await video.evaluate((v) => void ((v as HTMLElement).dataset.commented = ''));
+    appendFileSync(film, Buffer.from([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65]));
+    await reply();
+    await page.waitForTimeout(6000);
+    await expect(video).toHaveAttribute('data-commented', '');
+    await page.keyboard.press(']');
+    await expect.poll(() => image.getAttribute('src')).not.toBe(src);
+    await page.keyboard.press('[');
+    await playable(page);
+    await expect(video).not.toHaveAttribute('data-commented', '');
+    await viewer(page).locator('[data-lightbox-close]').click();
+
+    await card('plan.md').click();
+    const pane = page.locator('[data-attachment-pane]');
+    await pane.getByText('The crane stops').dblclick({ position: { x: 20, y: 10 } });
+    await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
+    await words(page).fill('Why noon?');
+    writeFileSync(plan, text('five'));
+    await reply();
+    await page.waitForTimeout(3000);
+    await expect(pane.getByText('We have four berths.')).toBeVisible();
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(pane.getByText('We have five berths.')).toBeVisible();
+    await expect(pane.locator('.annotation-highlight')).toHaveCount(1);
+    await context.close();
+  });

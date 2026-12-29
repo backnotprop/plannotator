@@ -286,7 +286,7 @@ export const ImageLightbox: React.FC<{
   const live: LightboxImage = found >= 0 ? list![found]! : gone ? seen.current!.image : list ? list[0]! : { src, alt, section: null };
   // A comment being written stays on the version it was started on.
   const onStage = useRef(live);
-  /** One was saved on a version that is no longer the newest: it stays, with its comment, until a step. */
+  /** One was saved here: its version stays until a step, also when the newer one is heard of only after the save. */
   const [stays, setStays] = useState(false);
   const newer = !sameMedia(live, onStage.current);
   const current = (hasPending || stays) && newer ? onStage.current : live;
@@ -531,7 +531,7 @@ export const ImageLightbox: React.FC<{
       imageRegion: region,
     };
     regions.onAdd(annotation);
-    setStays(newer);
+    setStays(true);
     setPending(null);
     setAnnounced(`Comment ${n} saved.`);
   };
@@ -539,7 +539,7 @@ export const ImageLightbox: React.FC<{
   const saveMoment = (text: string, attachments?: ImageAttachment[], mentions?: readonly string[], quick = false) => {
     if (!moment || !current.writtenSrc) return;
     regions?.onAddMoment?.({ ...moment, src: current.writtenSrc, id: newRegionAnnotationId(), text, ...(attachments?.length ? { attachments } : {}), ...(mentions?.length ? { mentions } : {}), ...(quick ? { quick } : {}) });
-    setStays(newer);
+    setStays(true);
     setMoment(null);
     setAnnounced(`Comment ${wholeHere.length + 1} saved.`);
   };
