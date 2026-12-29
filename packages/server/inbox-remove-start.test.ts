@@ -110,3 +110,14 @@ test("removed while it still starts: Remove waits, and is refused with it still 
     expect([place, stops, !!now.launch!.deleted_at, removed().includes(now.to!.session)]).toEqual([place, stops, stops, stops]);
   }
 }, 60_000);
+
+test("an agent started here that has the words and wrote nothing yet can be removed by its name, like any other", async () => {
+  for (const place of PLACES) {
+    const { message, remove, removed } = await starting(place);
+    await waitFor(`${place}: started`, async () => !!(await message()).launch?.session_ref, 30_000);
+    const { id, to } = await message();
+    b.store.recordDelivery(id, { host: to!.host, session: to!.session });
+    expect(await remove()).toMatchObject({ status: 200, removal: { session: to!.session } });
+    expect([place, removed()]).toEqual([place, [to!.session]]);
+  }
+}, 60_000);
