@@ -124,6 +124,7 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
     const closed = done && row ? setAsideWords([row]) : null;
     showToast({
       ...heldCopy({ icon: 'check' as const, lead: done ? 'Moved to Done' : 'Moved out of Done', phoneLead: done ? 'Done' : 'Not done', name: row ? titleOf(row) : undefined, ...(closed ? { detail: closed } : {}) }, held),
+      about: `done ${threadId}`,
       onUndo: async () => {
         try {
           await madeOrHeld(undoDone(threadId, press));
