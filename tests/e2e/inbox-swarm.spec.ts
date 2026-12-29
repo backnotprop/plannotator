@@ -179,7 +179,7 @@ async function openWindow(page: Page, width: number, height: number, hash = ''):
 
 /** New message to Claude Code and Codex with Swarm pressed; `proof`: the shot before Send. Answers the new thread's id. */
 async function startSwarm(page: Page, words: string, proof?: string): Promise<string> {
-  await page.locator('[data-window-strip] [data-open-compose]').first().click();
+  await page.locator('.ib-side [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn').first();
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });

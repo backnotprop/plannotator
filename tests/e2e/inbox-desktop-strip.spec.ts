@@ -2,11 +2,12 @@
  * Plannotator Desktop's top strip and heading (shell/WindowStrip.tsx, shell/windowStrip.css), in a real browser
  * against the compiled binary, with Desktop's user agent and a Mac's platform:
  *
- *  - the toggle, Back and Forward sit beside the traffic lights' 84 px in the bar across the window's top, Search and
- *    New thread at its right; the headers' own toggles are gone, and the page starts under the bar;
+ *  - the toggle, Back and Forward sit in one strip beside the traffic lights' 84 px, on the heads' line; the headers'
+ *    own toggles are gone, and with the sidebar closed the list's title starts after the strip;
  *  - the heading reads "Plannotator Desktop" on one line, at the sidebar's narrowest too;
  *  - Back and Forward walk the page's history;
- *  - a narrow list column (the sidebar closed, a thread beside it, a 900 px window) keeps ⋯ inside its header;
+ *  - a narrow list column (the sidebar closed, a thread beside it, a 900 px window) keeps ⋯ inside its header and
+ *    moves Search and New thread into ⋯;
  *  - without Desktop's user agent the browser draws its own strip (inbox-window-strip.spec.ts), no heading.
  *
  * Build the binary first (see inbox.spec.ts).
@@ -79,19 +80,18 @@ test('the strip holds the toggle, Back and Forward beside the lights, and the he
   const strip = await rect(page, '.ib-drail');
   const toggle = await rect(page, '.ib-drail .ib-sb-trigger');
   expect(toggle.left).toBeGreaterThanOrEqual(84);
-  expect(Math.abs(toggle.top + toggle.height / 2 - 22)).toBeLessThanOrEqual(1);
-  expect([strip.left, strip.top, strip.width, strip.height]).toEqual([0, 0, 1280, 44]);
-  const compose = await rect(page, '.ib-drail [data-open-compose]');
-  expect(compose.right).toBe(1272);
-  expect(compose.left - (await rect(page, '.ib-drail [data-open-search]')).right).toBe(10);
-  for (const button of ['.ib-drail .ib-sb-trigger', '.ib-drail [aria-label="Back"]', '.ib-drail [aria-label="Forward"]', '.ib-drail [data-open-search]', '.ib-drail [data-open-compose]']) expect(await reachable(page, button)).toBe(true);
-  expect(await page.locator('.ib-sb-trigger:not(.ib-drail *)').evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).length)).toBe(0);
+  expect(Math.abs(toggle.top + toggle.height / 2 - 31)).toBeLessThanOrEqual(1);
+  expect(Math.round(strip.width)).toBe(232);
+  for (const button of ['.ib-drail .ib-sb-trigger', '.ib-drail [aria-label="Back"]', '.ib-drail [aria-label="Forward"]']) expect(await reachable(page, button)).toBe(true);
+  expect(await page.locator('.ib-sb-trigger:not(.ib-drail > *)').evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).length)).toBe(0);
 
   await page.locator('.ib-drail .ib-sb-trigger').click();
   await page.waitForTimeout(500);
   expect(await page.locator('.ib-sb').getAttribute('data-state')).toBe('collapsed');
-  expect((await rect(page, '.ib-drail .ib-sb-trigger')).left).toBe(toggle.left);
-  expect((await rect(page, '.ib-listcol .ib-lhead')).top).toBe(44);
+  const closedStrip = await rect(page, '.ib-drail');
+  const title = await rect(page, '.ib-listcol .ib-lhead h1');
+  expect(title.left).toBeGreaterThanOrEqual(closedStrip.right - 8);
+  expect(Math.abs(title.top + title.height / 2 - 31)).toBeLessThanOrEqual(2);
   await page.close();
 });
 
@@ -123,7 +123,7 @@ test('Back and Forward walk the page history', async () => {
   await page.close();
 });
 
-test('a narrow window: the list header keeps ⋯, and the bar\'s Search and New thread stay whole', async () => {
+test('a narrow list header keeps ⋯ and moves Search and New thread into it', async () => {
   const page = await desktop.newPage();
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page, 'collapsed', 200);
@@ -132,14 +132,11 @@ test('a narrow window: the list header keeps ⋯, and the bar\'s Search and New 
   const head = await rect(page, '.ib-listcol .ib-lhead');
   const more = await rect(page, '.ib-listcol .ib-lhead [data-tidy-menu]');
   expect(more.right).toBeLessThanOrEqual(head.right + 0.5);
-  await expect(page.locator('.ib-listcol .ib-lhead :is([data-open-search], [data-open-compose])')).toHaveCount(0);
-  for (const button of ['[data-open-search]', '[data-open-compose]']) {
-    const box = await page.locator(`.ib-drail ${button}`).evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, right: el.getBoundingClientRect().right }));
-    expect(box.cut, button).toBe(false);
-    expect(box.right, button).toBeLessThanOrEqual(900);
-  }
-  await page.locator('.ib-drail [data-open-search]').click();
-  await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
+  await expect(page.locator('.ib-listcol .ib-lhead .ib-lhead-search')).toHaveCount(0);
+  await page.locator('.ib-listcol .ib-lhead [data-tidy-menu]').click();
+  await expect(page.getByRole('menuitem', { name: 'New thread' })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Search' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.close();
 });
 

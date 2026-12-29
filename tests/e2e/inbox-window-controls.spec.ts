@@ -4,11 +4,11 @@
  * `--pn-window-controls-width` and `-height` on `:root` (health says
  * `window_controls: 2`), and reads `--pn-window-controls-center-y` to place them.
  *
- *  - Set: the page and the sidebar's first row clear the height, the bar's buttons
- *    clear the width (at a phone's width the header does), and a full-window layer
- *    clears the height.
- *  - Set: the bar's buttons are on the line `--pn-window-controls-center-y` names,
- *    whatever the sidebar does.
+ *  - Set: the sidebar's first row clears the height, a header against the
+ *    window's left edge clears the width (sidebar collapsed, peeking, a phone's
+ *    width), and a full-window layer clears the height.
+ *  - Set: the toggle, the list's title and the thread toolbar share one line, the
+ *    one `--pn-window-controls-center-y` names, whatever the sidebar does.
  *  - Blank header space drags and every control a pointer can reach does not.
  *    Headless Chromium does not report drag regions, so `dragAt` works them out
  *    the way Blink does: each visible box in layout order, a later one over an
@@ -30,8 +30,8 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 const shots = resolve(process.env.PLANNOTATOR_WINDOW_CONTROLS_SHOTS ?? join(repo, '.local/proof/window-controls'));
 const W = 78;
 const H = 46;
-/** The window's bar: 44 px, or the host's height where that is more. The page starts under it. */
-const BAR = 44;
+/** The window strip: 46 px tall, level with the panel's heads, 8 px down. */
+const STRIP_BOTTOM = 54;
 
 let world: ControlsWorld;
 let context: BrowserContext;
@@ -139,12 +139,12 @@ async function bandDrags(on: Page, from = W): Promise<boolean> {
   return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [from + 40, H / 2]);
 }
 
-/** Where the bar's left buttons end while a pointer reaches its sidebar button; null while a layer hides or covers it. */
+/** The window strip's right edge while a pointer reaches its sidebar button; null while a layer hides or covers it. */
 const stripRight = (on: Page) =>
   on.locator('[data-window-strip]').evaluate((el) => {
     const trigger = el.querySelector('.ib-sb-trigger')!.getBoundingClientRect();
     const hit = document.elementFromPoint(trigger.left + trigger.width / 2, trigger.top + trigger.height / 2);
-    return hit && el.contains(hit) ? el.querySelector('.ib-drail-nav')!.getBoundingClientRect().right : null;
+    return hit && el.contains(hit) ? el.getBoundingClientRect().right : null;
   });
 
 /** Whether Tab, from wherever focus is, lands on a window strip button within a full lap of the page's controls. */
@@ -222,24 +222,24 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the panel's top, 46 px, as `.ib-lhead` below.
-  expect((await boxOf(page, '.ib-dh')).top).toBe(BAR);
+  // Drafts has the Inbox list's head: at the panel's top (8 px in from the window), 46 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(8);
   expect((await boxOf(page, '.ib-dh')).height).toBe(46);
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
-  // The sidebar's heading sits under the bar.
-  expect(await top(page, '.ib-brand')).toBe(BAR + 8);
+  // The sidebar's heading sits under the window strip.
+  expect(await top(page, '.ib-brand')).toBe(STRIP_BOTTOM);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
-  // No toggle in the head (the bar has it): what it holds leads 22 px in, the sidebar open or closed.
+  // No toggle in the head (the window strip has it): the title leads 22 px in.
   expect(await contentInset(page, '.ib-lhead')).toBe(22);
 
   await openRoute(page, world, '', 'collapsed');
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
-  // The peek's hover strip starts under the bar.
-  expect(await top(page, '.ib-peek-strip')).toBe(BAR);
+  // Closed, the title leads after the strip, on the heads' shared edge; the peek's hover strip starts under it.
+  expect(await firstContentLeft(page, '.ib-lhead')).toBe(116);
+  expect(await top(page, '.ib-peek-strip')).toBe(STRIP_BOTTOM);
   await nothingDrags(page);
 
   await openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`);
@@ -259,26 +259,27 @@ test('unset: nothing moves and nothing drags', async () => {
   await nothingDrags(phone);
 });
 
-test('the sidebar open: its first row clears the height, the list stays put, the bar\'s blank space drags', async () => {
+test('the sidebar open: its first row clears the height, the list stays put, blank header space drags', async () => {
   await openRoute(page, world, '');
   const before = await firstContentLeft(page, '.ib-lhead');
   await setControls(page);
   expect(await top(page, '.ib-brand')).toBeGreaterThanOrEqual(H);
   expect(await firstContentLeft(page, '.ib-lhead')).toBe(before);
 
-  expect(await bandDrags(page, (await stripRight(page))!)).toBe(true);
+  expect(await headerBlankDrags(page, '.ib-lhead')).toBe(true);
+  expect(await bandDrags(page)).toBe(true);
   const { reached, dragging } = await controlsThatDrag(page);
   expect(reached).toBeGreaterThan(5);
   expect(dragging).toEqual([]);
   await shot(page, 'sidebar-open');
 });
 
-test('the sidebar collapsed: the page clears the height, the bar\'s toggle clears the width and clicks', async () => {
+test('the sidebar collapsed: the header at the left edge clears the width and its toggle clicks', async () => {
   await openRoute(page, world, '', 'collapsed');
   await setControls(page);
-  expect(await top(page, '.ib-lhead')).toBe(H);
+  expect(await firstContentLeft(page, '.ib-lhead')).toBeGreaterThanOrEqual(W);
   // The hover strip starts under the buttons, so hovering them never brings the peek out.
-  expect(await top(page, '.ib-peek-strip')).toBe(H);
+  expect(await top(page, '.ib-peek-strip')).toBe(STRIP_BOTTOM);
   const { reached, dragging } = await controlsThatDrag(page);
   expect(reached).toBeGreaterThan(2);
   expect(dragging).toEqual([]);
@@ -310,20 +311,21 @@ test('the peek: its first row clears the height and its controls click over the 
   await page.mouse.move(900, 500);
 });
 
-test('a thread alone at the left edge: its header clears the height', async () => {
+test('a thread alone at the left edge: its header clears the width', async () => {
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
   await setControls(page);
-  expect(await top(page, '.ib-lhead')).toBe(H);
+  // The list is first: it holds the edge, and the thread beside it stays where it was.
+  expect(await firstContentLeft(page, '.ib-lhead')).toBeGreaterThanOrEqual(W);
   const beside = await page.locator('.ib-phead').evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft));
   expect(beside).toBe(30);
   expect(await headerBlankDrags(page, '.ib-phead')).toBe(true);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 
-  // A narrow window stacks the thread over the list.
+  // A narrow window stacks the thread over the list: then the thread holds the edge.
   await page.setViewportSize({ width: 800, height: 700 });
   await page.waitForTimeout(400);
   await page.locator('.pn-inbox[data-stack~="thread"]').waitFor();
-  expect(await top(page, '.ib-phead')).toBe(H);
+  expect(await firstContentLeft(page, '.ib-phead')).toBeGreaterThanOrEqual(W);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 
   // A file covers its thread there, as a layer: it clears the height.
@@ -334,7 +336,7 @@ test('a thread alone at the left edge: its header clears the height', async () =
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test('a file beside its thread: both start under the bar', async () => {
+test('a file beside its thread: the thread holds the edge, the file stays where it was', async () => {
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
   await openInViewer(page);
   // A picture opens in full screen; the thread comes back beside it with Side by side.
@@ -342,13 +344,13 @@ test('a file beside its thread: both start under the bar', async () => {
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
   await page.waitForTimeout(400);
   await setControls(page);
-  expect(await top(page, '.ib-pane.ib-withfile .ib-phead')).toBe(H);
+  expect(await firstContentLeft(page, '.ib-pane.ib-withfile .ib-phead')).toBeGreaterThanOrEqual(W);
   // In the host every head is the host's height: the file's bar matches its thread's and is not pushed down.
   expect(await top(page, '.ib-view .ib-vbody')).toBe((await boxOf(page, '.ib-pane.ib-withfile .ib-phead')).bottom);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 });
 
-test('the other pages: the header starts under the bar, its controls click', async () => {
+test('the other pages: the header at the left edge clears the width, its controls click', async () => {
   const pages = [
     { hash: '#board', head: '.ib-bhead' },
     { hash: '#drafts', head: '.ib-dh' },
@@ -360,7 +362,7 @@ test('the other pages: the header starts under the bar, its controls click', asy
       await openRoute(page, world, hash, 'collapsed');
       await page.locator(head).first().waitFor();
       await setControls(page);
-      expect(await top(page, head), hash).toBe(H);
+      expect(await firstContentLeft(page, head), hash).toBeGreaterThanOrEqual(W);
       expect((await controlsThatDrag(page)).dragging, hash).toEqual([]);
     });
   }
@@ -442,23 +444,29 @@ test('full-window layers clear the height, their controls click and their band d
   expect(await headerBlankDrags(page, '.ib-viewer .ib-vhead')).toBe(true);
 });
 
-test('the bar\'s buttons sit on the line the page names, the heads on their own line under it, sidebar open or closed', async () => {
+test('the fixed row: the toggle, the title and the toolbar sit on the line the page names, sidebar open or closed', async () => {
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe(`${H / 2}px`);
-    for (const button of ['.ib-sb-trigger', '[data-history-back]', '[data-open-search]', '[data-open-compose]']) expect((await boxOf(page, `[data-window-strip] ${button}`)).centre, `${button} ${sidebar}`).toBe(H / 2);
-    // The list's head and the thread's toolbar share one line, whatever the sidebar does.
-    const heads = (await boxOf(page, '.ib-lhead')).centre;
-    expect(heads, sidebar).toBe(H + 23);
-    expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(heads);
-    if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H + 8);
+    expect(await centerY(page), sidebar).toBe('31px');
+    const line = parseFloat(await centerY(page));
+    expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
+    // The head's 1 px rule can take half a pixel off its content, as below.
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
+    // The sidebar's first row starts where the strip ends.
+    if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(STRIP_BOTTOM);
   }
-  // A page whose head is its own comes up to the same line.
+  // A page whose head is its own comes up to the same line, and its lead clears the strip.
   for (const [hash, head] of [['#board', '.ib-bhead'], ['#whats-new=', '.ib-wn-bar'], ['#drafts', '.ib-dh']] as const) {
     await openRoute(page, world, hash, 'collapsed');
     await setControls(page);
-    expect((await boxOf(page, head)).centre, hash).toBe(H + 23);
+    const line = parseFloat(await centerY(page));
+    expect((await boxOf(page, head)).centre, hash).toBe(line);
+    // A head's 1 px rule can take half a pixel off its content, as it does the thread toolbar's buttons.
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), hash).toBeLessThanOrEqual(0.5);
+    expect(await page.locator('[data-window-strip] [aria-label="Forward"]').evaluate((el) => el.getBoundingClientRect().right), hash).toBeLessThanOrEqual(await firstContentLeft(page, head));
     expect(await page.locator(`${head} .ib-sb-trigger`).count(), hash).toBe(0);
   }
 });
@@ -473,9 +481,8 @@ test('the tour bar and Decision mode, with the variables set: clear of the butto
   expect((await boxOf(page, '[data-tour-bar] .ib-tour-tag')).centre).toBe(line);
   const barBottom = (await boxOf(page, '[data-tour-bar]')).bottom;
   expect((await boxOf(page, '.ib-sb-panel')).top).toBe(barBottom);
-  // The window's bar is under the tour's, and the sidebar's first row under both.
-  expect((await boxOf(page, '[data-window-strip]')).top).toBe(barBottom);
-  expect((await boxOf(page, '.ib-brand')).top).toBe(barBottom + H + 8);
+  // What starts below the bar has nothing to clear: no empty room above the sidebar's first row or a file.
+  expect((await boxOf(page, '.ib-brand')).top).toBe(barBottom + 14);
   await page.goto('about:blank');
   await page.goto(`${world.url}#tour=3`);
   await page.locator('[data-question-tiles]').first().waitFor();
@@ -639,7 +646,7 @@ test('a host that sets them inline is honoured the same, and taking them away re
   }, [W, H]);
   await page.waitForTimeout(100);
   expect(await top(page, '.ib-brand')).toBeGreaterThanOrEqual(H);
-  expect(await bandDrags(page, (await stripRight(page))!)).toBe(true);
+  expect(await bandDrags(page)).toBe(true);
   await page.evaluate(() => {
     document.documentElement.style.removeProperty('--pn-window-controls-width');
     document.documentElement.style.removeProperty('--pn-window-controls-height');

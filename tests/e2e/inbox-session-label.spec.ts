@@ -143,7 +143,7 @@ const options = (dialog: Locator) => dialog.locator('[role="listbox"] > [role="o
 
 /** Opens New message with the picker open, all ten sessions in it. */
 async function openPicker(page: Page, phone: boolean): Promise<Locator> {
-  await page.locator(phone ? '.ib-lhead [data-open-compose]' : '[data-window-strip] [data-open-compose]').first().click();
+  await page.locator(phone ? '.ib-lhead [data-open-compose]' : '.ib-side [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   // A phone's To is the pill in the foot's row, and its list a bottom sheet.
   const to = dialog.locator(phone ? '.ib-cp-foot [data-compose-to]' : '.ib-cp-tobtn');
