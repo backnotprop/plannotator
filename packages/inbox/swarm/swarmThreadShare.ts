@@ -5,10 +5,13 @@
  * the card reads it by its thread's id, so it follows every read (an agent joining, a line changed) on its own.
  */
 import { useSyncExternalStore } from 'react';
+import type { ThreadNames } from '../thread/useThreadSessions';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
 export interface SharedThreadSwarm {
   swarm: InboxThreadSwarm;
+  /** The thread's name for each of its agents. */
+  names?: ThreadNames;
   /** Opens the thread's ghost pane. */
   openGhost: () => void;
   phone: boolean;

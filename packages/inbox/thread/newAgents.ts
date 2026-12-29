@@ -6,13 +6,14 @@
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import type { TagOption } from '../tags';
 import { isStartRow } from './replyStart';
+import { startedName } from './startedWith';
 
 type LaunchAgent = InboxComposeLaunch['agents'][number];
 type Folder = InboxComposeLaunch['projects'][number];
 
 /** One the list can start: a row like an agent's, with what the Send starts. */
 export interface NewAgent extends TagOption {
-  start: { agent: LaunchAgent; folder: Folder; at: number; folders: readonly Folder[]; home: string; asleep: boolean };
+  start: { agent: LaunchAgent; folder: Folder; at: number; folders: readonly Folder[]; home: string; asleep: boolean; /** The names the thread's agents have or had: a new one takes none of them. */ shown: ReadonlySet<string> };
 }
 
 export const START_NOT_HERE = 'A new agent in your words can’t be started here now. Remove it, or try again in a moment.';
@@ -23,6 +24,8 @@ export interface StartToSend {
   label: string;
   launch: { agent: string; project_id: string; model?: string; effort?: string; primary_agent?: string };
 }
+
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 export const isNewAgent = (option: TagOption): option is NewAgent => 'start' in option;
 
@@ -36,11 +39,14 @@ export function newAgent(start: NewAgent['start']): NewAgent {
   };
 }
 
+/** One of the thread's agents has or had the name this one would have. */
+export const nameShown = ({ label, start }: NewAgent): boolean => start.shown.has(startedName(label));
+
 /**
  * What the list can start for this thread: each agent its computer starts, in the thread's folder (the kind last started
  * there first, then the thread's own), and one more of a kind for each already `picked`. One picked in another folder is there by its id.
  */
-export function newAgents(block: InboxComposeLaunch | null | undefined, project: { id: string; root: string | null }, ownerHost: string | null, picked: readonly string[], asleep = false): NewAgent[] {
+export function newAgents(block: InboxComposeLaunch | null | undefined, project: { id: string; root: string | null }, ownerHost: string | null, picked: readonly string[], asleep = false, shown: ReadonlySet<string> = NO_NAMES): NewAgent[] {
   if (!block) return [];
   const folders = block.projects.filter((p) => p.exists);
   const home = folders.find((p) => p.id === project.id || p.root === project.root);
@@ -53,9 +59,13 @@ export function newAgents(block: InboxComposeLaunch | null | undefined, project:
   });
   return agents.flatMap((agent) => {
     const mine = asked.filter((one) => one.agent === agent.agent && one.at >= 1);
-    const base = { agent, folders, home: home.id, asleep };
-    const most = Math.max(0, ...mine.filter((one) => one.folder === home.id).map((one) => one.at));
-    const here = Array.from({ length: most + 1 }, (_, i) => newAgent({ ...base, folder: home, at: i + 1 }));
+    const base = { agent, folders, home: home.id, asleep, shown };
+    const ours = new Set(mine.filter((one) => one.folder === home.id).map((one) => one.at));
+    const here: NewAgent[] = [];
+    for (let at = 1, last = Math.max(0, ...ours); here.length === 0 || here.at(-1)!.start.at <= last; at++) {
+      const one = newAgent({ ...base, folder: home, at });
+      if (ours.has(at) || !nameShown(one)) here.push(one);
+    }
     const away = mine.flatMap((one) => {
       const folder = one.folder === home.id ? undefined : folders.find((p) => p.id === one.folder);
       return folder ? [newAgent({ ...base, folder, at: one.at })] : [];

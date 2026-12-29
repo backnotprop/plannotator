@@ -16,6 +16,7 @@ import {
   survivingMentions,
   type MentionPerson,
 } from './mentions';
+import { mentionTokenRanges } from './composerTokens';
 
 const person = (over: Partial<MentionPerson> & { id: string; label: string }): MentionPerson => ({
   kind: 'user',
@@ -173,6 +174,20 @@ describe('survivingMentions', () => {
     }
     expect(survivingMentions('@Ann你好', [ann]).map((p) => p.id)).toEqual(['ann']);
     expect(survivingMentions('@Review (Claude Code)x', [paren]).map((p) => p.id)).toEqual(['p']);
+  });
+});
+
+describe('a picked name the words make longer', () => {
+  const one = person({ id: 'one', label: 'Claude Code' });
+  const names = new Set(['Claude Code', 'Claude Code 2', 'Claude Code (spaces)']);
+  const ids = (text: string) => survivingMentions(text, [one], names).map((p) => p.id);
+
+  test('that says another agent tags nobody; any other words keep the tag', () => {
+    for (const text of ['@Claude Code 2 stop', '@Claude Code 2', '@Claude Code 2, stop', '@Claude Code (spaces) stop']) {
+      expect(ids(text), text).toEqual([]);
+      expect(mentionTokenRanges(text, [one], names), text).toEqual([]);
+    }
+    for (const text of ['@Claude Code stop', '@Claude Code 20 files', '@Claude Code 2nd try', '@Claude Code 3 files', '@Claude Code 2 and @Claude Code stop']) expect(ids(text), text).toEqual(['one']);
   });
 });
 

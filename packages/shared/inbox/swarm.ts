@@ -6,6 +6,8 @@
  * Every word an agent reads from the command is in SWARM_WORDS (DRAFT: the owner approves them before merge).
  */
 
+import { agentAnswersTo, freeAgentName, renamedAgent, withEntering } from "./agent-names";
+import { sessionsMeant } from "./thread-agents";
 import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
@@ -41,6 +43,7 @@ export const SWARM_WORDS = {
   several: (threads: string[]) => `You are in ${threads.length} swarms: add --thread <id> (one of ${threads.join(", ")}).`,
   nameTaken: (name: string) => `${name} is taken in this swarm: pick another with --as.`,
   noSuchMember: (name: string, names: string[]) => `No member is named ${name}.${names.length ? ` Members: ${names.join(", ")}.` : ""}`,
+  twoMembers: (name: string, sessions: string[]) => `${name} means more than one member. Nothing was sent. Use one of these with --to: ${sessions.join(", ")}.`,
   notYourself: "--to names another member, not you.",
   emptySay: "Write what to say.",
   tooLong: `Too long: at most ${SWARM_SAY_MAX} characters.`,
@@ -120,6 +123,18 @@ export function setSwarmOn(store: InboxStore, threadId: string, on: boolean): In
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** The member a name says: one called that now, else the one that was. */
+function memberNamed(store: InboxStore, threadId: string, members: readonly InboxSwarmMember[], name: string): InboxSwarmMember | undefined {
+  return membersNamed(store, threadId, members, name).at(-1);
+}
+
+/** More than one: the same name, and both are there (`sessionsMeant`). */
+function membersNamed(store: InboxStore, threadId: string, members: readonly InboxSwarmMember[], name: string): readonly InboxSwarmMember[] {
+  const names = store.agentNames(threadId) ?? [];
+  const called = members.filter((m) => sameName(m.name, name));
+  return sessionsMeant(store, threadId, called.length > 0 ? called : members.filter((m) => agentAnswersTo(names, m.session, name)));
+}
+
 /** The longest member name, `--as` or the host's own. */
 export const SWARM_NAME_MAX = 60;
 
@@ -171,9 +186,14 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   const host = caller.host ?? existing?.host ?? store.hostOfSession(session);
   // The host's own name (a session's title can run long): one clean line of at most SWARM_NAME_MAX, its number too.
   const given = memberName(inboxAgentName({ kind: "agent", host, name: caller.name })) || inboxAgentName({ kind: "agent", host, name: null });
-  let name = asked || existing?.name || given;
-  if (asked && others.some((m) => sameName(m.name, asked))) throw refuse("name_taken", SWARM_WORDS.nameTaken(asked));
-  if (!asked && !existing) for (let n = 2; others.some((m) => sameName(m.name, name)); n++) name = `${memberName(given, SWARM_NAME_MAX - String(n).length - 1)} ${n}`;
+  // The one name it has in the thread (agent-names.ts): a name another agent there has or had is taken.
+  const plain = inboxAgentName({ kind: "agent", host, name: null });
+  const known = withEntering(store.agentNames(threadId) ?? [], [{ session, agent: plain, folder: null, came: store.cameFrom(session) }]);
+  const mine = known.find((one) => one.session === session)!;
+  const elsewhere = known.filter((one) => one.name !== mine.name);
+  if (asked && elsewhere.some((one) => agentAnswersTo(elsewhere, one.session, asked))) throw refuse("name_taken", SWARM_WORDS.nameTaken(asked));
+  const name = asked || existing?.name || (given === plain ? mine.name : freeAgentName(elsewhere, given, SWARM_NAME_MAX));
+  if (!existing || asked) store.writeAgentNames(threadId, renamedAgent(known, session, name));
   const parent: string | null = of?.name ?? existing?.for ?? null;
   const member: InboxSwarmMember = {
     session,
@@ -277,7 +297,8 @@ export function proposeSwarm(store: InboxStore, threadId: string, caller: SwarmC
   const parts: InboxSwarmPlanPart[] = [...(was?.parts ?? [])];
   for (const part of asked.parts) {
     const line: InboxSwarmPlanPart = { who: part.who, does: part.does, ...(part.for ? { for: part.for } : {}), by: me.name, at };
-    const i = parts.findIndex((p) => sameName(p.who, part.who));
+    const mine = memberNamed(store, threadId, swarm.members, part.who);
+    const i = parts.findIndex((p) => sameName(p.who, part.who) || (!!mine && memberNamed(store, threadId, swarm.members, p.who) === mine));
     if (i >= 0) parts[i] = line;
     else parts.push(line);
   }
@@ -314,7 +335,9 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
   let targets = others;
   if (to) {
     if (me && sameName(me.name, to)) throw refuse("validation_error", SWARM_WORDS.notYourself);
-    const one = others.find((m) => sameName(m.name, to) || m.session === to);
+    const named = membersNamed(store, threadId, others, to);
+    if (named.length > 1) throw refuse("member_ambiguous", SWARM_WORDS.twoMembers(to, named.map((m) => m.session)));
+    const one = named[0] ?? others.find((m) => m.session === to);
     if (!one) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(to, others.map((m) => m.name)));
     targets = [one];
   }
@@ -367,10 +390,13 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     const open_asks = swarmOpenAsks(store, threadId, m.session);
     return { state: open_asks > 0 ? ("waiting" as const) : live(m, threadId), open_asks };
   };
+  const names = new Map((store.agentNames(threadId) ?? []).map((one) => [one.session, one]));
+  const wasOf = (session: string) => (names.get(session)?.was ? { was: names.get(session)!.was } : {});
   const joined: InboxSwarmMemberWire[] = inSwarm(store, swarm).map((m) => ({
     session: m.session,
     host: m.host,
     name: m.name,
+    ...wasOf(m.session),
     ...(m.machine_name || m.machine ? { machine_name: m.machine_name || (nameOf?.(m.machine!) ?? null) } : {}),
     ...(m.for ? { for: m.for } : {}),
     joined: true,
@@ -393,7 +419,7 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     members: [
       ...joined,
       ...waiting.map((a) => {
-        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...(failed.has(a.session) ? { not_started: true as const } : {}), ...stateOf(a), doing: null };
+        return { session: a.session, host: a.host, name: names.get(a.session)?.name ?? a.name, ...wasOf(a.session), ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...(failed.has(a.session) ? { not_started: true as const } : {}), ...stateOf(a), doing: null };
       }),
     ],
     ghost_unread: unread,

@@ -5,7 +5,7 @@
  * it matches and no agent that wakes does. Pure.
  */
 import type { TagOption } from './tags';
-import { isNewAgent, newAgent, type NewAgent } from './thread/newAgents';
+import { isNewAgent, nameShown, newAgent, type NewAgent } from './thread/newAgents';
 
 export interface AtRow extends TagOption {
   /** When it last worked, for the order. */
@@ -75,7 +75,7 @@ function startsFor(starts: readonly NewAgent[], words: readonly string[], tagged
     return found.flatMap((folder) => {
       for (let at = 1; ; at++) {
         const one = newAgent({ ...start, folder, at });
-        if (!tagged.has(one.id)) return [one];
+        if (!tagged.has(one.id) && !nameShown(one)) return [one];
       }
     });
   });

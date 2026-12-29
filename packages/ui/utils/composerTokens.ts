@@ -15,7 +15,7 @@
  * bytes are a token and which token wins when two sources claim the same
  * ones.
  */
-import { mentionToken, type MentionPerson } from './mentions';
+import { mentionToken, saysLongerName, type MentionPerson } from './mentions';
 import type { SkillReferenceToken } from './skillReferences';
 
 /** One highlighted span of the composer's text, half-open `[start, end)`. */
@@ -70,6 +70,7 @@ export function skillTokenRanges(
 export function mentionTokenRanges(
   text: string,
   people: readonly MentionPerson[],
+  fullNames?: ReadonlySet<string>,
 ): ComposerTokenRange[] {
   const ranges: ComposerTokenRange[] = [];
   const claimed = new Set<string>();
@@ -81,7 +82,7 @@ export function mentionTokenRanges(
     claimed.add(token);
     let from = text.indexOf(token);
     while (from !== -1) {
-      ranges.push({ kind: 'mention', start: from, end: from + token.length, person });
+      if (!saysLongerName(text, from, token, fullNames)) ranges.push({ kind: 'mention', start: from, end: from + token.length, person });
       from = text.indexOf(token, from + token.length);
     }
   }
