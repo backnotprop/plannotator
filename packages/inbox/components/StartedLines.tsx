@@ -4,12 +4,15 @@ import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import type { TagOption } from '../tags';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
+import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddReaches, type SwarmAddLink } from '../swarm/MakeSwarm';
 import { RunLine } from './RunLine';
 
 /** Under the box: what Send starts. "Starts Claude Code and Codex in ledger when you send". */
-export function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
+export function StartNote({ tagged, swarm }: { tagged: readonly TagOption[]; swarm?: SwarmAddLink }) {
   const starts = tagged.filter(isNewAgent);
   if (starts.length === 0) return null;
+  // With only new agents named, their line offers what the add line does (swarm/MakeSwarm.tsx).
+  const offer = swarm?.starts && tagged.length === starts.length && swarmAddReaches(swarm.agents, starts.map((s) => s.id)) ? swarm : null;
   const folders = new Map<string, NewAgent[]>();
   for (const one of starts) folders.set(one.start.folder.name, [...(folders.get(one.start.folder.name) ?? []), one]);
   const parts = [...folders].map(([folder, list]) => {
@@ -29,15 +32,38 @@ export function StartNote({ tagged }: { tagged: readonly TagOption[] }) {
           </span>
         ))}{' '}
         {starts[0]!.start.asleep ? "when its computer is back" : 'when you send'}
+        {offer?.armed && SWARM_ADD_AFTER}
       </span>
+      {offer && (
+        <span className="ib-tg-mode-opt">
+          <span className="ib-tg-mode-sep" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="ib-tg-mode-link" data-tag-make-swarm={offer.armed ? 'on' : 'off'} onClick={offer.toggle}>
+            {offer.armed ? 'Just start' : MAKE_SWARM_WORDS}
+          </button>
+        </span>
+      )}
     </p>
+  );
+}
+
+/** Under the reply that asked for it: the thread was not made a swarm. Its words and its agents went all the same. */
+function NoSwarm({ why }: { why: NonNullable<NonNullable<InboxMessageWire['started_with']>['no_swarm']> }) {
+  return (
+    <li className="ib-tg-noswarm" data-no-swarm={why} role="status">
+      <Icon name="warn" size={14} />
+      <span className="ib-dl-text">{why === 'too_few_agents' ? 'Not made a swarm: no other agent here is running' : 'Not made a swarm'}</span>
+    </li>
   );
 }
 
 /** Under a sent reply: each agent it started. Its start and a start that failed read as any launch's run line. */
 export function StartedLines({ starts, machine, machineName, onChanged }: { starts: readonly InboxMessageWire[]; machine: string | null; machineName: string | null; onChanged: () => void }) {
+  const noSwarm = starts[0]?.started_with?.no_swarm;
   return (
     <ul className="ib-tg-dl" data-started-lines="">
+      {noSwarm && <NoSwarm why={noSwarm} />}
       {starts.map((message) => {
         const run = message.start_run;
         if (run && !message.delivery && run.state !== 'working') {

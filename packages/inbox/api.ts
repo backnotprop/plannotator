@@ -1359,6 +1359,8 @@ export const inboxApi = {
       tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[]; recipient_tag?: InboxRecipientTag;
       /** The new agents its words name (thread/newAgents.ts): started once the reply is written, or nothing is sent. */
       starts?: StartToSend[];
+      /** With `starts`: the thread becomes a swarm with them (the reply box's Make this a swarm). */
+      swarm?: true;
       /**
        * This reply carries the reply box's words: their draft goes (approval "inbox-reply-drafts"),
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these

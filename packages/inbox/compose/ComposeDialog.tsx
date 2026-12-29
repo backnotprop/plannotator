@@ -1241,7 +1241,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     nameOf,
     on: swarmOn && !transport && !box, held: co.on, // Coordinator ticked: no Swarm here; its picks come back unticked.
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
-    starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,
+    starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent, key: toStartKey(start.machine, start.agent, start.project.id) } : null,
+    project: target?.project ?? start?.project ?? null,
     machines: toMachines,
     threadMachine: start ? start.machine : targetOn,
     selfId: selfView?.id ?? null,

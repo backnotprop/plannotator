@@ -1100,7 +1100,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The session the ended note and the choice are about: the words', else another this Send answers that ended. */
   const asking = endedOther ?? wordsAsking;
   const askerEnded = wordsEnded || endedOther !== null;
-  const startsHere = !thread.swarm && !tagSeam && (!machine || (machine.marks ?? []).includes('reply-starts')); // `@New Claude Code` (thread/newAgents.ts)
+  const startsHere = !tagSeam && (!machine || (machine.marks ?? []).includes('reply-starts')); // `@New Claude Code` (thread/newAgents.ts)
   const launchBlock = useReplyLaunchBlock(!resolved && (askerEnded || (startsHere && (box.open || !!replyDraft.draft?.tags?.some((tag) => isStartRow(tag.session))))), machine);
   const { start: replyStart, resume: replyResume } = replyStartsOf(launchBlock, thread, asking, !!machine && machine.state !== 'online');
   /** Each session whose replies the choice sends on: every one of this Send's sessions that ended. */
@@ -1159,7 +1159,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   focusField();
                 }}
               />
-              <StartNote tagged={tagged} />
+              <StartNote tagged={tagged} swarm={swarmAdd.link} />
               </div>
             ),
           }
@@ -3264,7 +3264,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}), ...(last && starts.length > 0 ? { starts } : {}),
+          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}), ...(last && starts.length > 0 ? { starts, ...(swarmAdd.link?.armed ? { swarm: true as const } : {}) } : {}),
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}), ...(last && shipping !== null ? { ship_it: true as const } : {}),
@@ -4175,7 +4175,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The pane's own chunk not in yet (a press quicker than its warming): the pane a file shows while it loads.
   const paneReady = usePartReady(AttachmentPanePart, openAttachment !== null);
   const filePending = file !== null && ((files === null && !filesFailed && fileNamedIn(thread.messages, file.id)) || (openAttachment !== null && !paneReady)), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending;
-  const swarmUi = useSuperLine(useThreadSwarm({ thread, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
+  const swarmUi = useSuperLine(useThreadSwarm({ thread, machine, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
   const browser = useThreadBrowser({ threadId: thread.thread_id, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, records, onSaved: saveRecord, onRemove: removeComment, onSend: () => void send() }); const sidePane = useThreadSidePane({ disabled: coordinatorChat || coordinatorWorker, threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.

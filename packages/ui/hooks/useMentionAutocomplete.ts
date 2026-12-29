@@ -72,7 +72,7 @@ export interface UseMentionAutocompleteResult {
  * Escape closes the menu whenever it is visible, for the same reason.
  */
 /** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
-function nextMentionRow(items: readonly MentionPerson[], active: number | null, down: boolean): number {
+export function nextMentionRow(items: readonly Pick<MentionPerson, 'inline'>[], active: number | null, down: boolean): number {
   const line = items.findIndex((person) => person.inline);
   const rows = line === -1 ? items.length : line + 1;
   const at = active === null ? null : Math.min(active, rows - 1);

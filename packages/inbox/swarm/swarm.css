@@ -118,8 +118,7 @@
 @media (hover: hover) { .pn-inbox .ib-swarm-row:hover .ib-swarm-rm { max-width: 96px; margin-left: 4px; padding: 0 8px; opacity: 1; } }
 /* Add an agent's list: the `@` list's box and rows, over the foot. */
 .ib-swarm-addwrap { position: relative; display: inline-flex; min-width: 0; }
-.ib-tg-menu.ib-swarm-addlist { left: 0; right: auto; bottom: calc(100% + 6px); margin: 0; width: 320px; max-width: calc(100vw - 24px); padding: 6px; }
-.ib-swarm-addnone { margin: 0; padding: 8px 10px; color: var(--muted-foreground); }
+.ib-swarm-addwrap > .ib-tg-menu.ib-swarm-addlist { left: 0; right: auto; bottom: calc(100% + 6px); margin: 0; width: 460px; max-width: calc(100vw - 24px); }
 .ib-swarm-row[data-state="working"] .ib-swarm-st { color: var(--primary); font-weight: 550; }
 .ib-swarm-row[data-state="waiting"] .ib-swarm-st { color: color-mix(in oklab, var(--warning) 80%, var(--foreground)); font-weight: 550; }
 .ib-swarm-row[data-state="not_joined"] :is(.ib-swarm-nm, .ib-swarm-mk) { opacity: 0.6; }

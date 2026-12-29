@@ -295,7 +295,8 @@ import { canvasAgentRoute } from "./inbox-canvas-agent";
 import { canvasSwitch, INBOX_CANVAS_OFF_ANSWER } from "./inbox-canvas-switch";
 import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
-import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
+import { farSwarmAnswer, swarmAddBody, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
+import { convertToSwarm, swarmConvertBody } from "./inbox-swarm-convert";
 import { inboxSwarmContext } from "./inbox-swarm-context";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
@@ -2850,6 +2851,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakes: (session) => live.wakesTagged(session),
     // Add an agent: the agent picked, resolved as a reply's tag is (this computer's, or a linked one's).
     tagOf: (value) => swarmTargets(value),
+    startNew: async (threadId, start, words, key, req) => {
+      const door = req ? fromDeviceDoor.get(req) : undefined;
+      const from = door?.platform === MACHINE_PLATFORM ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null;
+      const starting = await replyStarts.prepare(threadId, { starts: [start], words, idempotency_key: key }, from);
+      replyStarts.begin(starting, threadId, store.message(threadId)!, { words, idempotency_key: key, sent_from: undefined }, { own: true });
+    },
     serverSession,
   });
   // `plannotator inbox capability` (inbox-capability-agent.ts): this computer's switches, turned through the settings
@@ -6555,7 +6562,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const startedOver = store.startedOverFor(reply);
     const launchedWake = inboxLaunchedWakeOf(reply) ?? (startedOver ? inboxLaunchedWakeOf(startedOver) : null);
     // A new agent a reply started is told of that reply's files, which stay on the reply.
-    const told = reply.started_with ? { ...reply, attachments: store.message(reply.started_with.reply)?.attachments } : reply;
+    const told = reply.started_with && !reply.started_with.own ? { ...reply, attachments: store.message(reply.started_with.reply)?.attachments } : reply;
     const forAgent = inboxBodyForAgent(told, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
@@ -9707,6 +9714,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipIt: { started: (message) => shipIt.started(message) },
     // Swarm: New message's other agents, resolved as a reply's tags (this computer's and a linked one's).
     severalAgents: () => (swarmOn() ? swarmTargets : null),
+    newAgents: () => (swarmOn() ? replyStarts : null),
     offered: () => tagsRoute.offered(),
     resolveProject,
     readBody: (req) => readBody(req),
@@ -13573,7 +13581,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (ship?.instructs && !result.replayed) shipIt.began(result.reply, store.message(answersId) ?? result.reply);
             // Written: the new session starts before anything else this Send tidies, so nothing after can leave it unstarted.
             replyLaunch.settle(launching, { message: result.reply, replayed: result.replayed });
-            replyStarts.begin(starting, answersId, result.reply, { words: ship ? ship.words : typeof body.words === "string" ? body.words : undefined, idempotency_key: String(body.idempotency_key).trim(), sent_from: sentFromOf(req, via, body), ...(personsWindow(req, body) ? { typed: true as const } : {}) });
+            const startWords = ship ? ship.words : typeof body.words === "string" ? body.words : undefined;
+            // Swarm: a new agent in a swarm's thread joins it; the reply box's Make this a swarm makes the thread one with the agents it starts.
+            const inThread = result.reply.thread_id;
+            const asks = body.swarm === true && !!starting?.length && !result.replayed && swarmOn() && !store.swarmOf(inThread);
+            // Refused, the reply still stands and its agents still start, in the thread as it is.
+            const makes = asks && (await convertToSwarm(swarmCtx, inThread, { idempotency_key: `${String(body.idempotency_key).trim()}:swarm` }, starting!.length).then(() => true, (error) => (error instanceof InboxError && error.code === "too_few_agents" ? "too_few_agents" as const : "failed" as const)));
+            const swarmBlock = !starting?.length || !swarmOn() || !store.swarmOf(inThread)?.on ? null : makes === true ? swarmConvertBody() : swarmAddBody();
+            replyStarts.begin(starting, answersId, result.reply, { words: swarmBlock ? `${startWords ?? ""}\n\n${swarmBlock}` : startWords, idempotency_key: String(body.idempotency_key).trim(), sent_from: sentFromOf(req, via, body), ...(personsWindow(req, body) ? { typed: true as const } : {}) }, typeof makes === "string" ? { no_swarm: makes } : {});
             // The Send that carried the reply box's draft: its words go (a replay too, since the first one sent them)
             // while it is the draft those words were saved as (`updated_at`), with the files this Send carried (a file
             // it did not carry stays, as a draft of files only); or it goes whole while it holds exactly those words

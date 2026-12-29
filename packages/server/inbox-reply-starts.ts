@@ -59,7 +59,7 @@ export function createInboxReplyStarts(options: {
     },
 
     /** The reply is written: each new agent's own message, then its start. A replayed one starts nothing twice. */
-    begin(starts: readonly Start[] | null, answersId: string, reply: InboxMessage, input: Pick<InboxReplyInput, "words" | "idempotency_key" | "sent_from" | "typed">): void {
+    begin(starts: readonly Start[] | null, answersId: string, reply: InboxMessage, input: Pick<InboxReplyInput, "words" | "idempotency_key" | "sent_from" | "typed">, swarm: Pick<NonNullable<InboxMessage["started_with"]>, "own" | "no_swarm"> = {}): void {
       (starts ?? []).forEach(({ label, prepared }, at) => {
         const written = store.sendReply(answersId, {
           words: input.words,
@@ -69,7 +69,7 @@ export function createInboxReplyStarts(options: {
           ...(input.typed ? { typed: true as const } : {}),
           to: prepared.to,
           launch: prepared.launch,
-          started_with: { reply: reply.id, label },
+          started_with: { reply: reply.id, label, ...swarm },
         });
         if (written.replayed) launch.abandon(prepared.launch, prepared.project);
         else launch.begin(written.reply);

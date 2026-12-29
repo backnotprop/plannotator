@@ -4,6 +4,7 @@ import { InboxHeldError, type TagMode } from '../api';
 import { useHeldWrite } from '../components/heldWrite';
 import { useSwarmSwitch } from './swarmOn';
 import { swarmApi } from './swarmApi';
+import { linkedMachineFacts, machineOf } from '../inboxUrl';
 
 /**
  * Make this a swarm (docs/agent-guides/inbox-swarm.md, "Turning a thread into a swarm"): a thread under way with two or
@@ -26,6 +27,8 @@ export interface SwarmAddLink {
   toggle: () => void;
   /** The thread's agents now: with the agents being added, two or more offer the link. */
   agents: readonly string[];
+  /** Its computer makes a swarm with the agents the reply starts. */
+  starts: boolean;
 }
 
 /** Whether a thread with `agents` that adds `adding` reaches the two agents a swarm needs. */
@@ -51,12 +54,15 @@ export function useSwarmAddLink(
   const shown = on && !thread.swarm;
   const armedRef = useRef(armed);
   armedRef.current = armed && shown;
+  const machine = machineOf(threadId);
+  const starts = !machine || !!linkedMachineFacts(machine)?.marks.includes('swarm-starts');
   const agentsKey = participants.map((p) => p.session).join('\n');
   // Kept while nothing it says changes: Thread's composer memo lists it.
-  const link = useMemo<SwarmAddLink | undefined>(() => (shown ? { armed, toggle: () => setArmed((was) => !was), agents: agentsKey ? agentsKey.split('\n') : [] } : undefined), [shown, armed, agentsKey]);
+  const link = useMemo<SwarmAddLink | undefined>(() => (shown ? { armed, toggle: () => setArmed((was) => !was), agents: agentsKey ? agentsKey.split('\n') : [], starts } : undefined), [shown, armed, agentsKey, starts]);
   const sent = async (mode: TagMode) => {
-    if (!armedRef.current || mode !== 'add') return;
+    if (!armedRef.current) return;
     setArmed(false);
+    if (mode !== 'add') return; // only new agents: the Send itself made it one
     try {
       await swarmApi.start(threadId).catch((cause: unknown) => {
         // Held for a linked computer that is away: on its way, not failed (as Swarm's Remove); it applies when that one is back.

@@ -6533,7 +6533,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-tg-blocked { cursor: default; }
 .ib-tg-blocked .ib-tg-on { color: var(--muted-foreground); }
 /* The `@` list: one line a row, the whole list the height it opened at while its rows are filtered (TagPicker `held`). */
-.ib-skanchor > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
+:is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
 .ib-at-rows { flex: 1 0 auto; padding: 6px; }
 .ib-at-opt { gap: 8px; height: 32px; padding: 0 10px; }
 .ib-at-opt[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
@@ -6543,6 +6543,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-at-opt > .ib-tg-on { flex: 0 1 auto; min-width: 0; font-weight: 500; }
 .ib-at-opt > .ib-tg-od { flex: 0 100 auto; min-width: 0; }
 .ib-at-aside { flex: none; margin-left: auto; padding-left: 12px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-at-head { position: sticky; top: 0; z-index: 1; flex: none; background: var(--popover); }
+.ib-at-list { display: flex; flex-direction: column; flex: 1 0 auto; }
 .ib-at-foot { position: sticky; bottom: 0; flex: none; padding: 4px 6px 6px; background: var(--popover); box-shadow: 0 -1px 0 color-mix(in oklab, var(--border) 60%, transparent); }
 .ib-at-kinds { display: flex; align-items: center; height: 32px; padding-left: 10px; white-space: nowrap; }
 .ib-at-newword { flex: none; margin: 0 6px 0 8px; font-weight: 500; color: var(--foreground); }
@@ -6690,7 +6692,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-tg-menu { left: -1px; right: -1px; margin-bottom: 10px; max-height: min(300px, calc(var(--ib-vvh, 100dvh) * 0.45), var(--ib-tg-room, 100dvh)); }
   .ib-tg-opt { min-height: 44px; }
-  .ib-skanchor > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
+  :is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
   .ib-at-opt, .ib-at-kinds, .ib-at-kind { height: 44px; }
   .ib-at-kinds { font-size: var(--ib-fs-14, 14px); }
   .ib-tg-on { font-size: var(--ib-fs-14, 14px); }
