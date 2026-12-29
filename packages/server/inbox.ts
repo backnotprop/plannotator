@@ -10553,7 +10553,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
     // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
-    if (run !== undefined && launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
+    if (launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
       readAhead.add(thread.thread_id);
       lastDeliverySignature = "";
     }

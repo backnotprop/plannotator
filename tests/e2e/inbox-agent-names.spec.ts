@@ -303,7 +303,6 @@ test('c. linked Inboxes, one on v0.29.60: a thread on either reads one name per 
     await mine.box.pressSequentially('go.');
     await mine.box.press('ControlOrMeta+Enter');
     await expect.poll(async () => (await namesOf(now, thread)).filter((n) => !n.session.startsWith('launch:')).length, { timeout: 40_000 }).toBe(count);
-    await mine.page.close();
   }
   const started = (await namesOf(now, thread)).slice(-2);
   expect(started.map((n) => n.name)).toEqual(['Claude Code 3', 'Claude Code 4']);
