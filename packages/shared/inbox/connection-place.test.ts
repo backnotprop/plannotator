@@ -33,6 +33,11 @@ describe("the place hint", () => {
     const herdr = { ...REX, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/tmp/h/herdr.sock" };
     expect(inboxPlaceFromEnv(herdr)).toEqual({ kind: "herdr", pane: "w1:p2", socket: "/tmp/h/herdr.sock" });
     expect(inboxPlaceFromEnv({ ...herdr, TERM_PROGRAM: "tmux" })).toEqual({ kind: "terminal", app: "tmux" });
+    // herdr-core's terminal keeps the terminal's name, so an older Inbox reads the place as it did.
+    const hc = { TERM_PROGRAM: "ghostty", HC_TERMINAL_ID: "t7", HC_TERMINAL_SOCKET: "/run/hc/default.sock" };
+    expect(inboxPlaceFromEnv(hc)).toEqual({ kind: "terminal", app: "ghostty", hc: { terminal: "t7", socket: "/run/hc/default.sock" } });
+    expect(inboxPlaceFromEnv({ ...hc, TERM_PROGRAM: "tmux" })).toEqual({ kind: "terminal", app: "tmux" });
+    expect(inboxPlaceFromEnv({ ...hc, HC_TERMINAL_ID: "t7 --x" })).toEqual({ kind: "terminal", app: "ghostty" });
   });
 
   test("Conductor's workspace, whatever terminal name it passes on", () => {

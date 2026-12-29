@@ -88,7 +88,12 @@ export function savedResumeThere(block: InboxComposeLaunch | null | undefined, t
   return block.agents.some((a) => a.agent === asking.host && a.adopts) && placeOf(block, thread, asking) !== null;
 }
 
-/** The reply list's start row (replyStartOf), and whether the saved line offers Resume (savedResumeThere). */
-export function replyStartsOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null, asleep = false): { start: ReplyStart | null; resume: boolean } {
-  return { start: replyStartOf(block, thread, asking, asleep), resume: savedResumeThere(block, thread, asking) };
+/** The reply list's start row (replyStartOf, or eventStartOf for the super thread's `event` the words answer), and whether the saved line offers Resume (savedResumeThere). */
+export function replyStartsOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null, asleep = false, event?: InboxSuperEventMeta | null): { start: ReplyStart | null; resume: boolean } {
+  return { start: replyStartOf(block, thread, asking, asleep) ?? eventStartOf(block, thread, event, asleep), resume: savedResumeThere(block, thread, asking) };
+}
+
+/** Who a pick on a super thread's event leaves: nobody need get it, so the one chosen, picked again, is taken off. */
+export function pickedOnEvent(picked: readonly string[], chosen: readonly string[]): readonly string[] {
+  return picked.length === 1 && chosen.length === 1 && picked[0] === chosen[0] ? [] : picked;
 }

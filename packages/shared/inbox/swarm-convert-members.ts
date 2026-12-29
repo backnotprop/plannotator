@@ -8,7 +8,7 @@
 import { inboxAgentName, type InboxMessage } from "@plannotator/core/inbox-types";
 import { SWARM_CONVERT_BODY } from "@plannotator/core/swarm-skill";
 import type { InboxStore } from "./store";
-import { inboxMessageStartsSwarm } from "./swarm-start";
+import { inboxMessageStartsSwarm, inboxStartCalledOff } from "./swarm-start";
 
 /** Whether `message` is Make this a swarm's: a person's `/swarm` message carrying the convert text. */
 export function isSwarmConvertMessage(message: InboxMessage | null | undefined): message is InboxMessage {
@@ -52,12 +52,13 @@ export function convertedSwarmWaiting(store: InboxStore, threadId: string): Swar
   };
   for (const id of ids.slice(from)) {
     const message = store.message(id);
-    if (!message || !inboxMessageStartsSwarm(message)) continue;
+    if (!message || !inboxMessageStartsSwarm(message) || inboxStartCalledOff(message)) continue;
     if (id === ids[from]) {
       const owner = store.recipientOf(message);
       const machine = message.to ? message.to.machine : root?.author.kind === "agent" ? root.author.machine : null;
       if (owner) add(owner.session, owner.host, null, machine);
     }
+    if (message.started_with && message.to) add(message.to.session, message.to.host, null, null);
     for (const tag of message.tags ?? []) add(tag.session, tag.host, tag.label ?? tag.name, tag.machine);
   }
   return [...out.values()];

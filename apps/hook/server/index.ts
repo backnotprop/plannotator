@@ -620,6 +620,7 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
       await runInboxCoordinatorCommand(args.slice(args[1] === "coordinator" ? 2 : 1), {
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         ensureRunning: () => ensureInboxRunning(coordinatorDataDir),
       }),
     );

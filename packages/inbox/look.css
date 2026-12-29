@@ -41,6 +41,9 @@
   --ib-cur-bg: var(--ib-sel-today); --ib-cur-fg: var(--foreground); --ib-cur-shadow: none;
 }
 :root.light .pn-inbox {
+  --look-behind: #898989;
+  --look-behind-filter: grayscale(1);
+  --look-behind-antigravity: url(data:image/webp;base64,UklGRnoFAABXRUJQVlA4WAoAAAAwAAAALwAALwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZBTFBIjwIAAA2gRNvWMUk698uybbtt27Y1tG3bntm2bZtl20b8f0Z+txUR35+taURMAP9P64Z10aIxeeNZ+9x2y2LreMeHjSTsd2x9XlKz1U964eFyo9jwoKxkgNYXfPF6Y2h5w6oVUTjIPc69bkFx4fSVy6OiBGLg0Zc1FLbmOssjlrEQ+8/4tijtvGQZtkEGtd/i3XJBbTdcmQNWNIK6rUfOL6hvz5X8Oco2aL1sTEH7ZH+FwYYWu7xSTDg8s5BlMGD2fa1cyHr1mQDxZ9tWt6GfFbJXPVgBJGNMZN8Xi2i6TY4kBwTGGG/3WVbA6otyEEhCmEikQ6+RBayxMJNAErKwjVv2G50urJZnWAogsAyR5gPHNiRrPSg3AUHAUhQRvMaMRQVkAiFAONgossb0xcmGZSUJBKWcpi1lYdyj7dhk+66SQJr50o8LY8cRew/FGO/2eirtuVIgvr6xJTB35MgTtw9gdnkj1YbLVyAx8Rr+Mh93x9Ebgdyj9zeJDlqGYO75VJ581QWDAR/1cJrOI5bK8jVUO/K+a5sbtv1+cZL1py8RfLCwKt4v7Sa5S/9vUjTZZN5iwoonVd3yp/btDK3X/bI+Qds15hv9Ooka32mxpaTNR81PsHqYJ2VXU2t2wzktYIPSL7W1OGkm5j5q/+GNc+pUd9rteU37TpiJfvkwAXevvyFsPPCJWnrvMNHKH1aKOS8d3jqE0x+aU13zQ36aCW8sJulT8TCHXvvet7KqrVuPKuu7h0i7/Ko9tqbpYaUnq1l9j29XMfJ2Ui866ex11P6Cr591hS4HflTm6wdJP+uSA3ezznpySqW4mFdeocgf71r7xNC6+cIK4z7v+ZYodt4tI7dbIio2vPsFhTd88jH/EwEAVlA4IPQAAADwBwCdASowADAAPm0yk0gkIqGhJzgJIIANiWkAFcOmA45gCgWHKr6LSPH/39h/Suusm2b3P2gCbUoY1s/iApEVmtizDxmQAyAA/vo/c//4Kjn3SZmG9BGaS7BRfLP5XclsTBz/6THxDvddqmr7NwnEIQ5U0qmZBQIP1Kb+9xGPkPtUJ3XebBHOn+N2iOad7BWlnmWtTL5Ydvd4l60x80Jkyz4Pwrl0s7Gix5h2TLGEkrQHltWxLy9hZwYjjcjzsWWTAD19npvnANlerPbHwFI85+f8/p3//kWn//HdaeFNmpEw9j3Lf4oV5ysJ2PSRhJCuwAAA);
   --look-box: var(--look-face);
   --look-ground: var(--inbox-ground, oklab(from var(--background) min(l, 0.945) a b));
   --look-ink-lch: var(--pn-lch) oklch(from var(--foreground) min(l, 0.42) c h); --look-ink: var(--look-ink-lch, oklab(from var(--foreground) min(l, 0.42) a b));
@@ -126,7 +129,7 @@
   html:root .pn-inbox .ib-listcol .ib-lbody { --ib-row-h: calc(36px * var(--look-t)); --ib-nrow-py: 9px; }
   html:root .pn-inbox .ib-listcol.ib-lk-roomy .ib-lbody { --ib-row-h: calc(46px * var(--look-t)); --ib-nrow-py: 14px; }
   /* One line: whose it is, then the subject and how it stands, its marks, the time. One project's list has no first column to keep. */
-  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: 256px minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
+  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(256px, 26%, 300px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
   html:root .pn-inbox .ib-listcol.ib-noproj .ib-row.ib-row { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(max(110px, 86px * var(--look-t)), max-content); column-gap: 10px; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -435,6 +438,28 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-lead-p + .ib-place-name::before { content: '· '; }
 .pn-inbox .ib-row-who { flex: 1000 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; clip-path: inset(0 clamp(0px, (min(4em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--look-quiet); }
 .pn-inbox .ib-place-name + .ib-row-who { margin-left: 6px; }
+.pn-inbox .ib-w-proj > :is(.ib-place-name, .ib-row-who) { line-height: 1.3; }
+/* The tools that write in the thread: the last to write in its own colours at the end, the others small and grey behind it.
+   Each is cut round the one over it, so the gap is whatever ground the row has: a clip, as WebKit scrolls a mask slower. */
+.pn-inbox .ib-row-logos { position: relative; flex: none; align-self: center; display: inline-flex; align-items: center; line-height: 0; color: var(--foreground); }
+.pn-inbox .ib-row-logos::after { content: ''; position: absolute; inset: -7px -5px; }
+.pn-inbox .ib-row-logos > .ib-mk { width: 14px; height: 14px; }
+.pn-inbox .ib-row-logos > .ib-mk > :is(svg, img) { width: 14px; height: 14px; }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child) { width: 12px; height: 12px; opacity: .5; clip-path: path('M0 0H10.631A8.75 8.75 0 0 0 10.631 12H0Z'); }
+/* Grey without a filter where it can be: WebKit draws a filter again on every frame of a scroll. */
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child, .ib-face) > svg :is([fill^='#']:not([fill='#000'], [fill='#fff'], [fill='#0b0b0c']), [fill^='url']) { fill: var(--look-behind, #dbdbdb); }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child, .ib-face) > img[data-mark='antigravity'] { content: var(--look-behind-antigravity, url(data:image/webp;base64,UklGRrAFAABXRUJQVlA4WAoAAAAwAAAALwAALwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZBTFBIjwIAAA2gRNvWMUk698uybbtt27Y1tG3bntm2bZtl20b8f0Z+txUR35+taURMAP9P64Z10aIxeeNZ+9x2y2LreMeHjSTsd2x9XlKz1U964eFyo9jwoKxkgNYXfPF6Y2h5w6oVUTjIPc69bkFx4fSVy6OiBGLg0Zc1FLbmOssjlrEQ+8/4tijtvGQZtkEGtd/i3XJBbTdcmQNWNIK6rUfOL6hvz5X8Oco2aL1sTEH7ZH+FwYYWu7xSTDg8s5BlMGD2fa1cyHr1mQDxZ9tWt6GfFbJXPVgBJGNMZN8Xi2i6TY4kBwTGGG/3WVbA6otyEEhCmEikQ6+RBayxMJNAErKwjVv2G50urJZnWAogsAyR5gPHNiRrPSg3AUHAUhQRvMaMRQVkAiFAONgossb0xcmGZSUJBKWcpi1lYdyj7dhk+66SQJr50o8LY8cRew/FGO/2eirtuVIgvr6xJTB35MgTtw9gdnkj1YbLVyAx8Rr+Mh93x9Ebgdyj9zeJDlqGYO75VJ581QWDAR/1cJrOI5bK8jVUO/K+a5sbtv1+cZL1py8RfLCwKt4v7Sa5S/9vUjTZZN5iwoonVd3yp/btDK3X/bI+Qds15hv9Ooka32mxpaTNR81PsHqYJ2VXU2t2wzktYIPSL7W1OGkm5j5q/+GNc+pUd9rteU37TpiJfvkwAXevvyFsPPCJWnrvMNHKH1aKOS8d3jqE0x+aU13zQ36aCW8sJulT8TCHXvvet7KqrVuPKuu7h0i7/Ko9tqbpYaUnq1l9j29XMfJ2Ui866ex11P6Cr591hS4HflTm6wdJP+uSA3ezznpySqW4mFdeocgf71r7xNC6+cIK4z7v+ZYodt4tI7dbIio2vPsFhTd88jH/EwEAVlA4ICoBAAAwCQCdASowADAAPm0ukkYkIqGhLjQMyIANiWkAFcS/QAYqLUA/hn9L6s3oANl1YjODo6PUchA3sONagPyojUlRn5bsg+uyoGdv4LwCX224IkQAAP7oU5/+Scw7J7Rsu9zHUgk2RsrDNTWI2V02aIAT6o/yUe/Q71Rbc+bBo36L2wPeJ6A0PJDpnMWTsI5OMy+GRSMDulKl7Hlb8+Moye14ZlhZ8Vb1NZOXafrlA5Ot2dL7zVKEktVXawVmRV/fGdUNllPJsjeDL4MrUZgcfMJiGyCOr22ejlVpG7DiZ5ptbYabmvXO/7pN+ezcEdY+UtL7pRFg6P9XD//vk///gmr//fWNvijAhD/jyzlczT4t4uvksmryjsJOpdoNR5gh1A6jSW7n4/tJSwAA)); }
+.pn-inbox .ib-row-logos > :is(.ib-face:not(:last-child), .ib-mk:not(:last-child, .ib-face)) > img:not([data-mark='antigravity']), .pn-inbox .ib-row-logos > .ib-face:not(:last-child) > :not(img) { filter: var(--look-behind-filter, grayscale(1) brightness(1.6)); }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child):dir(rtl) { clip-path: path('M12 0H1.369A8.75 8.75 0 0 1 1.369 12H12Z'); }
+.pn-inbox .ib-row-logos > .ib-mk:last-child:not(:first-child) { margin-inline-start: -1px; }
+.pn-inbox .ib-row-logos > .ib-mk:not(:last-child) > :is(svg, img) { width: 12px; height: 12px; }
+.pn-inbox .ib-mrow :is(.ib-m3, .ib-m4) > .ib-row-logos { order: 1; }
+/* The wide list: the logos in one line down it, nearer the agents' names than the project's; a computer's name last. */
+.pn-inbox .ib-row .ib-w-logos.ib-w-logos > .ib-from { flex: 0 0 42%; }
+.pn-inbox .ib-w-logos > .ib-row-logos { margin-inline-start: 4px; }
+.pn-inbox .ib-w-logos.ib-w-logos > .ib-row-who { order: 1; margin-inline-start: -3px; clip-path: inset(0 clamp(0px, (min(1.5em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); }
+.pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name { order: 2; margin-inline-start: -4px; }
+.pn-inbox .ib-rk .ib-l2-lead > .ib-row-logos + .ib-row-who { margin-inline-start: -5px; }
 
 /* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: calc(18px * var(--look-t)); margin: 0; }
@@ -445,6 +470,8 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* Short of room the tag and the project give way together, the words last, and the project keeps some letters. */
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-marks > .ib-rtag { display: grid; grid-template-columns: minmax(2em, max-content) auto; }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-c { flex: 0 1 auto; min-width: 2em; overflow: hidden; }
+.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-rended { display: block; flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-rended::before { display: inline-block; box-sizing: border-box; margin-inline-end: 5px; vertical-align: .12em; }
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead)[data-room] > .ib-from { min-width: calc(22px + min(4em, var(--name, 9) * .5em)); }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   html:root .pn-inbox .ib-listcol .ib-nrow { gap: 3px; }

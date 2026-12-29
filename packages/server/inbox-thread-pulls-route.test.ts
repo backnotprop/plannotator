@@ -34,7 +34,8 @@ afterEach(() => {
 const AGENT: InboxAuthor = { kind: "agent", host: "claude-code", session: "ses_a", name: "Claude Code" };
 
 /** A gh stand-in answering one GraphQL query per repository with the PRs it names. */
-function fakeGh(states: Record<number, { state: string; isDraft?: boolean; base?: string; head?: string; checks?: string }>) {
+interface FakeState { state: string; isDraft?: boolean; base?: string; head?: string; checks?: string; mergedAt?: string; closedAt?: string }
+function fakeGh(states: Record<number, FakeState>) {
   const calls: string[][] = [];
   const run = async (cli: string, args: string[]) => {
     calls.push([cli, ...args]);
@@ -43,7 +44,7 @@ function fakeGh(states: Record<number, { state: string; isDraft?: boolean; base?
     for (const number of numbers) {
       const s = states[number];
       repository[`n${number}`] = s
-        ? { state: s.state, isDraft: s.isDraft ?? false, title: `PR ${number}`, baseRefName: s.base ?? "main", headRefName: s.head ?? `b${number}`, reviewDecision: null, commits: { nodes: [{ commit: { statusCheckRollup: s.checks ? { state: s.checks } : null } }] } }
+        ? { state: s.state, isDraft: s.isDraft ?? false, title: `PR ${number}`, baseRefName: s.base ?? "main", headRefName: s.head ?? `b${number}`, reviewDecision: null, mergedAt: s.mergedAt ?? null, closedAt: s.closedAt ?? null, commits: { nodes: [{ commit: { statusCheckRollup: s.checks ? { state: s.checks } : null } }] } }
         : null;
     }
     return { stdout: JSON.stringify({ data: { repository } }), stderr: "", exitCode: 0 };
@@ -265,6 +266,31 @@ describe("the state reader", () => {
     expect(gh.calls).toHaveLength(2);
     expect(gh.calls[1]!.join(" ")).toContain("n2: pullRequest");
     expect(gh.calls[1]!.join(" ")).not.toContain("n1: pullRequest");
+  });
+
+  test("the forge's own time of the merge is kept, whenever it is read; one stored without it is asked once, only on purpose", async () => {
+    const merged: Record<number, FakeState> = { 1: { state: "OPEN" }, 2: { state: "MERGED" } };
+    const w = world({ gh: fakeGh(merged) });
+    w.agentAdd(w.thread, "o/r#1", "o/r#2");
+    const ends = () => Object.fromEntries(w.store.threadPulls(w.thread).map((pull) => [pull.pull.split("#")[1], pull.ended_at]));
+    await w.states.refresh(w.store.threadPulls(w.thread));
+    expect(ends()).toEqual({ 1: undefined, 2: null });
+
+    merged[1] = { state: "MERGED", mergedAt: "2026-11-08T12:00:00+01:00" };
+    w.advance(8 * 60 * 60_000);
+    await w.states.refresh(w.store.threadPulls(w.thread));
+    expect(ends()[1]).toBe("2026-11-08T11:00:00.000Z");
+    expect(w.store.threadPulls(w.thread).find((pull) => pull.pull.endsWith("#1"))!.read_at).toBe("2026-11-08T18:00:00.000Z");
+
+    // Stored merged by an Inbox that kept no end.
+    w.agentAdd(w.thread, "o/r#3");
+    w.store.setThreadPullState(w.thread, "github.com/o/r#3", { state: "merged", title: null, base: null, head: null });
+    merged[3] = { state: "MERGED", mergedAt: "2026-11-08T09:00:00Z" };
+    const asked = () => w.gh.calls.filter((call) => call.join(" ").includes("n3: ")).length;
+    await w.states.refresh(w.store.threadPulls(w.thread));
+    expect(asked()).toBe(0);
+    for (let i = 0; i < 2; i++) await w.states.refresh(w.store.threadPulls(w.thread), { ends: true });
+    expect([asked(), ends()[3]]).toEqual([1, "2026-11-08T09:00:00.000Z"]);
   });
 
   test("a closed PR is read again, at most every ten minutes for a week, so a reopened one comes back", async () => {

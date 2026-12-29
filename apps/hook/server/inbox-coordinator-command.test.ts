@@ -482,6 +482,13 @@ test("inbox machines: all, or one by name; anything else is bad usage, never a g
   for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
 });
 
+test("coordinators join: one name, then a line or --thread; anything else is bad usage, never a coordinator's name", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["coordinators", ...argv]);
+  expect(read("join", "Desk", "Fixing the export")).toMatchObject({ ok: true, call: { verb: "join", of: "Desk", line: "Fixing the export" } });
+  expect(read("join", "Desk", "--thread", "msg_01FERN")).toMatchObject({ ok: true, call: { verb: "join", of: "Desk", thread: "msg_01FERN" } });
+  for (const wrong of [["join"], ["join", "Desk"], ["join", "Desk", "Fixing", "the export"], ["join", "Desk", "Fixing", "--thread", "msg_01FERN"], ["Desk", "--thread", "msg_01FERN"]]) expect(read(...wrong).ok).toBe(false);
+});
+
 describe("the goal commands' help", () => {
   // Ops, 2026-12-16: --pause went in without a line in the help. A flag the help never names is one no coordinator uses.
   test("names every flag that ask and asks take, in its list of commands", () => {

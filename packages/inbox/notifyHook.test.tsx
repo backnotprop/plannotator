@@ -1223,6 +1223,21 @@ describe.if(hasDom)('useInboxNotifications', () => {
       expect(raised).toHaveLength(1);
     });
 
+    test('a thread that is still in the Done list after it is quiet: no notice, no sound; one that came out of it notifies', async () => {
+      away();
+      const done = { at: '2026-12-09T10:00:00.000Z', end_known: true as const, how: { kind: 'pulls', merged: ['github.com/acme/harbor#1'], closed: [] } };
+      const read = (extra: object) => {
+        const model = list([{ id: 'old', section: 'new' }]);
+        Object.assign(model.sections[0]!.threads[0]!, { questions: { open: 0 }, unread: true, unseen: 1, done, ...extra });
+        return model;
+      };
+      await batch([message('m1', 'old'), failedNote('n1', agents[0]!)], read({}));
+      expect(raised).toHaveLength(0);
+      expect(heard).toHaveLength(0);
+      await batch([failedNote('n2', agents[1]!)], read({ done: { ...done, answer_unread: true } }));
+      expect(raised).toHaveLength(1);
+    });
+
     test('the accounts read again once per failed turn, a limit or not, whether or not it notifies', async () => {
       onScreen = 'old';
       enabled = false;

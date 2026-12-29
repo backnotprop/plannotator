@@ -178,7 +178,7 @@ async function settle() {
   });
 }
 
-async function render(thread: InboxThread, sent: { at: string; checked_at: string | null; read_by?: string } | null = null, run?: InboxRun | null, options: { phone?: boolean } = {}) {
+async function render(thread: InboxThread, sent: { at: string; checked_at: string | null; read_by?: string } | null = null, run?: InboxRun | null, options: { phone?: boolean; onDone?: (done: boolean) => void } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -190,6 +190,7 @@ async function render(thread: InboxThread, sent: { at: string; checked_at: strin
           sent={sent}
           {...(run === undefined ? {} : { run })}
           phone={options.phone === true}
+          onDone={options.onDone}
           onQuestions={() => {}}
           onChanged={async () => {}}
           onClose={() => {}}
@@ -757,12 +758,12 @@ test.skipIf(!hasDom)('a comment only, Send from the foot with the list of commen
 
 const inFoot = (el: HTMLElement, text: string) => [...el.querySelectorAll('[data-foot-buttons] button')].some((b) => b.textContent?.trim() === text);
 
-test.skipIf(!hasDom)('ended, another live: Send to another session and Archive sit with Reply; the first opens the box with the list, the second archives', async () => {
+test.skipIf(!hasDom)('ended, another live: Send to another session and Done sit with Reply; the first opens the box with the list, the second moves it to Done', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()));
   expect(inFoot(el, 'Reply')).toBe(true);
   expect(inFoot(el, 'Send to another session')).toBe(true);
-  expect(inFoot(el, 'Archive')).toBe(true);
+  expect(inFoot(el, 'Done')).toBe(true);
   // What is open sits right after Reply, in its group (the owner, 2026-11-08: "I want them next to the button";
   // "Uniform A"); the ended pair is the next group.
   const order = [...el.querySelectorAll('[data-foot-buttons] button')];
@@ -778,15 +779,15 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
 
   act(() => root?.unmount());
   host?.remove();
-  const again = await render(threadOf(asking()));
-  act(() => button(again, 'Archive').click());
-  await settle();
-  expect(posted.some((p) => p.path.endsWith(`/messages/${M1}/resolve`) && p.body.resolved === true)).toBe(true);
+  const moved: boolean[] = [];
+  const again = await render(threadOf(asking()), null, undefined, { onDone: (done) => moved.push(done) });
+  act(() => button(again, 'Done').click());
+  expect(moved).toEqual([true]);
 });
 
 // A phone keeps the pair on the row's one line, as a computer does (phoneFootOneRow.test.tsx: no second row of
 // buttons): after Reply and the open questions, in the markup too, so Tab goes in the order on screen.
-test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit after Reply and the open questions; the first opens the box with the sheet of who gets the reply', async () => {
+test.skipIf(!hasDom)('ended, on a phone: Send to another session and Done sit after Reply and the open questions; the first opens the box with the sheet of who gets the reply', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()), null, undefined, { phone: true });
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
@@ -795,7 +796,7 @@ test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit
   expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
   expect(at('[data-foot-ended]')).toBe(at('[data-open-questions]') + 1);
   const pair = [...parts[at('[data-foot-ended]')]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
-  expect(pair).toEqual(['Send to another session', 'Archive']);
+  expect(pair).toEqual(['Send to another session', 'Done']);
   // The first opens the box with who gets the reply open: on a phone that is the bottom sheet (approval
   // "inbox-phone-composer-picker"), the live session first and the asker, ended, last.
   act(() => button(el, 'Send to another session').click());
@@ -818,11 +819,11 @@ test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit
   expect(pill(el)?.getAttribute('aria-label')).toBe('Reply goes to Claude Code 2. Change');
 });
 
-test.skipIf(!hasDom)('ended, nothing live: only Archive, since nothing could take the reply', async () => {
+test.skipIf(!hasDom)('ended, nothing live: only Done, since nothing could take the reply', async () => {
   sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()));
   expect(inFoot(el, 'Send to another session')).toBe(false);
-  expect(inFoot(el, 'Archive')).toBe(true);
+  expect(inFoot(el, 'Done')).toBe(true);
 });
 
 test.skipIf(!hasDom)('the session is live, or the host cannot tell: no note and neither button', async () => {
@@ -1445,61 +1446,4 @@ test.skipIf(!hasDom)('the script\'s own question answered after the session that
   const answered = scripted({ body: BODY, questions: questions(false, SCRIPT_ID).map((q) => ({ ...q, state: 'sent' as const, revision: 1, sent_revision: 1 })) });
   const el = await render(threadOf(asking(), answered, personReply({ reply_to: SCRIPT_ID })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
   expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
-});
-
-// A super thread's event: no session wrote it, so without an agent nobody gets the reply. The failures these catch: no
-// way to start one, one started unpicked, and the line claiming the feed will read the reply.
-const FEED_EVENT = {
-  ...asking(false, false),
-  author: { kind: 'agent', host: 'github', session: null, name: 'GitHub' },
-  body: 'mira asked you to review this pull request.',
-  questions: [],
-  super_event: { super_id: 'sch_1', source: 'github', key: 'gh:acme/ledger#42', grouping: 'per_item' },
-} as unknown as InboxMessageWire;
-const FEED_CAN_START = { ...CAN_START, agents: [CAN_START.agents[1]!], repos: { 'github.com/acme/ledger': [PROJECT.id] } };
-
-test.skipIf(!hasDom)("a super thread's event: the start row is offered, unpicked; Send without it starts nothing; picked, the reply starts it, and picked again it is taken off", async () => {
-  sessions = { sessions: [] };
-  launchBlock = FEED_CAN_START;
-  let el = await render(threadOf(FEED_EVENT));
-  await writeReply(el);
-  expect(pill(el)?.getAttribute('aria-label')).toBe('To no agent. Change who gets this reply');
-  act(() => pill(el)!.click());
-  expect(startRow(el)?.querySelector('.ib-rpick-name')?.getAttribute('aria-label')).toBe('New Claude Code session in ledger');
-  expect(startRow(el)?.hasAttribute('data-on')).toBe(false);
-  pickOnly(el, 'new:claude-code');
-  await settle();
-  expect(pill(el)?.getAttribute('aria-label')).toBe('To New Claude Code session. Change who gets this reply');
-  if (!pillList(el)) act(() => pill(el)!.click());
-  pickOnly(el, 'new:claude-code');
-  await settle();
-  expect(pill(el)?.getAttribute('aria-label')).toBe('To no agent. Change who gets this reply');
-  act(() => button(el, 'Send').click());
-  await settle();
-  expect(replies()).toHaveLength(1);
-  expect(replies()[0]!.body.to).toBeUndefined();
-
-  act(() => root?.unmount());
-  host?.remove();
-  posted = [];
-  resetReplyDraftPageForTests();
-  localStorage.clear();
-  el = await render(threadOf(FEED_EVENT));
-  await writeReply(el);
-  act(() => pill(el)!.click());
-  pickOnly(el, 'new:claude-code');
-  await settle();
-  act(() => button(el, 'Send').click());
-  await settle();
-  expect(replies()).toHaveLength(1);
-  expect(replies()[0]!.path).toEndWith(`/messages/${M1}/reply`);
-  expect(replies()[0]!.body.to).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus' } });
-});
-
-test.skipIf(!hasDom)("a super thread's event with starting agents off: no recipient to pick, and the sent line does not say the feed will read it", async () => {
-  sessions = { sessions: [] };
-  const el = await render(threadOf(FEED_EVENT, personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
-  expect(el.querySelector('[data-delivery]')?.textContent).toStartWith('Saved in this thread. No agent gets it.');
-  await writeReply(el);
-  expect(pill(el)).toBeNull();
 });

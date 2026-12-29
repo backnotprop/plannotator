@@ -21,6 +21,7 @@ import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } fro
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
+import { CardBuild, CardDots, CardWords, FileCardLive } from '../fileLive/fileCard';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -317,8 +318,11 @@ export function AttachmentTiles({
   pinOf,
   media,
   pageOf,
+  followed,
 }: {
   attachments: readonly InboxAttachmentState[];
+  /** The files whose card here follows the disk (fileLive/fileCard.tsx `newestCards`); absent: none. */
+  followed?: ReadonlySet<string>;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
   /** The file open beside the thread: its tile is marked (`aria-current`, the highlight) and keeps its words; the thread does not scroll to it. */
@@ -376,6 +380,7 @@ export function AttachmentTiles({
   const folds = drawn !== null && drawn.size > 0;
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id) || approvalShown(a) === 'waiting';
   const tiles = allTiles.filter(shown);
+  const tilePicture = (file: InboxAttachmentState) => localPictureOf(file)?.url ?? drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
     <div ref={block} className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
@@ -394,13 +399,16 @@ export function AttachmentTiles({
       ))}
       <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={lightbox.open} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
-        {tiles.map((attachment, index) => {
+        {tiles.map((sent, index) => <FileCardLive key={localPictureOf(sent) ? `sent-${index}` : sent.id} sent={sent} on={followed?.has(sent.id) ?? false} picture={tilePicture}>{(card) => {
+          const { attachment } = card;
           const count = annotationCounts.get(attachment.path) ?? 0;
-          // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
+          // The tile says it short ("Changed 6:43 PM, 1.9 KB"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
           // text and what a screen reader hears.
-          const changed = changedLine(attachment, true);
-          const changedLong = changedLine(attachment);
+          const sized = attachment.unavailable ? '' : sizeParts(attachment).size;
+          const changedShort = changedLine(attachment, true);
+          const changed = changedShort && `${changedShort}${sized}`;
+          const changedLong = changedShort && `${changedLine(attachment)}${sized}`;
           const isImage = readInboxAttachmentKind(attachment.kind) === 'image';
           const local = localPictureOf(attachment);
           // A video or a recording: played, with comments at moments.
@@ -415,12 +423,14 @@ export function AttachmentTiles({
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
-            <span className="ib-fi ib-thumb">
-              <img {...smallMedia(attachment.id)} src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+            <span className="ib-fi ib-thumb" ref={card.box}>
+              <img {...smallMedia(attachment.id)} src={tilePicture(attachment)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <CardDots card={card} />
             </span>
           ) : (
-            <span className="ib-fi">
+            <span className="ib-fi" ref={card.box}>
               <Icon name={iconOf(attachment)} size={16} />
+              <CardDots card={card} />
             </span>
           );
           const text = (
@@ -439,6 +449,7 @@ export function AttachmentTiles({
                 <Tip content={detailLong}>
                   <span className="ib-ch">
                     <span aria-hidden="true">{detail}</span>
+                    <CardWords card={card} own={detail} />
                     <span className="ib-sr" id={detailId}>
                       {detailLong}
                     </span>
@@ -457,12 +468,14 @@ export function AttachmentTiles({
                       <span key={index}>{` · ${part}`}</span>
                     ))}
                   </span>
+                  <CardWords card={card} own={detail} />
                 </span>
               ) : (
                 <span className="ib-kd ib-kd-split" id={detailId}>
                   <span className="ib-kd-w">{sizeParts(attachment).words}</span>
                   <span className="ib-kd-n">{sizeParts(attachment).size}</span>
                   {counted ? <span className="ib-kd-c">{counted}</span> : null}
+                  <CardWords card={card} own={detail} />
                 </span>
               )}
             </span>
@@ -524,6 +537,7 @@ export function AttachmentTiles({
                 <span className="ib-open" aria-hidden="true">
                   Download
                 </span>
+                <CardBuild card={card} />
               </a>,
             );
           }
@@ -551,9 +565,10 @@ export function AttachmentTiles({
               <span className="ib-open" aria-hidden="true">
                 {isVideo ? 'Play' : 'Open'}
               </span>
+              <CardBuild card={card} />
             </button>,
           );
-        })}
+        }}</FileCardLive>)}
       </div>}
       {lightbox.view}
     </div>

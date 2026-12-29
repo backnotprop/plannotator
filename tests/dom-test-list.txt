@@ -216,6 +216,7 @@ packages/inbox/components/reconnectingLine.test.tsx
 packages/inbox/thread/assistantRelay.test.tsx
 packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/fileLive/useLiveFile.test.tsx
 packages/inbox/thread/useAttachmentView.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
@@ -312,6 +313,7 @@ packages/ui/components/space/space.dom.test.tsx
 packages/ui/components/space/space.people.dom.test.tsx
 packages/inbox/focusLanding.test.tsx
 packages/inbox/endedSession.test.tsx
+packages/inbox/eventReply.test.tsx
 packages/inbox/savedLineResume.test.tsx
 packages/inbox/listRowEnded.test.tsx
 packages/inbox/multiAgentNames.test.tsx
@@ -967,6 +969,7 @@ packages/inbox/routinesIntro.test.tsx
 packages/inbox/themeChooser.test.tsx
 packages/review-editor/App.guideGlobalComment.test.tsx
 packages/ui/hooks/skillCatalogReload.test.tsx
+packages/ui/hooks/mentionInlineRow.test.tsx
 packages/ui/hooks/pickUndo.test.tsx
 packages/inbox/reviewVerdict.test.ts
 packages/inbox/reviewPane.test.tsx
@@ -1374,3 +1377,6 @@ packages/inbox/listBareRow.test.tsx
 packages/ui/components/media-viewer/filmPart.test.tsx
 packages/inbox/agents/agentTip.test.tsx
 packages/ui/components/ResizeHandle.dom.test.tsx
+packages/inbox/replyStarts.test.tsx
+packages/inbox/startedLines.test.tsx
+packages/ui/hooks/useAnnotationHighlighter.redrawBeside.test.tsx

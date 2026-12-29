@@ -773,6 +773,14 @@ test('a refused add shows no check; the button tries again in its place', async 
   await expectTileState(page, REF_A, 'added');
 });
 
+/** The colour a tile's picture is drawn in now, whatever its address says. */
+const drawn = (p: Page, name: string) => tile(p, name).locator('img').evaluate((img: HTMLImageElement) => {
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+  pen.drawImage(img, 0, 0, 1, 1);
+  const [r, , b] = pen.getImageData(0, 0, 1, 1).data;
+  return img.complete && b! > r! + 60 ? 'blue' : r! > 150 ? 'grey' : 'nothing';
+});
+
 test('a tab that read the thread before the agent changed the file adds what it showed', async () => {
   const path = art('stale.png', png(400, 300, [200, 200, 200]));
   const v1 = sha(readFileSync(path));
@@ -793,6 +801,9 @@ test('a tab that read the thread before the agent changed the file adds what it 
       inFlight--;
     }
   });
+  // Nor does it hear of a change on disk: it names no file it shows.
+  const watch = '**/api/inbox/machines/steps-watch';
+  await page.route(watch, (route) => route.abort());
   await open(page, thread_id);
   await tile(page, 'stale.png').scrollIntoViewIfNeeded();
   await expect(tile(page, 'stale.png')).not.toContainText('Changed');
@@ -800,12 +811,56 @@ test('a tab that read the thread before the agent changed the file adds what it 
   held = true;
   await expect.poll(() => inFlight).toBe(0);
   writeFileSync(path, png(400, 300, [10, 80, 200]));
+  await page.waitForTimeout(1500);
+  expect(await drawn(page, 'stale.png')).toBe('grey');
   await addFromTile(page, 'stale.png');
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.unroute(reads);
+  await page.unroute(watch);
   await sendReply(page);
   const reply = await agent.nextReply(thread_id);
   expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(v1);
+});
+
+test('a tab that hears of the change adds what its card draws: the old picture while the new one loads, then the new', async () => {
+  const bytes = png(400, 300, [10, 80, 200]);
+  for (const loading of [true, false]) {
+    const name = loading ? 'loading.png' : 'heard.png';
+    const path = art(name, png(400, 300, [200, 200, 200]));
+    const v1 = sha(readFileSync(path));
+    const { thread_id } = await threadWithFiles({ attachments: [path] });
+    let release = () => {};
+    const released = new Promise<void>((done) => (release = done));
+    let asked = false;
+    const newer = (url: URL) => /\/attachments\/[^/]+\/image$/.test(url.pathname) && url.searchParams.get('h') === sha(bytes);
+    if (loading)
+      await page.route(newer, async (route) => {
+        asked = true;
+        await released;
+        await route.continue();
+      });
+    await open(page, thread_id);
+    await tile(page, name).scrollIntoViewIfNeeded();
+    await expect.poll(() => drawn(page, name)).toBe('grey');
+    await page.waitForTimeout(500);
+    writeFileSync(path, bytes);
+    if (loading) {
+      await expect.poll(() => asked, { timeout: 15_000 }).toBe(true);
+      await expect(tile(page, name)).not.toContainText('Changed');
+    } else await expect(tile(page, name)).toContainText('Changed', { timeout: 15_000 });
+    expect(await drawn(page, name)).toBe(loading ? 'grey' : 'blue');
+    await addFromTile(page, name);
+    await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
+    if (loading) {
+      release();
+      await expect(tile(page, name)).toContainText('Changed');
+      await expect.poll(() => drawn(page, name)).toBe('blue');
+      await page.unroute(newer);
+    }
+    await sendReply(page);
+    const reply = await agent.nextReply(thread_id);
+    expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(loading ? v1 : sha(bytes));
+  }
 });
 
 test('the viewer adds the version on screen: the version it sent stays the version it sent', async () => {

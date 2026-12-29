@@ -1077,10 +1077,10 @@ function TourThreadPane({
     </button>
   );
   // The real header's icons (approval "inbox-thread-header"): each the person's own Inbox's, a nudge here.
-  const offInTour = (label: string, icon: 'mailOpen' | 'clock' | 'archive') => (
+  const offInTour = (label: string, icon: 'mailOpen' | 'clock' | 'checkCircle') => (
     <Tip content={`${label}: not in the tour`}>
       <button type="button" className="ib-iconbtn" aria-disabled="true" aria-label={label} onClick={() => nudge(`${label} works in your own Inbox, after the tour.`)}>
-        <Icon name={icon} size={icon === 'archive' ? 16 : 17} />
+        <Icon name={icon} size={icon === 'checkCircle' ? 16 : 17} />
       </button>
     </Tip>
   );
@@ -1269,7 +1269,7 @@ function TourThreadPane({
             {back}
             {headSubject}
             {artifactsButton}
-            {offInTour('Archive', 'archive')}
+            {offInTour('Done', 'checkCircle')}
           </>
         ) : (
           <>
@@ -1283,7 +1283,7 @@ function TourThreadPane({
             {offInTour('Snooze', 'clock')}
             {headSubject}
             {artifactsButton}
-            {offInTour('Archive', 'archive')}
+            {offInTour('Done', 'checkCircle')}
             {!stacked && (
               <>
                 <span className="ib-vsep" aria-hidden="true" />

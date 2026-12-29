@@ -7,14 +7,14 @@
  * What counts is the list rows' `unseen` (new since you looked), across every
  * project whatever the sidebar's filter, never the sidebar's waiting-on-you
  * count: an open question the person already saw does not count. An archived
- * thread counts only when it came back (`back_from_archive`). The look
+ * thread counts only when it came back (`back_from_archive`), one in the Done list never. The look
  * (opening the thread, or seen on sight) clears it.
  *
  * The title prefix is the accessible signal; nothing is said in a live region.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxRowInDone, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import type { HeldThread } from './data/apply/record';
 import { inboxKeys } from './data/keys';
 
@@ -29,8 +29,8 @@ export function inboxTabCount(sections: readonly InboxListSection[]): number {
   return counted.size;
 }
 
-function rowCounts(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'back_from_archive'>): boolean {
-  if (row.unseen <= 0) return false;
+function rowCounts(row: InboxListRow): boolean {
+  if (row.unseen <= 0 || inboxRowInDone(row)) return false;
   return row.resolved_at === null || row.back_from_archive === true;
 }
 

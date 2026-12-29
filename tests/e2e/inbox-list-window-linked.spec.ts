@@ -81,8 +81,8 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     rows = await inView(page);
     const gone = rows.slice(4).find(({ words }) => words.includes(`${otherName} `))!;
     const before = await total(page);
-    await body(page).locator(`[data-row="${gone.id}"]`).hover();
-    await body(page).locator(`[data-row="${gone.id}"] [data-row-archive]`).click();
+    await body(page).locator(`[data-row="${gone.id}"] [data-thread-id]`).click({ button: 'right' });
+    await page.locator('[data-row-menu] [data-row-action="archive"]').click();
     await expect(body(page).locator(`[data-row="${gone.id}"]`)).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(() => total(page)).toBe(before - 1);
     await expect.poll(async () => (await read<{ sections: { threads: { thread_id: string }[] }[] }>(other, '/api/inbox/threads?archived=exclude')).sections.some((s) => s.threads.some((t) => t.thread_id === gone.id))).toBe(false);

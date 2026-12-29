@@ -182,7 +182,7 @@ describe("a reply sent to a new session when the asking one ended", () => {
     await until(() => fake.calls.includes("resume f1"));
   });
 
-  test("Ship's stop line never starts the stopped session again; Ship's watch note does (the job is not done)", async () => {
+  test("Ship's stop line and the Done list's reminder never start the stopped session again; Ship's watch note does (the job is not done)", async () => {
     const { store, clock, fake, asked, send, post } = setup();
     const { reply } = await send("k1", "Ship this pull request.");
     await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
@@ -193,7 +193,8 @@ describe("a reply sent to a new session when the asking one ended", () => {
     clock.now += 1_000;
     const to = { host: FAKE, session: "session-f1" };
     store.tellShip(asked.thread_id, { body: "Stop shipping #614. Don't push or merge it; leave it as it is.", to, ship_note: { ship: "shp_1", kind: "stop" } });
-    expect(store.pendingReplies("session-f1").some((m) => m.ship_note?.kind === "stop")).toBe(true);
+    store.tellShip(asked.thread_id, { body: "Update the checklist now.", to, ship_note: { ship: `done:${asked.thread_id}`, kind: "done" } });
+    expect(store.pendingReplies("session-f1").flatMap((m) => m.ship_note?.kind ?? [])).toEqual(["stop", "done"]);
     await Bun.sleep(50);
     expect(fake.calls).not.toContain("resume f1");
     store.tellShip(asked.thread_id, { body: "Checks failed on abc1234: lint. Fix them and push.\nYou are still shipping #614.", to, ship_note: { ship: "shp_1", kind: "watch" } });

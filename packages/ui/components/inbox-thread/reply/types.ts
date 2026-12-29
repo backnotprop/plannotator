@@ -442,6 +442,8 @@ export interface FieldTags {
 /** The `@` picker's pieces (Inbox `tags.ts`, `components/TagPicker.tsx`). The field needs both this part and `tags`. */
 export interface FieldTagsPart {
   people(options: readonly TagOption[]): MentionPerson[];
+  /** The part's own search and order (`MentionSource.match`). With it the first row is active once a letter is typed. Absent: the names that hold what was typed. */
+  match?(options: readonly TagOption[], query: string, tagged: ReadonlySet<string>): TagOption[];
   /** What the live region says when a row is picked. */
   pickedWords(option: TagOption): string;
   /** Said when a row on an older Plannotator is picked. */

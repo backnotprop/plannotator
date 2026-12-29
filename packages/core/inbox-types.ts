@@ -390,7 +390,7 @@ export function isInboxNoGoalStart(message: { reply_to?: string | null; author: 
   return !message.reply_to && message.author.kind === "person" && message.own_words === "";
 }
 
-type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
+type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; ship_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
 
 /** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
 export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean {
@@ -398,11 +398,12 @@ export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean
 }
 
 /**
- * A note in a coordinator's chat that no window draws: the one that wakes it (`watch`), or a switch that moved nothing.
+ * A note that no window draws: the one that wakes a coordinator (`watch`), a switch that moved nothing, or the Done
+ * list's reminder to an agent (`ship_note` `done`).
  * The thread pane leaves it out, and the list reads past it: it never moves the row, nor ends a Mark read.
  */
 export function isInboxUndrawnNote(message: CoordinatorNoteMessage): boolean {
-  return message.coordinator_note?.kind === "watch" || isInboxUnsettledSwitch(message);
+  return message.coordinator_note?.kind === "watch" || message.ship_note?.kind === "done" || isInboxUnsettledSwitch(message);
 }
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
@@ -835,9 +836,10 @@ export interface InboxMessage {
   set_aside?: string[];
   /**
    * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
-   * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
+   * line. Stored as the person's message, addressed to that session, so it wakes it like any reply. `done`: the Done
+   * list's reminder (server inbox-done-remind.ts), which starts no agent that stopped.
    */
-  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
+  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" | "done" };
   /**
    * On a root: Ship it (core inbox-ship-it.ts). The person sent `/ship` in the thread, or started it with `/ship` in
    * New message: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
@@ -1263,6 +1265,17 @@ export interface InboxMessage {
    * Absent on every other message.
    */
   launch?: InboxLaunchRecord;
+  /**
+   * On the message that carries a reply's words to a new agent it started (`@New Claude Code` in the reply box): the
+   * reply, the label its words name the agent by, and its row in the `@` list (`id`), which a draft tags it by. The
+   * window draws it as that agent's line under the reply. `own`: no reply came with it (a swarm's Add an agent): it is
+   * drawn as a message. `no_swarm`: the reply asked to make the thread a swarm and it was not made one, with why.
+   */
+  started_with?: { reply: string; label: string; id?: string; own?: true; no_swarm?: "too_few_agents" | "failed" };
+  /** On the wire only: how a `started_with` agent's start stands. */
+  start_run?: InboxRun | null;
+  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
+  started?: { label: string; host: string | null; session: string; has?: true }[];
   /** A routine's run divider or skip line (inbox-scheduled-types.ts). A divider also carries its run's `launch`. */
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */
@@ -1962,6 +1975,10 @@ export interface InboxLaunchRecord {
   held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
+  /** Take back is stopping it (`callOffStarts`): it gets nothing and never starts again meanwhile. An Inbox that finds it at its start undoes it. */
+  ending_at?: string;
+  /** Take back could not stop it, or the Inbox ended first: its line under the reply offers Stop. */
+  stop_failed?: true;
   /** Started from a linked machine's window (remote launch): which one. Where the click came from, never a credential. Absent: this computer. */
   from?: InboxLaunchFrom;
   /**
@@ -3097,7 +3114,7 @@ export interface InboxListRow extends InboxThreadSummary {
   hide_pulls?: string[];
   /**
    * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done;
-   * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
+   * how and when, or when the person moved it to Done. The window draws it in the Done list (`inboxRowInDone`). Only on
    * the list model the window and the phone read; absent otherwise, and from an older Inbox.
    */
   done?: InboxRowDone;
@@ -3302,7 +3319,7 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
 
 /**
  * A group the list draws: a section, or the Snoozed band
- * under Quiet (`INBOX_SNOOZED_BAND`), or the Done band under it (`INBOX_DONE_BAND`). The server places no row in any of
+ * under Quiet (`INBOX_SNOOZED_BAND`), or the Done list (`INBOX_DONE_BAND`). The server places no row in any of
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
  */
@@ -5065,8 +5082,12 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * the person's. An older one would store it as the person's, so a command refuses it.
  * `into-turn`: it takes `handed` on `far-delivered`: a reply is in its agent's running turn, not read yet. For an older
  * one the agent's computer says Delivered at once, or the reply could be taken back there and still be read.
+ * `done-marks`: it takes Done and Not done on its threads (server inbox-done-route.ts).
+ * `reply-starts`: it starts the new agents a reply names (`starts`). An older one would drop them without a word.
+ * `swarm-starts`: it starts new agents as members of a swarm: `starts` on a new thread, `launch` on `swarm/add`, `swarm`
+ * on a reply. An older one refuses the first two and drops the third.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks", "wakes-together"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "reply-starts", "swarm-starts", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks", "wakes-together", "done-marks"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -5609,6 +5630,8 @@ export interface InboxComposeLaunch {
    * `adopts` (additive): it resumes a session this Inbox never started, so a reply to one that ended offers Resume.
    */
   agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices; adopts?: true }[];
+  /** The kind the person started last on this machine, from New message or a reply. Absent: none yet, or an older Inbox. */
+  last_agent?: InboxLaunchAgent;
   /** `slow`: the project is on a network drive that isn't answering now (approval "inbox-launch-any-folder"). */
   projects: { id: string; name: string; root: string; exists: boolean; slow?: true }[];
   /**

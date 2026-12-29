@@ -129,6 +129,7 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
     const host = shortText(s.host, 64);
     const project = s.project && typeof s.project === "object" ? shortText((s.project as { name?: unknown }).name, 200) : null;
     const label = shortText(s.label, 120);
+    const [thread, startedThread] = [shortText(s.thread, 200), shortText(s.started_thread, 200)];
     const time = (value: unknown) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null);
     out.push({
       session: s.session,
@@ -136,6 +137,8 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
       kind: "live",
       name: s.started === true ? shortText(s.name, 120) : null,
       ...(label ? { label } : {}),
+      ...(thread ? { thread } : {}),
+      ...(startedThread ? { started_thread: startedThread } : {}),
       project: project ? { id: null, name: project, root: null } : null,
       started_at: time(s.started_at),
       last_at: time(s.last_at) ?? new Date(0).toISOString(),

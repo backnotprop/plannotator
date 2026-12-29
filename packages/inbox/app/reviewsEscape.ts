@@ -10,7 +10,7 @@ import { closeLocal } from '../pulls/localNav';
 import { paneWordsUnsent } from '../pulls/paneWords';
 import { closeInPlace } from './focus';
 import { layerClosed, readRoute, type Route } from './route';
-import { escapeOwnedElsewhere, leaveRecentViewOnEscape } from './useListView';
+import { escapeOwnedElsewhere, leaveRecentViewOnEscape } from './listEscape';
 import { hashOf } from './writeRoute';
 
 /** What Escape closes to on Reviews, or null when it closes nothing there. */

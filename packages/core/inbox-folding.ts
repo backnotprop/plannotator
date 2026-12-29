@@ -526,8 +526,17 @@ export function firstWords(markdown: string, max = 240, enough = Infinity): stri
   }
   const joined = lines.join(' ');
   // Past `enough` the words are never shown: a long paragraph is cleaned only as far as that.
-  const text = cleanInline(joined.length > enough ? withoutCutMark(sliceText(joined, enough)) : joined).replace(/\s+/g, ' ').trim();
-  return cutAtWord(text, max);
+  const shown = joined.length > enough ? cutKept(joined, enough) : joined;
+  const text = cleanInline(shown).replace(/\s+/g, ' ').trim();
+  // Links and marks can take the kept part under `max`: there is more, so it ends in "…" all the same.
+  return shown !== joined && text && text.length <= max ? `${text.replace(/[\s,;:.]+$/, '')}…` : cutAtWord(text, max);
+}
+
+/** The first `enough` characters, never ending inside a word, a picture or a link's address. */
+function cutKept(joined: string, enough: number): string {
+  const cut = sliceText(joined, enough);
+  const whole = withoutCutMark(cut);
+  return whole !== cut || /\s/.test(joined[cut.length]!) ? whole : cut.replace(/\s\S*$/, '');
 }
 
 /** `text` cut inside a picture or a link's address: the picture goes, the link keeps its label, never their raw marks. */
