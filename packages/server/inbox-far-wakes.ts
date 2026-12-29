@@ -193,6 +193,8 @@ export function createInboxFarWakes(options: {
   mayHaveGone?: (id: string, session: string) => "on_its_way" | "unsure" | null;
   /** Whether `session`'s connection claimed the item `id` and will never deliver it. */
   abandoned?: (session: string, id: string) => boolean;
+  /** Take back is ending `session`'s agent: nothing waits for it meanwhile. */
+  beingStopped?: (session: string) => boolean;
   /** A wake settled here by itself: its taker had the reply already, asked of it under another id. */
   onTaken?: (wake: FarWake) => void;
 }) {
@@ -334,6 +336,7 @@ export function createInboxFarWakes(options: {
   const wakesOf = (session: string): FarWake[] => all().filter((w) => w.session === session && !w.withdrawn);
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] => {
+    if (options.beingStopped?.(session)) return [];
     for (const wake of [...wakes.values()]) if (!wake.delivered_at && takerOf(wake) === session) tookAlready(wake);
     const waits = all().filter((w) => !w.delivered_at && (!w.taken_back || onItsWay(w))).sort((a, b) => a.received_at.localeCompare(b.received_at));
     const own = waits.filter((w) => w.session === session);
@@ -371,7 +374,7 @@ export function createInboxFarWakes(options: {
     return all().filter((w) => w.reply_id === reply);
   };
 
-  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, now: () => now().getTime() });
+  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, beingStopped: options.beingStopped, now: () => now().getTime() });
 
   /** A cloud agent's wake of `id` for `session` changed (inbox-cloud-wake.ts): kept on its far wake. */
   const recordCloudWake = (session: string, id: string, cloud: InboxCloudWake): FarWake | null => {

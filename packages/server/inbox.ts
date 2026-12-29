@@ -2670,7 +2670,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   // Tag an agent on another computer: the wakes a linked computer hands this Inbox's sessions (inbox-far-wakes.ts).
-  const farWakes = createInboxFarWakes({ dataDir, hostOf: (session) => store.hostOfSession(session), inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (id, session) => (store.unsure(id, session) ? "unsure" : store.mayHaveGone(id, session) ? "on_its_way" : null), abandoned: (session, id) => live.stuck(session, id), onTaken: (far) => tellFarDelivered(far, far.session) });
+  const farWakes = createInboxFarWakes({ dataDir, hostOf: (session) => store.hostOfSession(session), inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (id, session) => (store.unsure(id, session) ? "unsure" : store.mayHaveGone(id, session) ? "on_its_way" : null), abandoned: (session, id) => live.stuck(session, id), beingStopped: (session) => store.beingStopped(session), onTaken: (far) => tellFarDelivered(far, far.session) });
   /** A linked machine's thread for an id an agent has (a message's or a thread's), as send_message finds it; else the id as given. */
   const farThreadIdOf = async (id: string): Promise<string> => (machines ? ((await farReplyDeps(machines, farWakes, store.dir).placeOf(id.trim()).catch(() => null))?.thread_id ?? id) : id);
   /** A session took a far wake: the thread's computer is told through the outbox (`machines` is made further down). */

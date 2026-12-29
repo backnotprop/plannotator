@@ -80,7 +80,10 @@ function AgentRunLine({
   coordinatorChat,
   footWork = false,
   stoppable = false,
+  agentName,
 }: {
+  /** Its name beside others of its kind ("Claude Code 2"); else the agent's own. */
+  agentName?: string;
   footWork?: boolean;
   /** Stop wherever it may still run: while it starts, or reads failed or stopped. */
   stoppable?: boolean;
@@ -116,7 +119,7 @@ function AgentRunLine({
   const waiting = paused ? Math.max(1, run.waiting_agents ?? known) : undefined;
   const ticking = paused || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
   const now = useMinuteClock(ticking);
-  const name = hostLabel(run.agent);
+  const name = agentName ?? hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
   const act = async (what: 'stop' | 'open' | 'retry' | 'trust') => {
     setBusy(what);
