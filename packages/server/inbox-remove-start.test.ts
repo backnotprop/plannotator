@@ -35,12 +35,14 @@ const PLACES = ["own", "linked"] as const;
 type Place = (typeof PLACES)[number];
 const from = (place: Place) => (place === "own" ? { server: b, at: "/api/inbox" } : { server: a, at: `/api/inbox/m/${B}` });
 
+const experimentalWas = process.env.PLANNOTATOR_EXPERIMENTAL;
 beforeAll(async () => {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-remove-start-")));
   mkdirSync(join(root, "harbor"));
   const start = async (name: string) => {
     const dataDir = join(root, name);
-    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { swarm: true } }));
+    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
     const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, launchHosts: () => [fake.host] });
     servers.push(server);
     return server;
@@ -53,6 +55,8 @@ beforeAll(async () => {
   await waitFor("b is online", async () => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.state === "online", 30_000);
 });
 afterAll(async () => {
+  if (experimentalWas === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  else process.env.PLANNOTATOR_EXPERIMENTAL = experimentalWas;
   for (const server of servers) server.stop();
   await removeOnceFree(root);
 });
