@@ -151,11 +151,14 @@ for (const { what, act } of CASES) {
     await page.keyboard.press('Enter');
     await page.waitForTimeout(700);
     await page.keyboard.press('Escape');
+    await stillDrawn(page, errors, 'searched');
     for (const n of [1, 2, 3]) await arrive(`One more, ${n}, for [the release](#thread=${other}) and what follows it.`);
+    await page.waitForTimeout(3_000);
+    await stillDrawn(page, errors, 'written to');
     await scrollTo(page, 1);
     await expect(pane(page)).toContainText('One more, 3', { timeout: 30_000 });
     await scrollTo(page, 0.4);
     await scrollTo(page, 1);
-    await stillDrawn(page, errors, 'searched and written to');
+    await stillDrawn(page, errors, 'scrolled after new messages');
   });
 }
