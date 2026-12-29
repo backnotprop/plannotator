@@ -19,9 +19,6 @@ realProcessTimeout();
 type Json = Record<string, any>;
 const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });
 const fake = fakeLaunchHost();
-/** A start waits on it: Remove is pressed while the agent still starts. */
-let gate: Promise<void> | null = null;
-const host = { ...fake.host, start: async (...args: Parameters<typeof fake.host.start>) => (await gate, fake.host.start(...args)) };
 const servers: InboxServer[] = [];
 let root = "";
 let a: InboxServer;
@@ -44,7 +41,7 @@ beforeAll(async () => {
   const start = async (name: string) => {
     const dataDir = join(root, name);
     await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
-    const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, launchHosts: () => [host] });
+    const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, launchHosts: () => [fake.host] });
     servers.push(server);
     return server;
   };
@@ -94,21 +91,22 @@ test("an agent that would not stop stays in the thread and Remove says so; press
   }
 }, 60_000);
 
-test("removed while it still starts, and it would not stop once it had: it is listed again, never running out of sight", async () => {
-  for (const place of PLACES) {
+test("removed while it still starts: Remove waits, and is refused with it still listed when it then would not stop; pressed twice, both presses say the same", async () => {
+  for (const place of PLACES) for (const stops of [false, true]) {
     let go = () => {};
-    gate = new Promise((resolve) => (go = resolve));
+    fake.faults.startGate = new Promise((resolve) => (go = resolve));
     const { message, remove, removed } = await starting(place);
-    expect(await remove()).toMatchObject({ status: 200, called_off: true });
-    fake.faults.stopFails = "It would not stop.";
+    const pressed = Promise.all([remove(), remove()]);
+    if (!stops) fake.faults.stopFails = "It would not stop.";
     try {
+      await waitFor(`${place}: called off`, async () => !!(await message()).launch!.deleted_at, 30_000);
       go();
-      gate = null;
-      await waitFor(`${place}: listed again`, async () => !(await message()).launch!.deleted_at, 30_000);
+      expect((await pressed).map((one) => [place, stops, one.code ?? null, one.called_off ?? false])).toEqual([0, 1].map(() => [place, stops, stops ? null : "close_failed", stops]));
     } finally {
       delete fake.faults.stopFails;
+      fake.faults.startGate = null;
     }
     const now = await message();
-    expect([place, !!now.launch!.session_ref, removed().includes(now.to!.session)]).toEqual([place, true, false]);
+    expect([place, stops, !!now.launch!.deleted_at, removed().includes(now.to!.session)]).toEqual([place, stops, stops, stops]);
   }
 }, 60_000);

@@ -17,8 +17,9 @@ export const FAKE = "fake-agent" as InboxLaunchAgent;
 export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent; liveAfterStop?: boolean; reportsPlace?: boolean; reportsEnd?: boolean } = {}) {
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
+  // `startGate`: a start waits on it, its session made after.
   // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
-  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; stopFails?: string; stopExit?: number; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
+  const faults: { resumeThrows: boolean; startGate?: Promise<void> | null; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; stopFails?: string; stopExit?: number; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
     resumeThrows: false,
     gate: null,
     resumeGate: null,
@@ -42,6 +43,7 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
     trustOffer: () => faults.offer,
     async start(_launch, input) {
       calls.push(`start ${input.name}`);
+      await faults.startGate;
       if (faults.untrusted) return { ok: false, code: "untrusted", text: "The folder isn't trusted yet." };
       const ref = `f${sessions.size + 1}`;
       sessions.set(`session-${ref}`, { ref, live: null, state: "running" });

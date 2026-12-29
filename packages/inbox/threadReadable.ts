@@ -256,7 +256,7 @@ const threadOf = record<InboxThread>({
   swarm: record<Swarm>({
     on: always(flag, false), ghost_id: words, ghost_unread: number,
     members: always(list(record<Swarm['members'][number]>({
-      session: needed(text), host: words, name: line, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
+      session: needed(text), host: words, name: line, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), not_started: flag, state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
     })), []),
     plan: orNull(record<Of<Swarm, 'plan'>>({ summary: orNull(text), parts: needed(list(record<Of<Swarm, 'plan'>['parts'][number]>({ who: line, does: line, for: orNull(text), by: line, at: time }))), message_id: needed(text), at: time })),
   }),

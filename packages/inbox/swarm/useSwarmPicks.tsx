@@ -36,7 +36,7 @@ const newName = (p: SwarmNewPick) => `New ${p.start.name}${nthOf(p.key) > 1 ? ` 
 export function swarmNewStarts(news: readonly SwarmNewPick[], machine: ToMachine | undefined): StartToSend[] {
   return news.map((p) => {
     const last = machine?.launch?.agents.find((a) => a.agent === p.start.agent)?.choices?.last;
-    return { label: newName(p), launch: { agent: p.start.agent, project_id: p.start.project.id, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } };
+    return { id: `new:${p.start.agent}:${nthOf(p.key)}`, label: newName(p), launch: { agent: p.start.agent, project_id: p.start.project.id, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } };
   });
 }
 

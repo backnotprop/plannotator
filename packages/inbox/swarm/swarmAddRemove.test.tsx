@@ -339,7 +339,7 @@ test.skipIf(!hasDom)("a new agent for a swarm on a linked computer whose Plannot
   const far = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMZ';
   setSelfMachine('ibx_01KAZ00000000000000000000A', [{ id: 'ibx_01KAZ00000000000000000000A', self: true, name: 'Studio' }, { id: MACMINI, self: false, name: 'Mac mini', marks: ['tags'] }] as Parameters<typeof setSelfMachine>[1]);
   rememberMachine([far], MACMINI);
-  const said = await swarmApi.addNew(far, { label: 'New Codex', launch: { agent: 'codex', project_id: 'prj_far' } }).then(() => null, (cause: Error) => cause.message);
+  const said = await swarmApi.addNew(far, { id: 'new:codex:1', label: 'New Codex', launch: { agent: 'codex', project_id: 'prj_far' } }).then(() => null, (cause: Error) => cause.message);
   expect(said).toBe('Update Plannotator on Mac mini to start new agents there. Nothing was sent.');
   expect(posts).toEqual([]);
 });

@@ -1754,6 +1754,10 @@ export function createInboxLaunch(options: {
 
   /** Launches whose start is running now: Try again waits, and Delete leaves the new session to `run` to remove. */
   const starting = new Set<string>();
+  /** Launches a take-back ends once their start is over (`callOffStarts`): their start records its session as any does. */
+  const calledOff = new Set<string>();
+  /** Removes under way (`removeStart`), by launch id: a second press waits for the first and answers the same. */
+  const removing = new Map<string, Promise<void>>();
   /** Background runs (`startEphemeral`) by launch id: their sessions are no place for a person's message. */
   const ephemeral = new Map<string, { session: string; assistant: boolean }>();
   /** A Delete under way, by launch id: a second one (a double click) waits for it and answers the same. */
@@ -1979,8 +1983,6 @@ export function createInboxLaunch(options: {
   };
 
   /** Start (or start again after a failed start) the agent for a launched root: in Rex when it asked for Rex and Rex is here, else in the background. */
-  /** Removed from their thread while they started (`removeStart`): one that then would not stop is listed again. */
-  const removedStarts = new Set<string>();
   const run = async (root: InboxMessage, host: LaunchHost, again: boolean): Promise<void> => {
     const launch = root.launch!;
     const memo = memoOf(launch);
@@ -2057,15 +2059,8 @@ export function createInboxLaunch(options: {
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
       // In the cloud also when its whole thread went: no one could reach its machine or workspace any more.
-      let left = store.message(root.id);
-      if (left?.launch?.deleted_at && removedStarts.delete(launch.id) && result.ok) {
-        const stop = await used.stop(result.ref);
-        if (stop.exitCode !== 0 && used.processEnded?.(result.ref) !== true) {
-          log(`Inbox launch ${launch.id}: removed while starting, but it would not stop (${stop.exitCode}): listed again`);
-          left = store.settleLaunch(root.id, { deleted_at: null, error: null });
-        }
-      }
-      if (left?.launch?.deleted_at || ((launch.boat || used.threadsGone) && !left)) {
+      const left = store.message(root.id);
+      if ((left?.launch?.deleted_at && !calledOff.has(launch.id)) || ((launch.boat || used.threadsGone) && !left)) {
         if (result.ok && viaRex === null) {
           const stop = await used.stop(result.ref);
           // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
@@ -4372,8 +4367,9 @@ ${result.text}`);
     },
 
     /**
-     * The agents a reply started, as it is taken back: all are called off in this step and ended, or it throws and
-     * each has its line again, an ended one with Try again. Answers how to undo it, for a take-back refused after all.
+     * The agents a reply started, as it is taken back: all are called off in this step (none gets a message from then
+     * on) and ended, one still starting once it has, or it throws and each has its line again, an ended one with Try again.
+     * Answers how to undo it, for a take-back refused after all.
      */
     async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
@@ -4386,15 +4382,24 @@ ${result.text}`);
         return [{ root, host, mustEnd }];
       });
       const at = new Date(now()).toISOString();
-      for (const { root } of starts) store.settleLaunch(root.id, { deleted_at: at });
+      for (const { root } of starts) {
+        calledOff.add(root.launch!.id);
+        store.settleLaunch(root.id, { deleted_at: at });
+      }
       options.onChange();
       const ended = await Promise.allSettled(
-        starts.map(async ({ root, host, mustEnd }) => {
+        starts.map(async ({ root: { id }, host, mustEnd }) => {
+          while (starting.has(store.message(id)!.launch!.id) && !clones.has(store.message(id)!.launch!.id) && !closed) await new Promise((r) => setTimeout(r, 20));
+          const root = store.message(id)!;
+          if (starting.has(root.launch!.id) && !clones.has(root.launch!.id)) throw new Error("the Inbox closed while it was starting");
+          // Conductor's cloud is given the words with the start.
+          if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
           if (mustEnd && root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
           await deleteLaunch(root, host, mustEnd);
         }),
       );
+      for (const { root } of starts) calledOff.delete(root.launch!.id);
       const restore = () => {
         starts.forEach(({ root }, i) => store.settleLaunch(root.id, { deleted_at: null, error: ended[i]!.status === "fulfilled" ? { code: "failed", text: "Take back stopped it.", at } : (root.launch!.error ?? null) }));
         options.onChange();
@@ -4403,31 +4408,33 @@ ${result.text}`);
       if (failed) {
         log(`Inbox: a take-back's new agent was not ended: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`);
         restore();
+        if (failed.reason instanceof InboxError && failed.reason.code === "agent_has_it") throw failed.reason;
         throw new InboxError("cannot_take_back", "A new agent it started could not be stopped, so nothing was taken back. Try again.");
       }
       return restore;
     },
 
     /**
-     * Remove on an agent that has no words yet: its start is called off, or it is stopped. It throws and leaves it as
-     * it was when the agent may have the words, or would not stop.
+     * Remove on an agent that has no words yet: it is stopped, one still starting once it has started. It throws and
+     * leaves it as it was when the agent has the words, or would not stop.
      */
     async removeStart(messageId: string): Promise<void> {
       const root = store.message(messageId);
       if (!root?.launch) return;
-      const { id, rex, session_ref, error } = root.launch;
-      if (root.launch.deleted_at) return void (await deleting.get(id));
-      // One still starting in Rex: its tab would stay whatever is called off here.
-      const rexStarts = !!rex && !rex.unavailable && !rex.refused && !session_ref && !error;
-      if (rexStarts || isAppOwned(root.launch) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
-      if (starting.has(id)) removedStarts.add(id);
-      try {
-        await this.callOffStarts([messageId]);
-      } catch (cause) {
-        removedStarts.delete(id);
-        if (cause instanceof InboxError && cause.code === "cannot_take_back") throw new InboxError("close_failed", "Its agent did not stop. Try again.");
-        throw cause;
-      }
+      if (isAppOwned(root.launch) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      const { id } = root.launch;
+      const under = removing.get(id);
+      if (under) return under;
+      const done = (async () => {
+        try {
+          await this.callOffStarts([messageId]);
+        } catch (cause) {
+          if (cause instanceof InboxError && cause.code === "cannot_take_back") throw new InboxError("close_failed", "Its agent did not stop. Try again.");
+          throw cause;
+        }
+      })().finally(() => removing.delete(id));
+      removing.set(id, done);
+      return done;
     },
 
     /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */

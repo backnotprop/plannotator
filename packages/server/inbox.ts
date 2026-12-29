@@ -13079,7 +13079,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!starts.delivery) {
               await launch.removeStart(starts.id);
               try {
-                store.removeFromThread(threadId, its, lineByOf(req, body));
+                // The session it became, if it started while this waited.
+                store.removeFromThread(threadId, store.message(starts.id)?.to?.session ?? its, lineByOf(req, body));
               } catch (cause) {
                 // Gone already, or never counted in the thread: it is stopped all the same.
                 if (!(cause instanceof InboxError && (cause.code === "not_in_thread" || cause.code === "last_agent"))) throw cause;
