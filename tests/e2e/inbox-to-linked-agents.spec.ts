@@ -1,8 +1,8 @@
 /**
- * New message's To lists the agents running on a linked computer whether starting agents is on or off, here or there
+ * New thread's To lists the agents running on a linked computer whether starting agents is on or off, here or there
  * (docs/agent-guides/inbox-launch.md, "To's machine switch"). The regression: To read linked computers only while
  * starting agents was on here, so with it off nobody running on another computer could be picked, and the sidebar's
- * "New message…" on such an agent was missing.
+ * "New thread…" on such an agent was missing.
  *
  * Two compiled Inboxes on loopback, linked both ways through the real CLI pairing, each with live sessions (the
  * bridge's real long-poll) and a stand-in Claude Code that can be started. Studio is the window's computer.
@@ -29,7 +29,7 @@ const [target] = THERE as [Session];
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
 /** `from`: `main` with the sidebar just closed, whose own button is still sliding away. */
 async function newMessage(page: Page, from: Page | Locator = page): Promise<void> {
-  await from.getByRole('button', { name: 'New message', exact: true }).first().click();
+  await from.getByRole('button', { name: 'New thread', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
 }
 const toButton = (page: Page) => dialog(page).locator('button[data-compose-to]');
@@ -120,7 +120,7 @@ test('To lists agents running on a linked computer with starting agents on or of
     await expect.poll(async () => JSON.stringify(await read(laptop, '/api/inbox/threads')), { timeout: 20_000 }).toContain('Please keep the idempotency key');
 
     if (shots) await sidebar.click();
-    // The sidebar's agent there has New message… too, and it opens with that agent in To.
+    // The sidebar's agent there has New thread… too, and it opens with that agent in To.
     const agentRow = page.locator('[data-agents-section]').getByText(target.label, { exact: true }).first();
     await agentRow.click({ button: 'right' });
     await page.locator('[data-agent-action="message"]').click();

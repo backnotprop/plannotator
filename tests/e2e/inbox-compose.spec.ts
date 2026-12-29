@@ -408,7 +408,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await mobile.goto(world.url);
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
-    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
+    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
     // Empty: no Save draft, and Send at the foot is disabled.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
     await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);

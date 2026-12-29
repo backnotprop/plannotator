@@ -93,7 +93,7 @@ const LIVE: Record<string, { host: string; project: string; label: string; ago: 
 /**
  * A world: the Inbox, a message from Claude Code in each of `messages`' projects, and `sessions` live.
  * `starting`: a fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home, launching
- * on, so New message offers "New Claude Code session". To's list then comes in parts (Running, Start new), every
+ * on, so New message offers "New Claude Code session". To's list then comes in parts (Agents, Start new), every
  * running session listed (packages/inbox/compose/toMachines.ts): the four-and-eight tests pick from the plain list of
  * every session, in a world without it.
  */

@@ -225,11 +225,11 @@ test('the dot on the bar and the panel time pill seek back to the comment; a pre
   await expect.poll(() => currentTime(page)).toBeCloseTo(world.pinnedAt, 2);
 });
 
-test("a narrow tile's line drops whole parts and never cuts one: the length and the comment count stay", async () => {
+test("a narrow tile's line drops whole parts and never cuts one: the size and the comment count stay", async () => {
   const page = world.page;
   const tiles = page.locator('section.ib-pane .ib-attachments:not(.ib-hatts-tiles) .ib-tiles');
   const line = tiles.locator(`button[data-attachment-id="${world.noteId}"] .ib-kd`);
-  await expect(line).toHaveText(/^WAV audio · 0:02 · 1 comment · [\d.]+ KB$/);
+  await expect(line).toHaveText(/^WAV audio · 0:02 · [\d.]+ KB · 1 comment$/);
   // Each part of the line at this width: drawn whole ('whole'), out of sight ('gone'), or cut ('cut').
   const partsAt = (width: number) =>
     tiles.evaluate((grid, width) => {
@@ -247,15 +247,14 @@ test("a narrow tile's line drops whole parts and never cuts one: the length and 
     }, width);
   try {
     const seen = new Set<string>();
-    // From a tile wide enough for the whole line down to one that holds only the length and the count.
-    for (let width = 560; width >= 300 && !seen.has('gone gone'); width -= 4) {
-      const [kind, length, count, size] = await partsAt(width);
-      expect([kind, size], `at ${width}px`).not.toContain('cut');
-      expect([length, count], `at ${width}px`).toEqual(['whole', 'whole']);
-      seen.add(`${kind} ${size}`);
+    // From a tile wide enough for the whole line down to one without the kind.
+    for (let width = 560; width >= 300 && !seen.has('gone'); width -= 4) {
+      const [kind, length, size, count] = await partsAt(width);
+      expect(kind, `at ${width}px`).not.toBe('cut');
+      expect([length, size, count], `at ${width}px`).toEqual(['whole', 'whole', 'whole']);
+      seen.add(kind!);
     }
-    // The size goes first, then the kind: never the kind while the size still shows.
-    expect([...seen].sort()).toEqual(['gone gone', 'whole gone', 'whole whole']);
+    expect([...seen].sort()).toEqual(['gone', 'whole']);
   } finally {
     await tiles.evaluate((grid) => (grid.firstElementChild as HTMLElement).style.removeProperty('width'));
   }
