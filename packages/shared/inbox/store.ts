@@ -8107,6 +8107,8 @@ export class InboxStore {
     const before = cards.length > 0 ? this.messages.get(message.id) : undefined;
     const named = this.namesAfter(message);
     const isRoot = message.id === message.thread_id;
+    // Before the message, so nobody reads one from an agent with no name.
+    if (!isRoot && named) this.writeAgentNames(message.thread_id, named);
     this.write(project, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
@@ -8115,7 +8117,6 @@ export class InboxStore {
       id: message.id,
       record: this.t3HeldStill(isRoot && named ? { ...message, agent_names: [...named] } : message),
     });
-    if (!isRoot && named) this.writeAgentNames(message.thread_id, named);
     for (const id of cards) this.settleCard(id, before && { before, sessionName });
   }
 
