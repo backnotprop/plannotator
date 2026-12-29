@@ -31,6 +31,7 @@ const SWARM_BLOCK = composeInboxSkillsBlock([SWARM_REF], new Map([[SWARM_SKILL.n
 const ENV = ["PLANNOTATOR_TEST_SANDBOX", "PLANNOTATOR_TEST_LAUNCH_PATH", "PLANNOTATOR_EXPERIMENTAL", "HOME"] as const;
 const was = ENV.map((name) => [name, process.env[name]] as const);
 const servers: InboxServer[] = [];
+let startServer: (name: string) => Promise<InboxServer>;
 let root = "";
 let agy: ReturnType<typeof installFakeAgyLaunch>;
 let claude: FakeClaude;
@@ -70,6 +71,7 @@ beforeAll(async () => {
     servers.push(server);
     return server;
   };
+  startServer = start;
   a = await start("a");
   b = await start("b");
   const offer = (await (await post(b, "/api/inbox/machines/offer", {})).json()) as Json;
@@ -392,4 +394,45 @@ test("a reply's new agent and Make this a swarm: both agents are asked to join o
     expect((await thread(b, away)).swarm ?? null).toBeNull();
     expect(turnsOf({ ref: alone.launch!.session_ref! } as Agent, `Light the lamps, ${place}.`).length).toBe(1);
   }
+}, 400_000);
+
+test("Remove on a new agent, the thread's first one too, ends with it stopped or still listed, whenever it is pressed; one that began before the press is not removed, also when its computer was away", async () => {
+  const start = async (key: string, first: Json) => {
+    const sent = await post(b, "/api/inbox/messages", { to: first, starts: [startOf("antigravity", harborOf(b))], body: `Ring the bell, ${key}.\n\n${SWARM_BLOCK}`, idempotency_key: key });
+    return ((await sent.json()) as Json).thread_id as string;
+  };
+  const launchedIn = async (id: string) => ((await thread(b, id)).messages as InboxMessage[]).filter((m) => m.launch);
+  const listed = async (id: string) => ((await thread(b, id)).swarm.members as Json[]).map((m) => m.session as string);
+  const asFirst = () => ({ launch: { agent: "antigravity", project_id: harborOf(b) } });
+  const lead = await started(b, "Bell lead");
+  for (const which of ["first", "other"] as const) for (const wait of [0, 150, 400, 900]) {
+    const key = `${which} ${wait}`;
+    const id = await start(key, which === "first" ? asFirst() : { host: lead.host, session: lead.session });
+    const at = which === "first" ? 0 : (await launchedIn(id)).length - 1;
+    const { launch } = (await launchedIn(id))[at]!;
+    await Bun.sleep(wait);
+    const answer = await post(b, `/api/inbox/threads/${id}/remove-agent`, { session: `launch:${launch!.id}` });
+    const said = (await answer.json()) as Json;
+    await Bun.sleep(3_000);
+    const now = (await launchedIn(id))[at]!;
+    if (said.called_off) {
+      expect([key, now.delivery ?? null, await listed(id)]).toEqual([key, null, expect.not.arrayContaining([now.to!.session])]);
+      expect([key, agy.rpc("session/prompt").filter((call) => call.params.sessionId === now.launch!.session_ref && now.launch!.session_ref).length]).toEqual([key, 0]);
+    } else {
+      expect([key, answer.status, said.code]).toEqual([key, 409, "agent_has_it"]);
+      expect([key, await listed(id)]).toEqual([key, expect.arrayContaining([now.to!.session])]);
+    }
+  }
+
+  const id = await start("away", asFirst());
+  const placeholders = (await launchedIn(id)).map((m) => `launch:${m.launch!.id}`);
+  await waitFor("both began", async () => (await launchedIn(id)).filter((m) => m.delivery).length === 2, 60_000);
+  b.stop();
+  const online = async (is: boolean) => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.state === (is ? "online" : "offline");
+  await waitFor("the other computer away", () => online(false), 30_000);
+  for (const session of placeholders) expect((await post(a, `/api/inbox/m/${B}/threads/${id}/remove-agent`, { session, idempotency_key: `away-${session}` })).status).toBe(202);
+  b = await startServer("b");
+  await waitFor("it is back", () => online(true), 60_000);
+  await waitFor("the held presses answered", async () => (await getJson(a, "/api/inbox/outbox")).waiting.length === 0, 60_000);
+  expect((await listed(id)).sort()).toEqual((await launchedIn(id)).map((m) => m.to!.session).sort());
 }, 400_000);
