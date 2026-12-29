@@ -1063,8 +1063,7 @@ for (const [when, replay] of [["before Claude Code took the words", null], ["onc
     test(`Stop ${when}${restart ? ", then an Inbox restart" : ""}: the agent has the message once, and the next one with it`, async () => {
       const { w, first, machine } = await idleAgent();
       const { pid } = w.stream.starts()[0]!;
-      w.set({ hold: true, ...(replay ? { replay } : {}) });
-      if (replay === null) process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the fake claude)
+      w.set({ hold: true, ...(replay ? { replay } : {}), deaf: replay === null });
       reply(w, first.id, "Fix the lint.");
       if (replay === null) await until("written", () => w.boat.calls.some((c) => c.path === `/sandboxes/${machine}/commands` && String(c.body?.stdin).includes("Fix the lint.")));
       else await until("taken", () => timesTold(w, "Fix the lint.") === 1);

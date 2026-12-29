@@ -85,6 +85,8 @@ export interface FakeClaudeStreamConfig {
   subAgentAfter?: boolean;
   /** Claude Code takes a message and does not say so: `"late"`, only once it is interrupted; `"never"`, not before it ends. */
   replay?: "late" | "never";
+  /** What is written to it now is never read. */
+  deaf?: boolean;
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -290,6 +292,7 @@ async function drain() {
 
 let buffer = "";
 process.stdin.on("data", (chunk) => {
+  if (config().deaf) return;
   buffer += chunk.toString("utf8");
   for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
     const line = buffer.slice(0, at);
@@ -384,7 +387,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "limit" | "noConversationMs">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "deaf" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;
