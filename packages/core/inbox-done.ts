@@ -8,7 +8,7 @@
  */
 
 import { inboxHasUnsent, inboxSectionWaitsOnPerson, type InboxListRow, type InboxMessage } from "./inbox-types";
-import { isInboxPersonSend } from "./inbox-last-sent";
+import { isInboxPersonSend } from "./inbox-person-send";
 import type { InboxThreadPullState } from "./inbox-thread-pulls";
 
 /** The Done list. Not a section a row is placed in: the window draws it from the row. */
