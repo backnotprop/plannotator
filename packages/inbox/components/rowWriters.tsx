@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { readOwedInboxAgents } from '../agentsList';
 import { scheduledOf, superOf } from '../scheduled/rowLook';
@@ -26,11 +26,12 @@ export function rowWriters(row: InboxListRow, project: string, labels: SessionLa
   return texts.length > 3 ? `${texts.slice(0, 2).join(', ')} +${texts.length - 2}` : texts.join(', ');
 }
 
-/** After a row's project: the computer its thread is on, then, on a row that leads with its project's picture, who writes in it. */
-export function RowPlace({ row, project, place, pictured, tip }: { row: InboxListRow; project: string; place?: string; pictured: boolean; tip: boolean }) {
+/** After a row's project: the computer its thread is on, then, on a row that leads with its project's picture, who writes in it: on a wide row their tools' logos, then their names. */
+export function RowPlace({ row, project, place, pictured, logos, tip }: { row: InboxListRow; project: string; place?: string; pictured: boolean; logos?: ReactNode; tip: boolean }) {
   return (
     <>
       {place && <span className="ib-place-name" dir="auto">{place}</span>}
+      {logos}
       {pictured && !scheduledOf(row) && !superOf(row) && <RowWriters row={row} project={project} tip={tip} />}
     </>
   );

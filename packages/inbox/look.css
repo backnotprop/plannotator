@@ -456,6 +456,10 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-row-logos > .ib-mk:last-child:not(:first-child) { margin-inline-start: -1px; }
 .pn-inbox .ib-row-logos > .ib-mk:not(:last-child) > :is(svg, img) { width: 12px; height: 12px; }
 .pn-inbox .ib-mrow :is(.ib-m3, .ib-m4) > .ib-row-logos { order: 1; }
+/* A wide row: nearer its agents' names than the project's. */
+.pn-inbox .ib-w-proj > .ib-row-logos { margin-inline-start: 4px; }
+.pn-inbox .ib-w-proj > .ib-row-logos + .ib-row-who { margin-inline-start: -3px; }
+.pn-inbox .ib-rk .ib-l2-lead > .ib-row-logos + .ib-row-who { margin-inline-start: -5px; }
 
 /* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: calc(18px * var(--look-t)); margin: 0; }

@@ -337,14 +337,14 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
   // Only a full-width list says a blocked row's state in words too (the owner, 2026-10-29); they open the card on
   // keyboard focus, so the marks do not.
   const words = full && rowHasBadge(row);
-  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: true });
+  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: 'start' });
   const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
       <span className="ib-w-proj">
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
-        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip />}
+        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} logos={logos} tip />}
       </span>
       <span className="ib-w-head" data-alone={bare ? '' : undefined}>
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
@@ -352,7 +352,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
-      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} logos={logos} starRoom />
+      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
       <span className="ib-t">
         <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
       </span>
@@ -412,7 +412,7 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
   // With the project's picture the message has a line of its own above that one.
   const said = !!(useListPreview(row) ?? (noPreview ? null : previewOf(row, pictured)));
   const twoLines = (pictured || !said) && !compact && !timeBelow;
-  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: true });
+  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: 'end' });
   // A compact row with no message has one line.
   const logosUp = !twoLines && !timeBelow && !said;
   return (
@@ -508,7 +508,7 @@ function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys
   // With the time under the preview the pin goes with the row's end, on the time's line.
   // First line "Thread name" with Preview off: two lines, line 3's book, pin, badge and count at line 2's end.
   const twoLines = titleFirst && (pictured || noPreview) && !compact && !timeBelow;
-  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: false });
+  const logos = useRowLogos({ row, project, on: pictured && !filtered });
   const logosUp = !twoLines && !timeBelow && !preview;
   const pinOnLine1 = !timeBelow && !twoLines && pinned && !preview && !guide && !rowHasBadge(row) && !row.snoozed && countWords(row, 0) === null && row.questions.open < 1 && !(statusMark && rowStatus(row));
   const time = (
@@ -1060,7 +1060,7 @@ export function InboxList(props: InboxListProps) {
 export const ListRow = memo(
   function ListRow({ buttonRef, info, row: read, project, place, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, pictured = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, agentDoing = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
     const row = agentDoing ? read : restingLook(read), open = () => onOpen(row), pickState = { picking, picked };
-    if (info) return <PriorityRow {...{ info, row, project, place, away, drawn, filtered, selected, lit, relative, menu, keys, picking, picked, tint, onPick, onOpen, onMarkRead, onMarkUnread, onSendNow }} phone={shape === 'phone'} />;
+    if (info) return <PriorityRow {...{ info, row, project, place, away, drawn, filtered, selected, lit, relative, menu, keys, picking, picked, tint, onPick, onOpen, onMarkRead, onMarkUnread, onSendNow }} phone={shape === 'phone'} wide={shape === 'wide'} />;
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
     const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, pictured, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
     const tagName = tint && tintName ? <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} /> : null;

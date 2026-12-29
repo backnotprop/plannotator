@@ -23,8 +23,8 @@ export function GuideMark({ row }: { row: InboxListRow }) {
   );
 }
 
-/** A row's marks, always in this order. The logos end a narrow row, under its time; a wide row's stand before the star's place, in one line down the list. */
-export function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, logos, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; logos: ReactNode; starRoom?: boolean }) {
+/** A row's marks, always in this order. The logos end a narrow row, under its time; a wide row has them by its project (rowWriters.tsx). */
+export function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, logos, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; logos?: ReactNode; starRoom?: boolean }) {
   if (!logos && !tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row) && !rowStepsLeft(row)) return null;
   return (
     <span className="ib-marks">
@@ -33,9 +33,8 @@ export function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, 
       <StepsMark row={row} kbd={kbd} />
       <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <OpenCounts row={row} tip={!phone} status={status} card={phone ? undefined : cardOf(row)} open={kbd} />
-      {starRoom && logos}
       {pinned ? <PinMark threadId={row.thread_id} press={!!onUnstar} /> : starRoom && <span className="ib-star-room" />}
-      {!starRoom && logos}
+      {logos}
     </span>
   );
 }

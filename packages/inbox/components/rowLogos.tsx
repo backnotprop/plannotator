@@ -49,7 +49,7 @@ function Logos({ tools }: { tools: readonly RowTool[] }) {
  * The logos for a row that leads with its project's picture, or null: then its end is as it was. Every other row leads
  * with its agents' icons. Values the same for every row are the list's (rowParts.tsx `ListRows`).
  */
-export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; project: string; on: boolean; tip: boolean }): ReactElement | null {
+export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; project: string; on: boolean; tip?: 'start' | 'end' }): ReactElement | null {
   const ohMyPi = useListOhMyPi() ?? undefined;
   useListAgentFaces();
   const hidden = useGivenRowMarks()?.hideAgents;
@@ -64,5 +64,5 @@ export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; proj
       <Logos tools={tools} />
     </span>
   );
-  return tip ? <PointedTip side="bottom" align="end" content={<RowWhoTip {...rowAgentsOf(row, project)} />}>{drawn}</PointedTip> : drawn;
+  return tip ? <PointedTip side="bottom" align={tip} content={<RowWhoTip {...rowAgentsOf(row, project)} />}>{drawn}</PointedTip> : drawn;
 }
