@@ -362,6 +362,8 @@ test('a thread ranked only on the linked computer is ranked here, stays so while
   await expect.poll(ranking, { timeout: 45_000 }).toEqual([]);
   await page.reload();
   await button(page).click();
-  await expect(page.locator(`[data-thread-id="${far}"]`).first()).toBeVisible();
+  // Its question still waits: under Priority, in the closed line.
+  await page.locator('[data-section-id="waits"] button.ib-band').click();
+  await expect(page.locator(`[data-section-id="waits"] [data-thread-id="${far}"]`).first()).toBeVisible();
   expect(await drawn(page)).toEqual([]);
 });
