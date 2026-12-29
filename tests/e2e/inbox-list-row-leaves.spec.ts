@@ -34,6 +34,8 @@ test.beforeAll(async ({ browser }) => {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
   for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n >> 2}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  // The oldest 200 in Priority, for the tests that stand in it.
+  for (const { thread_id } of store.listRows().slice(-200)) store.setPriority(thread_id, true);
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -96,7 +98,7 @@ const moved = (ids: string[]) => page.evaluate(async (ids) => {
 const inPriority = async () => {
   await load();
   await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
-  await expect(page.locator('[data-list-part="waiting"], [data-list-part="waiting-old"]').first()).toBeVisible();
+  await expect(body().locator('[data-priority-list]')).toBeVisible();
   await middle();
 };
 /** The rows above `gone` are where they were, and the next one that stays is where the first of them was. */

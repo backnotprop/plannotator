@@ -19,7 +19,7 @@ const model = (rows: InboxListRow[], ranking?: InboxRankedThread[]) =>
 function view(read: ListModel) {
   const now = entriesOf(read.ranking);
   const key = priorityKeys(now);
-  const infos = priorityInfos(prioritySections(read.sections, now, now), key, (id) => now.get(id)!, (r) => r.thread_id, { thread: () => null, agent: () => null }, (id) => now.has(id));
+  const infos = priorityInfos(prioritySections(read.sections, now, now), key, (id) => now.get(id)!, (r) => r.thread_id, { thread: () => null, agent: () => null });
   return [...infos].map(([id, info]) => [info.place, id, info.lead]);
 }
 
@@ -72,22 +72,15 @@ test('an older linked computer’s mark that an event’s frame carries draws no
   }
 });
 
-test('a checklist step waiting on the person waits on them as a question does: Priority draws it, unless it is snoozed', () => {
-  const step = row('step', 4, 'quiet', { steps_waiting: true });
-  const drawn = (r: InboxListRow) => prioritySections(model([r]).sections, new Map(), new Map()).flatMap((s) => s.threads).map((r) => r.thread_id);
-  expect(drawn(step)).toEqual(['step']);
-  expect(drawn({ ...step, snoozed: { until: T(50), at: T(1) } })).toEqual([]);
-  expect(drawn(row('quiet', 4, 'quiet'))).toEqual([]);
-});
-
-test('picked and not sent, a thread stays in Priority: the answer waits on their Send', () => {
-  const picked = row('late', 9, 'new', { answered_not_sent: true, questions: { open: 0, picked: 1, stopped: false, holds_up: [], prompt: null } });
-  const held = [{ id: 'waiting', label: 'waiting', threads: [picked] }] as InboxListSection[];
-  for (const was of [entriesOf([item('late', 'high')]), new Map()]) expect(prioritySections(held, new Map(), was).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual(['late']);
+test('what only waits on the person is not in Priority: a question, a checklist step, an answer picked and not sent', () => {
+  const rows = [row('asks', 9), row('step', 4, 'quiet', { steps_waiting: true }), row('picked', 3, 'waiting', { answered_not_sent: true })];
+  const drawn = (now: ReturnType<typeof entriesOf>) => prioritySections(model(rows).sections, now, now).flatMap((s) => s.threads).map((r) => r.thread_id);
+  expect(drawn(new Map())).toEqual([]);
+  expect(drawn(entriesOf([item('step', 'high')]))).toEqual(['step']);
 });
 
 test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {
   const answered = { ...row('late', 9), section: 'sent' } as InboxListRow;
-  const held = [{ id: 'waiting', label: 'waiting', threads: [answered, row('early', 2)] }] as InboxListSection[];
-  expect(prioritySections(held, new Map(), entriesOf([item('late', 'high')])).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual(['early']);
+  const held = [{ id: 'waiting', label: 'waiting', threads: [answered] }] as InboxListSection[];
+  expect(prioritySections(held, new Map(), entriesOf([item('late', 'high')])).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual([]);
 });

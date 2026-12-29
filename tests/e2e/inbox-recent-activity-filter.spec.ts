@@ -618,7 +618,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     await fresh.click();
     await expect(chip('sent')).toHaveCount(0);
     expect(await xs(), 'Last sent off').toEqual(rest);
-    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['Priority', 'Recent', 'Not seen', 'Done', 'All']);
+    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['All', 'Priority', 'Recent', 'Not seen', 'Done']);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   // "Filter row" hides the chips, the list rising into their room, and shows them again.
