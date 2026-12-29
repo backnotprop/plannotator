@@ -92,10 +92,11 @@ export function markBlocks(place: MarksPlace, targets: readonly HTMLElement[], o
     const line = document.createElement('i');
     line.className = 'ib-live-line';
     if (options.wait) line.dataset.wait = '';
-    layer.append(line);
-    line.animate([{ opacity: 0 }, {}], { duration: FADE_MS, easing: 'ease-out' });
     marks.add({ block, line, seen: false, timer: null });
   }
+  // All in at once: an animation started between two of them would restyle the page for each.
+  layer.append(...[...marks].map((mark) => mark.line));
+  for (const { line } of marks) line.animate([{ opacity: 0 }, {}], { duration: FADE_MS, easing: 'ease-out' });
   const lay = () => {
     const origin = layer.getBoundingClientRect();
     const left = gutterOf(place) - 12;
