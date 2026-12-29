@@ -2629,8 +2629,7 @@ function Inbox() {
     const stood = (before.read_at ?? null) !== null;
     showToast({
       ...copy,
-      icon: warn ? 'warn' : 'check',
-      about: `read ${threadId}`,
+      icon: warn ? 'warn' : 'check', about: `read ${threadId}`,
       onUndo: () => {
         // Mark read ended the snooze: its Undo puts that back too.
         const restoring = restoreSnooze(threadId, before.snoozed);
@@ -2721,8 +2720,7 @@ function Inbox() {
     }
     showToast({
       ...markUnreadToast(before ?? { subject: null }),
-      icon: 'unread',
-      about: `read ${threadId}`,
+      icon: 'unread', about: `read ${threadId}`,
       onUndo: async () => {
         try {
           await undoMarkUnread(threadId, written.through_seq, wasRead);
@@ -2856,8 +2854,7 @@ function Inbox() {
     }
     const canUndo = index >= 0 && pinnedAt !== null;
     showToast({
-      icon: 'unpin',
-      about: `star ${row.thread_id}`,
+      icon: 'unpin', about: `star ${row.thread_id}`,
       lead: 'Unstarred',
       detail: unpinnedWhere(listed),
       speech: `Unstarred “${subject}”. ${unpinnedWhere(listed)}.`,
