@@ -270,6 +270,8 @@ test("the same key asked again gives its first answer, though the Inboxes change
   a.store.inboxes.places.change(HOME, { name: "House" });
   expect((await go()).json).toEqual(first);
   b.store.inboxes.on = () => false;
+  thread(b.store, "ses_b12", FIRST);
+  await waitFor("A knows B has one Inbox again", async () => !((await get(a, "machines")).machines as Json[]).find((one) => one.id === onB)!.marks.includes("inboxes"), 15_000);
   expect((await go()).json).toEqual(first);
 });
 

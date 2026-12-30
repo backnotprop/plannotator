@@ -9,7 +9,7 @@ A computer has one store. Which Inbox a thread or an agent is in is kept beside 
 | `inboxes.json` | the Inboxes, the same set on every linked computer | `inbox-set.ts` (merge, no clocks), `inboxes.ts` |
 | `thread-inboxes.json` | where this computer's threads, cards and routines are, each one's last move | `inboxes.ts` |
 | `agent-inboxes.json` | the Inboxes each agent is in, by session | `agent-inboxes.ts` |
-| `moved-tell.json` | agents still to be told their thread moved | `inboxes.ts` |
+| `moved-tell.json` | agents still to be told their thread moved, and where | `inboxes.ts` |
 
 The first three are kept in two copies (`two-copies.ts`). A file that could not be read is never taken for an empty one: changes are refused until it can be.
 
@@ -20,6 +20,8 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **A move** is `POST /api/inbox/threads/inbox` (`inbox-move.ts`), for a thread, a card (`crd_`), a routine or a super thread (`sch_`), and for many at once: one write, all or nothing. Each item names its last move as the window saw it (`moved` on its row); one moved again since is left alone. Undo names the move, never the threads. The same move sent again finishes one cut short.
 - **What goes along** (`placement.ts` `move`), when it is in the same Inbox: a thread's only card and its routine; a swarm's hidden thread; a super thread's threads; the threads a coordinator runs or finished, with its chat.
 - **Agents of a moved thread** join the new Inbox and stay in the old one. What they are in is written before the thread moves: an agent with no entry is in its threads' Inboxes, and would leave with them. Only a moved coordinator's own agent leaves the old Inbox, when nothing of its is left there. Undo puts back the agents nothing else changed since (`moved` on their entry).
+- **A move taken back is never made again.** `thread-inboxes.json` keeps the last 1,000 of them (`undone`), so one told again, late, does nothing.
+- **An agent is told** that the person moved its thread (`inbox-moved-line.ts`): one line on its next send there or its next `read_thread` of it, once, and only of the last move. A move taken back before that says nothing. A linked computer's agent is told by its own computer.
 - **Started by a coordinator:** a new thread is in its chat's Inbox. A Combine's new thread is in its threads' Inbox when they share one, else with its agent.
 - **A tag** is one Inbox's (`inbox` on its record; none: the first), and a thread shows only its own Inbox's tags. `store.initiatives(scope)` names one; `shownTags()` is every live tag of the Inboxes there are. When threads change Inbox (a move, a delete, its Undo, two Inboxes joined), `settleTags` puts them in the tags of the same names there, and makes those missing. One made so goes again with the last thread that leaves it. A change cut short is finished at the next start (`tags` on the thread's entry says where they were last settled).
 - **A project's tags** are picked per Inbox and kept together in `project-tags.json`; one whose Inbox was deleted reads as the tag of its name where the threads went.
@@ -41,4 +43,4 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **What this computer's own move or message means there** goes as `POST inbox-follow` (a machine's token only, never through the window's forward): a coordinator's threads there move when they are still beside it, agents there join, and an Undo reaches every linked computer. It is held like any other write. A move keeps its id on every computer.
 - **A start on a linked computer** by a coordinator names its chat's Inbox. The chat moved meanwhile, the thread follows it.
 - **Pages** merge as before, each filtered to the Inbox shown. A linked Board's rows carry `inbox`, and `seen_in` says what was seen of each other Inbox's Board.
-- **A computer without the mark** has one Inbox: all of it is in the first here. A move there, or a New message that names another Inbox, is refused with `machine_needs_update` before anything is held.
+- **A computer without the mark** has one Inbox: all of it is in the first here. A move there, or a New message that names another Inbox, is refused with `machine_needs_update` before anything is held. One held while that computer's list was not read yet is checked again as it leaves, and refused then with the same words.

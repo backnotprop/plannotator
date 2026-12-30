@@ -223,6 +223,7 @@ test("a move taken back is never made again: told late or twice by a linked comp
   for (const { inboxes } of [w, { inboxes: InboxStore.open(w.dataDir).inboxes }]) {
     inboxes.followed(told("move-late", a, "ses_a"));
     inboxes.followed(told("move-unheard", b, "ses_b"));
+    expect(inboxes.move([{ id: b, after: null }], WORK, "move-unheard")).toEqual({ moved: [], skipped: [b] });
     expect([inboxes.inboxOf(a), inboxes.inboxOf(b), inboxes.agents.of("ses_a"), inboxes.agents.of("ses_b")]).toEqual([FIRST, FIRST, [FIRST], [FIRST]]);
   }
   expect(w.move([a], WORK).moved).toEqual([{ id: a, from: FIRST }]);
