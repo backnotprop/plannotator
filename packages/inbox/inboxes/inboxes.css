@@ -65,3 +65,7 @@
 .pn-inbox .ib-ibx-move { max-width: 280px; }
 .pn-inbox .ib-pm-pos[data-phone] .ib-ibx-move { max-width: none; }
 .pn-inbox .ib-ibx-move > span:not(.ib-lm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Search's first chip: a long name gives way as a project's does. */
+dialog.ib-sp:not([data-phone]) .ib-sp-fcell[data-cell="inbox"] { flex: 0 1 auto; min-width: 72px; }
+.pn-inbox .ib-sp-fcell[data-cell="inbox"] > .ib-sp-fchip { min-width: 0; }

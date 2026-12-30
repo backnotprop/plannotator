@@ -1,7 +1,8 @@
 /**
  * Several Inboxes over two computers linked both ways: from each window, the other's thread moves and comes back with
  * Undo, and its agent is put in an Inbox; a move made while the other computer is away waits for it. What can regress:
- * a move that works only on this computer's own threads, or one drawn as made and never sent.
+ * a move that works only on this computer's own threads, one drawn as made and never sent, or a search of every Inbox
+ * that leaves out the other computer's threads.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -90,5 +91,15 @@ test('a move made while the other computer is away waits for it, and is made whe
   laptop.url = cli(laptop, '--background');
   expect(base(laptop)).toBeTruthy();
   await expect.poll(async () => (await rowOf(laptop, 'Rollback order'))?.inbox, { timeout: 60_000 }).toBe(home);
+
+  // Search here leaves it out, offers every Inbox, says where it is, and opens it there.
+  await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
+  await page.keyboard.press('/');
+  await page.getByRole('combobox', { name: 'Search threads, messages and files' }).fill('Rollback');
+  await page.locator('[data-search-none]').getByRole('button', { name: 'Search all Inboxes' }).click();
+  const result = page.locator('[data-result="thread"]').filter({ hasText: 'Rollback order' });
+  await expect(result).toContainText('Home');
+  await result.click();
+  await expect(page.locator('.ib-ibx-head')).toContainText('Home');
   await page.context().close();
 });
