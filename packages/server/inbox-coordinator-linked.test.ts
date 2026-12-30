@@ -1669,7 +1669,10 @@ describe("a coordinator's agents on a linked computer", () => {
         return marks?.includes("inboxes") ? true : (await mcp(there, { body: "Still here.", project_path: there.project.root, agent_session: `ses-${there.name}-one`, agent_host: "claude-code" }), null);
       });
       const rows = async (m: Machine) => ((await getJson(m, "/api/inbox/threads")).sections as { threads: Json[] }[]).flatMap((section) => section.threads);
-      const chat = ((await getJson(here, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === here.coordinator)!.thread_id as string;
+      // The tests before ended their coordinators.
+      const chat = (await agentThread(here, join(here.w.root, "inbox-desk"), "ses-inbox")).thread;
+      const page = (await getJson(here, "/api/inbox/health")).serverSession;
+      expect((await post(here, "/api/inbox/coordinators", { serverSession: page, thread_id: chat, name: "Inbox desk" }, true)).status).toBe(200);
       const work = `box_${"0".repeat(25)}7` as const;
       const every = (await rows(here)).map((row) => row.thread_id as string);
       await stopInbox(here.w);
@@ -1679,7 +1682,7 @@ describe("a coordinator's agents on a linked computer", () => {
       const { serverSession } = await getJson(here, "/api/inbox/health");
       const moved = await post(here, "/api/inbox/threads/inbox", { serverSession, items: [{ id: chat, after: null }], inbox: work, move: "move-chat-1" }, true);
       expect(await moved.json()).toMatchObject({ moved: expect.arrayContaining([{ id: chat, from: INBOX_FIRST_ID }]) });
-      const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "In Work", body: "Look at it." });
+      const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "In Work", body: "Look at it." }, "ses-inbox");
       expect(started.status, started.error).toBe(200);
       expect((await rows(there)).find((row) => row.thread_id === started.json.thread)).toMatchObject({ inbox: work });
     } finally {
