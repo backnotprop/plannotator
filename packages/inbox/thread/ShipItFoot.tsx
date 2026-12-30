@@ -65,7 +65,7 @@ export function ShipItFoot({ thread }: { thread: ShipItThread }) {
   if (!on) return failure || null;
   return (
     <span className="ib-shipit" data-ship-it={stuck ? 'stuck' : 'on'}>
-      <Tip content={stuck ? stuck.text : `${SHIP_IT_REMIND} until it ships; then the thread is archived.`}>
+      <Tip content={stuck ? stuck.text : `${SHIP_IT_REMIND} until it ships; then the thread goes to Done.`}>
         <span className="ib-shipit-state" tabIndex={0}>
           {stuck ? <Icon name="warn" size={14} /> : <SailGlyph size={14} />}
           <span className="ib-shipit-words">{stuck ? `Stuck: ${stuck.text}` : 'Shipping'}</span>

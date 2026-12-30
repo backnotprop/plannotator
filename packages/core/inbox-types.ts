@@ -682,6 +682,13 @@ export interface InboxAskReasonField {
   ask_possible?: boolean;
 }
 
+/** An agent's name in its thread (`InboxMessage.agent_names`). `was`: names it had there, which stay its own. */
+export interface InboxAgentName {
+  session: string;
+  name: string;
+  was?: string[];
+}
+
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */
 export function inboxAgentName(author: { kind: string; host?: string | null; name?: string | null } | null | undefined): string {
   if (!author || author.kind !== "agent") return "An agent";
@@ -799,6 +806,12 @@ export interface InboxMessage {
   look_seen?: InboxLookSeen | null;
   /** What `inbox approvals` added about this message, under a question's key or "" (core inbox-approvals.ts). Additive. */
   approvals?: Record<string, InboxApprovalLinks> | null;
+  /**
+   * On a root: the one name each agent of the thread has there, given once and never to another (shared/inbox/
+   * agent-names.ts). Kept from the thread's second agent on; the window's read also has it worked out for an older
+   * thread. Absent for a thread with one agent. Additive.
+   */
+  agent_names?: InboxAgentName[] | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
@@ -1281,8 +1294,8 @@ export interface InboxMessage {
   started_with?: { reply: string; label: string; id?: string; own?: true; no_swarm?: "too_few_agents" | "failed" };
   /** On the wire only: how a `started_with` agent's start stands. */
   start_run?: InboxRun | null;
-  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
-  started?: { label: string; host: string | null; session: string; has?: true }[];
+  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. `kept`: its thread's computer keeps its name (`agent_names`). */
+  started?: { label: string; host: string | null; session: string; has?: true; kept?: true }[];
   /** A routine's run divider or skip line (inbox-scheduled-types.ts). A divider also carries its run's `launch`. */
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */
@@ -1710,7 +1723,7 @@ export interface InboxAnsweredInReplyRequest {
 /**
  * Ship it on a thread (core inbox-ship-it.ts): when the person pressed it, who ships it (the session the instruction
  * went to: a new session's placeholder until it starts) and the message that carried it; `stuck` while the agent says
- * it needs the person; `shipped` once it said it shipped (the thread is archived then, and this stays as its trace).
+ * it needs the person; `shipped` once it said it shipped (the thread goes to Done then, and this stays as its trace).
  */
 export interface InboxShipIt {
   at: string;
@@ -3336,9 +3349,9 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  * A group the list draws: a section, or the Snoozed band
  * under Quiet (`INBOX_SNOOZED_BAND`), or the Done list (`INBOX_DONE_BAND`). The server places no row in any of
  * them: the window draws them from the row. The window's Archived group under them all (approval
- * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
+ * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are". `waits`: under Priority, what waits on the person and is not in it.
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "archived" | "landed";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "archived" | "landed" | "waits";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no

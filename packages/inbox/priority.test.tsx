@@ -181,7 +181,6 @@ async function undo() {
   await act(async () => button.click());
 }
 
-const ranked = () => !!document.querySelector('[data-priority-open]');
 const inPriority = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
 
 async function priorityView() {
@@ -205,8 +204,7 @@ test.skipIf(!hasDom)('Add to Priority puts a thread in the view, saying the pers
   await choose('priority-add');
   await until(async () => (await inPriority()).includes(ids.waiting), 'it in Priority');
   await priorityView();
-  // It waits on the person, so its row is in the view either way: the arrow says it is ranked.
-  await until(ranked, 'its row ranked');
+  await until(() => !!rowButton(ids.waiting), 'its row in the view');
   expect(document.querySelector('[data-priority-reason]')).toBeNull();
   await act(async () => document.querySelector<HTMLElement>('[data-priority-open]')!.click());
   expect(document.querySelector('[data-priority-details]')?.textContent).toContain('You added this thread.');
@@ -214,10 +212,10 @@ test.skipIf(!hasDom)('Add to Priority puts a thread in the view, saying the pers
   expect(items()).toContain('Remove from Priority');
   await choose('priority-remove');
   await until(() => toast()?.textContent?.includes('Removed from Priority') === true, 'the toast');
-  await until(() => !ranked() && !!rowButton(ids.waiting), 'its row under Waiting on you');
+  await until(() => rowButton(ids.waiting) === null, 'its row out of the view');
   await undo();
   await until(async () => (await inPriority()).includes(ids.waiting), 'it back');
-  await until(ranked, 'its row ranked again');
+  await until(() => !!rowButton(ids.waiting), 'its row back');
   await act(async () => document.querySelector<HTMLElement>('[data-view-switch-new]')!.click());
 });
 

@@ -222,6 +222,7 @@ const STATUS: Record<string, number> = {
   folder_unavailable: 409,
   not_looked_after: 409,
   agent_not_in_thread: 404,
+  agent_ambiguous: 409,
   no_agent: 409,
   pass_not_running: 409,
   not_finished: 409,

@@ -3407,7 +3407,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Merged: then each linked machine's own stars, in that machine's order (they live there, inbox-linked-marks).
         ...(merged ? machines.pinnedIds().flatMap((id) => byId.get(id) ?? []) : []),
       ],
-      /** The Priority ranking, in order (merged: every linked machine's too): the list's Priority view. Additive; never a phone's (`phoneList`). */
+      /** The Priority ranking, in order (merged: every linked machine's too): the list's Priority view, a phone's too. Additive. */
       ranking: merged ? [...store.priorityRanking(), ...machines.ranking().filter((ranked) => !store.message(ranked.thread_id))].sort(compareRanked) : store.priorityRanking(),
       /** The marks a linked machine may send to this Inbox for its own threads and agents (inbox-linked-marks). Additive. */
       marks: INBOX_LINKED_MARKS,
@@ -4582,8 +4582,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { due: listIntroDue(config.inboxListIntro) && !listIntroLookPicked(config) };
   };
   const listIntroMinThreads = INBOX_REVEALS.find((entry) => entry.id === "list_intro")?.minThreads ?? 0;
+  /** The threads the person's list can hold: this computer's and the linked ones'. */
+  const threadsHeld = () => store.threadIds().length + (machines?.rows().length ?? 0);
   /** Due, with the threads the dialog waits for: what holds the dialogs after it back. */
-  const listIntroWaits = () => listIntroState().due && store.threadIds().length >= listIntroMinThreads;
+  const listIntroWaits = () => listIntroState().due && threadsHeld() >= listIntroMinThreads;
   if (normalizeStableVersion(version) !== null) {
     const next = listIntroAtStart(loadConfig().inboxListIntro, new Date().toISOString());
     if (next) saveConfig({ inboxListIntro: next });
@@ -5185,6 +5187,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     smart_suggest: () => false,
     deep_inbox: () => false,
     priority: () => false,
+    // The list's new default (reveals.ts `list_default`): for everyone, until it was shown.
+    list_default: () => true,
     // The "themes" dialog: due since the release start and still on the default theme, read live.
     theme_chooser: () => themeChooserUndecided(),
     // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
@@ -5232,8 +5236,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       notNowAt: reveals?.notNowAt ?? null,
       // Read below, once the offers are known.
       heavy: false,
-      // Roots in the store. The onboarding tour's threads live in the window only (tour/content), never here.
-      threads: store.threadIds().length,
+      // The onboarding tour's threads live in the window only (tour/content), never here.
+      threads: threadsHeld(),
       open,
       waitingSince: reveals?.waitingSince,
       // The star ask's show (aside): the grill-me tip (`lastResort`) never goes on its day.
@@ -7624,9 +7628,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     connection: live.deliveryConnectionOf,
     askerLive: live.askerLive,
     launchResumes: (threadId, session) => launch.resumes(threadId, session),
+    launchGone: (threadId, session) => launch.gone(threadId, session),
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     farHostOf: (session) => farTags.hostOf(session),
+    rootOf: (session) => live.allLive().find((entry) => entry.session === session)?.root ?? null,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
     uncertain: (session, itemId) => maybeThere(itemId, session) || codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     notWoken: (session, itemId) => wakesThere(itemId, session) === false,
@@ -8546,7 +8552,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
-  shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
+  shipIt = createInboxShipIt({ store, agents: shipAgentDeps, live: (session) => agentLive(session) });
   shipIt.resume();
   const agentLive = (session: string) => live.isSessionLive(session) || farTags.lists(session);
   const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: agentLive, stepsOn: agentStepsOn });
@@ -10578,7 +10584,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
     // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
-    if (run !== undefined && launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
+    if (launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
       readAhead.add(thread.thread_id);
       lastDeliverySignature = "";
     }
@@ -14549,12 +14555,12 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
  * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
  * "Show tag colors" off takes the looks away.
  */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean; ranking: readonly object[] }>(list: T): Omit<T, "tag_colours" | "tags_used" | "ranking"> {
-  const { tag_colours, tags_used: _tagsUsed, ranking: _ranking, ...rest } = list;
+function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
+  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
   if (tag_colours.show) return rest;
   const tags = list.tags.map((tag) => {
     const { look: _look, ...plain } = tag as { look?: unknown };
     return plain;
   });
-  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used" | "ranking">;
+  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }

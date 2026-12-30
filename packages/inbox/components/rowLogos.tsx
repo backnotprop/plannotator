@@ -40,7 +40,7 @@ export function rowTools(row: InboxListRow, ohMyPi: ReadonlySet<string> = NO_SES
   return [...tools.values()].slice(0, MOST);
 }
 
-/** The last to write in colour at the end, the others behind it (look.css). */
+/** The last to write at the end, the others behind it (look.css). */
 function Logos({ tools }: { tools: readonly RowTool[] }) {
   return tools.map((tool) => <FaceOfMark key={`${tool.host} ${tool.agent}`} host={tool.host} agent={tool.agent} face={tool.face} />).reverse();
 }

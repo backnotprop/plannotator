@@ -2639,7 +2639,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
 .ib-live-line[data-wait] { opacity: 0.45; }
 .ib-att-t, .ib-att-t .ib-fi { position: relative; }
-.ib-card-dots { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
 .ib-art-tile > .ib-art-cap { position: relative; }
 .ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
@@ -13548,11 +13548,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-prpop-st-closed { color: var(--ib-ref-closed); }
 .ib-prpop-bad { color: var(--ib-ref-closed); }
 .ib-prpop-foot { padding: 0 14px 8px; font-size: var(--ib-fs-11, 11px); color: var(--muted-foreground); }
-/* Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
-.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 7px 8px 0 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
-.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:focus-visible { opacity: 1; }
+/* Copy link and Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
+.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
+.ib-prpop-acts { flex: none; display: flex; margin: 7px 8px 0 0; }
+.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:is(:focus-visible, [data-copy-link='copied'], [data-copy-link='failed']) { opacity: 1; }
 .ib-prpop-rm:hover { background: var(--muted); color: var(--foreground); }
-@media (pointer: coarse) { .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; margin: 0 4px 0 0; } }
+@media (pointer: coarse) { .ib-prpop-acts { margin: 0 4px 0 0; } .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; } }
 .ib-prpop-empty { padding: 14px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 /* The card's foot: its row of actions, or the Add field in its place; Undo after a removal. On the card's 14 px edges,
    as its header and rows: the first control's box starts there and the last one's ends there. */

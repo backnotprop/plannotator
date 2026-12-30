@@ -34,6 +34,7 @@ import { createPortal } from 'react-dom';
 import type { InboxThreadPullsAnswer, InboxThreadPullsSummary, InboxThreadPullWire } from '@plannotator/core/inbox-types';
 import { forgePullRefShort, parseForgeRefUrl, type ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { CopyLinkButton } from '@plannotator/ui/components/CopyLinkButton';
 import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS, RefCardView } from '@plannotator/ui/components/RefHoverCard';
 import { forgetRefCard, loadRefCard } from '@plannotator/ui/utils/refCard';
 import { cardProblem } from '@plannotator/core/problem-words';
@@ -51,6 +52,7 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { heardPullCard, useShownWithLive } from './liveState';
 import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
 import { Tip } from '../components/Tip';
+import { selectableLink } from '../selectableLink';
 
 const WIDTH = 400;
 const EDGE = 12;
@@ -434,7 +436,7 @@ function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWir
   );
   return (
     <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
-      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer">
+      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer" {...selectableLink}>
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
         </span>
@@ -454,7 +456,10 @@ function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWir
           </span>
         </span>
       </a>
-      {removeButton}
+      <span className="ib-prpop-acts">
+        <CopyLinkButton url={pull.url} of={shortOf(pull)} className="ib-prpop-rm" />
+        {removeButton}
+      </span>
       {link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />}
     </li>
   );

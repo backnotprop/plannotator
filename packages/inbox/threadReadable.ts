@@ -178,6 +178,7 @@ const messageFields = record<InboxMessageWire>({
     commits: texts, pulls: texts, screens: texts, replaces: texts,
     out: orNull(record<Of<Message<'approvals'>[string], 'out'>>({ at: needed(text), why: line })), told: orNull(record<Of<Message<'approvals'>[string], 'told'>>({ at: needed(text), quote: text })),
   }))),
+  agent_names: orNull(list(record<NonNullable<Message<'agent_names'>>[number]>({ session: needed(text), name: needed(text), was: texts }))),
   moves: orNull(list(record<Message<'moves'>[number]>({ host: words, session: needed(text), name: orNull(text), to: needed(text), computer: text, at: time, after: line, branch: line, uncommitted: count, commits: number, aside: orNull(text) }))),
   idempotency_key: words, thread_name: orNull(text), person_seen_seq: orNull(number), person_read_seq: orNull(number), person_read_at: orNull(text), person_seen_before_read: orNull(number), set_aside: texts,
   ship_note: record<Message<'ship_note'>>({ ship: needed(text), kind: needed(text) }),
@@ -211,7 +212,7 @@ const messageFields = record<InboxMessageWire>({
   viewing: record<Message<'viewing'>>({ name: needed(text), message_id: line, time: text, page: text, as_sent: flag }),
   sketch: record<Message<'sketch'>>({ kind: needed(text), rev: count, things: some, reading: line }), own_words: text, pressed: flag,
   sent_from: oneShape<Message<'sent_from'>>({ kind: needed(text), name: always(text, undefined as never), via: text }),
-  launch, started: list(record<Of<InboxMessageWire, 'started'>[number]>({ label: line, host: words, session: needed(text), has: flag })), started_with: record<Message<'started_with'>>({ reply: needed(text), label: line, id: text, own: flag, no_swarm: oneOf('too_few_agents', 'failed') }), start_run: orNull(((value: unknown) => (value && typeof value === 'object' && typeof (value as { state?: unknown }).state === 'string' ? value : undefined)) as Read<NonNullable<Message<'start_run'>>>),
+  launch, started: list(record<Of<InboxMessageWire, 'started'>[number]>({ label: line, host: words, session: needed(text), has: flag, kept: flag })), started_with: record<Message<'started_with'>>({ reply: needed(text), label: line, id: text, own: flag, no_swarm: oneOf('too_few_agents', 'failed') }), start_run: orNull(((value: unknown) => (value && typeof value === 'object' && typeof (value as { state?: unknown }).state === 'string' ? value : undefined)) as Read<NonNullable<Message<'start_run'>>>),
   scheduled_run: record<Message<'scheduled_run'>>({
     scheduled_id: needed(text), name: line, run: number, due_at: time, by: always(text, 'schedule'), late: flag, missed_before: number, failed: text,
     skipped: record<Of<Message<'scheduled_run'>, 'skipped'>>({ count, from: time, to: time, reason: needed(text) }),
@@ -256,7 +257,7 @@ const threadOf = record<InboxThread>({
   swarm: record<Swarm>({
     on: always(flag, false), ghost_id: words, ghost_unread: number,
     members: always(list(record<Swarm['members'][number]>({
-      session: needed(text), host: words, name: line, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), not_started: flag, state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
+      session: needed(text), host: words, name: line, was: texts, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), not_started: flag, state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
     })), []),
     plan: orNull(record<Of<Swarm, 'plan'>>({ summary: orNull(text), parts: needed(list(record<Of<Swarm, 'plan'>['parts'][number]>({ who: line, does: line, for: orNull(text), by: line, at: time }))), message_id: needed(text), at: time })),
   }),

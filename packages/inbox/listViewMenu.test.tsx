@@ -145,11 +145,11 @@ const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thr
 const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')].map((node) => node.closest('[data-section-id]')!.getAttribute('data-section-id'));
 
 describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
-  test('two choices a screen reader hears with their state, Simple list chosen in an untouched browser', async () => {
+  test('three choices a screen reader hears with their state, Simple list chosen in an untouched browser', async () => {
     const popup = await openMenu(render());
     const radios = [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Simple list', 'Agents']);
-    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Simple list', 'Smart groups', 'Agents']);
+    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
     // Under its own label, before the rows' options, as the menu's other groups are.
     const group = radios[0]!.closest('[role="group"]')!;
     expect(document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent).toBe('View');
@@ -171,7 +171,7 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
     let el = render();
     const popup = await openMenu(el);
     await pick(popup, 'agents');
-    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
     expect(document.querySelector('[data-tidy-menu-popup]')).not.toBeNull();
     expect(stored.get(LIST_VIEW_COOKIE)).toBe('agents');
     unmount();

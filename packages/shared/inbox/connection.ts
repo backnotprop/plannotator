@@ -473,7 +473,7 @@ export const INBOX_HELP_REVIEW_ONLY_LINE =
   "On this computer the person uses the Inbox for code review only: use it for a review they ask you for, and to answer them in a review's thread; anything else, ask in the chat."
 
 /** The one-time dialogs that offer a full-Inbox feature: never offered while code review only. */
-export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
+export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['list_default', 'board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
 
 /** The agent actions a full-Inbox feature adds (the Board's `card`, the Checklist's `steps`): not listed while code review only, whatever the feature's own switch says. */
 export const INBOX_FULL_INBOX_ACTIONS: readonly string[] = ['card', 'steps']

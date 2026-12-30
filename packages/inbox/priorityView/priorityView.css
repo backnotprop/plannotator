@@ -77,8 +77,5 @@
 }
 /* The open row, never the list: a size container over the rows measures short for a moment in Safari, which cuts the scroll. */
 [data-priority-list] .ib-rw:has(> .ib-rk-more) { container: ib-rk-list / inline-size; }
-
-/* The headings under the ranked threads (parts.tsx). */
-.pn-inbox .ib-lbody .ib-part-h { background: var(--card); }
-.ib-part-h { font-weight: 500; color: var(--muted-foreground); }
-.ib-part-h:not(:first-child) { margin-top: 12px; }
+/* What waits, folded under Priority: its arrow always shows, so the line reads as one that opens. */
+.pn-inbox [data-section-id='waits'] > .ib-band svg.ib-band-chev { opacity: 1; translate: 0 0; }

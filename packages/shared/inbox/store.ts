@@ -17,6 +17,7 @@ import { parseImageRegion } from "@plannotator/core/image-region";
 import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
 import { lookViews, lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
+import type { InboxAgentName } from "@plannotator/core/inbox-types";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -332,6 +333,7 @@ import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
+import { agentNameMoved, enteringSessions, namesOfOlder, namesWithMissed, withEntering, type NameContext } from "./agent-names";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
 import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLinePlace, InboxLog, InboxLogCompaction, InboxLogFactory } from "./store-log/log";
@@ -1013,10 +1015,14 @@ export interface InboxDeliveryPresence {
   hostOf?(session: string): string | null;
   /** The host a linked computer lists a session of its own with. Absent or null: not known. */
   farHostOf?(session: string): string | null;
+  /** The folder a live session of this computer works in. Null or absent: not known. */
+  rootOf?(session: string): string | null;
   /** Whether the session that asked is still there, with the sessions route's grace (`askerLive`). */
   askerLive(session: string): boolean;
   /** Whether a reply to this session starts it again (a launched thread's own session): it has not ended. Absent: never. */
   launchResumes?(threadId: string, session: string): boolean;
+  /** Whether a launched thread's session is gone for good, however lately it was heard from. Absent: never. */
+  launchGone?(threadId: string, session: string): boolean;
   /** Runs one list read with the launched sessions' pending replies found in one pass over the messages, dropped when it ends. Absent: none. */
   onePass?<T>(read: () => T): T;
   /**
@@ -4478,7 +4484,7 @@ export class InboxStore {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
     // The person's own words and their press are the window's (`windowThread` adds them back): an agent reads the body.
-    const { own_words: _ownWords, pressed: _pressed, ...wired } = withoutInboxStoreOnlyFields(message);
+    const { own_words: _ownWords, pressed: _pressed, agent_names: _names, ...wired } = withoutInboxStoreOnlyFields(message);
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -4840,6 +4846,7 @@ export class InboxStore {
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
     const approvals = new Set(this.approvalWaitIds(threadId));
+    const names = this.agentNames(threadId) ?? [];
     const lost = new Map<string, { no_turn?: string[]; stuck?: string[] }>();
     for (const { message, session, reason } of this.lostReplies(threadId, lastNonNote(thread.messages)?.id ?? null)) lost.set(message.id, { ...lost.get(message.id), [reason]: [...(lost.get(message.id)?.[reason] ?? []), session] });
     return {
@@ -4850,6 +4857,7 @@ export class InboxStore {
         return {
           ...message,
           ...(seq === undefined ? {} : { seq }),
+          ...(message.id === threadId && names.length > 1 ? { agent_names: [...names] } : {}),
           ...(approvals.has(message.id) ? { approval_waits: true as const } : {}),
           ...lost.get(message.id),
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
@@ -8102,15 +8110,87 @@ export class InboxStore {
     if (!project) throw new InboxError("project_not_found", `No project ${message.project_id}.`);
     const cards = this.cardsOfThread(message.thread_id);
     const before = cards.length > 0 ? this.messages.get(message.id) : undefined;
+    const named = this.namesAfter(message);
+    const isRoot = message.id === message.thread_id;
+    // Before the message, so nobody reads one from an agent with no name.
+    if (!isRoot && named) this.writeAgentNames(message.thread_id, named);
     this.write(project, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
       at,
       kind: "message",
       id: message.id,
-      record: this.t3HeldStill(message),
+      record: this.t3HeldStill(isRoot && named ? { ...message, agent_names: [...named] } : message),
     });
     for (const id of cards) this.settleCard(id, before && { before, sessionName });
+  }
+
+  /** What names a thread's agents reads of it: its project's name, and where each live session works (agent-names.ts). */
+  private nameContext(projectId: string): NameContext {
+    const read = new Map<string, string | null | undefined>();
+    const folderOf = (session: string) => {
+      const root = this.deliveryPresence?.rootOf?.(session);
+      if (!root) return undefined;
+      const project = this.projectByRoot(root);
+      return project && this.sameProject(project.id, projectId) ? null : (project?.name ?? (root.split(/[\\/]/).filter(Boolean).at(-1) || root));
+    };
+    return {
+      project: this.shownProject(projectId)?.name ?? "",
+      folderOf: (session) => {
+        if (!read.has(session)) read.set(session, folderOf(session));
+        return read.get(session);
+      },
+      cameFrom: (session) => this.cameFrom(session),
+    };
+  }
+
+  /** The thread's names once `message` is in it: null when it brings nobody new, or the thread has one agent. */
+  private namesAfter(message: InboxMessage): readonly InboxAgentName[] | null {
+    if (this.ghostParents.has(message.thread_id)) return null;
+    const root = message.id === message.thread_id ? message : this.messages.get(message.thread_id);
+    const kept = this.messages.get(message.thread_id)?.agent_names;
+    const at = this.nameContext(message.project_id);
+    const entering = enteringSessions(message, at);
+    if (kept) {
+      const missing = entering.some((one) => !kept.some((name) => name.session === one.session));
+      const next = missing ? withEntering(this.agentNames(message.thread_id)!, entering) : kept;
+      return next !== kept || message === root ? next : null;
+    }
+    const first = root?.author.kind === "agent" ? root.author.session : root?.to?.session;
+    if (entering.every((one) => one.session === first)) return null;
+    const older = this.agentNames(message.thread_id) ?? [];
+    const next = withEntering(older.length > 0 || !root || message === root ? older : namesOfOlder([root], at), entering);
+    return next.length > 1 ? next : null;
+  }
+
+  /** Written whole on the root, as `removed` is: its place in the thread stays. */
+  writeAgentNames(threadId: string, names: readonly InboxAgentName[]): void {
+    const root = this.messages.get(threadId);
+    const project = root && this.projectsById.get(root.project_id);
+    if (!project || JSON.stringify(root.agent_names ?? null) === JSON.stringify(names)) return;
+    this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: this.stamp(), kind: "message", id: threadId, record: { ...root, agent_names: [...names] } });
+  }
+
+  /** The name of each of a thread's agents: as kept, else as an older thread's are worked out. Null: no such thread. */
+  agentNames(threadId: string): readonly InboxAgentName[] | null {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) return null;
+    const at = this.nameContext(root.project_id);
+    const told = this.swarmsByThread.get(threadId)?.members;
+    return root.agent_names ? namesWithMissed(root.agent_names, this.threadMessages(threadId), at, told) : namesOfOlder(this.threadMessages(threadId), at, told);
+  }
+
+  sessionLive(threadId: string, session: string): boolean {
+    return this.deliveryPresence?.askerLive(session) === true && !this.deliveryPresence.launchGone?.(threadId, session);
+  }
+
+  sessionStartsAgain(threadId: string, session: string): boolean {
+    return this.deliveryPresence?.launchResumes?.(threadId, session) === true;
+  }
+
+  /** The sessions a live one's conversation goes on from: it is the same agent. */
+  cameFrom(session: string): readonly string[] {
+    return this.deliveryPresence?.standsInFor?.(session) ?? [];
   }
 
   /** What T3 Code holds of a message is one session's: gone once that session has it, or it is taken back, passed on or another's. */
@@ -13475,6 +13555,7 @@ export class InboxStore {
       launch: { ...(outcome.lost ? begun : outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.lost ? { lost_sessions: [...(message.launch!.lost_sessions ?? []), inboxLaunchedSession(message)!] } : {}), ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
+    this.moveAgentName(message, outcome.to.session, outcome.lost === true);
     this.appendMessage(next, at);
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     if (next.handoff && !message.handoff) this.moveUnreadTo(next, next.handoff.from?.session ?? null);
@@ -13495,6 +13576,14 @@ export class InboxStore {
       this.moveFromLost(next.id);
     }
     return next;
+  }
+
+  /** The session a start got, or the one in a lost one's place, has the name of the agent it is. */
+  private moveAgentName(message: InboxMessage, to: string, lost: boolean): void {
+    const kept = this.messages.get(message.thread_id)?.agent_names;
+    if (!kept) return;
+    const from = [message.to?.session, `launch:${message.launch!.id}`, inboxLaunchedSession(message)].find((session) => !!session && session !== to && kept.some((one) => one.session === session));
+    if (from) this.writeAgentNames(message.thread_id, agentNameMoved(kept, from, to, lost && !from.startsWith("launch:")));
   }
 
   /**

@@ -14,7 +14,7 @@
  * are not constants yet: add a constant to the product first, then a row here.
  */
 import { INBOX_ACTION_LABEL } from '../../packages/core/inbox-actions';
-import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine, withSlashOutcome } from '../../packages/core/inbox-delivery-line';
+import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_SCRIPT_SAVED_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine, withSlashOutcome } from '../../packages/core/inbox-delivery-line';
 import { INBOX_TURN_FAILED_WORDS } from '../../packages/core/inbox-run-line';
 import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
 import { INBOX_SNOOZED_BAND } from '../../packages/core/inbox-snooze';
@@ -55,6 +55,7 @@ export function buildWords(): Record<string, Word> {
   words['delivery.turn_ended'] = fixed(TURN_ENDED_TEXT, `${DELIVERY} TURN_ENDED_TEXT`);
   words['delivery.auto_after'] = template(`${DELIVERY} autoAfterText(minutes)`, ['minutes'], (m) => autoAfterText(m as unknown as number));
   words['delivery.sent_queued'] = template(`${DELIVERY} sentRowLine(name, true)`, ['name'], (n) => sentRowLine(n!, true));
+  words['delivery.script_saved'] = fixed(INBOX_SCRIPT_SAVED_TEXT, `${DELIVERY} INBOX_SCRIPT_SAVED_TEXT`);
   words['delivery.sent_saved'] = template(`${DELIVERY} sentRowLine(name, false)`, ['name'], (n) => sentRowLine(n!, false));
   words['delivery.reask_waiting'] = template(`${DELIVERY} reaskRowLine(name, checkedAt, _)`, ['name'], (n) => reaskRowLine(n!, '2026-01-01T00:00:00.000Z', true));
   words['delivery.reask_queued'] = template(`${DELIVERY} reaskRowLine(name, null, true)`, ['name'], (n) => reaskRowLine(n!, null, true));

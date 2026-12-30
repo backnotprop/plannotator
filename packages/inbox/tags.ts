@@ -133,15 +133,18 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
     const here = !s.project || s.project.id === threadProjectId;
     return here ? `${agent} (another session)` : `${agent} (${s.project!.name})`;
   };
-  const plainLabels = new Set(sorted.filter((o) => o.taggable && !named(o)).map((o) => unnamedLabel(o, agentOf(o))));
+  const kept = (s: TaggableSession) => (named(s) === null && typeof s.agent_name === 'string' ? sanitizeMentionLabel(s.agent_name) || null : null);
+  for (const s of sorted) if (kept(s)) used.set(kept(s)!, 1);
+  const plainLabels = new Set(sorted.filter((o) => o.taggable && !named(o)).map((o) => kept(o) ?? unnamedLabel(o, agentOf(o))));
   return sorted.map((s) => {
     const agent = agentOf(s);
     const own = named(s);
-    let label = own ?? unnamedLabel(s, agent);
+    const here = kept(s);
+    let label = own ?? here ?? unnamedLabel(s, agent);
     // Two sessions named alike, or a name that reads as another row's ("Pi"): the agent after it.
     if (own && (plainLabels.has(own) || sorted.some((o) => o !== s && o.taggable && named(o) === own))) label = `${own} (${agent})`;
     // Two that would still read the same (two Pi sessions in infra): the later ones say "another session".
-    const seen = used.get(label) ?? 0;
+    const seen = here ? 0 : (used.get(label) ?? 0);
     used.set(label, seen + 1);
     if (seen > 0 && own) {
       // Two Claude Code sessions both named "Fix login": "Fix login (Claude Code 2)".
@@ -157,7 +160,7 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
       host: s.host,
       label,
       // One the Inbox started, with no name of its own: its thread's name, as the sidebar's Agents name it.
-      ...(!own && !s.name && s.kind === 'live' && s.started_thread ? { name: s.started_thread } : {}),
+      ...(!own && !here && !s.name && s.kind === 'live' && s.started_thread ? { name: s.started_thread } : {}),
       used: s.busy ? now : Math.max(Date.parse(s.idle_since ?? '') || 0, Date.parse(s.started_at ?? '') || 0) || Date.parse(s.last_at) || 0,
       ...(s.busy ? { busy: true } : {}),
       ...(s.session === owner || s.wrote_thread ? { here: true } : {}),

@@ -28,6 +28,7 @@ import { useInPriority, usePriorityView } from '../priorityView/usePriorityView'
 import { useRecentActs } from '../recentActs';
 import { listCovered } from './focus';
 import { useListView, type ListSort } from '../listView';
+import { landsIn } from '../smartGroups';
 import { useWindowUsageCounted } from '../windowUsage';
 import { useThreadTagsHost } from '../useThreadTagsHost';
 import { projectsWithReadable, shownProjects } from '../projectMenu';
@@ -121,6 +122,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const mainSections = useMemo(() => withoutCoordinators(latestSections, coordinatorIds), [latestSections, coordinatorIds]);
   const listProject = listProjectOf(route);
   const scoped = listProject !== null || !!filterMachine || !!filterAgent || !!shownTagId;
+  /** The whole Inbox's list as it draws `sections`: no coordinator's own chats, and no offline machine's rows when they are hidden. */
+  const wholeList = useCallback((sections: readonly InboxListSection[]) => filterMachineRows(withoutCoordinators(sections, coordinatorIds), machines, null, hideAway), [coordinatorIds, machines, hideAway]);
   const filterList = useCallback(
     (sections: readonly InboxListSection[]) =>
       filterTagRows(filterAgentRows(filterMachineRows(filterSections(scoped ? sections : withoutCoordinators(sections, coordinatorIds), listProject), machines, filterMachine?.id ?? null, hideAway), filterAgent, machines.self), shownTagId, tagsOfRow),
@@ -208,7 +211,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
   }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
   /** The filter left no row where the list (or Priority) holds some (the Snoozed band aside): "No threads match". */
-  const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed && (!priority || priority.holds(row)));
+  const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && !(priority && listSections.some((section) => section.id === 'waits')) && listFilterRows.some((row) => !row.snoozed && (!priority || priority.holds(row)));
   /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
   const recentEmpty = (recentView || sentView) && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   const priorityEmpty = !!priority && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
@@ -229,9 +232,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
           project: heldNews?.project ?? null,
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
+          lands: () => landsIn(filterShown(shown), filterLatest(noticeGroups)),
         }
       : null;
-  return { recentEmpty, priorityEmpty, doneEmpty, listRowsElsewhere, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return { recentEmpty, priorityEmpty, doneEmpty, listRowsElsewhere, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, wholeList, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
 /** Each done row in its own section, as before it was done. */
