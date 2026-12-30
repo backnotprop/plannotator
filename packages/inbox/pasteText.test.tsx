@@ -536,15 +536,13 @@ test.skipIf(!hasDom)('a reply too long for a draft says so above the box and is 
 }, 30_000);
 
 test.skipIf(!hasDom)("New message: a draft too long to keep says so plainly, never the Inbox's field words", async () => {
-  // No agent is live in this world's project, so the dialog offers Save draft.
   const el = await renderApp();
   act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
   await until(() => !!dialog()?.querySelector('[data-compose-to]:not([data-loading])'), 'the sessions read');
   const text = dialog().querySelector('textarea') as HTMLTextAreaElement;
   type(text, 'd'.repeat(1_000_001));
-  await until(() => !!dialog().querySelector('[data-compose-save]'), 'Save draft');
-  act(() => (dialog().querySelector('[data-compose-save]') as HTMLButtonElement).click());
+  act(() => void dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await until(() => !!dialog().querySelector('[data-compose-error]'), 'the error');
   const said = dialog().querySelector('[data-compose-error]')!.textContent!;
   expect(said).toContain('1,000,000');

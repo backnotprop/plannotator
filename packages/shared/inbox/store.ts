@@ -13152,7 +13152,7 @@ export class InboxStore {
       return { message, replayed: true };
     }
     if (!input.to) {
-      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
+      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or keep it as a draft.");
     }
     // Words or files: a message of attached files alone (a long paste) is the person's too, as a reply of files is.
     if (!body && !(input.attachments && input.attachments.length > 0)) throw new InboxError("validation_error", "body: write a message.", { field: "body" });

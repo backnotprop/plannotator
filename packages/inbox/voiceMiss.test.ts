@@ -3,7 +3,7 @@
  * window's real recorder, so they reach the Inbox's debug.log.
  *
  * What regresses: a near miss of a live mic that leaves no line (the taps the owner calls "a pain" stay unseen); a far
- * tap logged as a miss; a tap on Send or Save draft that reads as a plain miss (no `other`); a second finger during a
+ * tap logged as a miss; a tap on Send that reads as a plain miss (no `other`); a second finger during a
  * hold that reads as a stop tap (no `mode`); a listener or a layout read while the debug log is off; a burst of taps
  * flooding the log; a field the Inbox's filter would drop.
  *

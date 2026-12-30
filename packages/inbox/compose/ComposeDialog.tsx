@@ -10,7 +10,7 @@
  *   To is filled only where the person already chose: a reopened draft, and
  *   "Message <host>" (the palette, the first-run screen) (`composeOpening`).
  *
- * - Sending needs a live session. With none, Send stays visible but does nothing except say so, and Save draft is offered.
+ * - Sending needs a live session. With none, Send stays visible but does nothing except say so; what is written is kept as a draft.
  * - Closing with words or files keeps them as a draft, with no question (approval "inbox-compose-escape-keeps",
  *   2026-11-09: one Escape always leaves and costs nothing). Escape, Cancel and the backdrop all do it; the toast's
  *   Reopen brings it back as it was. An empty compose keeps nothing.
@@ -824,7 +824,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         }));
       } else if (cause instanceof InboxApiError && cause.code === 'session_not_live') {
         void load();
-        setError('That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.');
+        setError('That session is not live any more: nothing was sent. Pick a live session, or keep it as a draft.');
       } else if (cause instanceof InboxApiError && (cause.code === 'folder_missing' || cause.code === 'agent_unavailable')) {
         // Checked before anything is written: nothing was sent. The re-read strikes the folder through, or drops the agent's row.
         void load();
@@ -957,7 +957,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     requestClose();
   }, [closeAfterWords, voice.busy]);
 
-  // The stale page notice's Reload (stalePage.ts): what is written here is kept as a draft first, as Close's Save draft
+  // The stale page notice's Reload (stalePage.ts): what is written here is kept as a draft first, as Close
   // keeps it. A draft another window changed, a file still uploading or a running take stops the reload instead.
   const reloadFlush = useRef<() => Promise<boolean>>(async () => true);
   reloadFlush.current = async () => {
@@ -1009,8 +1009,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const sendable = viaAssistant || !!linkThread || ((!!target || (!!start && start.project.exists && !held)) && !(box && reviewKind === 'pr' && !boxPull && !linkOnly) && !noChanges && !(box && reviewKind === 'walkthrough' && !body.trim()));
   const attached = files.files.filter((file) => file.state !== 'refused').length;
   const sendKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
-  // Save draft only for something written, once this computer's sessions are read: an empty compose offers none.
-  const saveOffered = keepsDrafts && !sendable && !!model && !empty;
   const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New thread';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
@@ -1421,11 +1419,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
               Cancel
             </button>
           )}
-          {saveOffered && !phone && (
-            <button type="button" className="ib-btn" onClick={() => void keepDraft()} disabled={busy !== null || voice.busy} data-compose-save="">
-              Save draft
-            </button>
-          )}
         </VoiceFoot>
         {!phone && (start ? startsIn.button('ib-cp-sinfoot') : startsIn.runsIn(target?.place?.line))}
         {trustFacts.length > 0 && (
@@ -1511,12 +1504,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               Cancel
             </button>
             <h2 id={titleId}>{title}</h2>
-            {/* Only when nothing can be sent; a saved draft that has not changed has nothing to save, unless dictated words are on their way. */}
-            {saveOffered && (!draft || dirty || voice.busy) ? (
-              <button type="button" className="ib-cp-barb ib-strong" onClick={() => void keepDraft()} disabled={busy !== null || voice.busy} data-compose-save="">
-                Save draft
-              </button>
-            ) : draft && !dirty ? (
+            {draft && !dirty ? (
               <span className="ib-cp-savedline" role="img" aria-label={`Saved as a draft ${whenTime(draft.updated_at)}`} data-compose-saved="">
                 <Icon name="check" size={14} />
                 <span>Saved</span>

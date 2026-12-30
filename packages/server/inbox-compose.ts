@@ -344,7 +344,7 @@ export function createInboxCompose(options: {
         ? { host: INBOX_CLOUD_HOST, session: "", root: ownProject.root }
         : (live.composeTarget(body.to) ?? startedTarget(body.to as object));
     if (!target) {
-      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
+      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or keep it as a draft.");
     }
     // New thread's other agents (Swarm): checked before anything is written; refused while the switch is off.
     const resolveTags = body.tags === undefined || body.tags === null ? null : (options.severalAgents?.() ?? null);

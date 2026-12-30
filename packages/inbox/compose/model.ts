@@ -342,7 +342,7 @@ export function statusLine(input: {
 }
 
 /** What ⌘↵ says when nothing can be sent. */
-export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. Save it as a draft.';
+export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. It is kept as a draft.';
 
 /** A draft over the Inbox's limit, said plainly (the server's own words name a field). */
 export const DRAFT_TOO_LONG = `Too long to save as a draft: a draft holds at most ${INBOX_DRAFT_BODY_MAX.toLocaleString('en-US')} characters.`;
