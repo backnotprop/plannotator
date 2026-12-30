@@ -175,7 +175,7 @@ export class InboxPlacement {
 
   /** Where a name an agent says is looked for: its Inboxes, the one its new threads go to first. */
   lookIn(session: string | null): readonly InboxBoxId[] {
-    const far = session ? this.links?.inboxesOf(session) : null;
+    const far = session && this.places.active() ? this.links?.inboxesOf(session) : null;
     if (far?.length) return far;
     const first = (session && this.agents.startsIn(session)) || INBOX_FIRST_ID;
     return [first, ...(session ? this.agents.of(session) : []).filter((one) => one !== first)];
@@ -305,6 +305,7 @@ export class InboxPlacement {
    */
   move(asked: readonly { id: string; after: string | null }[], inbox: InboxBoxId, move: string): InboxMoveAnswer {
     if (!this.places.active()) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
+    if (this.places.wasUndone(move)) return { moved: [], skipped: asked.map((one) => one.id) };
     const to = this.means(inbox);
     const items = new Map<string, InboxMoveItem>();
     const skipped: string[] = [];
@@ -361,6 +362,7 @@ export class InboxPlacement {
     if (!this.places.active()) return;
     if (ask.undo && ask.move) return void this.undoMove(ask.undo, ask.move, false);
     const { move, inbox, from } = ask;
+    if (move && this.places.wasUndone(move)) return;
     if (move && inbox && from) {
       const along = (ask.along ?? []).filter((id) => this.store.movable(id) && this.inboxOf(id) === this.means(from));
       this.move(along.map((id) => ({ id, after: this.places.lastMove(id) })), inbox, move);
@@ -387,7 +389,7 @@ export class InboxPlacement {
   undoMove(undone: string, move: string, everywhere = true): InboxMoveAnswer {
     const items = this.places.movedBy(undone).map(({ id, from }) => ({ id, inbox: from, after: undone }));
     this.agents.follow(move, this.joinsOf(items), undone);
-    if (items.length > 0) this.places.move(items, move);
+    this.places.undo(undone, items, move);
     this.agents.putBack(undone);
     if (everywhere) this.links?.followAll(`undo:${undone}`, { undo: undone, move });
     return { moved: this.places.movedBy(move), skipped: [] };

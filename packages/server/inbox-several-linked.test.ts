@@ -168,5 +168,34 @@ test("a computer with one Inbox is in the first here: a move to another is refus
   expect([refused, undo, card].map((one) => one.json.code)).toEqual(Array(3).fill("machine_needs_update"));
   expect((await get(a, `search?q=zebraword&machines=1&inbox=${WORK}`)).groups.threads).toEqual([]);
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
-  expect((await get(a, `m/${onB}/outbox`)).entries ?? []).toEqual([]);
+  expect(((await get(a, "outbox")).waiting as Json[])).toEqual([]);
+});
+
+test("the same key asked again gives its first answer, though the Inboxes changed since", async () => {
+  const id = thread(b.store, "ses_b9", FIRST);
+  b.store.inboxes.on = () => true;
+  thread(b.store, "ses_b10", FIRST);
+  const go = () => press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: HOME, move: "move-same-1", idempotency_key: "same-key-1" });
+  await waitFor("B takes moves again", async () => (await go()).status === 200, 15_000);
+  const first = (await go()).json;
+  a.store.inboxes.places.change(HOME, { name: "House" });
+  expect((await go()).json).toEqual(first);
+  b.store.inboxes.on = () => false;
+  expect((await go()).json).toEqual(first);
+});
+
+test("held for a computer whose list this Inbox has not read yet, a write for another Inbox is refused when it is back with one Inbox", async () => {
+  const id = thread(b.store, "ses_b11", FIRST);
+  const project = b.store.message(id)!.project_id;
+  a.stop();
+  b.stop();
+  a = await start(dirs.a);
+  const move = await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: HOME, move: "move-unread-1", idempotency_key: "unread-1" });
+  const message = await press(a, `m/${onB}/messages`, { project_id: project, body: "Go.", to: { host: "claude-code", session: "ses_b11" }, inbox: HOME, idempotency_key: "unread-2" });
+  expect([move.status, message.status]).toEqual([202, 202]);
+  b = await start(dirs.b);
+  b.store.inboxes.on = () => false;
+  const answers = () => Promise.all(["unread-1", "unread-2"].map(async (key) => (await get(a, `outbox/${key}`)).entry?.answer?.code));
+  await waitFor("both refused", async () => (await answers()).every((code) => code === "machine_needs_update"), 45_000);
+  expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
 });

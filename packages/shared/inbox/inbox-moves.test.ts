@@ -211,3 +211,19 @@ test("a coordinator moved while a linked computer is away: its threads there and
   expect(there.of(beside, own, apart)).toEqual([FIRST, FIRST, HOME]);
   expect(there.agents("ses_w1")).toEqual([FIRST]);
 });
+
+test("a move taken back is never made again: told late or twice by a linked computer, or first heard of by its Undo", () => {
+  const w = open();
+  const [a, b] = [w.thread("ses_a"), w.thread("ses_b")];
+  const told = (id: string, thread: string, session: string): InboxFollow => ({ move: id, inbox: WORK, from: FIRST, along: [thread], joins: { [session]: [WORK] } });
+  w.inboxes.followed(told("move-late", a, "ses_a"));
+  expect(w.of(a)).toEqual([WORK]);
+  w.inboxes.undoMove("move-late", "undo-late");
+  w.inboxes.undoMove("move-unheard", "undo-unheard");
+  for (const { inboxes } of [w, { inboxes: InboxStore.open(w.dataDir).inboxes }]) {
+    inboxes.followed(told("move-late", a, "ses_a"));
+    inboxes.followed(told("move-unheard", b, "ses_b"));
+    expect([inboxes.inboxOf(a), inboxes.inboxOf(b), inboxes.agents.of("ses_a"), inboxes.agents.of("ses_b")]).toEqual([FIRST, FIRST, [FIRST], [FIRST]]);
+  }
+  expect(w.move([a], WORK).moved).toEqual([{ id: a, from: FIRST }]);
+});

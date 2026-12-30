@@ -38,6 +38,9 @@ const INBOXES_VERSION = 3;
 const PLACES_VERSION = 2;
 const TELL_VERSION = 1;
 
+/** Moves taken back that are remembered: a repeat of one comes from an outbox, which keeps far fewer. */
+const UNDONE_KEPT = 1000;
+
 interface Place {
   inbox: InboxBoxId;
   /** Its last move, and where it was before it. */
@@ -82,6 +85,8 @@ function readPlaces(value: Record<string, unknown> | null): Map<string, Place> |
   return places;
 }
 
+const readUndone = (value: Record<string, unknown> | null): string[] => (Array.isArray(value?.undone) ? value.undone.filter((one): one is string => typeof one === "string") : []);
+
 interface Going {
   ids: string[];
   from: InboxBoxId;
@@ -101,6 +106,7 @@ export class InboxPlaces {
   private readonly placeFile: TwoCopies;
   private set: InboxSet;
   private places: Map<string, Place> | null;
+  private undone: string[];
 
   /** `self`: this computer's `ibx_…` id, on every change it makes. */
   constructor(
@@ -112,6 +118,7 @@ export class InboxPlaces {
     this.placeFile = new TwoCopies(join(dir, THREAD_INBOXES_FILE), PLACES_VERSION);
     this.set = settled(readInboxSet(this.setFile.value));
     this.places = readPlaces(this.placeFile.value);
+    this.undone = readUndone(this.placeFile.value);
   }
 
   /** Why places cannot be changed now, for a window to say; what shows then may not be where the person keeps it. */
@@ -122,7 +129,9 @@ export class InboxPlaces {
 
   private fresh(now: boolean): void {
     if (this.setFile.reread(now)) this.set = settled(readInboxSet(this.setFile.value));
-    if (this.placeFile.reread(now)) this.places = readPlaces(this.placeFile.value);
+    if (!this.placeFile.reread(now)) return;
+    this.places = readPlaces(this.placeFile.value);
+    this.undone = readUndone(this.placeFile.value);
   }
 
   /** The whole set, as linked computers exchange it. */
@@ -217,7 +226,7 @@ export class InboxPlaces {
   }
 
   /** One write for them all, their tags settled before it. The same move sent again changes nothing and is answered as it was. */
-  move(items: readonly InboxMoveItem[], move: string): InboxMoved {
+  move(items: readonly InboxMoveItem[], move: string, undone = this.undone): InboxMoved {
     this.fresh(true);
     const next = new Map(this.places);
     const out: InboxMoved = { moved: [], skipped: [] };
@@ -237,8 +246,21 @@ export class InboxPlaces {
         changed = true;
       }
     }
-    if (changed) this.settle(going, next);
+    if (changed) this.settle(going, next, undone);
+    else if (undone !== this.undone) this.savePlaces(next, true, undone);
     return out;
+  }
+
+  /** Whether this move was taken back: sent again, late, it is not made. */
+  wasUndone(move: string): boolean {
+    this.fresh(false);
+    return this.undone.includes(move);
+  }
+
+  /** `move` puts the items of `undone` back, in the one write that remembers it was taken back. */
+  undo(undone: string, items: readonly InboxMoveItem[], move: string): void {
+    this.fresh(true);
+    this.move(items, move, this.undone.includes(undone) ? this.undone : [...this.undone, undone].slice(-UNDONE_KEPT));
   }
 
   /**
@@ -266,9 +288,9 @@ export class InboxPlaces {
     return entry && inboxRecord(this.set, entry.inbox) ? (entry.tags ?? entry.inbox) : INBOX_FIRST_ID;
   }
 
-  private settle(going: ReadonlyMap<string, Going>, next: Map<string, Place>): void {
+  private settle(going: ReadonlyMap<string, Going>, next: Map<string, Place>, undone = this.undone): void {
     for (const { ids, from, to } of going.values()) this.settling?.settleTags(ids, from, to);
-    this.savePlaces(next, true);
+    this.savePlaces(next, true, undone);
     try {
       this.settling?.left(new Set([...going.values()].map((one) => one.from)));
     } catch {
@@ -366,8 +388,9 @@ export class InboxPlaces {
   }
 
   /** `flush` for what only the person can say again: a new thread's place lost with the power is known to be. */
-  private savePlaces(places: Map<string, Place>, flush: boolean): void {
-    this.placeFile.write({ items: Object.fromEntries(places) }, flush);
+  private savePlaces(places: Map<string, Place>, flush: boolean, undone = this.undone): void {
+    this.placeFile.write({ items: Object.fromEntries(places), ...(undone.length > 0 ? { undone } : {}) }, flush);
     this.places = places;
+    this.undone = undone;
   }
 }

@@ -978,6 +978,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       // The subagents of one of its threads moved: a window here showing that thread reads them again (inbox-subagents.md).
       onSubagents: (threadId) => emit({ event: "subagents", data: { thread_id: threadId, machine: link.id } }),
       placed: context.inboxes?.list,
+      several: context.inboxes,
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed, row) => {
@@ -1472,7 +1473,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const answer = await drafts.write(peer, draftWrite[1]!, !!draftWrite[2], body, req.signal);
       return "far" in answer ? passAnswer(answer.far) : json(answer.body, answer.status);
     }
-    context.inboxes?.outgoing(peer.list, links.get(machine)?.name ?? "That machine", body);
+    // One asked again gives its first answer, whatever changed there since.
+    const askedBefore = outbox.get(String(body.idempotency_key ?? "").trim()) !== null;
+    if (!askedBefore && !peer.list && peer.state === "online" && context.inboxes?.names({ route, body })) await peer.refreshList();
+    if (!askedBefore) context.inboxes?.outgoing(peer.list, links.get(machine)?.name ?? "That machine", route, body);
     // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the
     // person comments on it (the window needs the attachment now); a Combine, or a Tidy with the person's words, which
     // held for days would act on threads nobody is looking at. A Tidy without words stays held like any append.
@@ -1517,10 +1521,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return json({ error: `${name} did not answer in time. It may have run there: check the pull request.`, code: "pull_unconfirmed" }, 504);
       }
     }
-    if (isInboxMoveRoute(route)) {
-      if (!window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
-      if (peer.state === "needs_update" || (peer.list && !peer.list.marks.includes(INBOXES_MARK))) throw new InboxError("machine_needs_update", `${links.get(machine)?.name ?? "That machine"} has only one Inbox: it runs an older Plannotator, or has several Inboxes off. Nothing changed.`);
-    }
+    if (isInboxMoveRoute(route) && !window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     // A write that names this Inbox's thread, message, file or project in its body (a comment, a new message) is refused the same way.
     for (const [key, held] of BODY_IDS) {
       const id = body[key];
@@ -2235,6 +2236,16 @@ export function createInboxMachines(context: InboxMachinesContext) {
 
   // A draft waiting to land on its machine draws the row's Draft mark here (inbox-machine-drafts.ts).
   /** One linked computer's rows as last read, kept while it is away; null when none were read since the Inbox started. */
+  /** Kept with the list it was read from. */
+  const bySession = new WeakMap<InboxAgentsGroup, Map<string, readonly InboxBoxId[]>>();
+  const inboxesBySession = (group: InboxAgentsGroup) => {
+    const kept = bySession.get(group);
+    if (kept) return kept;
+    const found = new Map<string, readonly InboxBoxId[]>();
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) if (agent.inboxes) for (const session of [...(agent.continues ?? []), agent.session]) found.set(session, agent.inboxes as InboxBoxId[]);
+    bySession.set(group, found);
+    return found;
+  };
   let drawnAs: unknown = null;
   /** The Inboxes changed here (or the switch): every linked computer's list is read by them again. */
   const redraw = () => {
@@ -2445,7 +2456,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     inboxAsk,
     /** A linked computer's agent's Inboxes, as that computer said them last. */
     inboxesOf: (session: string): readonly InboxBoxId[] | null => {
-      for (const group of agents()) for (const agent of [...group.agents, ...(group.past_cap ?? [])]) if (agent.inboxes && (agent.session === session || agent.continues?.includes(session))) return agent.inboxes as InboxBoxId[];
+      redraw();
+      for (const peer of peers.values()) {
+        const found = peer.list?.agents && inboxesBySession(peer.list.agents).get(session);
+        if (found) return found;
+      }
       return null;
     },
     /** Every linked computer's projects, counted over the one Inbox's threads. */

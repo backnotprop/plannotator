@@ -68,6 +68,10 @@ const answeredFrom = (settled: readonly OutboxEntry[], undone: string): Map<stri
     }),
   );
 
+/** The parts of a write that name an Inbox: itself, and the message a Send later holds. */
+const naming = (body: Record<string, unknown>): Record<string, unknown>[] =>
+  [body, body.request].filter((one): one is Record<string, unknown> => one !== null && typeof one === "object" && isInboxBoxId((one as Record<string, unknown>).inbox));
+
 export function createInboxesLinked(deps: { store: InboxStore; tell: () => void }) {
   const { inboxes } = deps.store;
   const here = (inbox: unknown): InboxBoxId => (isInboxBoxId(inbox) ? inboxes.means(inbox) : INBOX_FIRST_ID);
@@ -138,20 +142,21 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
       return rows.map(({ inbox, ...row }) => ({ ...row, ...(said ? { inbox: here(inbox) } : {}) }) as R & { inbox?: string });
     },
 
+    /** Whether a write held for a linked computer is one that computer must keep several Inboxes for. */
+    names: ({ route, body }: Pick<OutboxEntry, "route" | "body">): boolean => isInboxMoveRoute(route) || naming(body).length > 0,
+
     /**
-     * The person's write on its way to a linked computer: one that names an Inbox carries the set. A computer that keeps
-     * no Inboxes has only the first; another is refused before anything is held, never dropped there without a word.
+     * The person's write as a linked computer takes it: one that names an Inbox carries the set. A computer that keeps no
+     * Inboxes has only the first; a write for another is refused, never dropped there without a word. Asked before one is
+     * held, and again as it leaves, since that computer's list may not have been read yet, or its switch was changed.
      */
-    outgoing(list: FarMarks | null | undefined, name: string, body: Record<string, unknown>): void {
-      const request = body.request && typeof body.request === "object" ? (body.request as Record<string, unknown>) : null;
-      const naming = [body, ...(request ? [request] : [])].filter((one) => isInboxBoxId(one.inbox));
-      if (naming.length === 0) return;
+    outgoing(list: FarMarks | null | undefined, name: string, route: string, body: Record<string, unknown>): void {
+      const all = naming(body);
       if (list && !list.marks.includes(INBOXES_MARK)) {
-        for (const one of naming) {
-          if (here(one.inbox) !== INBOX_FIRST_ID) throw new InboxError("machine_needs_update", `${name} has only one Inbox: it runs an older Plannotator, or has several Inboxes off. Nothing changed.`);
-          delete one.inbox;
-        }
-      } else Object.assign(body, known());
+        if (isInboxMoveRoute(route) || all.some((one) => here(one.inbox) !== INBOX_FIRST_ID)) throw new InboxError("machine_needs_update", `${name} has only one Inbox: it runs an older Plannotator, or has several Inboxes off. Nothing changed.`);
+        for (const one of all) delete one.inbox;
+        delete body.inbox_set;
+      } else if (all.length > 0) Object.assign(body, known());
     },
 
     /** This Inbox's own word about a move or a message, with the set. */

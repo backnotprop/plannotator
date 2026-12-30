@@ -44,6 +44,7 @@ import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { isInboxMoveRoute, type InboxesLinked } from "./inbox-several-linked";
+import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
 import { readLinkThroughWire, type LinkThroughWire } from "@plannotator/core/inbox-link-through";
@@ -209,6 +210,8 @@ export interface PeerLinkOptions {
   onSubagents?: (threadId: string) => void;
   /** Its list as this Inbox reads it: the Inbox each thing is in, with the held moves (inbox-several-linked.ts). */
   placed?: InboxesLinked["list"];
+  /** What a write that names an Inbox needs of that computer, asked as it leaves. */
+  several?: Pick<InboxesLinked, "names" | "outgoing">;
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -342,6 +345,8 @@ export class PeerLink {
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
   /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
   private upSince: number | null = null;
+  /** The `upSince` of the line its list was last read over: whether what the list says of that computer holds now. */
+  private listedSince: number | null = null;
   private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
@@ -829,6 +834,7 @@ export class PeerLink {
             continue;
           }
           const text = await readCapped(response, FAR_READ_MAX_BYTES);
+          if (session === this.session) this.listedSince = this.upSince;
           // A read that lands after stop is dropped: its rules and settings would be written for a link that is gone.
           if (this.stopped) return false;
           if (text === null) {
@@ -1075,7 +1081,20 @@ export class PeerLink {
 
   /** One outbox try: the entry's route and body under its own key (rule 1), a held answer's with its files' ids there. */
   private send = (entry: OutboxEntry): Promise<OutboxAnswer> =>
-    sendWithFiles(entry, { post: (body) => this.post(entry, body), forgot: () => this.options.outbox.filesForgotten(entry.key) });
+    sendWithFiles(entry, { post: (body) => (this.options.several?.names(entry) ? this.postNaming(entry, structuredClone(body), this.options.several) : this.post(entry, body)), forgot: () => this.options.outbox.filesForgotten(entry.key) });
+
+  /** A write that names an Inbox leaves once its list was read over this line: refused here if that computer turns out to have one. */
+  private async postNaming(entry: OutboxEntry, body: Record<string, unknown>, several: Pick<InboxesLinked, "outgoing">): Promise<OutboxAnswer> {
+    if (this.listedSince === null || this.listedSince !== this.upSince) await this.refreshList();
+    if (this.listedSince === null || this.listedSince !== this.upSince) throw new OutboxNotSent();
+    try {
+      several.outgoing(this.list ?? { marks: [] }, this.options.link.name, entry.route, body);
+    } catch (error) {
+      if (!(error instanceof InboxError)) throw error;
+      return { status: 409, body: { error: error.message, code: error.code } };
+    }
+    return this.post(entry, body);
+  }
 
   /** A held answer's file to that machine's `uploads` route, its key in the query as that door takes a file (and as a window's upload there sends one). */
   // Streamed: `fetch` pulls the body as the socket takes it (inbox-outbox-file-wire.test.ts), so the lane's idle limit
