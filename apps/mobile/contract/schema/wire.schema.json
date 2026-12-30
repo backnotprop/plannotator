@@ -11811,6 +11811,33 @@
             "$ref": "#/$defs/ProjectFolder"
           }
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "colour": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "colour",
+              "created_at"
+            ],
+            "additionalProperties": true
+          }
+        },
         "project": {
           "anyOf": [
             {

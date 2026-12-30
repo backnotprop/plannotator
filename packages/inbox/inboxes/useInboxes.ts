@@ -54,7 +54,7 @@ export function useInboxHere(all: ListModel | null, allShown: InboxListSection[]
     return { ...all, sections: sectionsIn(all.sections, here), snoozed: mine(all.snoozed), pins: mine(all.pins), coordinator_rows: mine(all.coordinator_rows) };
   }, [all, here]);
   const shown = useMemo(() => (allShown && here ? sectionsIn(allShown, here) : allShown), [allShown, here]);
-  return { latest, shown, here };
+  return { latest, shown };
 }
 const sectionsIn = (sections: InboxListSection[], inbox: string): InboxListSection[] => sections.map((section) => ({ ...section, threads: section.threads.filter((row) => inboxOfRow(row) === inbox) }));
 
@@ -111,7 +111,7 @@ const EVERYWHERE = () => true;
 /** Whether a thread the list knows is in the shown Inbox. */
 export function useThreadHere(): (thread: string) => boolean {
   const here = useShownInbox()?.id;
-  const list = useSyncExternalStore(subscribeHeld, () => held, () => null);
+  const list = useSyncExternalStore(subscribeHeld, () => (shownInbox() ? held : null), () => null);
   return useMemo(() => (here ? (thread: string) => (homes.get(thread) ?? INBOX_FIRST_ID) === here : EVERYWHERE), [here, list]);
 }
 
@@ -145,10 +145,8 @@ export function useTaggableHere(model: TaggableModel | null): TaggableModel | nu
   }, [model, here]);
 }
 
-/** Drafts of the shown Inbox. */
-export function useRowsHere<T extends { inbox?: string }>(rows: T[]): T[];
-export function useRowsHere<T extends { inbox?: string }>(rows: T[] | null): T[] | null;
-export function useRowsHere<T extends { inbox?: string }>(rows: T[] | null): T[] | null {
+/** Drafts, tags, routines: those of the shown Inbox. */
+export function useRowsHere<L extends readonly { inbox?: string }[] | null>(rows: L): L {
   const here = useShownInbox()?.id;
-  return useMemo(() => (rows && here ? rows.filter((row) => inboxOfRow(row) === here) : rows), [rows, here]);
+  return useMemo(() => (rows && here ? (rows.filter((row) => inboxOfRow(row) === here) as unknown as L) : rows), [rows, here]);
 }

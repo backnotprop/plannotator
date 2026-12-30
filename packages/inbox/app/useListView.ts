@@ -68,6 +68,7 @@ export interface ListViewInputs {
 
 export function useListShown({ latest: all, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown: allShown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
   useInboxToasts(tags.showToast, (cause) => tags.showToast(errorToast(cause, 'The Inbox did not change.')));
+  const inbox = useShownInbox();
   const { latest, shown } = useInboxHere(all, allShown, route.page === 'inbox' ? route.thread : null);
   // What this window tells the server for Recent activity: the person's opens and films (recentActs.ts).
   useRecentActs();
@@ -225,7 +226,7 @@ export function useListShown({ latest: all, projects, route, thread, threadRow, 
   const priorityEmpty = !!priority && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   const doneEmpty = doneView && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
-  const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : (useShownInbox()?.name ?? 'Inbox');
+  const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : (inbox?.name ?? 'Inbox');
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
   const noticeGroups = noticeLatest(latestGroups, leaving);
   const inPriority = useInPriority(latestGroups, leaving, latest?.ranking, filterList);

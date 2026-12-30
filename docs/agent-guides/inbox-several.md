@@ -30,3 +30,14 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **The window filters one list.** `GET threads` is every Inbox's, each row with `inbox` and its last move (`moved`); `GET scheduled` and `super` rows carry `inbox` too; `GET sessions` and the list's `agents` say each agent's `inboxes`, and the cap on listed agents is then each Inbox's. These fields come only once there is a second Inbox (`inbox-several.ts`, `placement.ts` `seenIn`). An agent that wrote nothing yet is where its first thread would go.
 - **A pull request with no thread** shows in every Inbox that has threads of its project, else in the first.
 - **Board files.** Another Inbox's Board keeps `board-<id>.json` and `board-columns-<id>.json`.
+
+## The window
+
+Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All of it draws only while the list read carries `inboxes` (switch on).
+
+- **Which Inbox shows** is each window's own (`inboxes/current.ts`): sessionStorage, so a reload keeps it; a new window opens where the last one was. Opening a thread of another Inbox (a link, a notification) shows that Inbox.
+- **One list, filtered** (`useInboxHere`): a switch reads nothing for the list. The tab badge, plan recovery, Accounts and deleting an agent read every Inbox.
+- **Requests** name the Inbox in one place: `readHere` and `writeHere`, called by `get` and `post` (`api.ts`). A page's new read or write goes in their lists. A linked computer's routes are never given one. Cards, Reviews, Decide's queue and the Archived group are read again on a switch.
+- **Routines and super threads** are read whole, since thread rows take their marks from them; their pages filter by `inbox`.
+- **A change** answers the whole list of Inboxes and sends `event: tags`, on which every window reads its list again.
+- **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.

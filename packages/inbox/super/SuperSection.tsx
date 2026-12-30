@@ -36,6 +36,7 @@ import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
 import { routineComputer, useScheduled } from '../scheduled/store';
 import { RoutineSettingsItem } from './RoutineSettingsItem';
+import { useRowsHere } from '../inboxes/useInboxes';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -69,7 +70,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
   const stats = useMemo(() => superRowStats(rows, todayStart()), [rows]);
-  const { records, counts, github, computers } = useSuperThreads(open);
+  const { records: every, counts, github, computers } = useSuperThreads(open);
+  const records = useRowsHere(every ?? null);
   // A linked computer's super thread names its computer (SuperComputers.tsx).
   const homes = useMemo(() => new Map(records?.map((r) => [r.id, superComputerOf(r.machine, computers)])), [records, computers]);
   const [filter, setFilter] = useListFilter();
