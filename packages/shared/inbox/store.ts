@@ -11766,7 +11766,7 @@ export class InboxStore {
     const markups = this.markupsOf((record) => record.project_id === projectId);
     this.keepDecisionLines(this.allQuestionRecords(), (question) => question.project_id === projectId);
     this.releaseScheduledThreads((id) => this.messages.get(id)?.project_id === projectId);
-    const threads = this.threadsOf(projectId, "all").flatMap((thread) => (thread.project_id === projectId ? [thread.thread_id] : []));
+    const threads = this.threadIds("all").filter((id) => this.messages.get(id)?.project_id === projectId);
     this.log.deleteProject(project, this.seq);
     this.inboxes.gone(threads);
     this.reload(markups);
