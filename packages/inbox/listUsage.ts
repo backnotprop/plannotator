@@ -1,7 +1,7 @@
 /**
  * The anonymous usage totals' list facts (usageApi.ts; the list of facts is @plannotator/core/usage-metrics):
  *
- *  - Which view the list is in (listView.ts: Simple list, Agents): counted once a UTC day per view while
+ *  - Which view the list is in (listView.ts: Simple list, Smart groups, Agents): counted once a UTC day per view while
  *    the window is shown, and again on the next day the window is shown or focused (windowUsage.ts), so a day's report
  *    says which views the list was in that day (as `inbox.caps.*` says which switches were on), not only that one was
  *    picked.
@@ -16,6 +16,7 @@ import { countUsage, type UsageWindowFact } from './usageApi';
 
 const VIEW_FACTS: Readonly<Record<ListView, UsageWindowFact>> = {
   list: 'inbox.list.view_simple',
+  smart: 'inbox.list.view_smart',
   agents: 'inbox.list.view_agents',
 };
 

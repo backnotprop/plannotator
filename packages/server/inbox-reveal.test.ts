@@ -118,6 +118,8 @@ interface Options {
    * below, so the other offers are what these cases see.
    */
   viewChoice?: "open";
+  /** "open": the list's new default (`list_default`) never shown. Default: shown 3 days ago. */
+  listDefault?: "open";
   /** "open": Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`) never shown. Default: shown 3 days ago. */
   simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
@@ -178,7 +180,7 @@ async function world(options: Options = {}) {
   };
   // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
   const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
-  if (options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -566,6 +568,16 @@ describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s
     expect(w.saved().inboxReveals?.view_choice).toBeUndefined();
     expect((((await (await w.post("/api/inbox/reveal", { id: "list_view" })).json()) as Json).code)).toBe("validation_error");
   });
+});
+
+test("the list's new default is everyone's first dialog, on a first day too, shown once; under three threads it waits and holds nobody back", async () => {
+  const w = await world({ listDefault: "open", threads: 3, days: 0 });
+  expect(await w.next()).toBe("list_default");
+  expect((await w.claim("list_default", "list-key-1")).show).toBe(true);
+  expect((await w.claim("list_default", "list-key-2")).show).toBe(false);
+  expect(await w.next()).not.toBe("list_default");
+  const few = await world({ listDefault: "open", threads: 2 });
+  expect(await few.next()).toBe("snooze");
 });
 
 test("Simple list's dialogs and Priority's are retired: never offered, and an older page's claim shows none", async () => {

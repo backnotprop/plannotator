@@ -5162,6 +5162,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     smart_suggest: () => false,
     deep_inbox: () => false,
     priority: () => false,
+    // The list's new default (reveals.ts `list_default`): for everyone, until it was shown.
+    list_default: () => true,
     // The "themes" dialog: due since the release start and still on the default theme, read live.
     theme_chooser: () => themeChooserUndecided(),
     // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
