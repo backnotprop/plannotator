@@ -855,7 +855,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; list_default?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; list_default?: string; inboxes?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -902,6 +902,8 @@ export interface PlannotatorConfig {
     tab_icon?: { dueAt?: string; freshAt?: string; shownAt?: string; key?: string };
     /** The dialog about the list's new default (reveals.ts `list_default`): claimed once, for everyone. */
     list_default?: { shownAt?: string; key?: string };
+    /** The introduction to several Inboxes (reveals.ts `inboxes`): claimed once, on any linked computer. */
+    inboxes?: { shownAt?: string; key?: string };
     /** The "themes" dialog's claim in the line (who it is for: config.json `inboxThemeChooser`). */
     theme_chooser?: { shownAt?: string; key?: string };
     /** The Launch tip (approval "launch-tip"; packages/shared/inbox/launch-tip.ts): stamped once when shown, outside the line. */

@@ -1,13 +1,16 @@
 /* Several Inboxes: the sidebar's header, the card it opens, and the list's title (packages/inbox/inboxes). */
 
-/* One Inbox: the + lies over the end of the name's line and the line fades under it, so nothing moves. */
+/* One Inbox: the + lies over the end of the name's line. While it shows, the word "Inbox" goes and a name still under it fades, so nothing moves. */
 .pn-inbox .ib-ibx-plus-at { position: relative; flex: none; width: 0; height: 28px; margin: 0 0 0 -8px; }
 .pn-inbox .ib-ibx-plus { position: absolute; top: 0; right: 2px; opacity: 0; transition: opacity 120ms ease-out; }
-.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open])) .ib-ibx-plus { opacity: 1; }
-.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open])) .ib-brand-name { mask-image: linear-gradient(to left, transparent 24px, #000 36px); }
+.pn-inbox .ib-brand:has(.ib-ibx-plus) .ib-brand-name > span { transition: opacity 120ms ease-out; }
+.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open], [data-tip])) .ib-ibx-plus { opacity: 1; }
+.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open], [data-tip])) .ib-brand-name { mask-image: linear-gradient(to left, transparent 24px, #000 36px); }
+.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open], [data-tip])) .ib-brand-name > span { opacity: 0; }
 @media (hover: hover) {
   .pn-inbox .ib-brand:hover .ib-ibx-plus { opacity: 1; }
   .pn-inbox .ib-brand:hover:has(.ib-ibx-plus) .ib-brand-name { mask-image: linear-gradient(to left, transparent 24px, #000 36px); }
+  .pn-inbox .ib-brand:hover:has(.ib-ibx-plus) .ib-brand-name > span { opacity: 0; }
 }
 .pn-inbox .ib-ibx-plus[data-popup-open] { background: var(--muted); color: var(--foreground); }
 

@@ -73,7 +73,12 @@ const answeredFrom = (settled: readonly OutboxEntry[], undone: string): Map<stri
 const naming = (body: Record<string, unknown>): Record<string, unknown>[] =>
   [body, body.request].filter((one): one is Record<string, unknown> => one !== null && typeof one === "object" && isInboxBoxId((one as Record<string, unknown>).inbox));
 
-export function createInboxesLinked(deps: { store: InboxStore; tell: () => void }) {
+export function createInboxesLinked(deps: {
+  store: InboxStore;
+  tell: () => void;
+  /** The introduction to several Inboxes (reveals.ts `inboxes`): shown on one computer, it is shown on all. */
+  intro: { shownAt: () => string | undefined; shownThere: (at: string) => void };
+}) {
   const { inboxes } = deps.store;
   const here = (inbox: unknown): InboxBoxId => (isInboxBoxId(inbox) ? inboxes.means(inbox) : INBOX_FIRST_ID);
   /** What was last merged from each computer, over which set of this one's. */
@@ -82,10 +87,14 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
 
   return {
     /** What this Inbox's list tells a linked computer. */
-    wire: (): { inbox_set?: InboxSet } => {
+    wire: (): { inbox_set?: InboxSet; inboxes_intro?: string } => {
       if (!inboxes.on()) return {};
-      const set = inboxes.places.shared();
-      return Object.keys(set.inboxes).length > 0 || set.order ? { inbox_set: set } : {};
+      const set = inboxes.places.shared(), shownAt = deps.intro.shownAt();
+      return { ...(Object.keys(set.inboxes).length > 0 || set.order ? { inbox_set: set } : {}), ...(shownAt ? { inboxes_intro: shownAt } : {}) };
+    },
+
+    introduced(shownAt: string | null): void {
+      if (shownAt && inboxes.on() && !deps.intro.shownAt()) deps.intro.shownThere(shownAt);
     },
 
     /** A linked computer's set joins this one's. */

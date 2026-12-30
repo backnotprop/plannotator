@@ -5196,6 +5196,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     priority: () => false,
     // The list's new default (reveals.ts `list_default`): for everyone, until it was shown.
     list_default: () => true,
+    // The introduction to several Inboxes (reveals.ts `inboxes`): while the switch is on and there is one.
+    inboxes: () => store.inboxes.on() && store.inboxes.places.list().length === 1,
     // The "themes" dialog: due since the release start and still on the default theme, read live.
     theme_chooser: () => themeChooserUndecided(),
     // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
@@ -5326,6 +5328,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const saved = loadConfig().inboxReveals;
     // The entry's own record keeps what it already held (the tab icon's `dueAt`), so the same page's retry still holds.
     saveConfig({ inboxReveals: { ...(aside ? saved : revealStamp(saved, at, { spaced: true, load })), [id]: { ...lineOfferSaved(id), shownAt: at, ...(key ? { key } : {}) } } });
+    if (id === "inboxes") placesChanged();
     // Not written (a read-only data dir): showing it anyway would show it on every load.
     return lineOfferSaved(id)?.shownAt === at;
   };
@@ -10437,7 +10440,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // Combine (packages/server/inbox-combine.ts): picked threads, one agent writes a new thread, then they are archived.
   let combineFar: InboxCombineFar | undefined;
-  const inboxesLinked = createInboxesLinked({ store, tell: () => placesChanged() });
+  const inboxesLinked = createInboxesLinked({
+    store,
+    tell: () => placesChanged(),
+    intro: {
+      shownAt: () => lineOfferSaved("inboxes")?.shownAt,
+      shownThere: (shownAt) => saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, inboxes: { shownAt } } }),
+    },
+  });
   /** A thread, card or agent is in another Inbox, or the Inboxes changed: windows and linked computers read their lists again. */
   const placesChanged = () => {
     for (const listener of [...snoozeListeners, ...boardColumnListeners]) listener();

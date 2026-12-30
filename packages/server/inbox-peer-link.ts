@@ -134,6 +134,7 @@ export interface PeerList {
   rules: SharedRules | null;
   /** The person's Inboxes as it holds them (inbox-several-linked.ts); null from an Inbox that keeps one. */
   inbox_set: Json | null;
+  inboxes_intro: string | null;
   /** Its saved reaction emoji and their revision (inbox-reactions-shared.ts); null from an Inbox before it. */
   reactions: SharedReactions | null;
   /** Its Capabilities switches with the person's last flip of each (inbox-capability-set.ts); null from an Inbox before it. */
@@ -925,6 +926,7 @@ export class PeerLink {
       show_archived: list.show_archived === undefined ? null : readShowArchived(list.show_archived),
       rules: readSharedRules(list.rules),
       inbox_set: list.inbox_set && typeof list.inbox_set === "object" ? list.inbox_set : null,
+      inboxes_intro: typeof list.inboxes_intro === "string" && !Number.isNaN(Date.parse(list.inboxes_intro)) ? list.inboxes_intro : null,
       reactions: readSharedReactions(list.reactions),
       capability_set: readCapabilitySet(list.capability_set),
       artifact_pins: readFarArtifactPins(list.artifact_pins),

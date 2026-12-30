@@ -1,8 +1,8 @@
 /**
  * Several Inboxes over two computers linked both ways: from each window, the other's thread moves and comes back with
  * Undo, and its agent is put in an Inbox; a move made while the other computer is away waits for it. What can regress:
- * a move that works only on this computer's own threads, one drawn as made and never sent, or a search of every Inbox
- * that leaves out the other computer's threads.
+ * a move that works only on this computer's own threads, one drawn as made and never sent, a search of every Inbox
+ * that leaves out the other computer's threads, or the introduction shown again on each computer.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,10 +17,14 @@ let studio: Computer;
 let laptop: Computer;
 let home = '';
 
-const several = ({ dataDir }: { dataDir: string }) => {
+const INTRO = '2026-12-01T10:00:00.000Z';
+const several = (introduced: boolean) => ({ dataDir }: { dataDir: string }) => {
   const config = join(dataDir, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxMultipleInboxes: true }));
+  const saved = JSON.parse(readFileSync(config, 'utf8'));
+  writeFileSync(config, JSON.stringify({ ...saved, inboxMultipleInboxes: true, inboxReveals: { ...saved.inboxReveals, inboxes: introduced ? { shownAt: INTRO } : undefined } }));
 };
+const introducedOn = (c: Computer): string | undefined =>
+  ['config.json', 'state.json'].map((name) => join(c.dataDir, name)).filter((file) => existsSync(file)).map((file) => JSON.parse(readFileSync(file, 'utf8')).inboxReveals?.inboxes?.shownAt).find(Boolean);
 const rowOf = async (c: Computer, subject: string) =>
   (await read<{ sections: { threads: { subject: string; inbox?: string }[] }[] }>(c, '/api/inbox/threads')).sections.flatMap((s) => s.threads).find((row) => row.subject === subject);
 const row = (page: Page, subject: string) => page.locator('[data-thread-id]').filter({ hasText: subject });
@@ -38,14 +42,19 @@ async function moveHome(page: Page, subject: string): Promise<void> {
 
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
-  studio = await computer('Studio', { project: 'quill', subject: 'Glossary pass', body: '41 terms.' }, several);
-  laptop = await computer('Laptop', { project: 'harbor', subject: 'Rollback order', body: 'Ready.' }, several);
+  studio = await computer('Studio', { project: 'quill', subject: 'Glossary pass', body: '41 terms.' }, several(true));
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Rollback order', body: 'Ready.' }, several(false));
+  expect(introducedOn(laptop)).toBeUndefined();
   await link(studio, laptop);
   await press(studio, '/api/inbox/inboxes', { name: 'Home', colour: 'green' });
   home = (await read<{ inboxes: { id: string; name: string }[] }>(studio, '/api/inbox/inboxes')).inboxes.find((one) => one.name === 'Home')!.id;
   await expect.poll(async () => (await read<{ inboxes?: { id: string }[] }>(laptop, '/api/inbox/threads')).inboxes?.some((one) => one.id === home), { timeout: 30_000 }).toBe(true);
 });
 test.afterAll(stopComputers);
+
+test('the introduction shown on one computer is shown on both', async () => {
+  await expect.poll(() => introducedOn(laptop), { timeout: 30_000 }).toBe(INTRO);
+});
 
 test('from each window, the other computer’s thread moves and Undo brings it back', async ({ browser }) => {
   for (const [here, there, subject] of [[studio, laptop, 'Rollback order'], [laptop, studio, 'Glossary pass']] as const) {

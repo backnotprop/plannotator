@@ -48,6 +48,7 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **Search** looks in the Inbox shown. Its first chip is that Inbox, with All Inboxes beside it, and the line under the results and "No matches" offers every Inbox in one press. A result from another names it, and opening one shows that Inbox (`inboxes/searchScope.ts`). Every open starts from the Inbox shown.
 - **An agent's Inboxes** are ticked in its ⋯ in the sidebar (`AgentInboxes.tsx`, `agentHomes.ts`). Its last one stays ticked, and its row stays while the list is open.
 - **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.
+- **The introduction** (`inboxes/Intro.tsx`; reveals.ts `inboxes`) is a one-time dialog in the line, only with one Inbox and three threads: a picture from the person's own threads (`introPicture.ts`) that goes once through making, switching and moving, then rests (at once with reduced motion). Closed without New Inbox while the sidebar is open, a tip says where the + is (`IntroTip.tsx`); it is not a reveal of its own. "Watch the video" opens `INBOXES_VIDEO_URL`.
 - **Focus** is never left on the page when what had it goes (an Inbox made, switched, deleted or brought back, threads moved, an agent unticked from the Inbox shown): `inboxes/focus.ts` `keepFocus` is the one place that decides where it lands.
 - **A phone's sheet closes on Delete**, since the Undo would be under it, and keeps what it held on its way out.
 
@@ -65,6 +66,7 @@ Only while there are several live Inboxes and the switch is on (`several` in `pl
 `inbox-several-linked.ts`. Both ends need the switch on; a list then has the mark `inboxes`.
 
 - **The Inboxes are one set.** Each computer's list tells the others (`inbox_set`), and so does every write that names an Inbox. Two of one name made apart become one, whichever computer hears of the other first; the id that went stays readable.
+- **The introduction is shown once for all of them:** a list says when it was shown (`inboxes_intro`), and a computer that hears it before its own takes it as its own.
 - **One writer.** Where a thread, card, routine or agent is, only its own computer writes.
 - **A move pressed here** of a thread there goes through the window's forward (`POST /api/inbox/m/<machine>/threads/inbox`); without the window's mark the forward and the door both refuse it. That computer away, the answer is 202, the row shows the move at once (drawn over its last list), and the outbox sends it when it is back. An Undo waits behind its move in the same queue. The same `idempotency_key` asked again gives the answer.
 - **An agent's Inboxes** are changed the same way: `POST /api/inbox/m/<machine>/agents/inboxes`, for the window only, drawn on the agent at once while that computer is away.

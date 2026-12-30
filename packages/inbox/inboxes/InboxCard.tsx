@@ -110,7 +110,7 @@ function EditInbox({ inbox, open, onOpen, autoFocus, onDelete }: { inbox: InboxD
   );
 }
 
-function Waits({ waiting, fresh }: { waiting: number; fresh: number }) {
+export function Waits({ waiting, fresh }: { waiting: number; fresh: number }) {
   if (!waiting && !fresh) return null;
   return (
     <span className="ib-ibx-waits">
@@ -198,9 +198,7 @@ export function InboxCardBody({ mode, setMode, onDone, sheet }: { mode: CardMode
 
 // "New Inbox" in the ? menu opens the card that is on screen, at its name field.
 const openers = new Set<() => boolean>();
-export function requestNewInbox(): void {
-  for (const open of [...openers].reverse()) if (open()) return;
-}
+export const requestNewInbox = (): boolean => [...openers].reverse().some((open) => open());
 export function useNewInboxOpener(open: () => boolean): void {
   const newest = useRef(open);
   newest.current = open;
