@@ -180,6 +180,7 @@ import { sameInboxSend } from "./send-same";
 import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
+import { InboxDeliveryWaits } from "./delivery-waits";
 import { createInboxHandover, type InboxHandover } from "./handover";
 import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
@@ -1665,6 +1666,8 @@ export class InboxStore {
   private readonly candidatesByThread = new Map<string, Set<string>>();
   /** Each delivery candidate's owner by reply (the session of the agent message it answers), read once: a poll reads no thread. */
   private readonly candidateAsked = new Map<string, string | null>();
+  /** The candidates by the session each may wait for. */
+  private readonly deliveryWaits = new InboxDeliveryWaits();
   /** Messages taken back (the start's check of sent answers reads only these). */
   private readonly takenBackIds = new Set<string>();
   /** Questions open or picked by their records alone (`threadMayAsk`), and the threads holding them as of a seq and change. */
@@ -2699,8 +2702,10 @@ export class InboxStore {
       else this.candidatesByThread.set(record.thread_id, new Set([record.id]));
       const asked = record.reply_to ? this.messages.peek(record.reply_to) : undefined;
       if (asked) this.candidateAsked.set(record.id, asked.author.kind === "agent" ? (asked.author.session ?? null) : null);
+      this.deliveryWaits.put(record, record.to ? record.to.session : record.reply_to ? this.candidateAsked.get(record.id) : null);
     } else if (!first) {
       this.deliveryCandidates.delete(record.id);
+      this.deliveryWaits.drop(record.id);
       const inThread = this.candidatesByThread.get(record.thread_id);
       if (inThread?.delete(record.id) && inThread.size === 0) this.candidatesByThread.delete(record.thread_id);
     }
@@ -11625,6 +11630,7 @@ export class InboxStore {
       this.candidatesByThread.delete(threadId);
     }
     for (const { id } of messages) {
+      this.deliveryWaits.drop(id);
       for (const kept of [this.messageQuestions, this.deliveryCandidates, this.candidateAsked, this.takenBackIds, this.tidyWakes, this.resolvedSeq, this.unarchivedSeq, this.readdressed, this.openPageRows, this.launchedRootIds, this.shipItRoots, this.firstSessionAt, this.firstAddressed, this.latestAgentOwners, this.personTagsByMessage, this.ghostParents, this.routedRoots]) kept.delete(id);
     }
     const goneRoots = new Set(threads.map((thread) => thread.id));
@@ -11978,6 +11984,7 @@ export class InboxStore {
     this.deliveryCandidates.clear();
     this.candidatesByThread.clear();
     this.candidateAsked.clear();
+    this.deliveryWaits.clear();
     this.takenBackIds.clear();
     this.questionsOpenOrPicked.clear();
     this.askThreads = null;
@@ -12126,10 +12133,16 @@ export class InboxStore {
    * person replied to you", which is not true.
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
+    this.findOwners();
+    return this.pendingOf(session, options);
+  }
+
+  private pendingOf(session: string, options: { tags?: boolean }): InboxMessage[] {
     if (this.beingStopped(session)) return [];
     const out: { message: InboxMessage; seq: number }[] = [];
     this.inSwarmPass(() => {
-      for (const message of this.deliveryCandidates.values()) {
+      for (const id of this.deliveryWaits.of(session)) {
+        const message = this.deliveryCandidates.get(id)!;
         if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
         if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
       }
@@ -12143,43 +12156,36 @@ export class InboxStore {
   }
 
   /**
-   * `pendingReplies` for many sessions in one pass over possible deliveries (the
-   * Codex wake, which delivers for every Codex thread itself): each session
-   * that has something waiting, with its items oldest first. A person's item
-   * is looked at only for its owner and the sessions it tags. `all`: every session something waits for.
+   * `pendingReplies` for many sessions in one pass (the Codex wake, which
+   * delivers for every Codex thread itself): each session that has something
+   * waiting, with its items oldest first. `all`: every session something waits for.
    */
   pendingRepliesFor(sessions: ReadonlySet<string> | "all", options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
-    const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions !== "all" && sessions.size === 0) return new Map();
-    const asked = (session: string) => (sessions === "all" || sessions.has(session)) && !this.beingStopped(session);
-    const checkTags = options.tags !== false;
+    this.findOwners();
+    const found: { session: string; items: InboxMessage[]; at: number; named: number }[] = [];
     this.inSwarmPass(() => {
-      for (const message of this.deliveryCandidates.values()) {
-        if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
-        const owner = message.to ? message.to.session : this.askedSession(message);
-        if (owner && asked(owner) && this.pendingFor(message, owner, options)) {
-          const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
-          list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
-        }
-        const tags = checkTags ? message.tags : undefined;
-        if (tags && tags.length > 0) {
-          let seen: Set<string> | null = null;
-          for (const tag of tags) {
-            const session = tag.session;
-            if (session === owner || !asked(session)) continue;
-            if (tags.length > 1) {
-              seen ??= new Set();
-              if (seen.has(session)) continue;
-              seen.add(session);
-            }
-            if (!this.pendingFor(message, session, options)) continue;
-            const list = found.get(session) ?? found.set(session, []).get(session)!;
-            list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
-          }
-        }
+      for (const session of sessions === "all" ? this.deliveryWaits.sessions() : sessions) {
+        const items = this.pendingOf(session, options);
+        if (items.length === 0) continue;
+        const first = items.reduce((a, b) => (this.deliveryWaits.placeOf(b.id) < this.deliveryWaits.placeOf(a.id) ? b : a));
+        const named = this.isOwner(first, session) ? -1 : first.tags!.findIndex((tag) => tag.session === session);
+        found.push({ session, items, at: this.deliveryWaits.placeOf(first.id), named });
       }
     });
-    return new Map([...found].map(([session, list]) => [session, list.sort((a, b) => a.seq - b.seq).map((entry) => entry.message)]));
+    // The session that began to wait first comes first; those one message names, in the order it names them.
+    return new Map(found.sort((a, b) => a.at - b.at || a.named - b.named).map(({ session, items }) => [session, items]));
+  }
+
+  /** The delivery candidates that may wait for `session` (`pendingFor` says which do). */
+  private mayWaitFor(session: string): InboxMessage[] {
+    this.findOwners();
+    return [...this.deliveryWaits.of(session)].map((id) => this.deliveryCandidates.get(id)!);
+  }
+
+  /** Whose the candidates are that were placed before the message they answer was in memory. */
+  private findOwners(): void {
+    for (const id of this.deliveryWaits.notOwned()) this.askedSession(this.deliveryCandidates.get(id)!);
   }
 
   /** Whether a person's `message` waits for `session` as its owner, untagged (`pendingReplies`' rule): read_thread lists it, and its mark never passes it unshown. */
@@ -12438,7 +12444,7 @@ export class InboxStore {
   taggedThreadsOf(session: string): string[] {
     const found: string[] = [];
     // A tag not taken yet has no delivery: its message is a delivery candidate.
-    for (const message of this.deliveryCandidates.values()) {
+    for (const message of this.mayWaitFor(session)) {
       if (!isPersonAuthor(message.author) || this.isOwner(message, session)) continue;
       const tag = tagOf(message, session);
       // A hand-off's stop notice is not a tag: the former owner was not tagged here.
@@ -12456,7 +12462,7 @@ export class InboxStore {
     if (this.beingStopped(session)) return [];
     const found: string[] = [];
     // Pending for its owner means no delivery yet: a delivery candidate.
-    for (const message of this.deliveryCandidates.values()) {
+    for (const message of this.mayWaitFor(session)) {
       if (isPersonAuthor(message.author) && message.to?.session === session && this.pendingFor(message, session, {})) found.push(message.id);
     }
     return [...new Set(this.inLogOrder(found).map((message) => message.thread_id))];
@@ -12484,7 +12490,10 @@ export class InboxStore {
     if (known !== undefined) return known;
     const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
     const session = asked?.author.kind === "agent" ? (asked.author.session ?? null) : null;
-    if (asked && this.deliveryCandidates.has(message.id)) this.candidateAsked.set(message.id, session);
+    if (asked && this.deliveryCandidates.has(message.id)) {
+      this.candidateAsked.set(message.id, session);
+      this.deliveryWaits.owned(message.id, session);
+    }
     return session;
   }
 
