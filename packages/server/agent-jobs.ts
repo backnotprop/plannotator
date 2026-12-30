@@ -200,7 +200,7 @@ function jobMarkerEngine(provider: string, engine: string | undefined): MarkerEn
 async function discoverMarkerModels(engine: MarkerEngine, program: string): Promise<MarkerModel[]> {
   try {
     // A Windows .cmd shim starts through cmd.exe, as a job does (#2372).
-    const launch = planAgentJobSpawn([program, ...engine.modelsArgv], { which: whichOnPath });
+    const launch = planAgentJobSpawn([program, ...(engine.variants?.[program]?.modelsArgv ?? engine.modelsArgv)], { which: whichOnPath });
     if (launch.unsafeScript) return [];
     const proc = Bun.spawn(launch.command, {
       windowsVerbatimArguments: launch.verbatim,

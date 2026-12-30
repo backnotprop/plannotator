@@ -8,6 +8,8 @@ import {
   buildMarkerOutputContract,
   MARKER_ENGINES,
   buildMarkerCommand,
+  resolveMarkerBinary,
+  withMarkerBinary,
   reduceMarkerStream,
   parseMarkerStreamOutput,
   formatMarkerLogEvent,
@@ -186,6 +188,62 @@ describe("Pi on Windows: the job's prompt moves to stdin for a .cmd shim", () =>
   test("an argv that does not end in -p <prompt> is not Pi's to move", () => {
     expect(pi.promptOnStdin!(["pi", "--list-models"])).toBeNull();
     expect(pi.promptOnStdin!(["pi"])).toBeNull();
+  });
+});
+
+// Oh My Pi's `omp` runs the Pi engine when `pi` is not installed. It has no
+// `--no-approve` or `--exclude-tools` (it exits "unknown flag"), so the argv Pi
+// builds must be rewritten at spawn, or every review on that engine fails to start.
+describe("the Pi engine under omp", () => {
+  const prompt = "Review this diff. Never pass --no-approve or --exclude-tools edit,write.";
+  const piArgv = () => buildMarkerCommand(pi, prompt, "cursor/composer-2.5", "/repo", { thinking: "high" }).command;
+
+  test("omp gets its own flags: auto-approve and a read-only tool allowlist", () => {
+    const command = withMarkerBinary(piArgv(), pi, { name: "omp", path: "/bin/omp" });
+    expect(command).toEqual([
+      "omp", "--mode", "json", "--no-session", "--auto-approve",
+      "--no-tools", "--tools", "read,grep,glob,bash",
+      "--model", "cursor/composer-2.5", "--thinking", "high",
+      "-p", prompt,
+    ]);
+  });
+
+  test("the prompt is never rewritten, even when it names a flag", () => {
+    expect(withMarkerBinary(piArgv(), pi, { name: "omp", path: "/bin/omp" }).slice(-1)).toEqual([prompt]);
+  });
+
+  test("pi keeps its own flags, whether it was found or nothing was", () => {
+    expect(withMarkerBinary(piArgv(), pi, { name: "pi", path: "/bin/pi" })).toEqual(piArgv());
+    expect(withMarkerBinary(piArgv(), pi, null)).toEqual(piArgv());
+  });
+
+  test("omp lists models as JSON; only chat models are offered, by selector", () => {
+    expect(pi.variants?.omp?.modelsArgv).toEqual(["models", "--json", "--no-extensions"]);
+    const out = JSON.stringify({
+      models: [
+        { provider: "cursor", kind: "chat", id: "composer-2.5", selector: "cursor/composer-2.5" },
+        { provider: "cursor", kind: "chat", id: "composer-2.5", selector: "cursor/composer-2.5" },
+        { provider: "anthropic", id: "claude-sonnet-5" },
+        { provider: "openai", kind: "embedding", id: "embed", selector: "openai/embed" },
+      ],
+    });
+    expect(pi.parseModels(out)).toEqual([
+      { id: "cursor/composer-2.5", label: "cursor/composer-2.5" },
+      { id: "anthropic/claude-sonnet-5", label: "anthropic/claude-sonnet-5" },
+    ]);
+    expect(pi.parseModels('{"models": "nope"}')).toEqual([]);
+    expect(pi.parseModels("{not json")).toEqual([]);
+  });
+
+  test("omp stands in for pi only when it is Oh My Pi, and pi wins when both exist", async () => {
+    const paths: Record<string, string> = { omp: "/bin/omp" };
+    const which = (name: string) => paths[name] ?? null;
+    const isOmp = async (_path: string, sig: { versionLine: RegExp }) => sig.versionLine.test("omp/19.9.0");
+    expect(await resolveMarkerBinary(pi, which, isOmp)).toEqual({ name: "omp", path: "/bin/omp" });
+    const notOmp = async (_path: string, sig: { versionLine: RegExp }) => sig.versionLine.test("some other tool 1.0");
+    expect(await resolveMarkerBinary(pi, which, notOmp)).toBeNull();
+    paths.pi = "/bin/pi";
+    expect(await resolveMarkerBinary(pi, which, isOmp)).toEqual({ name: "pi", path: "/bin/pi" });
   });
 });
 
