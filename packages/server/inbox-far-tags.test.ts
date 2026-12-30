@@ -19,7 +19,8 @@ import { createInboxFarTags, FAR_AGENT_REPLY_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE
 import { createInboxFarWakes, farWakeCommand } from "./inbox-far-wakes";
 import { farThreadRead } from "./inbox-mcp-far-read";
 import { farAgentReply, heldFarReplies } from "./inbox-mcp-far-reply";
-import type { OutboxEntry } from "./inbox-outbox";
+import { OUTBOX_MAX_BODY_BYTES, type OutboxEntry } from "./inbox-outbox";
+import { withSlash } from "./inbox-person-words";
 import type { PeerLink } from "./inbox-peer-link";
 
 const id = (kind: string, last: string) => `${kind}_01JZ${"0".repeat(20)}${last}`;
@@ -76,7 +77,7 @@ function studio(peers: PeerLink[]) {
       return Promise.resolve(null);
     },
     heldWrite: (key) => (keys.has(key) ? ({ key } as OutboxEntry) : null),
-    commandFor: (reply: InboxMessage, session: string): InboxReplyCommand => ({
+    commandFor: (reply: InboxMessage, session: string): InboxReplyCommand => withSlash(reply, {
       type: "reply",
       id: reply.id,
       thread_id: reply.thread_id,
@@ -260,6 +261,62 @@ describe("the wake, on the agent's own computer", () => {
     expect(farWakeCommand({ type: "tidy", id: ids.reply_id, thread_id: ids.thread_id, body: "B" }, ids, "u")).toBeNull();
     // A hand-off with no words, sent on from the thread's computer: still no note here, whatever lines its body holds.
     expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "(They sent this from their linked computer `Studio`…)", handoff: { from: "Claude Code", no_note: true } }, ids, "u")?.handoff).toEqual({ from: "Claude Code", no_note: true });
+  });
+
+  // Catches: a slash command in a reply that tags an agent on another computer never running there.
+  test("a wake keeps the person's slash command, only when it reads", () => {
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const wake = (slash: unknown) => farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "/grill-me the plan", slash }, ids, "u")!;
+    const slash = { name: "grill-me", args: "the plan", body: "(They sent this from their linked computer `Mini`.)" };
+    expect(wake({ ...slash, evil: "x" }).slash).toEqual(slash);
+    for (const bad of [null, "grill-me", { ...slash, name: "grill me" }, { ...slash, name: "" }, { ...slash, args: 1 }, { ...slash, body: undefined }]) expect(wake(bad).slash).toBeUndefined();
+  });
+
+  // Catches: a long message that starts with a command never reaching the other computer, because the command said twice
+  // made its wake too big to hold.
+  test("a command too long to say twice goes to the other computer as words", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, store, asked, held } = studio([laptop.link]);
+    await far.rows(asked.thread_id, null, new Set());
+    const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
+    const send = (key: string, words: string) => far.onPersonMessage(store.sendReply(asked.id, { idempotency_key: key, words, tags: [tag], pressed: true }).reply);
+    send("k1", "/grill-me the plan");
+    send("k2", `/grill-me ${"a long log ".repeat(14_000)}`);
+    const [short, long] = held.filter((h) => h.route === FAR_WAKE_ROUTE).map((h) => h.body.command as InboxReplyCommand);
+    expect(short!.slash).toEqual({ name: "grill-me", args: "the plan", body: "" });
+    expect(long!.body.startsWith("/grill-me a long log")).toBe(true);
+    expect(JSON.stringify(held.at(-1)!.body).length).toBeLessThan(OUTBOX_MAX_BODY_BYTES);
+  });
+
+  // Catches: a linked computer on an older Plannotator, or a command too long to go with its words, saying nothing: the
+  // person reads "Delivered" and waits for a skill that never ran.
+  test("the thread says a command did not run there", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, store, asked } = studio([laptop.link]);
+    await far.rows(asked.thread_id, null, new Set());
+    const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
+    const after = (key: string, words: string, body: object) => {
+      const { reply } = store.sendReply(asked.id, { idempotency_key: key, words, tags: [tag], pressed: true });
+      far.onPersonMessage(reply);
+      far.delivered(LAPTOP, { reply_id: reply.id, session: FAR, ...body });
+      return store.message(reply.id)!.tags![0]!.delivery!.slash;
+    };
+    expect(after("k1", "/grill-me the plan", {})).toEqual({ name: "grill-me", ran: false });
+    expect(after("k2", "/grill-me the plan", { commands: true })).toBeUndefined();
+    expect(after("k3", `/grill-me ${"a long log ".repeat(14_000)}`, { commands: true })).toEqual({ name: "grill-me", ran: false });
+    expect(after("k4", "The plan is fine.", {})).toBeUndefined();
+  });
+
+  // Catches: a computer linked again after the command ran told only that the reply was delivered.
+  test("what became of the command is kept with the wake, for a computer that is linked again", () => {
+    const dir = temp("laptop-slash-kept");
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const slash = { name: "grill-me", ran: true };
+    const wakes = createInboxFarWakes({ dataDir: dir });
+    wakes.receive(STUDIO, { ...ids, session: FAR, host: "claude-code", command: { type: "reply", id: ids.reply_id, thread_id: ids.thread_id, reply_to: null, subject: null, body: "/grill-me" } }, () => "u");
+    expect(wakes.delivered(FAR, ids.reply_id)!.slash).toBeUndefined();
+    expect(wakes.delivered(FAR, ids.reply_id, () => slash)!.slash).toEqual(slash);
+    expect(createInboxFarWakes({ dataDir: dir }).takenOf(STUDIO).map((wake) => wake.slash)).toEqual([slash]);
   });
 
   test("the person's own words go with a Send now, and only there", () => {

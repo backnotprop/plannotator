@@ -42,6 +42,22 @@
         "minutes": 5
       },
       "text": "went into its turn by itself after 5 min"
+    },
+    {
+      "key": "delivery.slash_started",
+      "parts": {
+        "line": "Delivered to Claude Code, 10:02 AM",
+        "name": "grill-me"
+      },
+      "text": "Delivered to Claude Code, 10:02 AM · Started /grill-me"
+    },
+    {
+      "key": "delivery.slash_not_run",
+      "parts": {
+        "line": "Delivered to Claude Code, 10:02 AM",
+        "name": "grill-me"
+      },
+      "text": "Delivered to Claude Code, 10:02 AM · /grill-me did not run"
     }
   ],
   "counts": [

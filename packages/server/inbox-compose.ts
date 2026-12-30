@@ -157,6 +157,8 @@ export function createInboxCompose(options: {
   shipIt?: { started: (first: InboxMessage) => void };
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
+  /** Whether the person sends it by a press now (`InboxMessage.pressed`). */
+  pressedNow?: (req: Request, body: Record<string, unknown>) => boolean;
 }) {
   const { store, serverSession, live, json } = options;
   const boardOn = options.boardOn ?? (() => false);
@@ -273,7 +275,7 @@ export function createInboxCompose(options: {
   };
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
-  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null, typed: boolean = false): Promise<Response> => {
+  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null, typed: boolean = false, pressed = false): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
     // Only the window route and `startCoordinator` pass a sent callback. A coordinator's own start never promotes a thread.
@@ -416,6 +418,8 @@ export function createInboxCompose(options: {
         ...(routedBy ? { routed_by: routedBy } : {}),
         sent_from: sentFrom,
         ...(typed && !noGoal ? { typed: true as const } : {}),
+        // With `/ship`, the Inbox's instruction follows the words: none of it is a slash command to run.
+        pressed: pressed && !shipIt,
       });
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
@@ -492,7 +496,7 @@ export function createInboxCompose(options: {
     message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}), ...(message.launch.boat_from ? { starts_from: message.launch.boat_from.says } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
-  const readdress = async (messageId: string, body: Record<string, unknown>): Promise<Response> => {
+  const readdress = async (messageId: string, body: Record<string, unknown>, pressed: boolean): Promise<Response> => {
     const move = moveOf(messageId, body);
     const { message, target, waitsOn } = move;
     // The computer of the session it leaves gives it up first, with the earlier ones that go with it: else both run it.
@@ -509,6 +513,7 @@ export function createInboxCompose(options: {
         // An earlier reply that session claimed and may still deliver stays with it (never twice).
         claimAbandoned: live.stuck,
         stays: left?.stays,
+        pressed,
         sessionName: to ? (live.labelOf(to.session) ?? live.titleOf(to.session)) : null,
       });
     } catch (error) {
@@ -603,13 +608,13 @@ export function createInboxCompose(options: {
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
       if (door?.machine && !door.window && ((body.to && typeof body.to === "object" && "launch" in body.to) || (body.starts ?? null) !== null)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (body.coordinator !== undefined && (door || !isWindowRequest(req, body, serverSession))) return json(INBOX_WINDOW_ONLY_BODY, 403);
-      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body), null, null, door ? !door.machine || door.window : isWindowRequest(req, body, serverSession)));
+      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body), null, null, door ? !door.machine || door.window : isWindowRequest(req, body, serverSession), options.pressedNow?.(req, body)));
     }
     const toMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/to$/.exec(path);
     if (toMatch) {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
-      return staleTab(body) ?? (await readdress(toMatch[1]!, body));
+      return staleTab(body) ?? (await readdress(toMatch[1]!, body, options.pressedNow?.(req, body) ?? false));
     }
     if (path === "/api/inbox/drafts") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);

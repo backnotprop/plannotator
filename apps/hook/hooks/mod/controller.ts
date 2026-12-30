@@ -2190,7 +2190,7 @@ export class PlannotatorMod {
     this.turnWords = text
     const drop = this.turns.onTurnStart(turnId, text)
     // A taken Inbox wake is delivered by its turn: one of the mod's own (inbox-taken-wake.ts).
-    this.inbox?.onMainTurnStart({ text, ours: this.turns.isOwnPlainTurn(turnId) })
+    this.inbox?.onMainTurnStart({ turnId, text, ours: this.turns.isOwnPlainTurn(turnId) })
     this.autoReload?.onInputMoved()
     this.inputMoved()
     if (drop) await this.host.abortTurn(drop).catch(() => undefined)
@@ -2204,7 +2204,7 @@ export class PlannotatorMod {
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
     this.sendJoinedAgain()
-    this.inbox?.onMainTurnComplete(turnId)
+    this.inbox?.onMainTurnComplete(turnId, aborted)
     if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
     if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)

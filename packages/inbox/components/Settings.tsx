@@ -131,6 +131,8 @@ export interface SettingsPageProps {
   onToggleScheduled?: (next: boolean) => void;
   /** Settings → Capabilities → Experimental → "Float reply drafts" (approval "inbox-reply-floaters", off by default). Absent (or an Inbox without it): no row. */
   onToggleFloatDrafts?: (next: boolean) => void;
+  /** Settings → Capabilities → "Run /commands from the Inbox", off by default. Absent (or an Inbox without it): no row. */
+  onToggleSlashCommands?: (next: boolean) => void;
   /** Settings → General → When an agent sends you something → the Mark read warning (the owner's ask, 2026-11-10). Absent (or an Inbox without it): no row. */
   onToggleMarkReadWarning?: (next: boolean) => void;
   /** Over your tailnet: the switch, and whether a change is in flight. */
@@ -465,6 +467,8 @@ function CapabilitiesSection({
   onToggleChapterDiagrams,
   floatDrafts,
   onToggleFloatDrafts,
+  slashCommands,
+  onToggleSlashCommands,
   experimental,
   onToggleExperimental,
   experimentalHeading,
@@ -494,6 +498,8 @@ function CapabilitiesSection({
   /** Floating reply drafts (approval "inbox-reply-floaters", off by default), null on an Inbox without the switch. */
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
+  slashCommands: { on: boolean } | null;
+  onToggleSlashCommands?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
@@ -573,6 +579,19 @@ function CapabilitiesSection({
               </div>
             )}
             {scheduledRow && <ScheduledSettingsRow value={scheduled} onToggle={onToggleScheduled} />}
+            {slashCommands && onToggleSlashCommands && !reviewOnly && (
+              <div className="ib-prow" data-settings-slash-commands="">
+                <span className="ib-txt">
+                  <span className="ib-l" id="ib-slash-commands-label">
+                    Run /commands from the Inbox
+                  </span>
+                  <span className="ib-desc">Start a message with /name and Claude Code runs that skill.</span>
+                </span>
+                <span className="ib-ctl">
+                  <Switch on={slashCommands.on} labelledBy="ib-slash-commands-label" onClick={() => onToggleSlashCommands(!slashCommands.on)} />
+                </span>
+              </div>
+            )}
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {codeReviewRow && (
               <div className="ib-prow" data-settings-code-review="">
@@ -1261,6 +1280,8 @@ export function SettingsPage(props: SettingsPageProps) {
               onToggleChapterDiagrams={props.onToggleChapterDiagrams}
               floatDrafts={floatDrafts}
               onToggleFloatDrafts={props.onToggleFloatDrafts}
+              slashCommands={settings?.slash_commands ?? null}
+              onToggleSlashCommands={props.onToggleSlashCommands}
               experimental={experimental}
               onToggleExperimental={props.onToggleExperimental}
               experimentalHeading={experimentalHeading}

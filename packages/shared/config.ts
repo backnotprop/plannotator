@@ -406,6 +406,13 @@ export interface PlannotatorConfig {
    */
   autoReload?: boolean;
   /**
+   * An Inbox message whose words start with `/name args`, `name` a skill or a
+   * plugin or user command of the Claude Code session it goes to, runs there
+   * as if typed. Unset or off: the words go in as words. One of the
+   * capabilities linked computers share (Settings → Capabilities).
+   */
+  inboxCommands?: boolean;
+  /**
    * The Plannotator Inbox's `plannotator_inbox` tool on the hosts that will
    * register it (the Claude Code mod, Pi, OpenCode 2), set from the Inbox's
    * own Settings: `true` / `false` for every host, or one boolean per host

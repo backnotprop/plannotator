@@ -27,7 +27,8 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CONDUCTOR_HOST, INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
-import type { OutboxEntry } from "./inbox-outbox";
+import { OUTBOX_MAX_BODY_BYTES, type OutboxEntry } from "./inbox-outbox";
+import { slashOutcomeOf } from "./inbox-person-words";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
 import type { FarWhose } from "./inbox-far-wakes";
@@ -63,6 +64,12 @@ const FAR_AGENTS_FRESH_MS = 5_000;
 const FAR_AGENTS_WAIT_MS = 1_500;
 const FAR_AGENTS_MAX = 60;
 const FAR_REPLY_BODY_MAX = 200_000;
+/** Room for the write's own fields (ids, session, host) beside its command in what one held write may be. */
+const FAR_WAKE_FIELDS_BYTES = 4 * 1024;
+
+/** The wake, its slash command left out when saying it beside the words would make it too big to hold: the words go in. */
+export const slashIfItFits = (command: InboxReplyCommand): InboxReplyCommand =>
+  command.slash && JSON.stringify(command).length > OUTBOX_MAX_BODY_BYTES - FAR_WAKE_FIELDS_BYTES ? { ...command, slash: undefined } : command;
 
 export interface FarTagsDeps {
   store: InboxStore;
@@ -337,6 +344,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return [...near, ...far].sort((a, b) => order.indexOf(a.session) - order.indexOf(b.session));
   };
 
+  const commandFor: FarTagsDeps["commandFor"] = (reply, session, now) => slashIfItFits(deps.commandFor(reply, session, now));
 
   /** Whether `session`'s computer answered that a message taken back here will not be handed to it, and was not. */
   const withdrawn = (reply: string, session: string): boolean => {
@@ -367,7 +375,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), ...whoseNoteOf(store, record), command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), ...whoseNoteOf(store, record), command: commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -385,7 +393,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         // Held by the agent's own queue here, since its computer was unlinked: sent there too, it would run twice.
         if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session) || deps.waits?.(member.machine, reply.thread_id)) continue;
         try {
-          const command = deps.commandFor(reply, session, false);
+          const command = commandFor(reply, session, false);
           void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), ...whoseNoteOf(store, reply), command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
@@ -490,9 +498,14 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
+    // Its command, when the wake went without it: too big to hold with it.
+    const session = body.session as string;
+    const command = id === message.id ? deps.commandFor(message, session, false) : null;
+    const left = !!command?.slash && !slashIfItFits(command).slash;
+    const slash = command ? slashOutcomeOf(left ? { ...body, commands: false } : body, host, command) : undefined;
     const news = id === message.id && message.taken_back_at && !message.delivery;
-    const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string });
-    outOfTurn(message.id, body.session as string);
+    const reply = store.recordDelivery(id, { host: host ?? "agent", session, slash });
+    outOfTurn(message.id, session);
     if (news && reply.delivery) deps.arrived?.(reply);
     return { ok: true, delivered: true, reply_id: reply.id };
   };

@@ -487,6 +487,42 @@
           "session": "ses_cx"
         }
       }
+    },
+    {
+      "name": "Claude Code",
+      "tag": {
+        "host": "claude-code",
+        "session": "ses_cc",
+        "wakes": true,
+        "delivery": {
+          "host": "claude-code",
+          "state": "delivered",
+          "at": "2026-11-23T10:05:00.000Z",
+          "session": "ses_cc",
+          "slash": {
+            "name": "grill-me",
+            "ran": true
+          }
+        }
+      }
+    },
+    {
+      "name": "Claude Code",
+      "tag": {
+        "host": "claude-code",
+        "session": "ses_cc",
+        "wakes": true,
+        "delivery": {
+          "host": "claude-code",
+          "state": "delivered",
+          "at": "2026-11-23T10:05:00.000Z",
+          "session": "ses_cc",
+          "slash": {
+            "name": "grill-me",
+            "ran": false
+          }
+        }
+      }
     }
   ],
   "acks": [

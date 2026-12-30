@@ -9,7 +9,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
-import { autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
+import { autoAfterText, reaskRowLine, sentRowLine, withSlashOutcome } from '../../packages/core/inbox-delivery-line';
 import { INBOX_SECTIONS } from '../../packages/core/inbox-types';
 import { MACHINE_PLATFORM, doorReachOf, doorRouteOf } from '../../packages/server/inbox-devices';
 import { doorEntries } from './door';
@@ -62,6 +62,8 @@ const WORD_MAKERS: Record<string, (part: string) => string> = {
   'delivery.reask_waiting': (n) => reaskRowLine(n, '2026-01-01T00:00:00.000Z', true),
   'delivery.reask_queued': (n) => reaskRowLine(n, null, true),
   'delivery.reask_saved': (n) => reaskRowLine(n, null, false),
+  'delivery.slash_started': (v) => withSlashOutcome(v, { name: v, ran: true }),
+  'delivery.slash_not_run': (v) => withSlashOutcome(v, { name: v, ran: false }),
   // Every part gets the same sample; a count or minutes passes through as written, as the template prints it.
   'run.waiting_time': (m) => inboxWaitingLine('', 0, m as unknown as number).short,
   'run.waiting_on': (w) => inboxWaitingLine(w, 0, null).long,

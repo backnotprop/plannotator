@@ -10,7 +10,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { FAR_WAKE_ROUTE, farWakeKey, whoseNoteOf } from "./inbox-far-tags";
+import { FAR_WAKE_ROUTE, farWakeKey, slashIfItFits, whoseNoteOf } from "./inbox-far-tags";
 import { DELIVERED_KEPT_MS } from "./inbox-far-wakes";
 import { OUTBOX_KEEP_SETTLED_MS, type OutboxEntry } from "./inbox-outbox";
 
@@ -109,7 +109,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   const wakeOf = (message: InboxMessage, session: string) => ({
     ...(message.sent_again_to === session ? {} : { written_at: message.created_at }),
     ...whoseNoteOf(store, message),
-    command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at),
+    command: slashIfItFits(deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at)),
   });
 
   const sendBack = (message: InboxMessage, session: string, way: Way, earlier: readonly InboxMessage[] = []): void => {

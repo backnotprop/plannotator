@@ -22,7 +22,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } fr
 import { join } from "node:path";
 import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_REMINDER } from "@plannotator/core/inbox-pull-handoff";
-import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Held } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxSlashOutcome, type InboxT3Held } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxFarHolds } from "./inbox-far-holds";
@@ -69,6 +69,8 @@ export interface FarWake {
   withdrawn?: true;
   /** The session that took it in place of `session`, whose conversation was lost. */
   taken_by?: string;
+  /** What became of its slash command, as that session said: kept for a computer that is linked again and told then. */
+  slash?: InboxSlashOutcome;
   /** Never kept: the ids the thread's computer asked for, on a wake read as another session's (`session`). */
   asked_as?: string[];
   /** A cloud agent's wake here (inbox-cloud-wake.ts), as it stands: kept so a wake that went is never sent twice. */
@@ -141,6 +143,11 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (flag(c.now)) out.now = true;
   // Which of its words are the person's own, as the thread's computer told it: a reply that carries none goes in whole.
   if (out.now && typeof c.own === "string" && c.own.length <= FAR_WAKE_BODY_MAX) out.own = c.own;
+  // The slash command the person's words are, which the Claude Code mod runs here.
+  const slash = c.slash as Record<string, unknown> | null | undefined;
+  if (slash && typeof slash.name === "string" && /^[\w.:-]{1,200}$/.test(slash.name) && typeof slash.args === "string" && typeof slash.body === "string") {
+    out.slash = { name: slash.name, args: slash.args, body: slash.body };
+  }
   // A notice with its own first line (a swarm's ghost thread, inbox-swarm-wake.ts): handed as a notice here too, never
   // as the person's reply. One line, as long as the thread's computer may make it.
   const notice = shortLine(c.notice, 300);
@@ -352,13 +359,18 @@ export function createInboxFarWakes(options: {
     });
   };
 
-  /** The session took the wake `id` (a reply id, or its stop notice's): marked here; null when no far wake is that one. */
-  const delivered = (session: string, id: string): FarWake | null => {
+  /** The session took the wake `id` (a reply id, or its stop notice's): marked here, with what it said of its command (`slashOf`); null when no far wake is that one. */
+  const delivered = (session: string, id: string, slashOf?: (command: InboxReplyCommand) => InboxSlashOutcome | undefined): FarWake | null => {
     const reply = id.endsWith("-stop") ? id.slice(0, -"-stop".length) : id;
     const taken = [...wakes.values()].filter((w) => w.reply_id === reply && takerOf(w) === session);
     if (taken.length === 0) return null;
     const at = now().toISOString();
-    for (const wake of taken) if (!wake.delivered_at) save({ ...wake, delivered_at: at, ...(wake.session === session ? {} : { taken_by: session }) });
+    const slash = slashOf?.(taken[0]!.command);
+    for (const wake of taken) {
+      if (!wake.delivered_at) save({ ...wake, delivered_at: at, ...(slash ? { slash } : {}), ...(wake.session === session ? {} : { taken_by: session }) });
+      // Known only once its turn ended: added once.
+      else if (slash && !wake.slash) save({ ...wake, slash });
+    }
     const done = asTaken(wakes.get(keyOf(taken[0]!.machine, reply, taken[0]!.session))!);
     return taken.some((w) => w.session !== session) ? { ...done, asked_as: taken.map((w) => w.session) } : done;
   };

@@ -35,7 +35,7 @@ const author: Read<InboxAuthor> = (value) => (object(value)?.kind === 'person' ?
 const repo = record<NonNullable<InboxThread['project']['repo']>>({ display: needed(text), host: words });
 const lineBy = record<NonNullable<InboxThread['priority_by']>['by']>({ host: text, session: text, name: text, computer: text, paired: flag, terminal: flag });
 const reaction = record<Message<'ack_reaction'>>({ emoji: needed(text), label: text, skill: text });
-const delivery = record<Message<'delivery'>>({ state: always(text, 'delivered'), read_by: orNull(text), host: needed(text), session: needed(text), at: time, into_turn: flag, together: number });
+const delivery = record<Message<'delivery'>>({ state: always(text, 'delivered'), read_by: orNull(text), host: needed(text), session: needed(text), at: time, into_turn: flag, together: number, slash: record<Of<Message<'delivery'>, 'slash'>>({ name: needed(text), ran: needed(flag) }) });
 const cloudWake = record<Message<'cloud_wake'>>({ state: needed(text), name: line, preset: text, at: time, run_url: text, next_at: text, status: number });
 const prototype = record<Of<InboxQuestion, 'prototype'>>({ target: needed(text), label: text });
 
@@ -210,7 +210,7 @@ const messageFields = record<InboxMessageWire>({
   answered_in_reply: list(record<Message<'answered_in_reply'>[number]>({ question: needed(text), reply: text, quote: text })), action_report: texts, run_note: flag, subject_question: orNull(text),
   started_by_person: flag, board_request: flag, decision_ask: flag, rows_ask: flag,
   viewing: record<Message<'viewing'>>({ name: needed(text), message_id: line, time: text, page: text, as_sent: flag }),
-  sketch: record<Message<'sketch'>>({ kind: needed(text), rev: count, things: some, reading: line }), own_words: text,
+  sketch: record<Message<'sketch'>>({ kind: needed(text), rev: count, things: some, reading: line }), own_words: text, pressed: flag,
   sent_from: oneShape<Message<'sent_from'>>({ kind: needed(text), name: always(text, undefined as never), via: text }),
   launch, started: list(record<Of<InboxMessageWire, 'started'>[number]>({ label: line, host: words, session: needed(text), has: flag, kept: flag })), started_with: record<Message<'started_with'>>({ reply: needed(text), label: line, id: text, own: flag, no_swarm: oneOf('too_few_agents', 'failed') }), start_run: orNull(((value: unknown) => (value && typeof value === 'object' && typeof (value as { state?: unknown }).state === 'string' ? value : undefined)) as Read<NonNullable<Message<'start_run'>>>),
   scheduled_run: record<Message<'scheduled_run'>>({

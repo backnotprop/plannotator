@@ -208,6 +208,22 @@
       ],
       "source": "packages/core/inbox-delivery-line.ts reaskRowLine(name, null, false)"
     },
+    "delivery.slash_started": {
+      "text": "{line} · Started /{name}",
+      "parts": [
+        "line",
+        "name"
+      ],
+      "source": "packages/core/inbox-delivery-line.ts withSlashOutcome(line, { name, ran: true })"
+    },
+    "delivery.slash_not_run": {
+      "text": "{line} · /{name} did not run",
+      "parts": [
+        "line",
+        "name"
+      ],
+      "source": "packages/core/inbox-delivery-line.ts withSlashOutcome(line, { name, ran: false })"
+    },
     "run.turn_failed": {
       "text": "couldn't answer",
       "parts": [],

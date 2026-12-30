@@ -298,6 +298,7 @@ import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability
 import { farSwarmAnswer, swarmAddBody, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { convertToSwarm, swarmConvertBody } from "./inbox-swarm-convert";
 import { inboxSwarmContext } from "./inbox-swarm-context";
+import { slashOutcome, slashOutcomeOf, withSlash } from "./inbox-person-words";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
@@ -1015,6 +1016,8 @@ export interface InboxServerOptions {
   scheduled?: boolean;
   /** Code review, decided here instead of config.json `inboxCodeReview` (tests). Absent: config.json decides on every request. */
   codeReview?: boolean;
+  /** Whether a `/name` the person sends runs, decided here instead of config.json `inboxCommands` (tests). Absent: config.json decides on every request. */
+  slashCommands?: boolean;
   /** The canvas, decided here instead of config.json `inboxCanvas` (tests). Absent: config.json decides on every request. */
   canvas?: boolean;
   /** The experimental switch `coordinator`, decided here instead of config.json and PLANNOTATOR_EXPERIMENTAL (tests: two Inboxes in one process). Absent: they decide on every request. */
@@ -1692,6 +1695,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const door = fromDeviceDoor.get(req);
     return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
   };
+  /** Send later's Sends (inbox-later.ts): this Inbox makes them as the window would have, with nobody pressing. */
+  const sentLater = new WeakSet<Request>();
+  /** A message's `pressed` mark: the person sent it by a press now. */
+  const pressedNow = (req: Request, body: Record<string, unknown>): boolean => personsWindow(req, body) && !sentLater.has(req);
   /** This computer's own window (Show in Rex's `here`): its loopback port, or its tailnet address opened here; never the door. */
   const thisComputersWindow = (req: Request, via: RequestVia): boolean => !fromDeviceDoor.has(req) && (via === "local" || fromOwnTailnetNode.has(req));
   /** For the routes that act on this computer's screen (Open in, Finder, Terminal, sign-in's browser): a window here on the tailnet address counts as here. */
@@ -1706,8 +1713,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // thread's agent (its session is known only once it started).
   const routineGrants = createRoutineGrants(sendRecipients(store));
   const noteSend = (req: Request, body: Record<string, unknown>, message: InboxMessage) => {
-    const door = fromDeviceDoor.get(req);
-    if (door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession)) {
+    if (personsWindow(req, body)) {
       routineGrants.noteSend(message);
       // The anonymous usage totals: a Send the person made, by the same bar (inbox-usage.ts).
       usage.count("inbox.person.sends");
@@ -2015,7 +2021,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The reaction tray's saved emoji changed (config.json `inboxReactions`): the windows' streams say `event: reactions`. */
   const reactionsListeners = new Set<(reactions: readonly InboxReaction[], rev: number) => void>();
   /** A capability switch was saved (Settings → Capabilities): the windows' streams say `event: capabilities`. `changed`: which one, for a switch whose frame names it only then. */
-  const capabilityListeners = new Set<(changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => void>();
+  const capabilityListeners = new Set<(changed?: "code_review" | "decision_mode" | "float_drafts" | "slash_commands" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => void>();
   /** "Over your tailnet" published by itself once Tailscale came back: the windows' streams say `event: tailscale` with the new state. */
   const tailscaleListeners = new Set<() => void>();
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
@@ -2713,7 +2719,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const farThreadIdOf = async (id: string): Promise<string> => (machines ? ((await farReplyDeps(machines, farWakes, store.dir).placeOf(id.trim()).catch(() => null))?.thread_id ?? id) : id);
   /** A session took a far wake: the thread's computer is told through the outbox (`machines` is made further down). */
   const tellFarDelivered = (far: FarWake, taker: string) => {
-    for (const session of far.asked_as ?? [taker]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}`, reply_id: far.reply_id, id: far.command.id, session }, far.thread_id, 0, { again: true });
+    // What became of its slash command is a second write: known once the turn that announced it ended.
+    const said = far.slash ? { slash: far.slash } : {};
+    for (const session of far.asked_as ?? [taker]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}${far.slash ? ":slash" : ""}`, reply_id: far.reply_id, id: far.command.id, session, commands: true, ...said }, far.thread_id, 0, { again: true });
   };
   /** The computers linked now; null until the links are read. */
   let linkedIds: ReadonlySet<string> | null = null;
@@ -4872,6 +4880,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { on: floatDraftsOn() };
   };
 
+  /** Whether a `/name` the person sends runs in the Claude Code session it goes to (config.json `inboxCommands`, off unless turned on), read as each message is handed over. */
+  const slashCommandsOn = () => options.slashCommands ?? loadConfig().inboxCommands === true;
+  const saveSlashCommands = (input: unknown, validateOnly = false) => {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
+      throw new InboxError("validation_error", "slash_commands: { on: boolean }.", { field: "slash_commands" });
+    }
+    const on = (input as { on: boolean }).on;
+    if (validateOnly) return { on: slashCommandsOn() };
+    const was = slashCommandsOn();
+    saveConfig({ inboxCommands: on });
+    if ((loadConfig().inboxCommands === true) !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    if (was !== slashCommandsOn()) for (const listener of capabilityListeners) listener("slash_commands");
+    return { on: slashCommandsOn() };
+  };
+
   /**
    * The warning before a Mark read that sets questions aside (the owner's ask, 2026-11-10): on unless the person
    * ticked "Don't show this again" (config.json `inboxMarkReadWarning: false`). A window preference: nothing an agent
@@ -5704,11 +5727,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakes: promptWakes,
     saving: rulesTold.saving,
     coordinating,
-    // The person's own press, by the bar a Send's grant has (`noteSend`): a window here, a paired phone, a linked machine's window.
-    personPress: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    personPress: personsWindow,
   });
   mcpContext.dontAsk = dontAsk;
   // A question already answered, or a merge of a look the person approved, is not posted (inbox-asked-before.ts).
@@ -5881,6 +5900,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agent_status: { on: agentStatus.on() },
     /** Floating reply drafts (config.json `inboxFloatDrafts`): off unless the person turned it on. */
     float_drafts: { on: floatDraftsOn() },
+    slash_commands: { on: slashCommandsOn() },
     /** The warning before a Mark read that sets questions aside (config.json `inboxMarkReadWarning`): on unless turned off. */
     mark_read_warning: { on: markReadWarningOn() },
     /** "Put new messages straight into the list" (config.json `inboxStraightIn`): off unless the person turned it on. */
@@ -6213,13 +6233,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const onReactions = (reactions: readonly InboxReaction[], rev: number) => send(`event: reactions\ndata: ${JSON.stringify({ reactions, rev })}\n\n`);
         if (windowId || url.searchParams.get("reactions") === "1") reactionsListeners.add(onReactions);
         // The steps switch was saved (any window's): every window reads its settings and the open thread's steps again. Windows only.
-        const onCapabilities = (changed?: "code_review" | "decision_mode" | "float_drafts" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => {
+        const onCapabilities = (changed?: "code_review" | "decision_mode" | "float_drafts" | "slash_commands" | "mark_read_warning" | "straight_in" | "split_view" | "thread_ticks" | "scheduled_threads" | "experimental") => {
           const floats = floatDraftsOn();
           // Decision mode: while off, and to the save that changed it (on is everyone's default: a window keeps what it
           // read), a linked computer's flip taken here too (saveDecisionMode says "decision_mode"). Grid (`experimental`,
           // which still carries decision_mode for an older window): only when it was the change.
           const deciding = decisionModeOn();
-          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "straight_in" ? { straight_in: { on: straightInOn() } } : {}),...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire() };
+          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "slash_commands" ? { slash_commands: { on: slashCommandsOn() } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "straight_in" ? { straight_in: { on: straightInOn() } } : {}),...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire() };
           // Routines: while on, and to the save that turned them off.
           if (scheduledCap.on() || changed === "scheduled_threads") Object.assign(frame, scheduledCap.wire());
           send(`event: capabilities\ndata: ${JSON.stringify(frame)}\n\n`);
@@ -6498,7 +6518,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const author = store.message(messageId)?.author;
     return author?.kind === "agent" && author.session === session;
   };
+  /** The wake, with the slash command the person's words are (inbox-person-words.ts), read once everything is in it. */
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
+    const command = replyCommandInWords(reply, sendNow, session);
+    return slashCommandsOn() ? withSlash(reply, command) : command;
+  };
+  const replyCommandInWords = (reply: InboxMessage, sendNow: boolean, session: string | null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
     const receiver = session ?? store.recipientOf(reply)?.session ?? null;
     const wake = swarmWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn());
@@ -6538,7 +6563,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const { done_known: _done, ...plain } = worded;
     const command = marks?.includes(AGENT_DONE_MARK) ? worded : plain;
     if (command.handed_away || (marks && !marks.includes(AGENT_READ_MARK))) return command;
-    return { ...command, body: farWakeBody(store.dir, reply, command.body, phones?.machineDoor.computerName() ?? thisComputerName()) };
+    const there = (body: string) => farWakeBody(store.dir, reply, body, phones?.machineDoor.computerName() ?? thisComputerName());
+    return { ...command, body: there(command.body), ...(command.slash ? { slash: { ...command.slash, body: there(command.slash.body) } } : {}) };
   };
   /**
    * What the person changed in a thread's PRs since `session` last saw the thread (a read, a delivery to it, its own
@@ -6924,7 +6950,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     live.steerDone(session);
     live.tookItem(session, body.id, body.began_turn === true);
     // A wake a linked computer handed it (inbox-far-wakes.ts): marked here, and that computer is told through the outbox.
-    const far = store.message(body.id) ? null : farWakes.delivered(session, body.id);
+    const far = store.message(body.id) ? null : farWakes.delivered(session, body.id, (command) => slashOutcomeOf(body, host, command));
     if (far) {
       tellFarDelivered(far, session);
       return json({ ok: true });
@@ -6941,9 +6967,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       : null;
     const intoTurn = markedAt ? live.deliveredIntoTurn(session, markedAt) : undefined;
     const together = body[INBOX_TOGETHER_EVENT_FIELD];
+    const slash = marked ? slashOutcomeOf(body, host, replyCommandWorded(marked, false, acting)) : slashOutcome(body.slash);
     const reply = store.recordDelivery(body.id, {
       host,
       session: acting,
+      slash,
       ...(intoTurn !== undefined ? { intoTurn } : {}),
       ...(typeof together === "number" && Number.isInteger(together) && together > 1 && together <= INBOX_TOGETHER_MAX ? { together } : {}),
     });
@@ -7155,6 +7183,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,
+    pressedNow,
     // A pane a session names by its block alone (Rex 0.1): which Rex session holds it, as Rex last said.
     rexSessionOf: (block) => rex.heldBy(block),
     onOrcaChat: (session, chat) => {
@@ -8431,6 +8460,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       code_review: { on: codeReviewOn, chosen: chosen((c) => c.inboxCodeReview), shared: () => options.codeReview === undefined && reviewOnlyShares("code_review", reviewOnly.on()), apply: (on) => saveCodeReview({ on }) },
       chapter_diagrams: { on: chapterDiagramsOn, chosen: chosen((c) => c.inboxChapterDiagrams), shared: () => options.chapterDiagrams === undefined, apply: (on) => saveChapterDiagrams({ on }) },
       float_drafts: { on: floatDraftsOn, chosen: chosen((c) => c.inboxFloatDrafts), shared: () => true, apply: (on) => saveFloatDrafts({ on }) },
+      slash_commands: { on: slashCommandsOn, chosen: chosen((c) => c.inboxCommands), shared: () => options.slashCommands === undefined, apply: (on) => saveSlashCommands({ on }) },
       decision_mode: { on: decisionModeOn, chosen: chosen((c) => (typeof c.inboxDecisionMode === "boolean" ? c.inboxDecisionMode : (c.experimental as Record<string, unknown> | undefined)?.decisionMode)), shared: () => !inboxDecisionModeEnvOff(), apply: (on) => saveDecisionMode({ on }) },
       grid: { on: gridOn, chosen: chosen((c) => savedExperimental(c, "grid")), shared: () => experimentalFree("grid"), apply: (on) => saveExperimental({ grid: on }) },
       canvas: { on: canvasCap.on, chosen: chosen((c) => c.inboxCanvas), shared: () => options.canvas === undefined, apply: (on) => canvasCap.answer({ canvas: { on } }) },
@@ -9822,6 +9852,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farReplies: () => machines.replyDraftRows(),
     heldSend: (key) => machines.heldWrite(key),
     onSent: noteSend,
+    pressedNow,
     background: () => launch.ephemeralSessions("assistant"),
     readsNow: (host, session) => host === INBOX_CODEX_HOST && launch.inBackground(session),
   });
@@ -9890,7 +9921,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     send: async (path, body) => {
       const origin = new URL(baseUrl || `http://127.0.0.1:${port}`).origin;
       const headers = { origin, host: new URL(origin).host, "sec-fetch-site": "same-origin", "content-type": "application/json" };
-      const res = await handle(new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
+      const request = new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) });
+      sentLater.add(request);
+      const res = await handle(request, "local");
       return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
     },
     threadState: (threadId) => {
@@ -10048,10 +10081,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     json,
     readBody: (req) => readBody(req),
-    personsPress: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    personsPress: personsWindow,
   });
   // The same block while the person comments on it: the window's own build of its page, under the same policy.
   const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json });
@@ -10199,10 +10229,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null),
     projectHost: projectRepoHost,
-    fromWindow: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    fromWindow: personsWindow,
   });
 
   /** Running local sites shown in a thread through the live proxy (inbox-live.ts): this computer, and its owner over the tailnet. */
@@ -12130,6 +12157,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.steps === undefined &&
           body.agent_status === undefined &&
           body.float_drafts === undefined &&
+          body.slash_commands === undefined &&
           body.mark_read_warning === undefined &&
           body.straight_in === undefined &&
           body.split_view === undefined &&
@@ -12145,7 +12173,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, slash_commands, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -12191,6 +12219,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.steps !== undefined) saveSteps(body.steps, true);
         if (body.agent_status !== undefined) agentStatus.save(body.agent_status, true);
         if (body.float_drafts !== undefined) saveFloatDrafts(body.float_drafts, true);
+        if (body.slash_commands !== undefined) saveSlashCommands(body.slash_commands, true);
         if (body.mark_read_warning !== undefined) saveMarkReadWarning(body.mark_read_warning, true);
         if (body.straight_in !== undefined) saveStraightIn(body.straight_in, true);
         if (body.split_view !== undefined) saveSplitView(body.split_view, true);
@@ -12229,6 +12258,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const steps = body.steps === undefined ? { on: stepsOn() } : saveSteps(body.steps);
         const agentStatusNow = body.agent_status === undefined ? { on: agentStatus.on() } : agentStatus.save(body.agent_status);
         const floatDrafts = body.float_drafts === undefined ? { on: floatDraftsOn() } : saveFloatDrafts(body.float_drafts);
+        const slashCommands = body.slash_commands === undefined ? { on: slashCommandsOn() } : saveSlashCommands(body.slash_commands);
         const markReadWarning = body.mark_read_warning === undefined ? { on: markReadWarningOn() } : saveMarkReadWarning(body.mark_read_warning);
         const straightIn = body.straight_in === undefined ? { on: straightInOn() } : saveStraightIn(body.straight_in);
         const splitView = body.split_view === undefined ? { on: splitViewOn() } : saveSplitView(body.split_view);
@@ -12254,7 +12284,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, slash_commands: slashCommands, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {
@@ -12402,8 +12432,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const door = fromDeviceDoor.get(req);
-        if (door ? door.platform === MACHINE_PLATFORM && !door.window : !isWindowRequest(req, body, serverSession)) return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
+        if (!personsWindow(req, body)) return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
         if (!Number.isSafeInteger(body.seen)) throw new InboxError("validation_error", "seen: how many resets the window showed.", { field: "seen" });
         return json(machine ? await machines.useCodexResetOf(machine, body.seen as number) : await resetCodexUsage(body.seen as number));
       }
@@ -12653,10 +12682,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const takenBack = await takeBack.route(req, url);
       if (takenBack) return takenBack;
       // Send later: only the person's own press (a window here, a phone, a window on a linked computer) is the person's.
-      const laterAnswer = await later.route(req, url, readBody, (body) => {
-        const laterDoor = fromDeviceDoor.get(req);
-        return laterDoor ? laterDoor.platform !== MACHINE_PLATFORM || laterDoor.window : isWindowRequest(req, body, serverSession);
-      });
+      const laterAnswer = await later.route(req, url, readBody, (body) => personsWindow(req, body));
       if (laterAnswer) return laterAnswer;
       const resumed = await resumeSaved.route(req, url, door ? { window: door.window, from: machineDoor ? machines.machineOfDevice(door.device_id) : null } : null);
       if (resumed) return resumed;
@@ -13671,6 +13697,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 annotation_files: annotationFiles,
                 viewing: body.viewing,
                 sent_from: sentFromOf(req, via, body),
+                pressed: pressedNow(req, body) && !ship?.instructs,
                 ...(!ship && !goal && personsWindow(req, body) ? { typed: true as const } : {}),
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
                 // own scene file when the save of it never landed (inbox-canvas.ts).

@@ -184,3 +184,20 @@ export function splitInboxSkillsBlock(body: string): InboxSkillsSplit | null {
 export function withoutInboxSkillsBlock(body: string): string {
   return splitInboxSkillsBlock(body)?.before ?? body;
 }
+
+/**
+ * Text that opens with a skills block, without the skill `name`: its list line and its instructions. The other skills,
+ * the Inbox's notes and whatever follows the block stay as they are; with no skill left, its heading goes too.
+ */
+export function withoutInboxSkill(text: string, name: string): string {
+  const lines = text.split('\n');
+  if (!INBOX_HEADING_RE.test(lines[0]!)) return text;
+  const listed = lines.findIndex((line, i) => i > 0 && !LIST_LINE_RE.test(line));
+  const list = lines.slice(1, listed < 0 ? undefined : listed);
+  const kept = list.filter((line) => LIST_LINE_RE.exec(line)![1] !== name);
+  let rest = listed < 0 ? [] : lines.slice(listed);
+  const begin = kept.length < list.length ? rest.findIndex((line) => BEGIN_RE.exec(line)?.[1] === name) : -1;
+  const end = begin < 0 ? -1 : rest.findIndex((line, i) => i > begin && END_RE.exec(line)?.[1] === name);
+  if (end >= 0) rest = [...rest.slice(0, begin), ...rest.slice(end + 2)];
+  return [...(kept.length > 0 ? [lines[0]!, ...kept] : []), ...rest].join('\n').trim();
+}
