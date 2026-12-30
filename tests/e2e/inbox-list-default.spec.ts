@@ -19,7 +19,7 @@ import { SimAgent } from '../../scripts/inbox-sim';
 const repo = resolve(__dirname, '../..');
 const VERSION = '0.30.0';
 const past = '2026-10-01T10:00:00.000Z';
-const shots: string | null = resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'), 'list-default');
+const shots: string | null = process.env.PLANNOTATOR_E2E_PROOF_DIR ? resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR, 'list-default') : null;
 const DIALOG = '[data-dialog="list-default"]';
 const GROUPS = ['stopped', 'holding', 'waiting', 'new', 'sent', 'quiet'];
 
