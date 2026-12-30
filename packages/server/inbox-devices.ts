@@ -428,6 +428,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Discard always names the version it throws away (`base`), so a replay never deletes words typed after it.
   // Threads and cards of this Inbox moved to another of the person's Inboxes, or that undone (mark `inboxes`), from a linked machine's window.
   { method: "POST", route: /^threads\/inbox$/, window: () => "/api/inbox/threads/inbox", machineOnly: true },
+  // An agent of this Inbox put in one of the person's Inboxes, or taken out (mark `inboxes`), from a linked machine's window.
+  { method: "POST", route: /^agents\/inboxes$/, window: () => "/api/inbox/agents/inboxes", machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/draft$/, window: (m) => `/api/inbox/threads/${m[1]}/draft`, machineOnly: true, carries: "draft" },
   { method: "POST", route: /^threads\/([^/]+)\/draft\/delete$/, window: (m) => `/api/inbox/threads/${m[1]}/draft/delete`, machineOnly: true, carries: "draft", requires: ["base"] },
   { method: "GET", route: /^threads\/([^/]+)\/attachments$/, window: (m) => `/api/inbox/threads/${m[1]}/attachments` },

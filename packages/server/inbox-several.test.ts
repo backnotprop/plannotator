@@ -4,7 +4,7 @@
  * other Inbox's. Starts an Inbox: CI runs it.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId, type InboxAgent, type InboxReviewRow } from "@plannotator/core/inbox-types";
@@ -173,6 +173,33 @@ test("an agent is listed with its Inboxes, one that wrote nothing where its firs
   const sessions = Array.from({ length: 6 }, (_, i) => ({ session: `s${i}`, host: "codex", root: null, live: true, busy: false, startedAt: at + i, lastSeen: at + i, label: null }));
   const group = inboxAgentsGroup({ sessions, launches: [], waits: [], projectOf: () => null, projectById: () => null, continuesOf: () => [], continuedBy: () => null, lastHeardOf: () => null, labels: true, inboxesOf: (session: string) => [session === "s0" ? WORK : FIRST] } as never, 2);
   expect(group.agents.map((agent: InboxAgent) => [agent.session, agent.inboxes])).toEqual([["s5", [FIRST]], ["s4", [FIRST]], ["s0", [WORK]]]);
+});
+
+test("the person puts an agent in an Inbox and takes it out: never its last, never for another, and only by the window", async () => {
+  const { store } = server;
+  const { serverSession } = await get("health");
+  const tick = (session: string, inbox: InboxBoxId, isIn: boolean, more: Json = {}) => post("agents/inboxes", { serverSession, session, inbox, in: isIn, ...more });
+  const session = "ses_alphaword";
+  expect((await tick(session, WORK, true)).json).toMatchObject({ session, inboxes: [FIRST, WORK] });
+  expect((await tick(session, FIRST, false)).json.inboxes).toEqual([WORK]);
+  const last = await tick(session, WORK, false);
+  expect([last.status, last.json.code]).toEqual([409, "agent_last_inbox"]);
+  expect((await tick(session, FIRST, true, { by: { host: "codex", session } })).status).toBe(403);
+  const bare = await fetch(url("agents/inboxes"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, inbox: FIRST, in: true }) });
+  expect([bare.status, store.inboxes.agents.of(session)]).toEqual([403, [WORK]]);
+  expect((await tick("ses_nobody", WORK, true)).json.code).toBe("session_not_live");
+  expect((await tick("launch:x", WORK, true)).json.code).toBe("agent_starting");
+  expect(["ses_nobody", "launch:x"].flatMap((one) => store.inboxes.agents.of(one))).toEqual([]);
+  // Connected, and wrote nothing yet: it stays where it is shown.
+  const { token } = JSON.parse(readFileSync(join(root, "data", "inbox", "inbox.json"), "utf8")) as Json;
+  await fetch(url("bridge/poll"), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session: "ses_quiet", host: "claude-code", waitMs: 0 }) });
+  expect((await tick("ses_quiet", WORK, true)).json.inboxes).toEqual([FIRST, WORK]);
+  await tick(session, FIRST, true);
+  await tick(session, WORK, false);
+  turn(false);
+  expect((await tick(session, WORK, true)).status).toBe(404);
+  turn(true);
+  expect(store.inboxes.agents.of(session)).toEqual([FIRST]);
 });
 
 test("a coordinator's own threads are those it runs or finished here, not one let go, on another computer or run by another now", () => {

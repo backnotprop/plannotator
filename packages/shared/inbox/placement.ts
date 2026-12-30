@@ -185,9 +185,11 @@ export class InboxPlacement {
     return this.seenIn()?.(session, projectId, null) ?? [INBOX_FIRST_ID];
   }
 
-  /** An agent joins by itself. One that wrote nothing yet stays where it was seen too. */
-  joinItself(session: string, inbox: InboxBoxId, projectId: string | null): void {
-    for (const one of [...this.seenOf(session, projectId), inbox]) this.agents.join(session, one);
+  /** An agent joins by itself, or the person puts it in or takes it out. `seen`: where one that wrote nothing yet is shown, which it is in from now on. */
+  put(session: string, inbox: InboxBoxId, isIn: boolean, seen: readonly InboxBoxId[]): void {
+    if (this.agents.of(session).length === 0) for (const one of seen) this.agents.join(session, one);
+    if (isIn) this.agents.join(session, this.means(inbox));
+    else this.agents.leave(session, this.means(inbox));
   }
 
   /** Where a name an agent says is looked for: its Inboxes, the one its new threads go to first. */
