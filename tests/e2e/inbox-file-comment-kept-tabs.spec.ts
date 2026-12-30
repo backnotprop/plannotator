@@ -207,3 +207,26 @@ for (const name of [...TYPES, 'flow.mmd'] as const) {
     await page.context().close();
   });
 }
+
+for (const name of NAMES) {
+  test(`${name}: a closed tab's words are in the open file when its lock is freed only seconds later, with nothing pressed`, async ({ browser }) => {
+    const { page, url } = await thread(browser, laptop, { attachments: [name] });
+    const here = await page.context().newPage();
+    await here.goto(url(name));
+    await drawn(here, name);
+    await write(here, name, 'Half a thought about');
+    await here.goto('about:blank');
+    await here.close();
+    const next = await page.context().newPage();
+    await next.addInitScript(() => {
+      const request = navigator.locks.request.bind(navigator.locks) as (...args: unknown[]) => Promise<unknown>;
+      const late = (...args: unknown[]) =>
+        (args[1] as { ifAvailable?: boolean }).ifAvailable && performance.now() < 3_000 ? Promise.resolve((args[2] as (lock: null) => unknown)(null)) : request(...args);
+      Object.defineProperty(navigator.locks, 'request', { configurable: true, value: late });
+    });
+    await next.goto(url(name));
+    await drawn(next, name);
+    await expect(box(next, name)).toHaveValue('Half a thought about');
+    await page.context().close();
+  });
+}

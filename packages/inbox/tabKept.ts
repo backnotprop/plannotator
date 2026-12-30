@@ -15,8 +15,8 @@ const PREFIX = 'plannotator-inbox-unsent:';
 /** In sessionStorage: the page this tab showed last. */
 const LAST = 'plannotator-inbox-unsent-last';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-/** A closed tab's lock can outlive it a moment. */
-const LOOK_AGAIN_MS = 1_000;
+/** A closed tab's lock can outlive it by seconds (WebKit), and nothing says when it goes: looks after the first, while the tab is shown. */
+const LOOK_AGAIN_MS = [1_000, 2_000, 4_000, 8_000];
 /** The longest the first draw waits for a closed tab's words. */
 const FIRST_LOOK_MS = 500;
 
@@ -170,9 +170,11 @@ export function keepOverClosing(): void {
     },
     true,
   );
+  let again: ReturnType<typeof setTimeout>[] = [];
   const lookNow = () => {
     void takeClosedTabs();
-    setTimeout(() => void takeClosedTabs(), LOOK_AGAIN_MS);
+    again.forEach(clearTimeout);
+    again = LOOK_AGAIN_MS.map((ms) => setTimeout(() => void (document.visibilityState !== 'hidden' && takeClosedTabs()), ms));
   };
   look = lookNow;
   lookNow();
