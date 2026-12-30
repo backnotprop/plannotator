@@ -29,7 +29,7 @@ const shortOf = (key: IntroTab) => (key === 'all' ? 'All' : key === 'priority' ?
 
 const TAB_WORDS: Record<Exclude<IntroTab, 'all'>, string> = {
   priority: 'What you or your agents put first',
-  recent: `Where you did something in the last ${RECENT_ACTIVITY_HOURS} hours`,
+  recent: `What you did in the last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'News you haven’t opened',
   done: 'Finished threads',
 };
@@ -86,7 +86,7 @@ export function ListDefaultIntro({ phone, view, sections: live, ranking, names, 
       project={names.get(row.project.id) ?? row.project.name}
       away={false}
       drawn={drawn}
-      shape="narrow"
+      shape={phone ? 'phone' : 'narrow'}
       filtered={look.hideProject}
       selected={false}
       lit={false}
@@ -106,7 +106,7 @@ export function ListDefaultIntro({ phone, view, sections: live, ranking, names, 
     <div className="ib-ld-pic" aria-hidden="true" data-list-default-picture={which === 'list' ? tab : 'smart'}>
       <div className="ib-ld-frame" inert>
         <RowMarksScope look={look}>
-          <section className={`ib-listcol ib-narrow ib-ld-list${look.hideProject ? ' ib-noproj' : ''}${listLookClasses(look)}`}>
+          <section className={`ib-listcol${phone ? '' : ' ib-narrow'} ib-ld-list${look.hideProject ? ' ib-noproj' : ''}${listLookClasses(look)}`}>
             {which === 'list' && (
               <div className="ib-rview ib-vsw">
                 <div className="ib-vsw-set">

@@ -180,7 +180,7 @@ async function world(options: Options = {}) {
   };
   // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
   const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
-  config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  if (options.listDefault !== "open" || options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -443,7 +443,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open" });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -463,6 +463,7 @@ describe("the Board reveal at day 4", () => {
         inboxSnoozeIntro: { firstUseAt: new Date(Date.now() - 4 * DAY).toISOString(), shownAt: hourAgo },
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
+      listDefault: "open",
       viewChoice: "open",
       simpleIntro: "open",
     });
@@ -506,7 +507,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -576,7 +577,7 @@ test("the list's new default is everyone's first dialog, on a first day too, sho
   expect((await w.claim("list_default", "list-key-1")).show).toBe(true);
   expect((await w.claim("list_default", "list-key-2")).show).toBe(false);
   expect(await w.next()).not.toBe("list_default");
-  const few = await world({ listDefault: "open", threads: 2 });
+  const few = await world({ listDefault: "open", threads: 2, config: { inboxSnoozeIntro: { firstUseAt: new Date(Date.now() - 4 * DAY).toISOString() } } });
   expect(await few.next()).toBe("snooze");
 });
 
