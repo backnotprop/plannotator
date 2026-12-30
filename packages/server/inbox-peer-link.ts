@@ -43,7 +43,7 @@ import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
-import { isInboxMoveRoute, type InboxesLinked } from "./inbox-several-linked";
+import { isInboxPlaceRoute, type InboxesLinked } from "./inbox-several-linked";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
@@ -103,7 +103,7 @@ export interface PeerRecord {
  */
 export const PEER_REREAD_EVENTS = ["snoozes", "pins", "priority", "agent-faces", "tags", "show-archived", "grid-seen", "artifact-pins", "reactions", "links", "capability-set", "coordinators", "rules"] as const;
 /** A write drawn on that computer's list here before it says so itself: a mark of the person's, a move between Inboxes. */
-export const isDrawnWrite = (entry: Pick<OutboxEntry, "route" | "auto">): boolean => isInboxMoveRoute(entry.route) || (!entry.auto && isMarkRoute(entry.route));
+export const isDrawnWrite = (entry: Pick<OutboxEntry, "route" | "auto">): boolean => isInboxPlaceRoute(entry.route) || (!entry.auto && isMarkRoute(entry.route));
 export type PeerRereadEvent = (typeof PEER_REREAD_EVENTS)[number];
 const SECTION_ORDER = INBOX_SECTIONS.map((section) => section.id);
 const isRereadEvent = (event: string): event is PeerRereadEvent => (PEER_REREAD_EVENTS as readonly string[]).includes(event);
@@ -744,7 +744,7 @@ export class PeerLink {
     for (const [key, { asked }] of this.landed) if (this.listGen > asked) this.landed.delete(key);
     const held = [...[...this.landed.values()].map(({ entry }) => entry), ...this.options.outbox.list(this.id, "pending")].filter(isDrawnWrite).sort((a, b) => a.n - b.n);
     const list = withHeldMarks(this.said, held.filter((entry) => isMarkRoute(entry.route)));
-    this.list = this.options.placed?.(list, held, () => this.options.outbox.list(this.id).filter((entry) => entry.state === "delivered" && isInboxMoveRoute(entry.route))) ?? list;
+    this.list = this.options.placed?.(list, held, () => this.options.outbox.list(this.id).filter((entry) => entry.state === "delivered" && isInboxPlaceRoute(entry.route))) ?? list;
   }
 
   /** A held mark was made, or ended: one that landed stays drawn until a list read after it is here. */

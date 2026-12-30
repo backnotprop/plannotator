@@ -357,6 +357,8 @@ export type InboxListener = (line: InboxLine) => void;
 export interface InboxSendInput {
   project_id: string;
   author: Extract<InboxAuthor, { kind: "agent" }>;
+  /** Where a new thread starts, when the agent named an Inbox. */
+  inbox?: InboxBoxId;
   /**
    * Server only (launch's permission route): the author is a permission
    * question's `perm:<session>` identity. Every other writer is refused that
@@ -8523,7 +8525,7 @@ export class InboxStore {
       }
     }
 
-    if (!replyTo) threadId = this.routeThread(projectId, threadName) ?? (input.author.kind === "agent" ? this.archivedShipping(projectId, input.author.session) : null);
+    if (!replyTo) threadId = this.routeThread(projectId, threadName) ?? (input.author.kind === "agent" && !input.inbox ? this.archivedShipping(projectId, input.author.session) : null);
     // A send across a combined project can land in the other folder's thread. Every message of a thread
     // stays in its root's project (deleting a thread reads one folder), so this one is written there, and
     // its relative files keep starting at the folder it came from.
@@ -8622,6 +8624,7 @@ export class InboxStore {
       ...(skipped.length > 0 ? { supersede_skipped: skipped } : {}),
       ...(holdsAlert ? { alert_held_until: new Date(Date.parse(at) + input.alert_hold_ms!).toISOString() } : {}),
     };
+    if (input.inbox && !threadId) this.inboxes.startIn(id, input.inbox);
     this.appendMessage(message, at);
     for (const question of parsed) {
       this.appendQuestion(

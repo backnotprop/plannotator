@@ -125,6 +125,11 @@ export class InboxPlacement {
     return this.places.active() && this.on();
   }
 
+  /** Whether agents are told there are several: with one they know nothing of it, also when others were deleted. */
+  several(): boolean {
+    return this.said() && this.places.list().length > 1;
+  }
+
   /** What a window's row of a card or a routine says: where it is, and its last move. Nothing while `said` is false. */
   placeOf(id: string, inbox = this.inboxOf(id)): { inbox?: InboxBoxId; moved?: string } {
     if (!this.said()) return {};
@@ -173,6 +178,18 @@ export class InboxPlacement {
       most.set(projectId, inbox);
       return [inbox];
     };
+  }
+
+  /** The Inboxes one agent of this computer is seen in. */
+  seenOf(session: string, projectId: string | null): readonly InboxBoxId[] {
+    return this.seenIn()?.(session, projectId, null) ?? [INBOX_FIRST_ID];
+  }
+
+  /** An agent joins by itself, or the person puts it in or takes it out. `seen`: where one that wrote nothing yet is shown, which it is in from now on. */
+  put(session: string, inbox: InboxBoxId, isIn: boolean, seen: readonly InboxBoxId[]): void {
+    if (this.agents.of(session).length === 0) for (const one of seen) this.agents.join(session, one);
+    if (isIn) this.agents.join(session, this.means(inbox));
+    else this.agents.leave(session, this.means(inbox));
   }
 
   /** Where a name an agent says is looked for: its Inboxes, the one its new threads go to first. */

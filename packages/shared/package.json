@@ -169,6 +169,7 @@
     "./plannotator-ports": "./plannotator-ports.ts",
     "./live-proxy-node": "./live-proxy-node.ts",
     "./inbox/inboxes": "./inbox/inboxes.ts",
+    "./inbox/agent-inbox-words": "./inbox/agent-inbox-words.ts",
     "./inbox/inbox-set": "./inbox/inbox-set.ts",
     "./inbox/snoozes": "./inbox/snoozes.ts",
     "./inbox/late-words": "./inbox/late-words.ts",

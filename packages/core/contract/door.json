@@ -1992,6 +1992,22 @@
       "relay": true
     },
     {
+      "name": "POST agents/inboxes",
+      "method": "POST",
+      "path": "agents/inboxes",
+      "params": [],
+      "call": "postAgentsInboxes",
+      "window": "/api/inbox/agents/inboxes",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/draft",
       "method": "POST",
       "path": "threads/{thread}/draft",

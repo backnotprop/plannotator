@@ -80,7 +80,7 @@ import type { InboxShowArchived } from "./inbox-show-archived";
 import type { SharedRules } from "./inbox-rules-shared";
 import { createHash } from "node:crypto";
 import { inboxRowSnoozed } from "@plannotator/core/inbox-snooze";
-import { farInbox, INBOX_FOLLOW_ROUTE, INBOXES_MARK, isInboxMoveRoute, type InboxesLinked } from "./inbox-several-linked";
+import { farInbox, INBOX_FOLLOW_ROUTE, INBOXES_MARK, isInboxPlaceRoute, type InboxesLinked } from "./inbox-several-linked";
 import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarSupers } from "./inbox-super-machines";
@@ -1521,7 +1521,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return json({ error: `${name} did not answer in time. It may have run there: check the pull request.`, code: "pull_unconfirmed" }, 504);
       }
     }
-    if (isInboxMoveRoute(route) && !window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    if (isInboxPlaceRoute(route) && !window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     // A write that names this Inbox's thread, message, file or project in its body (a comment, a new message) is refused the same way.
     for (const [key, held] of BODY_IDS) {
       const id = body[key];

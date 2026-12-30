@@ -21,8 +21,9 @@ export const INBOXES_MARK: InboxLinkedMark = "inboxes";
 /** The door route of this Inbox's own writes to a linked computer about a move or a message. */
 export const INBOX_FOLLOW_ROUTE = "inbox-follow";
 const MOVE_ROUTE = "threads/inbox";
+const AGENT_ROUTE = "agents/inboxes";
 
-export const isInboxMoveRoute = (route: string): boolean => route === MOVE_ROUTE || route === INBOX_FOLLOW_ROUTE;
+export const isInboxPlaceRoute = (route: string): boolean => route === MOVE_ROUTE || route === AGENT_ROUTE || route === INBOX_FOLLOW_ROUTE;
 
 /** The marks this Inbox says: `inboxes` only while the switch is on. */
 export const linkedMarks = (store: InboxStore): readonly InboxLinkedMark[] => (store.inboxes.on() ? INBOX_LINKED_MARKS : INBOX_LINKED_MARKS.filter((mark) => mark !== INBOXES_MARK));
@@ -53,7 +54,7 @@ interface Move {
 }
 
 function moveOf({ route, body }: Pick<OutboxEntry, "route" | "body">): Move | null {
-  if (!isInboxMoveRoute(route) || typeof body.move !== "string") return null;
+  if (!isInboxPlaceRoute(route) || typeof body.move !== "string") return null;
   if (typeof body.undo === "string") return { move: body.move, undo: body.undo };
   const ids = route === MOVE_ROUTE ? (body.items as { id: string }[] | undefined)?.map((item) => item.id) : (body.along as string[] | undefined);
   return ids && isInboxBoxId(body.inbox) ? { move: body.move, ids, inbox: body.inbox, ...(isInboxBoxId(body.from) ? { from: body.from } : {}) } : null;
@@ -127,7 +128,17 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
           }
         }
       }
-      const agentOf = (agent: InboxAgentsGroup["agents"][number]) => ({ ...agent, inboxes: agent.inboxes?.length ? [...new Set(agent.inboxes.map(here))] : [INBOX_FIRST_ID] });
+      const ticks = writes.filter(({ route }) => route === AGENT_ROUTE);
+      const agentOf = (agent: InboxAgentsGroup["agents"][number]) => {
+        let all = agent.inboxes?.length ? [...new Set(agent.inboxes.map(here))] : [INBOX_FIRST_ID];
+        for (const { body } of ticks) {
+          if (body.session !== agent.session) continue;
+          const rest = all.filter((one) => one !== here(body.inbox));
+          if (body.in === true) all = [...rest, here(body.inbox)];
+          else if (rest.length > 0) all = rest;
+        }
+        return { ...agent, inboxes: all };
+      };
       return {
         ...list,
         rows: rowsPlaced(list.rows, stands),
@@ -143,7 +154,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
     },
 
     /** Whether a write held for a linked computer is one that computer must keep several Inboxes for. */
-    names: ({ route, body }: Pick<OutboxEntry, "route" | "body">): boolean => isInboxMoveRoute(route) || naming(body).length > 0,
+    names: ({ route, body }: Pick<OutboxEntry, "route" | "body">): boolean => isInboxPlaceRoute(route) || naming(body).length > 0,
 
     /**
      * The person's write as a linked computer takes it: one that names an Inbox carries the set. A computer that keeps no
@@ -153,7 +164,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
     outgoing(list: FarMarks | null | undefined, name: string, route: string, body: Record<string, unknown>): void {
       const all = naming(body);
       if (list && !list.marks.includes(INBOXES_MARK)) {
-        if (isInboxMoveRoute(route) || all.some((one) => here(one.inbox) !== INBOX_FIRST_ID)) throw new InboxError("machine_needs_update", `${name} has only one Inbox: it runs an older Plannotator, or has several Inboxes off. Nothing changed.`);
+        if (isInboxPlaceRoute(route) || all.some((one) => here(one.inbox) !== INBOX_FIRST_ID)) throw new InboxError("machine_needs_update", `${name} has only one Inbox: it runs an older Plannotator, or has several Inboxes off. Nothing changed.`);
         for (const one of all) delete one.inbox;
         delete body.inbox_set;
       } else if (all.length > 0) Object.assign(body, known());

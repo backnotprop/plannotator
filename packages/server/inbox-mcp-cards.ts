@@ -37,6 +37,8 @@ import {
 import { INBOX_REF_LINK_POINTER } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { CARD_INBOX_DESCRIPTION } from "@plannotator/shared/inbox/agent-inbox-words";
+import { inboxField, inboxNamed, refuseLinkAcross } from "./inbox-agent-inboxes";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete, PROJECT_PATH_DESCRIPTION } from "./inbox-mcp-result";
 import type { InboxMcpContext } from "./inbox-mcp";
@@ -128,6 +130,7 @@ export interface CardCallInput {
   ref?: string;
   reason?: string;
   initiative?: string;
+  inbox?: unknown;
   idempotency_key?: string;
   asked_by?: "me" | "anyone";
   include_resolved?: boolean;
@@ -195,6 +198,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     // (inbox-agent-door.ts). Only `create` reads a key, so the other ops leave
     // the relay's own unread instead of refusing the whole call.
     if (field === "idempotency_key" && typeof value === "string" && value.startsWith("relay.")) continue;
+    if (field === "inbox" && input.op === "create") continue;
     if (!INBOX_CARD_OP_FIELDS[input.op].includes(field)) {
       throw new InboxError("validation_error", `${field}: op ${input.op} does not take it (it takes ${INBOX_CARD_OP_FIELDS[input.op].join(", ")}).`, { field });
     }
@@ -266,6 +270,8 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       }
       projectId = message.project_id;
     }
+    const inbox = inboxNamed(store, input.inbox, "Nothing was made.");
+    if (inbox && input.thread_id) refuseLinkAcross(store, { title: input.title ?? store.threadSubject(store.message(input.thread_id.trim())!.thread_id) ?? "", inbox }, input.thread_id);
     const { card, replayed, tag_decided } = store.createCard({
       project_id: projectId,
       by,
@@ -278,6 +284,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       refs: input.ref ? [input.ref] : [],
       idempotency_key: input.idempotency_key,
       initiative_name: input.initiative,
+      ...(inbox ? { inbox } : {}),
     });
     return answer(replayed ? "Already made (the same idempotency_key)" : "Made a card on the person's Board; keep it current with move or say as the work moves", store.cardWire(card), { replayed }, card.title, tag_decided === true);
   }
@@ -288,6 +295,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });
   }
   if (input.op === "link" && !input.thread_id && !input.pr && !input.ref) throw new InboxError("validation_error", "thread_id, pr or ref: what to link.", { field: "thread_id" });
+  if (input.thread_id) refuseLinkAcross(store, { title: card.title, inbox: store.inboxes.inboxOf(card.id), threads: card.threads }, input.thread_id);
   const column = input.op === "ship" ? "done" : input.op === "drop" ? "dropped" : input.column;
   const next = store.updateCard(card.id, {
     by,
@@ -358,6 +366,7 @@ export function registerInboxCardTool(server: McpServer, context: InboxMcpContex
           ref: z.string().optional().describe("A link: owner/repo#123, or any http(s) URL with its scheme (https://…). GitHub and GitLab issues and PRs show their live state; Jira and YouTrack issue links show their key; any other link shows as a plain link."),
           reason: z.string().optional().describe("Why it is dropped."),
           initiative: z.string().optional().describe(`${INBOX_CARD_INITIATIVE_FIELD} ${INBOX_CARD_INITIATIVE_RULE}`),
+          ...inboxField(context.severalInboxes?.(), CARD_INBOX_DESCRIPTION),
           thread_id: z.string().optional().describe("A thread or message id to link; create takes its subject when no title. Link the thread where the person makes the call."),
           idempotency_key: z.string().optional().describe("Create: the same key answers the first card."),
           asked_by: z.enum(["me", "anyone"]).optional().describe("List: \"me\" (default) or \"anyone\"."),

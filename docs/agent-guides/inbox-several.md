@@ -17,6 +17,7 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **A thread's Inbox** is `store.inboxes.inboxOf(threadId)`. A Swarm ghost thread's is its parent's.
 - **A new thread's** is decided in `placeNewThread` (`placement.ts`) and nowhere else: with its agent; for an agent the Inbox has not met, where most of the project's open threads are. It is written before the thread's first line. A write that fails never holds the message back: the thread is then in `lost`.
 - **An agent** joins an Inbox when it first writes, when the person writes to it or tags it in a thread there, or when it writes in one. Joining never takes it out of another. It is always in at least one: `leave` refuses its last. A deleted Inbox's agents who are in no other are in the first until it is back. A continued conversation is the same agent.
+- **The person puts an agent in an Inbox or takes it out** with `POST /api/inbox/agents/inboxes` (`{ session, inbox, in }`, the window only; `inbox-agent-inboxes.ts`). Its last one is refused (`agent_last_inbox`), and so is one still starting (`agent_starting`). Its threads stay where they are; it joins again when one of them moves back there or the person writes to it there.
 - **A move** is `POST /api/inbox/threads/inbox` (`inbox-move.ts`), for a thread, a card (`crd_`), a routine or a super thread (`sch_`), and for many at once: one write, all or nothing. Each item names its last move as the window saw it (`moved` on its row); one moved again since is left alone. Undo names the move, never the threads. The same move sent again finishes one cut short.
 - **What goes along** (`placement.ts` `move`), when it is in the same Inbox: a thread's only card and its routine; a swarm's hidden thread; a super thread's threads; the threads a coordinator runs or finished, with its chat.
 - **Agents of a moved thread** join the new Inbox and stay in the old one. What they are in is written before the thread moves: an agent with no entry is in its threads' Inboxes, and would leave with them. Only a moved coordinator's own agent leaves the old Inbox, when nothing of its is left there. Undo puts back the agents nothing else changed since (`moved` on their entry).
@@ -46,6 +47,15 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **An agent's Inboxes** are ticked in its ⋯ in the sidebar (`AgentInboxes.tsx`, `agentHomes.ts`). Its last one stays ticked, and its row stays while the list is open.
 - **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.
 
+## What agents say of them
+
+Only while there are several live Inboxes and the switch is on (`several` in `placement.ts`). Otherwise nothing of this is in a tool's schema or in `--help`, and `inbox join` is an unknown word. The words are `agent-inbox-words.ts`, the rules `inbox-agent-inboxes.ts`.
+
+- **`send_message` takes `inbox`**, a name in any case, for a new thread only. With `reply_to`, or a `thread` name that is already an open thread, it is refused. A name no live Inbox has is refused with the names there are, and nothing is sent. The agent joins that Inbox, as it does wherever it writes.
+- **A card's `create` takes `inbox`** (`plannotator card create --inbox <name>`).
+- **`plannotator inbox join [<name>]`** (`POST /api/inbox/join`, an agent's command only, never through a device's door): the agent joins one more Inbox and stays in the others, or reads which there are. It cannot leave one, make one or move a thread. A linked computer's agent asks its own computer's Inbox. A paired cloud agent's goes through the agent door.
+- **An agent links a thread to a card of the same Inbox only** (`card_other_inbox`). A link made before one of them moved stays.
+
 ## Linked computers
 
 `inbox-several-linked.ts`. Both ends need the switch on; a list then has the mark `inboxes`.
@@ -53,6 +63,7 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **The Inboxes are one set.** Each computer's list tells the others (`inbox_set`), and so does every write that names an Inbox. Two of one name made apart become one, whichever computer hears of the other first; the id that went stays readable.
 - **One writer.** Where a thread, card, routine or agent is, only its own computer writes.
 - **A move pressed here** of a thread there goes through the window's forward (`POST /api/inbox/m/<machine>/threads/inbox`); without the window's mark the forward and the door both refuse it. That computer away, the answer is 202, the row shows the move at once (drawn over its last list), and the outbox sends it when it is back. An Undo waits behind its move in the same queue. The same `idempotency_key` asked again gives the answer.
+- **An agent's Inboxes** are changed the same way: `POST /api/inbox/m/<machine>/agents/inboxes`, for the window only, drawn on the agent at once while that computer is away.
 - **What this computer's own move or message means there** goes as `POST inbox-follow` (a machine's token only, never through the window's forward): a coordinator's threads there move when they are still beside it, agents there join, and an Undo reaches every linked computer. It is held like any other write. A move keeps its id on every computer.
 - **A start on a linked computer** by a coordinator names its chat's Inbox. The chat moved meanwhile, the thread follows it.
 - **Pages** merge as before, each filtered to the Inbox shown. A linked Board's rows carry `inbox`, and `seen_in` says what was seen of each other Inbox's Board.

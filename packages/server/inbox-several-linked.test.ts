@@ -5,7 +5,7 @@
  * there not joining the Inbox its thread here moved to; a page of one Inbox showing that computer's other threads.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId } from "@plannotator/core/inbox-types";
@@ -133,6 +133,36 @@ test("while that computer is away a move is shown and waits, its Undo waits behi
   await waitFor("the held moves on B", () => b.store.inboxes.inboxOf(stays) === HOME, 45_000);
   expect([b.store.inboxes.inboxOf(undone), b.store.inboxes.places.lastMove(undone)]).toEqual([FIRST, "move-held-2"]);
   await waitFor("A reads it from B", async () => (await rowOn(a, stays))?.inbox === HOME && (await rowOn(a, undone))?.inbox === FIRST, 15_000);
+});
+
+test("the person's tick for a linked computer's agent is written there; away, it is shown at once and lands when it is back", async () => {
+  const session = "ses_b_tick";
+  const id = thread(b.store, session, FIRST);
+  thread(b.store, "ses_b_beside", FIRST);
+  const poll = (session: string) => {
+    const { token } = JSON.parse(readFileSync(join(dirs.b, "inbox", "inbox.json"), "utf8")) as Json;
+    return fetch(`${at(b)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: "claude-code", waitMs: 0 }) });
+  };
+  await poll(session);
+  await poll("ses_b_beside");
+  const shown = (one = session) => a.store.inboxes.links!.inboxesOf(one);
+  await waitFor("the agents on A", () => shown()?.join() === FIRST && shown("ses_b_beside")?.join() === FIRST, 15_000);
+  const tick = (inbox: InboxBoxId, isIn: boolean, window = true) => press(a, `m/${onB}/agents/inboxes`, { session, inbox, in: isIn }, window);
+  expect((await tick(WORK, true, false)).status).toBe(403);
+  expect((await tick(WORK, true)).json).toMatchObject({ session, inboxes: [FIRST, WORK] });
+  expect([b.store.inboxes.agents.of(session), a.store.inboxes.agents.of(session)]).toEqual([[FIRST, WORK], []]);
+  await waitFor("A shows it in both", () => shown()?.join() === [FIRST, WORK].join(), 15_000);
+  await press(b, "agents/inboxes", { session, inbox: HOME, in: true });
+  await waitFor("a tick in B's own window on A", () => shown()?.includes(HOME) === true, 15_000);
+  await press(b, "agents/inboxes", { session, inbox: HOME, in: false });
+  await waitFor("and taken off", () => shown()?.includes(HOME) === false, 15_000);
+  b.stop();
+  await waitFor("B away", async () => ((await get(a, "machines")).machines as Json[]).find((one) => one.id === onB)?.state === "offline", 30_000);
+  expect([(await tick(HOME, true)).status, (await tick(FIRST, false)).status]).toEqual([202, 202]);
+  expect([shown(), shown("ses_b_beside")]).toEqual([[WORK, HOME], [FIRST]]);
+  b = await start(dirs.b);
+  await waitFor("both ticks on B", () => b.store.inboxes.agents.of(session).join() === [WORK, HOME].join(), 45_000);
+  expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
 });
 
 test("a card made for a linked computer's project starts in the Inbox it was made in, and is on that Inbox's Board alone", async () => {
