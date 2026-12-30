@@ -777,7 +777,7 @@ export function createInboxCompose(options: {
   const rootForRecipient = (session: string, host: string): string | null => {
     const to = { session, host };
     const target = live.composeTarget(to) ?? startedTarget(to);
-    return target ? placeOf(target.root, target.session, store.lastThreadsBySession()) : null;
+    return target ? live.linkedWorktreeOf(target.session) ?? placeOf(target.root, target.session, store.lastThreadsBySession()) : null;
   };
 
   return { route, sweep, stopSweep, sessionsModel, rootOf, rootForRecipient, startForCoordinator, startRouted, startCoordinator };

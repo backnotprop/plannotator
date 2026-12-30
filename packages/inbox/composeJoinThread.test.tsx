@@ -74,6 +74,8 @@ beforeEach(() => {
         projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [{ session: 'ses_claude', host: 'claude-code', started_at: '2026-10-14T14:00:00.000Z', last_seen_at: '2026-10-14T15:00:00.000Z', busy: false, idle_since: null, last_thread: null }] }],
       });
     }
+    if (path === `/api/inbox/skills?thread=${ROOT_ID}`) return Response.json({ skills: [], project_skills: [{ name: 'holder-notes', root: 'universal', humanOnly: true, dir: '/work/holder/.agents/skills/holder-notes' }] });
+    if (path === `/api/inbox/skills/content?thread=${ROOT_ID}&name=holder-notes`) return Response.json({ skill: { name: 'holder-notes', content: 'Read the receiving thread’s project notes.', dir: '/work/holder/.agents/skills/holder-notes', path: '/work/holder/.agents/skills/holder-notes/SKILL.md' } });
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -116,7 +118,7 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, text: string) {
 }
 
 /** New message to the live Claude Code session, the words and the name typed, Send pressed: the name is refused. */
-async function refused(name = 'launch notes') {
+async function refused(name = 'launch notes', body = 'Add the pricing change to the notes.') {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -140,7 +142,7 @@ async function refused(name = 'launch notes') {
     );
   });
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
-  type(words(), 'Add the pricing change to the notes.');
+  type(words(), body);
   type(nameField(), name);
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => notice() !== null, 'the notice');
@@ -186,6 +188,13 @@ test.skipIf(!hasDom)('a taken name keeps its notice and offers the thread that h
   expect(starts()).toHaveLength(1);
   expect(sent).toHaveLength(0);
   expect(joined[0]).toMatchObject({ threadId: ROOT_ID, threadName: 'Launch notes', agent: 'Codex', draftId: null });
+});
+
+test.skipIf(!hasDom)('Send to that thread reads skill instructions from the thread receiving the reply', async () => {
+  await refused('launch notes', 'Use /holder-notes.');
+  act(() => offer()!.click());
+  await until(() => joined.length === 1, 'the reply');
+  expect(replies()[0]!.body.feedback).toContain('Read the receiving thread’s project notes.');
 });
 
 test.skipIf(!hasDom)('the send to that thread fails: compose stays open with the words, the name and the offer, and says why', async () => {

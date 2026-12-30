@@ -6,7 +6,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { fetchScopedSkillCatalog, setSkillScope, withProjectSkills } from './skillScope';
-import { inboxSkillsBlock, INBOX_REPLY_SKILL_AUDIENCE } from '../skills';
+import { inboxSkillsBlock, INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE } from '../skills';
+import { composeSkillSources } from '../compose/composeSkills';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -72,6 +73,21 @@ test("fetchScopedSkillCatalog: linked machine's thread fetches own skills and re
   expect(ownCalls).toBe(1);
   expect(asked).toEqual([`/api/inbox/m/${MACHINE}/skills?thread=msg_far&project_only=1`]);
   expect(list.map((s) => s.name)).toEqual(['deploy-notes', 'far-ship']);
+});
+
+test('a failed personal catalog read never lets a linked project namesake send its instructions', async () => {
+  let unavailable = true;
+  let contentReads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/inbox/skills') return unavailable ? Response.json({}, { status: 503 }) : Response.json({ skills: own });
+    if (String(input).includes('/skills/content?')) contentReads++;
+    return Response.json({ project_skills: [{ name: 'deploy-notes', root: 'universal', humanOnly: true, dir: '/far/.agents/skills/deploy-notes' }] });
+  }) as typeof fetch;
+  const sources = composeSkillSources(MACHINE, 'project=prj_far');
+  expect(await inboxSkillsBlock(['/deploy-notes'], INBOX_MESSAGE_SKILL_AUDIENCE, sources)).toBe('');
+  unavailable = false;
+  expect(await inboxSkillsBlock(['/deploy-notes'], INBOX_MESSAGE_SKILL_AUDIENCE, sources)).toContain('deploy-notes');
+  expect(contentReads).toBe(0);
 });
 
 test('inboxSkillsBlock skips catalog fetch when no text contains / or $', async () => {

@@ -21,8 +21,8 @@ const transport = (started: StartThreadInput[]) => ({
   drafts: false,
   uploads: false,
 });
-const pick = (): ReviewBoxPull => {
-  const stack = inboxPullStacks([pull(869, { repo: 'northwind/web-app', head: 'locale' })])[0]!;
+const pick = (title = 'Layer 869'): ReviewBoxPull => {
+  const stack = inboxPullStacks([pull(869, { repo: 'northwind/web-app', head: 'locale', title })])[0]!;
   return { id: stack.id, stack, label: '#869', title: 'Layer 869', projects: ['prj_2'], thread: null, project: 'web-app' };
 };
 
@@ -57,7 +57,7 @@ async function settle() {
   }
 }
 
-function open(review: Parameters<typeof ComposeDialog>[0]['request']['review'], started: StartThreadInput[], sent: ComposeSent[], current: { id: string; root: string; name: string } | null = null) {
+function open(review: Parameters<typeof ComposeDialog>[0]['request']['review'], started: StartThreadInput[], sent: ComposeSent[], current: { id: string; root: string; name: string } | null = null, realSend = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -65,7 +65,7 @@ function open(review: Parameters<typeof ComposeDialog>[0]['request']['review'], 
     root.render(
       <SidebarProvider>
         <div className="pn-inbox">
-          <ComposeDialog request={{ review }} phone={false} current={current} lastSent={null} home={null} transport={transport(started) as never} onSent={(s) => sent.push(s)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />
+          <ComposeDialog request={{ review }} phone={false} current={current} lastSent={null} home={null} transport={realSend ? undefined : transport(started) as never} onSent={(s) => sent.push(s)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />
         </div>
       </SidebarProvider>,
     );
@@ -93,6 +93,36 @@ test.skipIf(!hasDom)('the box asked for Picture it: the hand-off asks for a page
   expect(started[0]!.body).toContain('1. Send me a Picture page of its diff against main, using /picture-it just the retries (its instructions are at the end of this message).');
   expect(started[0]!.body).not.toContain('/review-curate');
   expect(sent[0]).toMatchObject({ threadId: 'thr_box', pullKeys: [chosen.stack.layers[0]!.key], pullAsk: 'picture_it' });
+});
+
+test.skipIf(!hasDom)('a PR title cannot invoke project skills, but the review’s own words and instruction still can', async () => {
+  const started: StartThreadInput[] = [];
+  const real = globalThis.fetch;
+  const skills = ['title-notes', 'chosen-notes'].map((name) => ({ name, root: 'universal', humanOnly: true, dir: `/work/.agents/skills/${name}` }));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://127.0.0.1');
+    if (url.pathname.endsWith('/api/inbox/sessions')) return Response.json(await transport(started).sessions());
+    if (url.pathname.endsWith('/api/inbox/messages') && init?.method === 'POST') {
+      started.push(JSON.parse(String(init.body)));
+      return Response.json({ thread_id: 'thr_box' });
+    }
+    if (url.pathname.endsWith('/api/inbox/skills')) return Response.json({ skills: [{ name: 'picture-it', root: 'plannotator', humanOnly: true }], project_skills: skills });
+    if (url.pathname.endsWith('/api/inbox/skills/content')) {
+      const skill = skills.find(({ name }) => name === url.searchParams.get('name'))!;
+      return Response.json({ skill: { ...skill, path: `${skill.dir}/SKILL.md`, content: `Instructions for ${skill.name}.` } });
+    }
+    return real(input, init);
+  }) as typeof fetch;
+  open({ pick: pick('Title mentions /title-notes'), ask: 'picture_it' }, started, [], null, true);
+  await settle();
+  await type('Use /chosen-notes.');
+  await act(async () => el('[data-compose-send]').click());
+  await settle();
+  expect(started[0]!.body).toContain('Title mentions /title-notes');
+  const block = started[0]!.body.split('**Skills referenced**')[1];
+  expect(block).toContain('picture-it');
+  expect(block).toContain('Instructions for chosen-notes.');
+  expect(block).not.toContain('title-notes');
 });
 
 test.skipIf(!hasDom)('the box asked for Picture it on local changes: the message asks for a page of them through /picture-it', async () => {

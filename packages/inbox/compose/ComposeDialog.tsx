@@ -116,7 +116,7 @@ import {
 } from './model';
 import { takeHeldKeys } from '../keyHold'; import { useToastFloor } from '../toastFloor'; import { useSendKey } from './sendKey';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewSummary } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, reviewSkillTexts, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
 import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst, useReviewWhere } from './ReviewFirst';
 import { reviewNothingToOpen, reviewOpenOf, reviewToIn, reviewWithAgentFor } from './reviewFirstModel';
@@ -745,8 +745,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
           : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, folder: where.where?.folder, notOut: !!where.where?.ref, words: body, ask: box.ask, feedback: reviewWork.comments?.feedback });
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
-      // The person's own words, never the mentioned threads' titles: a skill is what the person named.
-      const skills = transport ? null : await inboxSkillsBlock([box ? words : shipIt.split(said, !viaAssistant).words], INBOX_MESSAGE_SKILL_AUDIENCE, skillSources, shipIt.filter);
+      // Never treat mentioned titles or PR metadata as skill invocations.
+      const skills = transport ? null : await inboxSkillsBlock(box ? reviewSkillTexts(said, reviewKind, box.ask, reviewWork.comments?.feedback) : [shipIt.split(said, !viaAssistant).words], INBOX_MESSAGE_SKILL_AUDIENCE, skillSources, shipIt.filter);
       // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
       if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.key, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
@@ -1198,7 +1198,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {startsIn.button('ib-cp-startlineb')}
     </div>
   );
-  const { noSkills, openSkills } = usePhoneSkills(textRef, say);
+  const { noSkills, openSkills } = usePhoneSkills(textRef, say, !transport);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;
   const pickStart = (picked: ComposeStart) => {

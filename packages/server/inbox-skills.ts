@@ -9,7 +9,7 @@
  *   GET /api/inbox/skills?thread=<id>     → the same, and `project_skills`: the skills in that thread's project folder
  *   GET /api/inbox/skills?project=… (or session or folder) → `project_skills` for a New thread destination
  *   GET /api/inbox/skills/content?name=…  → { skill: { name, dir, path, content, truncated, humanOnly } }
- *       The same destination query limits content to that project's human-only skills.
+ *       A thread or New thread destination query limits content to that project's human-only skills.
  *   GET /api/inbox/skills/file?name=…     → one skill's SKILL.md for the person to read (inbox-skill-file.ts)
  *
  * The same discovery and the same answers as plan review's `/api/skills` and
@@ -394,17 +394,21 @@ export async function inboxSkillsRouteAsync(
   }
 
   const query = url.searchParams;
+  const thread = query.get("thread");
   const composeScoped = ["project", "session", "folder"].some((key) => query.has(key));
-  const composeRoot = () => options.composeRoot?.(query).catch(() => null) ?? Promise.resolve(null);
+  const scoped = thread !== null || composeScoped;
+  const scopeRoot = async () => composeScoped
+    ? (await options.composeRoot?.(query).catch(() => null)) ?? null
+    : perfPhase("skills", () => thread ? options.threadRoot?.(thread) ?? null : null);
   if (url.pathname === INBOX_SKILL_CONTENT_PATH) {
     try {
       const name = query.get("name") ?? "";
-      const repo = composeScoped ? await composeRoot() : null;
-      const skill = composeScoped
+      const repo = scoped ? await scopeRoot() : null;
+      const skill = scoped
         ? repo && !(await askFolders([repo])) ? await readReferenceSkillContentAsync(name, repo) : null
         : await readReferenceSkillContentAsync(name);
       return perfPhase("skills", () =>
-        noStore(skill && (!composeScoped || skill.humanOnly) ? Response.json({ skill }) : Response.json({ error: "Skill not found" }, { status: 404 })),
+        noStore(skill && (!scoped || skill.humanOnly) ? Response.json({ skill }) : Response.json({ error: "Skill not found" }, { status: 404 })),
       );
     } catch (err) {
       console.error(`[plannotator] Skill content failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -413,13 +417,12 @@ export async function inboxSkillsRouteAsync(
   }
 
   const switches = { codeReview: options.codeReview === true, routines: options.routines === true, swarm: options.swarm === true };
-  const thread = query.get("thread");
-  if (thread === null && !composeScoped) {
+  if (!scoped) {
     const own = await readGlobal();
     return perfPhase("skills", () => noStore(Response.json({ skills: mergeBuiltinSkills(switches, own) })));
   }
 
-  const root = composeScoped ? await composeRoot() : perfPhase("skills", () => (thread ? options.threadRoot?.(thread) ?? null : null));
+  const root = await scopeRoot();
   if (query.get("project_only") === "1") {
     let project: ReferenceSkill[] = [];
     try {

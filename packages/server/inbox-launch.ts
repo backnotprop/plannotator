@@ -3525,12 +3525,6 @@ ${result.text}`);
   };
 
   const api = {
-    /** A folder the window can start an agent in now, without launching or making a project. */
-    async skillFolder(folder: string): Promise<string | null> {
-      const read = await resolveFolderAnywhere(folder);
-      if (!read.ok || !read.value.ok || read.value.state !== "folder" || !read.value.start) return null;
-      return read.value.real;
-    },
     enabled,
     settingsState,
     /** The login shell read ahead (`warmLogin`), at most once: a no-op once read or while launch is off. */

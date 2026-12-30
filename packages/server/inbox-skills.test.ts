@@ -98,7 +98,7 @@ describe("GET /api/inbox/skills", () => {
   test("?thread=: the skills in that thread's project folder, where its agent runs (#3112)", async () => {
     const w = await setup();
     const project = join(w.root, "project");
-    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\n", "# Deploy\n");
+    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\ndisable-model-invocation: true\n", "# Deploy\n");
     const id = w.server.store.ensureProject({ name: "project", root: project }).id;
     const sent = w.server.store.sendMessage({ project_id: id, author: { kind: "agent", host: "claude-code", session: "ses_1", name: "Claude Code" }, body: "Ready?" });
     const answer = await w.get(`/api/inbox/skills?thread=${sent.message.thread_id}`);
@@ -109,6 +109,7 @@ describe("GET /api/inbox/skills", () => {
     expect(answer.body.skills.map((s: Json) => s.name)).not.toContain("deploy-notes");
     expect((await w.get("/api/inbox/skills")).body.project_skills).toBeUndefined();
     expect((await w.get("/api/inbox/skills?thread=msg_unknown")).body.project_skills).toEqual([]);
+    expect((await w.get(`/api/inbox/skills/content?thread=${sent.message.thread_id}&name=deploy-notes`)).body.skill.content).toBe("# Deploy");
   });
 
   test("a launch project's human-only instructions never come from a personal namesake", async () => {
@@ -138,6 +139,13 @@ describe("GET /api/inbox/skills", () => {
     expect((await w.get(`/api/inbox/skills/content?name=folder-skill&${scope}`, headers)).body.skill.content).toBe("# Folder notes.");
     expect((await w.get(`/api/inbox/skills?folder=~`, headers)).body.project_skills).toEqual([]);
     expect((await w.get(`/api/inbox/skills/content?name=home-skill&folder=~`, headers)).status).toBe(404);
+    const { body: { serverSession } } = await w.get('/api/inbox/health');
+    const switched = await fetch(`${w.base}/api/inbox/launch/settings`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false, serverSession }),
+    });
+    expect(switched.status).toBe(200);
+    expect((await w.get(`/api/inbox/skills?${scope}`, headers)).body.project_skills).toEqual([]);
+    expect((await w.get(`/api/inbox/skills/content?name=folder-skill&${scope}`, headers)).status).toBe(404);
     expect(w.server.store.listProjects()).toEqual([]);
   });
 

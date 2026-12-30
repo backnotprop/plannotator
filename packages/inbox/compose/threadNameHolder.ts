@@ -1,9 +1,11 @@
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
+import { machineOf } from '../inboxUrl';
 import { wordsMessage } from '../sendTargets';
 import { pinnedState, type PinnedState } from '../pins';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import type { ComposeJoined } from './composeResults';
+import { composeSkillSources } from './composeSkills';
 import { hostLabel, joinThreadKey } from './model';
 
 export const THREAD_NAME_TAKEN = 'Another open thread in this project has this name.';
@@ -36,7 +38,8 @@ export async function threadNameHolder(threadId: string): Promise<ThreadNameHold
  * the mentioned threads referenced. Its draft is done, as after a Send.
  */
 export async function replyToHolder(holder: ThreadNameHolder, message: { sendKey: string; words: string; sent: string; uploads: string[]; draftId: string | null }): Promise<ComposeJoined> {
-  const feedback = withSkillsBlock('', await inboxSkillsBlock([message.words], INBOX_REPLY_SKILL_AUDIENCE));
+  const skills = composeSkillSources(machineOf(holder.threadId), new URLSearchParams({ thread: holder.threadId }).toString());
+  const feedback = withSkillsBlock('', await inboxSkillsBlock([message.words], INBOX_REPLY_SKILL_AUDIENCE, skills));
   await inboxApi.reply(holder.messageId, {
     idempotency_key: joinThreadKey(message.sendKey),
     words: message.sent,

@@ -205,6 +205,14 @@ export function walkthroughMessage(words: string): string {
   return [words.trim(), 'Please walk me through this, using /review-walkthrough. Don\'t change any code.'].join('\n\n');
 }
 
+/** Skill invocations come from the person's words and the requested review, never from interpolated PR or diff text. */
+export function reviewSkillTexts(words: string, kind: ReviewKind, ask?: ReviewBoxRequest['ask'], feedback?: string): string[] {
+  if (kind === 'walkthrough') return [words, '/review-walkthrough'];
+  if (ask === 'picture_it') return [words, '/picture-it'];
+  if (kind === 'local' && localReviewAsk({ words, ask, feedback }) === 'comments') return [words];
+  return [words, '/review-curate'];
+}
+
 /** The thread's suggested name: "Review web-app: uncommitted on main". */
 export function localReviewName(changes: InboxReviewChanges, project: string | null, branch: string | null, base: string | null): string {
   const what = changes === 'uncommitted' ? 'uncommitted' : changes === 'last' ? 'last commit' : 'whole branch';

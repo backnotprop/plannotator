@@ -14,7 +14,7 @@ const FAR_READ_MS = 3_000;
 type CatalogAnswer = { skills?: unknown; project_skills?: unknown };
 
 /** One compose destination. Unlike reply's catalog, it never consults the thread pane or its cache. */
-function composeSkillSources(machine: string | null, scope: string): InboxSkillSources & { picker: () => Promise<SkillCatalogEntry[]> } {
+export function composeSkillSources(machine: string | null, scope: string): InboxSkillSources & { picker: () => Promise<SkillCatalogEntry[]> } {
   const query = new URLSearchParams(scope);
   const projectOnly = new URLSearchParams(query);
   projectOnly.set('project_only', '1');
@@ -26,12 +26,24 @@ function composeSkillSources(machine: string | null, scope: string): InboxSkillS
   const scopedRead = <T>(path: string, params: URLSearchParams) => getWithin<T>(
     inboxUrl(path, params.toString(), machine), machine ? Math.min(sendReadMs(), FAR_READ_MS) : sendReadMs(),
   );
+  const readCatalogs = async () => {
+    if (!scope) return { own: await ownSkills(), project: null };
+    if (machine) {
+      const [own, project] = await Promise.all([ownSkills(), scopedRead<CatalogAnswer>('/skills', projectOnly).catch(() => null)]);
+      return { own, project };
+    }
+    try {
+      const both = await scopedRead<CatalogAnswer>('/skills', query);
+      return { own: both, project: both };
+    } catch {
+      return { own: await ownSkills(), project: null };
+    }
+  };
   const read = async () => {
-    if (!scope) return normalizeSkillCatalog((await ownSkills())?.skills);
-    const [own, project] = machine
-      ? await Promise.all([ownSkills(), scopedRead<CatalogAnswer>('/skills', projectOnly).catch(() => null)])
-      : await scopedRead<CatalogAnswer>('/skills', query).then((answer) => [answer, answer] as const, async () => [await ownSkills(), null] as const);
-    const entries = normalizeSkillCatalog(own?.skills);
+    const { own, project } = await readCatalogs();
+    // Without the personal list we can't tell whether a project skill would shadow a personal one.
+    if (!Array.isArray(own?.skills)) return [];
+    const entries = normalizeSkillCatalog(own.skills);
     const names = new Set(entries.map(({ name }) => name));
     for (const entry of normalizeSkillCatalog(project?.project_skills)) {
       if (names.has(entry.name)) continue;
@@ -42,7 +54,7 @@ function composeSkillSources(machine: string | null, scope: string): InboxSkillS
     return entries;
   };
   const picker = () => (pending ??= read().then((entries) => {
-    cached = { entries, at: Date.now() };
+    cached = entries.length ? { entries, at: Date.now() } : undefined;
     return entries;
   }).finally(() => { pending = undefined; }));
 
@@ -86,5 +98,6 @@ export function useComposeSkills({ start, target, targetOn, machines, noTarget, 
   const key = scope.toString();
   // A session can change folders without changing its id. Let the owner resolve the new folder.
   const root = start?.project.root ?? target?.root ?? target?.project.root;
-  return useMemo(() => composeSkillSources(machine, key), [machine, key, root]);
+  const worktree = !start ? target?.worktree : undefined;
+  return useMemo(() => composeSkillSources(machine, key), [machine, key, root, worktree]);
 }

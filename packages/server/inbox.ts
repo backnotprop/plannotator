@@ -12615,7 +12615,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // An unregistered path is accepted only as a folder the window's picker could use.
           const caller = fromDeviceDoor.get(req);
           const window = caller ? caller.window : req.headers.get("sec-fetch-site") === "same-origin";
-          return folder && window ? launch.skillFolder(folder) : null;
+          return folder && window ? launch.pickedFolder(folder) : null;
         },
       });
       if (skills) return skills;
