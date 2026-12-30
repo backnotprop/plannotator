@@ -2,7 +2,7 @@
  * Ship it on a thread: the person approves and the agent gets it shipped (usually merged), whatever the thread is
  * about. `/ship` in the reply box (or at the start of New message's words) sends the agent `SHIP_IT_INSTRUCTION` as the
  * person's reply and sets `ship_it` on the root; the Inbox then reminds that session every `SHIP_IT_REMIND_MS` until it
- * says, with `thread_pulls` `ship`, that it shipped (`merged`: the thread is archived) or that it is stuck (the thread
+ * says, with `thread_pulls` `ship`, that it shipped (`merged`: the thread goes to Done) or that it is stuck (the thread
  * waits on the person). Server: packages/server/inbox-ship-it.ts. Every word an agent reads: inbox-ship-words.ts.
  * Pure, for the server, the window and the tests.
  */

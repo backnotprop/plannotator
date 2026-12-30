@@ -8,7 +8,8 @@
  *   same from the route below. Only `/ship` starts it: a reply saying "ship it" is a reply like any other.
  * - `started`: New message's `/ship`. The instruction rode the first message (inbox-compose.ts); only the record.
  * - `stop`: the foot's Stop. The record goes null and the shipping session is told it is off (`SHIP_IT_STOP_LINE`).
- * - `report`: the agent's `thread_pulls` `ship`: `merged` archives the thread (the record stays as its trace),
+ * - `report`: the agent's `thread_pulls` `ship`: `merged` moves the thread to Done as its `resolve_message` does (the
+ *   record stays as its trace), with its words as its message when it wrote none since the instruction;
  *   `stuck` gives it back to the person, `step` ends a stuck.
  * - The reminder: every `SHIP_IT_REMIND_MS` from the press, the last reminder or the person's last words, a reminder
  *   note (`SHIP_IT_REMINDER`) to the shipping session, as a reply wakes it. None while the one before waits
@@ -25,6 +26,7 @@ import { isInboxNote, type InboxListRow, type InboxMessage, type InboxShipIt, is
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { agentDone } from "./inbox-agent-done";
 import { shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { syncSection } from "./inbox-perf";
 
@@ -33,11 +35,11 @@ const TICK_MS = 30_000;
 export const SHIP_IT_ENDED_TEXT = "The agent's session ended.";
 export const SHIP_IT_NO_AGENT_TEXT = "No agent is attached to this thread.";
 
-type Store = Pick<InboxStore, "message" | "threadShipIt" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
-
 export interface InboxShipItDeps {
-  store: Store;
+  store: InboxStore;
   agents: InboxShipAgentDeps;
+  /** The session runs now, here or on a linked computer. */
+  live: (session: string) => boolean;
   now?: () => number;
 }
 
@@ -117,6 +119,12 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     if (who) store.tellShip(threadId, { body: SHIP_IT_STOP_LINE, to: who, ship_note: { ship: shipItNoteOf(threadId), kind: "stop" } });
   };
 
+  /** The session as it writes in this thread. */
+  const authorOf = (all: readonly InboxMessage[], shipIt: InboxShipIt, session: string) => {
+    const said = [...all].reverse().find((m) => m.author.kind === "agent" && m.author.session === session)?.author;
+    return said?.kind === "agent" ? said : { kind: "agent" as const, host: shipIt.agent.host, session, name: null };
+  };
+
   /**
    * The agent's `thread_pulls` `ship` in a Ship it thread: its answer, or null when the thread ships nothing here. Only
    * a session in the thread changes it. Stuck, its words are its question in the thread, so the thread comes back to
@@ -134,14 +142,18 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     if (kind === "merged") {
       store.setShipIt(threadId, { ...shipIt, stuck: null, shipped: { at, text } });
       shipping.delete(threadId);
-      if (root!.resolved_at === null) store.resolveThread(threadId, true, "agent");
-      return shipItAnswers.shipped;
+      // Archived by hand: it stays there, quietly.
+      if (root!.resolved_at !== null) return shipItAnswers.archived;
+      const all = messages(threadId);
+      const told = all.slice(all.findIndex((m) => m.id === shipIt.instruction_id) + 1).some((m) => m.author.kind === "agent" && m.author.session === session && store.questionsOf(m.id).length === 0);
+      const author = authorOf(all, shipIt, session);
+      if (!told) store.sendMessage({ project_id: root!.project_id, author, body: text.trim() || "Shipped.", reply_to: all.at(-1)?.id ?? threadId });
+      const done = agentDone(store, threadId, { session, host: author.host }, deps.live);
+      return ` Shipped. ${done.text}`;
     }
     if (kind === "stuck") {
       const all = messages(threadId);
-      const said = [...all].reverse().find((m) => m.author.kind === "agent" && m.author.session === session)?.author;
-      const author = said?.kind === "agent" ? said : { kind: "agent" as const, host: shipIt.agent.host, session, name: null };
-      if (!asking(all, session)) store.sendMessage({ project_id: root!.project_id, author, body: `:::question\n${text.trim() || "I'm stuck."}\n:::`, reply_to: all.at(-1)?.id ?? threadId });
+      if (!asking(all, session)) store.sendMessage({ project_id: root!.project_id, author: authorOf(all, shipIt, session), body: `:::question\n${text.trim() || "I'm stuck."}\n:::`, reply_to: all.at(-1)?.id ?? threadId });
       store.setShipIt(threadId, { ...shipIt, stuck: { at, text } });
       return shipItAnswers.stuck;
     }
