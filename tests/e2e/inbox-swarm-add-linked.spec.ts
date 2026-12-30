@@ -7,11 +7,14 @@
  *  1. Studio's thread, the status view's Add an agent: Laptop's Pi is listed with its computer; a pick shows it "not
  *     joined yet" on Laptop, and Laptop's Inbox wakes it once, with the join line for this thread. It joins from
  *     Laptop (what `plannotator inbox swarm join` sends there) and the status view shows it joined.
- *  2. Remove on its row: gone from the status view and from the ghost box's "to" list; "to everyone" leaves it out.
- *     The toast's Undo brings it back.
+ *  2. Remove on its row: gone from the status view; the ghost box's words, to everyone, leave it out. The toast's Undo
+ *     brings it back.
  *  3. Laptop stopped: Add an agent still offers Laptop's Codex; the pick shows it not joined yet and nothing is
  *     delivered; Laptop back, Codex is woken once.
- *  4. Add an agent's list stays under the thread's header with Laptop's newest agent first: that first row takes a press.
+ *  4. The ghost box's files, from Studio's window and then from Laptop's (the thread is Studio's): each reaches Studio's
+ *     agent as a path it reads and Laptop's as a command that saves the file there. Sent, a picture opens large over the
+ *     pane and a document in the thread's viewer, whose close goes back to the pane. Unsent, they are back after a reload.
+ *  5. Add an agent's list stays under the thread's header with Laptop's newest agent first: that first row takes a press.
  *
  * Pictures (1440×900, light) land in PLANNOTATOR_E2E_PROOF_DIR/swarm-add-linked/ (else .local/proof/swarm-add-linked/;
  * CI keeps .local/proof/ as the shard's artifact). Build the binary first (see inbox.spec.ts).
@@ -304,7 +307,7 @@ test('1. Add an agent on Laptop: listed with its computer, not joined yet, woken
   expect(errors).toEqual([]);
 });
 
-test('2. Remove: gone from the status view and the ghost box\'s "to"; "to everyone" leaves it out; Undo brings it back', async () => {
+test('2. Remove: gone from the status view; the ghost box, to everyone, leaves it out; Undo brings it back', async () => {
   test.setTimeout(180_000);
   await openStatus(thread);
   const row = page.locator(`[data-swarm-member="${FAR_PI.session}"]`);
@@ -321,7 +324,7 @@ test('2. Remove: gone from the status view and the ghost box\'s "to"; "to everyo
   await toast.getByRole('button', { name: /^Undo/ }).click();
   await expect.poll(async () => (await membersOn(studio, thread)).find((m) => m.session === FAR_PI.session)?.joined, { timeout: 20_000 }).toBe(true);
 
-  // Removed again, the ghost box: no Pi to pick, and "to everyone" goes to Studio's agent alone.
+  // Removed again, the ghost box writes to Studio's agent alone.
   await openStatus(thread);
   await page.locator(`[data-swarm-member="${FAR_PI.session}"]`).hover();
   await page.locator(`[data-swarm-remove="${FAR_PI.session}"]`).click();
@@ -332,11 +335,6 @@ test('2. Remove: gone from the status view and the ghost box\'s "to"; "to everyo
   await ghost.click();
   const pane = page.locator('[data-ghost-pane]');
   await expect(pane).toBeVisible();
-  await pane.locator('[data-ghost-to]').click();
-  await expect(pane.locator('[data-ghost-to-list]')).toBeVisible();
-  await expect(pane.locator('[data-ghost-to-row="Pi"]')).toHaveCount(0);
-  await pane.locator('[data-ghost-to-row=""] button').first().click();
-  await expect(pane.locator('[data-ghost-to]')).toContainText('everyone');
   await pane.locator('[data-ghost-input]').fill('Keep every price in cents.');
   await pane.locator('[data-ghost-send]').click();
   await expect
@@ -384,7 +382,75 @@ test('3. Laptop stopped: Add an agent still offers its Codex, the add waits; Lap
   expect(errors).toEqual([]);
 });
 
-test('4. Add an agent: the list never opens under the thread header; its first row is pressable whichever agent is first', async () => {
+test("4. The ghost box's files reach every agent, from Studio's window and from Laptop's; they open from the message", async () => {
+  test.setTimeout(240_000);
+  farPi.start();
+  const claude = pollers.find((poller) => poller.agent.session === CLAUDE.session)!;
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000020000000308060000009d74c6e10000000d49444154789c636060000000040001f61738550000000049454e44ae426082', 'hex');
+  const pane = page.locator('[data-ghost-pane]');
+  const openPane = async (m: Machine) => {
+    await page.goto(`${m.url}#thread=${thread}`);
+    await expect(page.locator('[data-ghost-button]')).toBeVisible({ timeout: 30_000 });
+    if (!(await pane.isVisible())) await page.locator('[data-ghost-button]').click();
+    await expect(pane.locator('[data-ghost-box]')).toBeVisible();
+  };
+  for (const m of [studio, laptop]) {
+    await openPane(m);
+    const words = `The rates to use, from ${m.name}.`;
+    const rates = `# Rates\n\nWritten on ${m.name}.\n`;
+    const picture = Buffer.concat([png, Buffer.from(m.name)]);
+    await pane.locator('[data-ghost-input]').fill(words);
+    await page.locator('[data-ghost-attach]').setInputFiles([
+      { name: 'berths.png', mimeType: 'image/png', buffer: picture },
+      { name: 'rates.md', mimeType: 'text/markdown', buffer: Buffer.from(rates) },
+    ]);
+    await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(2, { timeout: 20_000 });
+    // Not sent: a reload keeps the words and the files.
+    await page.reload();
+    await openPane(m);
+    await expect(pane.locator('[data-ghost-input]')).toHaveValue(words);
+    await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(2);
+    await pane.locator('[data-ghost-send]').click();
+    await expect(pane.locator('[data-compose-file]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(pane.locator('[data-ghost-input]')).toHaveValue('');
+
+    const said = (await read<{ ghost: { id: string; body: string; attachments?: { name: string; path: string }[]; tags?: { session: string }[] }[] }>(studio, `/api/inbox/threads/${thread}/swarm`)).ghost.find((one) => one.body === words)!;
+    expect(said.attachments?.map((file) => file.name)).toEqual(['berths.png', 'rates.md']);
+    const here = await claude.wake(said.id);
+    for (const [i, bytes] of [picture, Buffer.from(rates)].entries()) {
+      expect(here.body).toContain(said.attachments![i]!.path);
+      expect(readFileSync(said.attachments![i]!.path).equals(bytes)).toBe(true);
+    }
+    // Studio's paths mean nothing on Laptop: its agent is handed a command for each, which saves the file there.
+    const far = await farPi.wake(said.id);
+    expect(far.body).not.toContain(said.attachments![1]!.path);
+    const fetches = [...far.body.matchAll(/plannotator inbox call fetch_file '([^']+)'/g)].map((match) => match[1]!);
+    expect(fetches).toHaveLength(2);
+    for (const [i, bytes] of [picture, Buffer.from(rates)].entries()) {
+      const fetched = cli(laptop, 'call', 'fetch_file', '--session', FAR_PI.session, fetches[i]!);
+      expect(fetched.status, fetched.err).toBe(0);
+      expect(readFileSync((JSON.parse(fetched.out) as { path: string }).path).equals(bytes)).toBe(true);
+    }
+
+    const message = pane.locator(`[data-ghost-message="${said.id}"]`);
+    await message.getByRole('button', { name: 'Open berths.png' }).click();
+    await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await message.locator('[data-attachment-name="rates.md"]').click();
+    const file = page.locator('[data-attachment-pane]');
+    await expect(file).toContainText(`Written on ${m.name}.`, { timeout: 20_000 });
+    await file.getByRole('button', { name: /^Close / }).click();
+    await expect(file).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await settled();
+    await page.screenshot({ path: join(shots, `04-ghost-files-from-${m.name.toLowerCase()}.png`) });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('5. Add an agent: the list never opens under the thread header; its first row is pressable whichever agent is first', async () => {
   test.setTimeout(240_000);
   // Laptop's Claude Code in a new project, started last: first in the list (the owner's agent group, the newest first).
   const fern = scratchProject(join(laptop.root, 'code'), 'fern-api');

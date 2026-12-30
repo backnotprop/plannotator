@@ -5,7 +5,8 @@
  *
  * The failures these guard: a `say` to an away computer refused instead of held; a held `say` written twice when
  * its answer was lost and it was sent again; a far join forgotten after the asking Inbox restarts, so `say` without
- * `--thread` fails there; a far member handed a ghost message as the person's reply.
+ * `--thread` fails there; a far member handed a ghost message as the person's reply; a far member told the thread's
+ * computer's path of a file the person sent, which it cannot read.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,6 +22,9 @@ import type { OutboxEntry } from "./inbox-outbox";
 import { createSwarmFarJoins, holdSwarmSay } from "./inbox-swarm-far";
 import { farSwarmAnswer, swarmRoute, type SwarmRouteContext } from "./inbox-swarm-route";
 import { swarmWakeOf } from "./inbox-swarm-wake";
+import { sayAsPerson } from "./inbox-swarm-say";
+import { inboxAgentFetchCommand } from "./inbox-agent-files";
+import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -199,6 +203,20 @@ test("a far member is handed a ghost message once, as a notice its computer keep
   // Only the person's own words there say whose they are: those start an agent that computer started.
   tags.onPersonMessage(saySwarm(a.store, a.thread, null, "Keep it small.").message);
   expect(writes.map((w) => w.body.whose)).toEqual([undefined, { by: "person" }]);
+});
+
+test("a far member that joins later reads the command that fetches a file the person sent, never the thread's computer's path; a member here reads the path", async () => {
+  const a = threadComputer();
+  const upload = await receiveInboxUpload(a.store.dir, "rates.md", new Blob(["# Rates"]).stream(), { at: new Date().toISOString() });
+  await sayAsPerson(a.store, a.thread, { text: "Use these.", uploads: [upload.upload_id] }, "key-1");
+  const [said] = a.store.ghostMessages(a.store.swarmOf(a.thread)!.ghost_id!);
+  const file = said!.attachments![0]!;
+  const b = askingComputer(temp(), a, () => true);
+  const far = String((await run(b.ctx, { action: "join", thread: a.thread, by: FAR_PI })).json.text);
+  expect(far).toContain(inboxAgentFetchCommand(said!.id, file.id));
+  expect(far).not.toContain(file.path);
+  const here = String((await run(a.ctx, { action: "join", thread: a.thread, by: AGENT })).json.text);
+  expect(here).toContain(`Attached: rates.md (${file.path})`);
 });
 
 test("a linked computer cannot act as a session that is not its own: a local member, another computer's, or one known elsewhere", () => {

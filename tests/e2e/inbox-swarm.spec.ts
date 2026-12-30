@@ -339,7 +339,6 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   // Looked at: the count is none on the next read too.
   await expect.poll(async () => (await read<{ swarm: { ghost_unread?: number } }>(`/api/inbox/threads/${threadId}/swarm`)).swarm.ghost_unread ?? 0).toBe(0);
 
-  await expect(pane.locator('[data-ghost-to]')).toContainText('everyone');
   await pane.locator('[data-ghost-input]').fill('Keep every amount in cents, and list the refunds in the thread when you are done.');
   await pane.locator('[data-ghost-send]').click();
   await expect(pane.locator('[data-ghost-message]')).toHaveCount(3);

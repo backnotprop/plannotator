@@ -8,12 +8,13 @@
 
 import { agentAnswersTo, freeAgentName, renamedAgent, withEntering } from "./agent-names";
 import { sessionsMeant } from "./thread-agents";
-import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxAttachment, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
 import { inboxMessageStartsSwarm, inboxStartCalledOff } from "./swarm-start";
 import { swarmOpenAsks } from "./swarm-asks";
+import { inboxAttachedLines } from "./uploads";
 import { convertedSwarmWaiting } from "./swarm-convert-members";
 
 /** Who runs the command: its session, and, through a linked computer's door, that computer. */
@@ -100,6 +101,12 @@ function onSwarm(store: InboxStore, threadId: string): InboxSwarmRecord {
   if (!swarm) throw refuse("not_a_swarm", SWARM_WORDS.notSwarm(threadId));
   if (!swarm.on) throw refuse("swarm_off", SWARM_WORDS.turnedOff(threadId));
   return swarm;
+}
+
+/** The ghost thread of a swarm that is on (refused otherwise). */
+export function ghostThreadOf(store: InboxStore, threadId: string): string {
+  const { ghost_id } = onSwarm(store, threadId);
+  return ghost_id && store.message(ghost_id) ? ghost_id : startSwarm(store, threadId).ghost_id!;
 }
 
 /** Start (or turn back on) the swarm of `threadId`, with its ghost thread. `converted`: Make this a swarm's (no plan step). */
@@ -322,12 +329,13 @@ const tagOfMember = (m: InboxSwarmMember): InboxTag => ({ host: m.host, session:
 
 /**
  * `swarm say` (an agent, `from` its session) or the ghost pane's box (the person, `from` null): words in the ghost
- * thread for every other member, or the one `to` names. Delivered only to members (store.ts `pendingFor`).
+ * thread for every other member, or the one `to` names. Delivered only to members (store.ts `pendingFor`). Only the
+ * person's carries files (`attachments`), alone or with words. `key`: sent again after a lost answer, written once.
  */
-export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null): { message: InboxMessage; to: string | null; alone: boolean } {
+export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null, attachments: InboxAttachment[] = []): { message: InboxMessage; to: string | null; alone: boolean } {
   const swarm = onSwarm(store, threadId);
   const words = text.trim();
-  if (!words) throw refuse("validation_error", SWARM_WORDS.emptySay);
+  if (!words && attachments.length === 0) throw refuse("validation_error", SWARM_WORDS.emptySay);
   if (words.length > SWARM_SAY_MAX) throw refuse("validation_error", SWARM_WORDS.tooLong);
   const me = from ? memberOf(store, swarm, from.session) : null;
   // "To everyone" is the members the person has not removed.
@@ -341,12 +349,11 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
     if (!one) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(to, others.map((m) => m.name)));
     targets = [one];
   }
-  const ghost = swarm.ghost_id && store.message(swarm.ghost_id) ? swarm.ghost_id : startSwarm(store, threadId).ghost_id!;
+  const ghost = ghostThreadOf(store, threadId);
   const author: InboxMessage["author"] = from
     ? { kind: "agent", host: from.host ?? me!.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
     : { kind: "person" };
-  // `key`: a held say from a linked computer (inbox-swarm-far.ts), written once however often it is sent.
-  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null);
+  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), key, attachments);
   return { message, to: to ? targets[0]!.name : null, alone: targets.length === 0 };
 }
 
@@ -458,7 +465,8 @@ export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxTh
     const from = m.author.kind === "agent" ? (m.author.name ?? inboxAgentName(m.author)) : "The person";
     const to = (m.tags ?? []).length === 1 ? (m.tags![0]!.name ?? "one member") : "everyone";
     const body = m.body.length > JOIN_GHOST_CHARS ? `${m.body.slice(0, JOIN_GHOST_CHARS)}…` : m.body;
-    return `- ${from} to ${to}, ${ago(m.created_at, now)}: ${body.replace(/\s*\n\s*/g, " ")}`;
+    const files = inboxAttachedLines(m);
+    return `- ${from} to ${to}, ${ago(m.created_at, now)}: ${body.replace(/\s*\n\s*/g, " ")}${files ? `\n${files}` : ""}`;
   });
   return [
     SWARM_WORDS.joined(name, threadId, again),

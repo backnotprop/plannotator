@@ -349,6 +349,12 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     return hit;
   };
 
+  const ghostFilesOf = async (threadId: string) => {
+    const ghost = store.swarmOf(threadId)?.ghost_id;
+    const sent = ghost ? store.threadAttachments(ghost) : [];
+    return sent.length > 0 ? { ghost_files: await Promise.all(sent.map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) }))) } : {};
+  };
+
   /** Answers a request on one of these routes, or null when the path is not one of them. */
   return async function handle(req: Request, url: URL): Promise<Response | null> {
     const path = url.pathname;
@@ -372,6 +378,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) })))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        // The person's files in a swarm's ghost thread, opened from its pane: files of the thread's viewer, in none of its lists (additive).
+        ...(await ghostFilesOf(threadId)),
         annotations: comments.pending,
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
         earlier_annotations: comments.earlier,
