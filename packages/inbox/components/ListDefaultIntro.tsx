@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import type { InboxListGroupId, InboxListRow, InboxListSection, InboxRankedThread } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { RowMarksScope } from '../letterMarks';
-import { introGroups, introRows, type IntroTab } from '../listDefaultIntro';
+import { introFills, introGroups, introRows, type IntroTab } from '../listDefaultIntro';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
 import { listLookClasses, useListLook } from '../listLook';
 import type { ListView } from '../listView';
@@ -49,15 +49,17 @@ interface DialogProps {
   phone: boolean;
   view: ListView;
   sections: readonly InboxListSection[];
+  /** The rows of `sections` the whole Inbox's list draws. */
+  whole: (sections: readonly InboxListSection[]) => InboxListSection[];
   ranking?: readonly InboxRankedThread[];
   names: ReadonlyMap<string, string>;
   onPick: (view: Choice) => void;
   onClose: () => void;
 }
 
-export function ListDefaultIntro({ phone, view, sections: live, ranking, names, onPick, onClose }: DialogProps) {
+export function ListDefaultIntro({ phone, view, sections: live, whole, ranking, names, onPick, onClose }: DialogProps) {
   // The threads as the dialog opened, so nothing moves in the pictures while it is read.
-  const [sections] = useState(live);
+  const [sections] = useState(() => whole(live));
   const [now] = useState(() => Date.now());
   const [look] = useListLook();
   const [pick, setPick] = useState<Choice>(view === 'smart' ? 'smart' : 'list');
@@ -209,11 +211,11 @@ interface RevealInput extends RevealAt, Omit<DialogProps, 'onPick' | 'onClose'> 
 }
 
 /** Registered with the line (reveal.ts `useLineReveal`), at the "themes" dialog's moment: 15 s into the page. */
-export function useListDefaultIntro({ due, listLoaded, firstRun, setView, phone, view, sections, ranking, names, ...at }: RevealInput) {
-  const reveal = useLineReveal({ id: 'list_default', due, ...at, leaveCounts: () => false, atOnce: true, mayClaim: (pageAge) => soonMayClaim({ listLoaded, firstRun }, pageAge), holds: () => true });
+export function useListDefaultIntro({ due, listLoaded, firstRun, setView, phone, view, sections, whole, ranking, names, ...at }: RevealInput) {
+  const reveal = useLineReveal({ id: 'list_default', due, ...at, leaveCounts: () => false, atOnce: true, mayClaim: (pageAge) => soonMayClaim({ listLoaded, firstRun }, pageAge) && introFills(whole(sections)), holds: () => true });
   const onPick = (next: Choice) => {
     if (next !== view) setView(next);
     reveal.close();
   };
-  return { stage: reveal.stage, dialog: reveal.stage === 'open' ? <ListDefaultIntro {...{ phone, view, sections, ranking, names, onPick }} onClose={reveal.close} /> : null };
+  return { stage: reveal.stage, dialog: reveal.stage === 'open' ? <ListDefaultIntro {...{ phone, view, sections, whole, ranking, names, onPick }} onClose={reveal.close} /> : null };
 }

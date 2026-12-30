@@ -579,6 +579,8 @@ test("the list's new default is everyone's first dialog, on a first day too, sho
   expect(await w.next()).not.toBe("list_default");
   const few = await world({ listDefault: "open", threads: 2, config: { inboxSnoozeIntro: { firstUseAt: new Date(Date.now() - 4 * DAY).toISOString() } } });
   expect(await few.next()).toBe("snooze");
+  const reviewOnly = await world({ listDefault: "open", threads: 3, config: { inboxReviewOnly: true } });
+  expect(await reviewOnly.next()).not.toBe("list_default");
 });
 
 test("Simple list's dialogs and Priority's are retired: never offered, and an older page's claim shows none", async () => {

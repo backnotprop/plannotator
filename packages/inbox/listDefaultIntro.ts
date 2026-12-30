@@ -20,6 +20,9 @@ export interface IntroRow {
 /** More rows than the picture has room for. */
 const ROWS = 12;
 
+/** Rows enough for the pictures to show the person's list. */
+export const introFills = (sections: readonly InboxListSection[]): boolean => introRows(sections, 'all', undefined, 0).length >= 3;
+
 export function introRows(sections: readonly InboxListSection[], tab: IntroTab, ranking: readonly InboxRankedThread[] | undefined, now: number): IntroRow[] {
   if (tab === 'done') return doneRowsOf(sections).slice(0, ROWS).map((row) => ({ row, drawn: row.section }));
   const newest = (from: readonly InboxListSection[], key: (row: InboxListRow) => string, keep: (row: InboxListRow) => boolean) =>

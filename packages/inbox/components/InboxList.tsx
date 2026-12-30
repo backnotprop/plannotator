@@ -771,7 +771,7 @@ export function InboxList(props: InboxListProps) {
   const opensLanded = useOpensLanded(asGroups, sections, groups.open);
   useStraightInShow(() => (opensLanded(), void (asAgents && setShows((n) => n + 1))));
   const showNew = () => {
-    opensLanded();
+    if (asGroups) groups.open(props.notice?.lands?.() ?? []);
     mount.showNew();
     if (asAgents) setShows((n) => n + 1);
     props.onShowNew();

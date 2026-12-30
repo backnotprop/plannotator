@@ -225,9 +225,11 @@ test('Smart groups: from the menu, on All only, in one project, beside a thread,
   await agent.close();
   const show = page.locator('[data-inbox-notice]');
   await expect(show).toBeVisible({ timeout: 20_000 });
-  await show.click();
+  await show.focus();
+  await page.keyboard.press('Enter');
   await expect(group(page, 'new').locator('.ib-band')).toHaveAttribute('aria-expanded', 'true');
   await expect(group(page, 'new').getByText('Size guide in centimetres').first()).toBeVisible();
+  await expect(page.locator('.ib-lbody :focus')).toContainText('Size guide in centimetres');
 
   await page.locator(`.ib-lbody [data-thread-id="${w.ids['Loyalty points at checkout']}"]`).first().click();
   await expect(page.locator('.ib-pbody')).toBeVisible();

@@ -6,7 +6,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { ListSort } from './listView';
@@ -16,6 +16,7 @@ const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as 
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { LIST_VIEW_COOKIE, resetListViewForTests } = await import('./listView');
 const { heldNotice } = await import('./held');
+const { landsIn } = await import('./smartGroups');
 const { resetListGroupsForTests } = await import('./listGroups');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
@@ -71,6 +72,8 @@ const ORDER: InboxSectionId[] = ['waiting', 'new', 'quiet'];
 const sections = (rows: InboxListRow[]): InboxListSection[] => ORDER.map((id) => ({ id, label: id, threads: rows.filter((r) => r.section === id) }));
 const START = [row('t_wait', 'waiting', OLD), row('t_new', 'new', OLD), row('t_quiet', 'quiet', OLD)];
 
+/** The rows drawn in the commit Show makes, where App picks the row the focus goes to. */
+let drawnWithShow: string[] = [];
 let arrive: (row: InboxListRow) => void = () => {};
 let sortBy: (sort: ListSort) => void = () => {};
 function Held() {
@@ -80,10 +83,13 @@ function Held() {
   arrive = (next) => act(() => setLatest((was) => sections([...was.flatMap((s) => s.threads), next])));
   sortBy = (next) => act(() => setSort(next));
   const held = heldNotice(shown, latest);
+  useLayoutEffect(() => {
+    if (shown === latest) drawnWithShow = [...host.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
+  }, [shown]);
   return (
     <SidebarProvider>
       <div className="pn-inbox">
-        <InboxList title="Inbox" path={null} sections={shown} filtered={false} narrow={false} selectedThreadId={null} sort={sort} notice={held.text ? { count: held.count, project: held.project ?? null } : null} onShowNew={() => setShown(latest)} onOpen={() => {}} />
+        <InboxList title="Inbox" path={null} sections={shown} filtered={false} narrow={false} selectedThreadId={null} sort={sort} notice={held.text ? { count: held.count, project: held.project ?? null, lands: () => landsIn(shown, latest) } : null} onShowNew={() => setShown(latest)} onOpen={() => {}} />
       </div>
     </SidebarProvider>
   );
@@ -115,5 +121,5 @@ test.skipIf(!hasDom)('Show opens the closed group its rows land in, and no other
   expect(bands()).toEqual(['waiting:closed', 'new:closed', 'quiet:closed']);
   press('[data-inbox-notice]');
   expect(bands()).toEqual(['waiting:closed', 'new:open', 'quiet:closed']);
-  expect(host.querySelector('[data-thread-id="t_late"]')).not.toBeNull();
+  expect(drawnWithShow).toContain('t_late');
 });

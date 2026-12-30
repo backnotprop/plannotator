@@ -18,9 +18,10 @@ export function landsIn(before: readonly InboxListSection[], after: readonly Inb
 }
 
 /**
- * Show opens the closed groups its rows land in (the owner, 2026-11-08: "I want it to open up whatever groups they
- * appear in"), and so does an arrival that comes straight in. Returns what both call as they take the news; the
- * commit that draws it opens the groups before the paint.
+ * An arrival that comes straight in opens the closed groups its rows land in, as Show does (the owner, 2026-11-08: "I
+ * want it to open up whatever groups they appear in"). Returns what the arrival calls as it is taken; the commit that
+ * draws it opens the groups before the paint. Show opens them with its press (`ListNotice.lands`): the focus goes to
+ * the first row it brought in, which must be drawn by then.
  */
 export function useOpensLanded(on: boolean, sections: readonly InboxListSection[], open: (ids: readonly InboxListGroupId[]) => void): () => void {
   const drawn = useRef(sections);
