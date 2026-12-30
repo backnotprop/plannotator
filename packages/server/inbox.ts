@@ -10444,13 +10444,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const pressedInWindow = (req: Request, body: Record<string, unknown>): boolean => ((door) => (door ? door.platform === MACHINE_PLATFORM && door.window : isWindowRequest(req, body, serverSession)))(fromDeviceDoor.get(req));
   const moveThreads = createInboxMove({ store, serverSession, readBody, json, fromWindow: pressedInWindow, changed: placesChanged });
+  const agentHere = (session: string) => coordinatorAgents().find((agent) => agent.session === session);
   const agentTicks = createAgentInboxes({
     store,
     serverSession,
     readBody,
     json,
     fromWindow: pressedInWindow,
-    seen: (session) => (coordinatorList(new Set()).agents.find((agent) => agent.session === session)?.inboxes as InboxBoxId[] | undefined) ?? null,
+    seen: (session) => (agentHere(session)?.inboxes as InboxBoxId[] | undefined) ?? null,
     changed: placesChanged,
   });
   const agentJoins = createInboxJoin({
@@ -10459,6 +10460,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     fromDoor: (req) => fromDeviceDoor.has(req),
     projectAt: async (folder) => store.projectByRoot((await projectRoots.resolve(folder)).root)?.id ?? null,
+    listed: (session) => !!agentHere(session),
     changed: placesChanged,
   });
   const combine = createInboxCombine({

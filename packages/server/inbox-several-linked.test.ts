@@ -261,18 +261,22 @@ test("an agent is told once that its thread moved, by its own computer, on its n
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { agent_session: session, ...args } } }),
     });
     const text = await response.text();
-    return (JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!) as Json).result.content.map((part: Json) => part.text).join("\n") as string;
+    return (JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!) as Json).result as Json;
   };
-  const told = (text: string) => {
+  // An agent may be shown the words or the data alone: each says it, and the data without the sentence.
+  const told = (result: Json) => {
+    const text = result.content.map((part: Json) => part.text).join("\n") as string;
     expect(text).toContain("msg_");
-    return /The person moved this thread[^\n]*/.exec(text)?.[0] ?? null;
+    const said = [...text.matchAll(/The person moved this thread to their "(.*?)" Inbox[^\n]*/g)];
+    expect([said.length < 2, said[0]?.[1], JSON.stringify(result.structuredContent)]).toEqual([true, result.structuredContent.person_moved_thread_to_inbox, expect.not.stringContaining("The person moved")]);
+    return said[0]?.[0] ?? null;
   };
   const id = thread(b.store, "ses_t1", FIRST);
   const project_id = b.store.message(id)!.project_id;
   // An agent of A in B's thread.
   b.store.sendMessage({ project_id, author: { kind: "agent", host: "claude-code", session: "ses_far", name: "A's", machine: onA } as never, reply_to: id, body: "From A." });
   await waitFor("the thread on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
-  const read = async (one: World, session: string) => told(await tool(one, session, "read_thread", { thread_id: id }));
+  const read = async (one: World, session: string, more: Json = {}) => told(await tool(one, session, "read_thread", { thread_id: id, ...more }));
   const send = async (one: World, session: string) => told(await tool(one, session, "send_message", { reply_to: id, body: "Going on.", project_path: b.store.dir, agent_host: "claude-code" }));
   let after: string | null = null;
   const move = async (inbox: InboxBoxId, name: string) => {
@@ -293,7 +297,7 @@ test("an agent is told once that its thread moved, by its own computer, on its n
   expect([await read(a, "ses_far"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([line("Home"), null, null]);
   await move(WORK, "move-tell-3");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-3"), 15_000);
-  expect([await read(b, "ses_t1"), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
+  expect([await read(b, "ses_t1", { format: "full" }), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
   await move(HOME, "move-tell-4");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-4"), 15_000);
   await undo("move-tell-4", "undo-tell-4");

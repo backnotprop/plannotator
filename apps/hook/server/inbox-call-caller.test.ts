@@ -42,6 +42,19 @@ test("a shell Antigravity's agent runs is its conversation; another agent starte
   expect(inboxHostSessionFromEnv(agy)).toBeNull();
 });
 
+test("a shell Claude Code runs without the mod is the session its MCP server sends as; another agent started from it is not", () => {
+  const id = "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b";
+  const shell = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_CHILD_SESSION: "1", CLAUDE_CODE_SESSION_ID: id };
+  const claude = { host: "claude-code", session: id, name: "Claude Code" };
+  expect([caller(null, shell), caller(id, shell)]).toEqual([claude, claude]);
+  // The id its server kept over a /clear.
+  expect(caller("ses-before", shell)).toEqual({ session: "ses-before" });
+  expect(caller(null, { ...shell, PLANNOTATOR_SESSION_TAG: "claude-code:ses-ops" })).toMatchObject({ session: "ses-ops" });
+  for (const marker of ["GEMINI_CLI", "OPENCODE", "VIBE_SESSION", "ANTIGRAVITY_CONVERSATION_ID"]) expect(caller(null, { ...shell, [marker]: id })).toBeNull();
+  // The MCP server of an agent started there inherits all of it.
+  expect(inboxHostSessionFromEnv(shell)).toBeNull();
+});
+
 /**
  * An agent's own shell that names no session (Gemini CLI, Copilot CLI, Cursor, OpenCode or Claude Code without a
  * session variable): `inbox call` writes as that agent, by name, so the window never takes its post for a script's

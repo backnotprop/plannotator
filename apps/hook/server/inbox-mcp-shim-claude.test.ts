@@ -28,8 +28,8 @@ afterEach(() => {
 
 type Args = Record<string, unknown>;
 
-/** One shim process's life: `initialize` as `clientName`, then each call; the arguments each call reached the Inbox with. */
-async function shimSends(env: Record<string, string | undefined>, clientName: string, calls: Args[]): Promise<Args[]> {
+/** One shim process's life: `initialize` as `clientName` (`stateless`: none, and every message names it), then each call; the arguments each call reached the Inbox with. */
+async function shimSends(env: Record<string, string | undefined>, clientName: string, calls: Args[], stateless = false): Promise<Args[]> {
   const reached: Args[] = [];
   const fake = Bun.serve({
     hostname: "127.0.0.1",
@@ -44,10 +44,14 @@ async function shimSends(env: Record<string, string | undefined>, clientName: st
   cleanups.push(() => fake.stop(true));
   const dataDir = mkdtempSync(join(tmpdir(), "shim-claude-"));
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
-  const lines = [
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: clientName, version: "2.1.358" } };
+  const opening = stateless ? [{ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } }] : [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: clientName, version: "2.1.323" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
-    ...calls.map((args, index) => ({ jsonrpc: "2.0", id: index + 2, method: "tools/call", params: { name: "send_message", arguments: args } })),
+  ];
+  const lines = [
+    ...opening,
+    ...calls.map((args, index) => ({ jsonrpc: "2.0", id: index + 2, method: "tools/call", params: { name: "send_message", arguments: args, ...(stateless ? { _meta } : {}) } })),
   ];
   // One line at a time, as a client waits for `initialize`'s answer before it calls a tool.
   const input = new ReadableStream<Uint8Array>({
@@ -83,6 +87,13 @@ describe("plannotator inbox mcp under Claude Code (#3309)", () => {
     // Claude Code started the server again (a reconnect): a new process, the same session.
     const reconnected = await shimSends(CLAUDE_MCP_ENV, "claude-code", [{ body: "third", reply_to: "msg_03" }]);
     expect([...first, ...reconnected].map(author)).toEqual([MOD_AUTHOR, MOD_AUTHOR, MOD_AUTHOR]);
+  });
+
+  test("a Claude Code that sends no initialize (2.1.358) is that session too", async () => {
+    const [claude] = await shimSends(CLAUDE_MCP_ENV, "claude-code", [{ body: "a", reply_to: "msg_01" }], true);
+    expect(author(claude!)).toEqual(MOD_AUTHOR);
+    const [other] = await shimSends(CLAUDE_MCP_ENV, "gemini-cli-mcp-client", [{ body: "b", reply_to: "msg_01" }], true);
+    expect(other!.agent_session).toMatch(/^ses_/);
   });
 
   test("two Claude Code sessions in one project stay two", async () => {

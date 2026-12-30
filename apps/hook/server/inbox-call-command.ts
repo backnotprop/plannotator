@@ -20,7 +20,7 @@
  *    thread: T3 runs Claude through the Agent SDK, where the mod and its tag
  *    are off. Beside anything else it is ambiguous, as below.
  *  - Else Antigravity's conversation, in a shell with no other agent's session
- *    or marker (`inboxShellSessionFromEnv`).
+ *    or marker, and Claude Code's own session the same way (`inboxShellSessionFromEnv`).
  *  - Else none, as a raw MCP client: not a fresh id per process, which would
  *    make every call a stranger with no threads or cards of its own.
  * The JSON cannot name a session. A script must never write as another agent
@@ -147,6 +147,8 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
       named.push(shell);
       variables.push("ANTIGRAVITY_CONVERSATION_ID");
     }
+    // Its MCP server keeps the id it started with after /clear, so a --session is not held against this one.
+    if (shell?.host === "claude-code" && (flag === null || parseInboxSessionRef(flag)?.session === shell.session)) named.push(shell);
   }
   const sessionless = SESSIONLESS_HOSTS.filter(({ variable, host }) => env[variable] && !named.some((other) => other.host === host)).filter(
     (entry, index, all) => all.findIndex((other) => (other.host ?? other.name) === (entry.host ?? entry.name)) === index,

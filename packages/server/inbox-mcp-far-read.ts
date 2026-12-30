@@ -10,6 +10,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_WORDS, farAnswerCleaned, farThreadReadText, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
 import { farReadForCloud } from "./inbox-far-cloud-read";
 import { inboxFullReadAuthor } from "./inbox-mcp-read";
+import type { MovedThreadTold } from "./inbox-moved-line";
 import type { HeldFarReply } from "./inbox-mcp-far-reply";
 import { ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import type { FarFilePiece } from "./inbox-machine-agent-piece";
@@ -80,7 +81,7 @@ function heldText(held: readonly HeldFarReply[]): string {
 }
 
 /** The far read, or null when it is not one (the caller reads here, and says "No thread …" as before). */
-export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk & { agent_session?: string }, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer, shownTo: (machine: string, ids: readonly string[]) => void = () => {}, movedLine: (threadId: string) => string | null = () => null): Promise<ToolResult | null> {
+export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk & { agent_session?: string }, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer, shownTo: (machine: string, ids: readonly string[]) => void = () => {}, movedOf: (threadId: string) => MovedThreadTold = () => ({ text: "", fields: {} })): Promise<ToolResult | null> {
   if (!context.readOnMachine || !farCandidate(context.store, input)) return null;
   const session = input.agent_session?.trim();
   const heldOf = (...ids: (string | undefined)[]) => (session ? (context.heldFarReplies?.(ids.filter((id): id is string => !!id), session) ?? []) : []);
@@ -101,8 +102,7 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const answer = context.noLocalReads ? await farReadForCloud(cleaned, context.readOnMachine) : cleaned;
   const url = `${context.baseUrl()}#thread=${answer.thread_id}`;
   const where = { id: machine, name: far.name };
-  const line = movedLine(answer.thread_id);
-  const moved = line ? `\n${line}` : "";
+  const moved = movedOf(answer.thread_id);
   const held = heldOf(answer.thread_id, input.message_id);
   const waits = held.filter((reply) => !reply.failed);
   const lost = held.filter((reply) => reply.failed);
@@ -119,8 +119,8 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     shownTo(machine, idsOf(full.messages.map((m) => m.id)));
     const subject = typeof thread.subject === "string" ? thread.subject.replace(/\s+/g, " ").trim() : "";
     return ok(
-      `${FAR_READ_WORDS.on(machineNameWords(far.name))} Thread ${answer.thread_id}${subject ? ` (${subject})` : ""}: ${n} message${n === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved}${heldText(held)}`,
-      { thread, url, machine: where, ...waiting },
+      `${FAR_READ_WORDS.on(machineNameWords(far.name))} Thread ${answer.thread_id}${subject ? ` (${subject})` : ""}: ${n} message${n === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved.text}${heldText(held)}`,
+      { thread, url, machine: where, ...waiting, ...moved.fields },
     );
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
@@ -128,5 +128,5 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const whole = idsOf(answer.whole);
   // A one-line preview is no read: it would tell that computer the agent has words it never saw.
   shownTo(machine, whole);
-  return wholeTo(whole, okComplete(`${text}${moved}${heldText(held)}`, { ...result, machine: where, ...waiting, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
+  return wholeTo(whole, okComplete(`${text}${moved.text}${heldText(held)}`, { ...result, machine: where, ...waiting, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}), ...moved.fields }));
 }

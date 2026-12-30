@@ -89,7 +89,7 @@ import {
   isT3ThreadId,
   qwenSessionOfCall,
 } from "@plannotator/core/inbox-types";
-import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
+import { inboxMcpClientInfoOf, inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
@@ -216,10 +216,16 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
  * conversation agy names in every command its agent runs (`ANTIGRAVITY_CONVERSATION_ID`), unless another agent's
  * marker is there: one started from that shell inherits the id. Only for commands, never for the MCP shim: agy gives
  * its MCP servers no such variable, so one there was inherited by another agent.
+ *
+ * Without the mod Claude Code's shells carry no tag: theirs is the `CLAUDE_CODE_SESSION_ID` its MCP server sends as
+ * (`inboxClaudeMcpSessionFromEnv`), by the same rule.
  */
 export function inboxShellSessionFromEnv(env: Record<string, string | undefined>): InboxHostSession | null {
   const named = inboxHostSessionFromEnv(env);
   if (named) return named;
+  const claude = env.CLAUDE_CODE_CHILD_SESSION ? inboxClaudeMcpSessionFromEnv({ ...env, CLAUDE_CODE_CHILD_SESSION: undefined }) : null;
+  const others = [...INBOX_NON_DSH_MARKERS, "ANTIGRAVITY_CONVERSATION_ID", "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].filter((key) => !key.startsWith("CLAUDE"));
+  if (claude && !others.some((key) => !!env[key])) return claude;
   const conversation = env.ANTIGRAVITY_CONVERSATION_ID;
   if (!isAntigravityConversationId(conversation) || [...INBOX_NON_DSH_MARKERS, "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].some((key) => !!env[key])) return null;
   return { host: INBOX_ANTIGRAVITY_HOST, session: conversation, name: INBOX_ANTIGRAVITY_NAME };
@@ -439,7 +445,7 @@ export function inboxShimCallSession(hostSession: InboxHostSession | null, confi
   return piParent?.() ?? confirmed;
 }
 
-/** The MCP client name Claude Code gives in `initialize` (`clientInfo.name`). */
+/** The MCP client name Claude Code gives (`clientInfo.name`). */
 export const INBOX_CLAUDE_MCP_CLIENT = "claude-code";
 
 /** A Claude Code session id: a UUID. */
@@ -728,7 +734,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
   const hostSession = options.hostSession ?? null;
   const write = options.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
   let negotiatedVersion: string | null = null;
-  /** The MCP client's name, from its `initialize` (Codex: `codex-mcp-client`). */
+  /** The MCP client's name (`inboxMcpClientInfoOf`; Codex: `codex-mcp-client`). */
   let clientName: string | null = null;
   let clientVersion: string | null = null;
   // Asked once: the processes above the shim do not change while it runs.
@@ -767,11 +773,8 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
     // A stream that stays open: answers go back here only once they are whole, so it would never have one. The Inbox
     // sends no updates (inbox-mcp.ts says so; one still running from before this did not).
     if (isRequest && message.method === "subscriptions/listen") return write(rpcError(message.id, METHOD_NOT_FOUND, -32601));
-    if (message?.method === "initialize") {
-      const info = message.params?.clientInfo as { name?: unknown; version?: unknown } | undefined;
-      if (typeof info?.name === "string") clientName = info.name;
-      if (typeof info?.version === "string") clientVersion = info.version;
-    }
+    const client = inboxMcpClientInfoOf(message);
+    if (client) ({ name: clientName, version: clientVersion } = client);
     // Qwen's session and a Pi parent's are read again for each call: /clear, /new and /resume change them under the same process.
     const callHost =
       message?.method === "tools/call"
