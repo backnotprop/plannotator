@@ -215,10 +215,13 @@ describe("Swarm's Add an agent and Remove for an agent on a linked computer, two
       expect(wakesOf(dataA, bId, addPi, FAR_PI.session)).toHaveLength(1);
 
       // 2. It joins from Laptop, as `plannotator inbox swarm join` there sends it: a member on Studio.
-      const joined = await swarmAsk(b, FAR_PI, { action: "join", thread });
+      expect((await swarmAsk(a, CLAUDE, { action: "say", thread, text: "Compare the nightly rate." })).status).toBe(200);
+      const joined = await swarmAsk(b, FAR_PI, { action: "join", thread, no_recent: true });
       expect(joined.status, JSON.stringify(joined.json)).toBe(200);
+      expect(joined.json.text).not.toContain("Compare the nightly rate.");
       await waitFor("Pi joined on Studio", async () => (await members(a, thread)).find((m) => m.session === FAR_PI.session)?.joined === true);
       expect((await members(a, thread)).find((m) => m.session === FAR_PI.session)).toMatchObject({ joined: true, machine_name: bName });
+      expect((await swarmAsk(b, FAR_PI, { action: "join", thread })).json.text).toContain("Compare the nightly rate.");
 
       // 3. Remove: out of the members, the status, and the person's ghost "to everyone".
       expect((await press(a, `/api/inbox/threads/${thread}/remove-agent`, { session: FAR_PI.session })).status).toBe(200);

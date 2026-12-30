@@ -42,6 +42,7 @@ function inbox(answer: (body: Record<string, unknown> | null) => { status: numbe
 
 test("each subcommand's words and flags", () => {
   expect(parseSwarmCommand(["join", "msg_1", "--as", "Pricing", "--for", "Claude Code"])).toEqual({ ok: true, call: { action: "join", thread: "msg_1", as: "Pricing", for: "Claude Code" }, session: null, json: false });
+  expect(parseSwarmCommand(["join", "--no-recent", "msg_1", "--as", "Pricing", "--json"])).toMatchObject({ ok: true, call: { action: "join", thread: "msg_1", as: "Pricing", no_recent: true }, json: true });
   expect(parseSwarmCommand(["say", "Shape?", "--to", "Codex", "--thread", "msg_1"])).toEqual({ ok: true, call: { action: "say", text: "Shape?", to: "Codex", thread: "msg_1" }, session: null, json: false });
   expect(parseSwarmCommand(["doing", "Berth screen", "--session", "ses_1", "--json"])).toEqual({ ok: true, call: { action: "doing", text: "Berth screen" }, session: "ses_1", json: true });
   expect(parseSwarmCommand(["status"])).toEqual({ ok: true, call: { action: "status" }, session: null, json: false });
@@ -51,7 +52,7 @@ test("each subcommand's words and flags", () => {
   // A sub-agent in its parent's shell names itself with --as on every command after join.
   expect(parseSwarmCommand(["leave", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "leave", as: "ops lessons" }, session: null, json: false });
   expect(parseSwarmCommand(["say", "Done.", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "say", text: "Done.", as: "ops lessons" }, session: null, json: false });
-  for (const argv of [["join"], ["join", "a", "b"], ["say"], ["say", "  "], ["doing", "x", "--to", "Codex"], ["leave", "now"], ["dance"], ["say", "x", "--loud"], ["join", "msg_1", "--as"], ["propose"], ["propose", "x", "--to", "Codex"]]) {
+  for (const argv of [["join"], ["join", "--no-recent"], ["status", "--no-recent"], ["join", "a", "b"], ["say"], ["say", "  "], ["doing", "x", "--to", "Codex"], ["leave", "now"], ["dance"], ["say", "x", "--loud"], ["join", "msg_1", "--as"], ["propose"], ["propose", "x", "--to", "Codex"]]) {
     expect([argv, parseSwarmCommand(argv).ok]).toEqual([argv, false]);
   }
 });
