@@ -1716,7 +1716,7 @@ export interface InboxAnsweredInReplyRequest {
 /**
  * Ship it on a thread (core inbox-ship-it.ts): when the person pressed it, who ships it (the session the instruction
  * went to: a new session's placeholder until it starts) and the message that carried it; `stuck` while the agent says
- * it needs the person; `shipped` once it said it shipped (the thread is archived then, and this stays as its trace).
+ * it needs the person; `shipped` once it said it shipped (the thread goes to Done then, and this stays as its trace).
  */
 export interface InboxShipIt {
   at: string;
