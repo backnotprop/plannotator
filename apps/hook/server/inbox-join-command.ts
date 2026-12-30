@@ -128,7 +128,7 @@ export async function runInboxJoinCommand(argv: readonly string[], deps: JoinCom
     return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
   // One Inbox there, or a Plannotator from before this command.
-  if (answer.status === 404 || (answer.status === 502 && String(answer.json?.error).startsWith("method, path:"))) return null;
+  if ((answer.status === 404 && answer.json?.code !== "inbox_not_found") || (answer.status === 502 && String(answer.json?.error).startsWith("method, path:"))) return null;
   if (paired && (help || parsed.error || parsed.session !== null)) {
     if (help) await out(`${USAGE}\n`);
     else err(`usage: ${parsed.error ?? "--session is not taken with PLANNOTATOR_PAIRING: the pairing names the agent."}\n${USAGE}\n`);

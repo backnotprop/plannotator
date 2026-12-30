@@ -13,6 +13,7 @@ import { inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/co
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import { waitFor } from "../../../tests/helpers/inbox-world";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
+import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
 import { runCardCommand } from "./card-command";
 import { inboxHelpText } from "./inbox-help-text";
@@ -66,7 +67,7 @@ const shell = async (one: World, command: typeof runInboxJoinCommand | typeof ru
 };
 const joins = (one: World, session: string, ...argv: string[]) => shell(one, runInboxJoinCommand, session, argv);
 const cli = (argv: string[]) => {
-  const out = Bun.spawnSync([process.execPath, join(import.meta.dir, "index.ts"), ...argv], { cwd: folder, env: { ...process.env, PLANNOTATOR_DATA_DIR: dirs.a, NO_BROWSER: "1", CODEX_THREAD_ID: OTHER }, stdout: "pipe", stderr: "pipe" });
+  const out = Bun.spawnSync([process.execPath, join(import.meta.dir, "index.ts"), ...argv], { cwd: folder, env: { ...process.env, PLANNOTATOR_DATA_DIR: dirs.a, PLANNOTATOR_BROWSER: NO_BROWSER, CODEX_THREAD_ID: OTHER }, stdout: "pipe", stderr: "pipe" });
   return { code: out.exitCode, out: out.stdout.toString(), err: out.stderr.toString() };
 };
 const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }) });
