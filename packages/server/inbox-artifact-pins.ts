@@ -17,6 +17,7 @@
  * Agents, the MCP, search and the phone's door never see artifact pins.
  */
 
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
   INBOX_ARTIFACT_TYPES,
@@ -83,11 +84,11 @@ function whole(url: URL, name: string, min: number, max: number): number | null 
  * a message, its own order (the thread grid's order, artifacts.ts
  * `artifactsNewestFirst`). Archived threads only with `archived`.
  */
-export function inboxWallEntries(store: InboxStore, includeArchived: boolean, marks?: InboxArtifactMarkBook, only?: ReadonlySet<string> | null): WallEntry[] {
+export function inboxWallEntries(store: InboxStore, includeArchived: boolean, inbox: InboxScope, marks?: InboxArtifactMarkBook, only?: ReadonlySet<string> | null): WallEntry[] {
   const pinned = new Map(store.artifactPins().map((pin) => [pin.key, pin.pinned_at]));
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
-  for (const threadId of only ?? store.threadIds()) {
+  for (const threadId of only ?? store.threadIds(inbox)) {
     if (!store.threadMayHoldArtifacts(threadId)) continue;
     const row = store.listRow(threadId);
     if (!row) continue;
@@ -128,7 +129,7 @@ export async function inboxArtifactsPage(store: InboxStore, url: URL, marks?: In
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
   const view = marks ? oneOf(url, "view", INBOX_ARTIFACTS_VIEWS) : null;
   // A trashed or archived file of an archived thread is still in Trash and Archived; the newest trashed first.
-  const entries = inboxWallEntries(store, archived === "include" || view === "trash" || view === "archived", marks, threadsOf(url));
+  const entries = inboxWallEntries(store, archived === "include" || view === "trash" || view === "archived", store.inboxes.shown(url.searchParams.get("inbox")), marks, threadsOf(url));
   if (view === "trash") entries.sort((a, b) => (b.mark?.trashed?.at ?? "").localeCompare(a.mark?.trashed?.at ?? ""));
   const counted = view === "key" || view === "all" ? null : view;
   const now = Date.now();
@@ -208,6 +209,10 @@ export function createInboxArtifactPins(options: {
 }) {
   const { store, serverSession, json, machines, marks } = options;
   const wire = artifactPinsWire;
+  const pinsShown = (url: URL) => {
+    const inbox = store.inboxes.shown(url.searchParams.get("inbox"));
+    return store.artifactPins().filter((pin) => store.inboxes.holds(inbox, pin.thread_id));
+  };
   const merged = (url: URL) => machines !== undefined && url.searchParams.get("machines") === "1";
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
@@ -219,8 +224,8 @@ export function createInboxArtifactPins(options: {
     if (url.pathname !== INBOX_ARTIFACT_PINS_PATH) return null;
     if (req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      if (merged(url)) return json({ pins: mergeArtifactPins(store.artifactPins(), machines!.pinLists(), (threadId) => store.message(threadId) !== null) });
-      return json({ pins: wire(store.artifactPins()) });
+      if (merged(url)) return json({ pins: mergeArtifactPins(pinsShown(url), machines!.pinLists(), (threadId) => store.message(threadId) !== null) });
+      return json({ pins: wire(pinsShown(url)) });
     }
     if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
     const body = await options.readBody(req);

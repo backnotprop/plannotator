@@ -27,6 +27,8 @@ import {
   type InboxBoardPlace,
   type InboxCard,
 } from "@plannotator/core/inbox-types";
+import { boardFileOf } from "./board-seen";
+import { INBOX_FIRST_ID, type InboxBoxId } from "./inbox-set";
 import { InboxError } from "./schema";
 
 export const INBOX_BOARD_COLUMNS_FILE = "board-columns.json";
@@ -46,17 +48,17 @@ function placedOf(value: unknown, columns: readonly InboxBoardColumn[] | null): 
   return out;
 }
 
-function read(dir: string): { state: FileState; wire: InboxBoardColumnsWire; columnsRev: number } {
-  const got = readFile(dir);
+function read(dir: string, inbox: InboxBoxId): { state: FileState; wire: InboxBoardColumnsWire; columnsRev: number } {
+  const got = readFile(dir, inbox);
   // A newer version's file: the defaults, marked so the editor shows them read-only (this Inbox cannot write it).
   return got.state === "newer" ? { ...got, wire: { ...got.wire, newer: true } } : got;
 }
 
-function readFile(dir: string): { state: FileState; wire: InboxBoardColumnsWire; columnsRev: number } {
+function readFile(dir: string, inbox: InboxBoxId): { state: FileState; wire: InboxBoardColumnsWire; columnsRev: number } {
   const none = { rev: 0, columns: defaultInboxBoardColumns(), placed: {} };
   let raw: string;
   try {
-    raw = readFileSync(join(dir, INBOX_BOARD_COLUMNS_FILE), "utf8");
+    raw = readFileSync(join(dir, boardFileOf(INBOX_BOARD_COLUMNS_FILE, inbox)), "utf8");
   } catch (e) {
     return { state: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "bad", wire: none, columnsRev: 0 };
   }
@@ -77,13 +79,13 @@ function readFile(dir: string): { state: FileState; wire: InboxBoardColumnsWire;
 }
 
 /** The columns on disk (the five defaults when none, or a file this version cannot read). */
-export function readInboxBoardColumns(dir: string): InboxBoardColumnsWire {
-  return read(dir).wire;
+export function readInboxBoardColumns(dir: string, inbox: InboxBoxId = INBOX_FIRST_ID): InboxBoardColumnsWire {
+  return read(dir, inbox).wire;
 }
 
-function write(dir: string, wire: InboxBoardColumnsWire, columnsRev: number): void {
-  const file = join(dir, INBOX_BOARD_COLUMNS_FILE);
-  const { state } = read(dir);
+function write(dir: string, inbox: InboxBoxId, wire: InboxBoardColumnsWire, columnsRev: number): void {
+  const file = join(dir, boardFileOf(INBOX_BOARD_COLUMNS_FILE, inbox));
+  const { state } = read(dir, inbox);
   if (state === "newer") throw new InboxError("board_columns_newer", "board-columns.json was written by a newer Plannotator; update Plannotator to change the Board's columns.");
   if (state === "bad") {
     try {
@@ -133,32 +135,33 @@ export interface InboxBoardColumns {
   place(cards: unknown, lane: unknown): InboxBoardColumnsWire;
 }
 
-export function createInboxBoardColumns(store: BoardColumnsStore): InboxBoardColumns {
+/** `inbox`: whose Board. */
+export function createInboxBoardColumns(store: BoardColumnsStore, inbox: InboxBoxId = INBOX_FIRST_ID): InboxBoardColumns {
   const commit = (next: Omit<InboxBoardColumnsWire, "rev">, columnsChanged: boolean): InboxBoardColumnsWire => {
-    const was = read(store.dir);
+    const was = read(store.dir, inbox);
     const wire = { ...next, rev: was.wire.rev + 1 };
-    write(store.dir, wire, columnsChanged ? wire.rev : was.columnsRev);
+    write(store.dir, inbox, wire, columnsChanged ? wire.rev : was.columnsRev);
     return wire;
   };
   return {
-    read: () => readInboxBoardColumns(store.dir),
+    read: () => readInboxBoardColumns(store.dir, inbox),
     set: (value, placedValue, rev) => {
       const columns = inboxBoardColumnsChecked(value);
       if (typeof columns === "string") throw new InboxError("validation_error", columns, { field: "columns" });
-      if (rev !== undefined && (typeof rev !== "number" || rev < read(store.dir).columnsRev)) {
+      if (rev !== undefined && (typeof rev !== "number" || rev < read(store.dir, inbox).columnsRev)) {
         throw new InboxError("board_columns_stale", "The columns changed in another window since this change was made.");
       }
       if (placedValue !== undefined && (placedValue === null || typeof placedValue !== "object" || Array.isArray(placedValue))) {
         throw new InboxError("validation_error", "placed: { [crd_id]: { lane, at } }.", { field: "placed" });
       }
-      const placed = placedValue === undefined ? read(store.dir).wire.placed : placedOf(placedValue, columns);
+      const placed = placedValue === undefined ? read(store.dir, inbox).wire.placed : placedOf(placedValue, columns);
       return commit({ columns, placed }, true);
     },
     place: (cards, laneValue) => {
       if (!Array.isArray(cards) || cards.length === 0 || cards.length > 1000 || cards.some((id) => !isInboxId("crd", id))) {
         throw new InboxError("validation_error", "cards: 1 to 1000 crd_ ids.", { field: "cards" });
       }
-      const now = read(store.dir).wire;
+      const now = read(store.dir, inbox).wire;
       const lane = now.columns.find((c) => c.id === laneValue);
       if (!lane) throw new InboxError("validation_error", `lane: one of the Board's columns (${now.columns.map((c) => c.id).join(", ")}).`, { field: "lane" });
       const placed = { ...now.placed };

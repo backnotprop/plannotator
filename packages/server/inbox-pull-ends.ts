@@ -25,7 +25,7 @@ export function createInboxPullEnds(deps: { store: Pick<InboxStore, "allThreadPu
     if (busy || now() < from) return;
     const due = deps.store.allThreadPulls().filter((pull) => pull.ended_at === undefined && (pull.state === "merged" || pull.state === "closed") && now() - (askedAt.get(pull.pull) ?? -Infinity) >= PULL_ENDS_RETRY_MS);
     if (due.length === 0) return;
-    const newest = new Map(deps.store.listRows().flatMap((row) => (row.unread && row.resolved_at === null ? [[row.thread_id, row.last_at] as const] : [])));
+    const newest = new Map(deps.store.listRows({ inbox: "all" }).flatMap((row) => (row.unread && row.resolved_at === null ? [[row.thread_id, row.last_at] as const] : [])));
     const inOrder = due.filter((pull) => newest.has(pull.thread_id)).sort((a, b) => newest.get(b.thread_id)!.localeCompare(newest.get(a.thread_id)!));
     const next = [...new Map(inOrder.map((pull) => [pull.pull, pull])).values()].slice(0, PULL_ENDS_AT_ONCE);
     if (next.length === 0) return;

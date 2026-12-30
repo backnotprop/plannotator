@@ -787,7 +787,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const id = deleteProject[1]!;
       const by = context.lineByOf?.(req, body);
       const name = store.combinedInto(store.canonicalProjectId(id)).find((p) => p.id === id)?.name ?? store.project(id)?.name;
-      const threads = store.listRows().filter((row) => row.project_id === id).length;
+      const threads = store.listRows({ inbox: "all" }).filter((row) => row.project_id === id).length;
       if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
       store.deleteProject(id);
       context.onThreadsGone?.();

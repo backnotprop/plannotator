@@ -655,7 +655,7 @@ function syncToDisk(fd: number): void {
 }
 
 /** A rename in `dir` on disk; Windows opens no folder to flush. */
-function syncDir(dir: string): void {
+export function syncDir(dir: string): void {
   if (process.platform === "win32") return;
   try {
     const fd = openSync(dir, "r");

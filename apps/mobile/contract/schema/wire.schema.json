@@ -1962,6 +1962,12 @@
         "session": {
           "type": "string"
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "continues": {
           "type": "array",
           "items": {
@@ -3526,6 +3532,12 @@
         "session": {
           "type": "string"
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "host": {
           "type": "string"
         },
@@ -3866,6 +3878,9 @@
       "type": "object",
       "properties": {
         "id": {
+          "type": "string"
+        },
+        "inbox": {
           "type": "string"
         },
         "to": {
@@ -5478,6 +5493,9 @@
     "InboxListRow": {
       "type": "object",
       "properties": {
+        "inbox": {
+          "type": "string"
+        },
         "plan_limit": {
           "$ref": "#/$defs/InboxPlanLimit"
         },
@@ -11903,6 +11921,13 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "inbox": {
+                "type": "string"
+              },
+              "moved_in": {
+                "type": "boolean",
+                "const": true
               },
               "deleted_at": {
                 "anyOf": [

@@ -2973,6 +2973,8 @@ export interface InboxPlanLimit {
 }
 
 export interface InboxListRow extends InboxThreadSummary {
+  /** The Inbox it is in (`box_…`), once there are several. Additive. */
+  inbox?: string;
   /** The limit its agent's plan is near or waits for. Absent: none known. Additive. */
   plan_limit?: InboxPlanLimit;
   project: { id: string; name: string };
@@ -5141,6 +5143,8 @@ export interface InboxReplyDraftRow extends InboxListRow {
 
 export interface InboxDraft extends InboxUnsentWords {
   id: string;
+  /** The Inbox it was written in (`box_…`); none: the first. Additive. */
+  inbox?: string;
   to: InboxDraftTo | null;
   /** The project it was written in (the chosen session's, or the one open in the list). */
   project: { id: string | null; root: string; name: string } | null;
@@ -5223,6 +5227,8 @@ export interface InboxComposeSession {
   /** Not connected: the Inbox started it, and a message wakes or starts it. Additive. */
   started?: true;
   session: string;
+  /** The Inboxes it is in (`box_…`), once there are several. Additive. */
+  inboxes?: string[];
   host: string;
   started_at: string;
   last_seen_at: string;
@@ -5336,6 +5342,8 @@ export interface InboxAgent {
   id: string;
   /** The session it runs as now (a launch's placeholder `launch:<id>` until it started). */
   session: string;
+  /** The Inboxes it is in (`box_…`), once there are several. Additive. */
+  inboxes?: string[];
   /**
    * The session ids its conversation had before (a poll's `continues`, nearest first; additive, absent when none):
    * the host gave the conversation a new session id. One of them that still polls is listed as its own agent too.

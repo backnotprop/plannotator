@@ -209,7 +209,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   const resume = (): void => {
-    for (const listed of store.listRows()) if (shipItOn(store.threadShipIt(listed.thread_id))) shipping.add(listed.thread_id);
+    for (const listed of store.listRows({ inbox: "all" })) if (shipItOn(store.threadShipIt(listed.thread_id))) shipping.add(listed.thread_id);
     timer ??= setInterval(() => syncSection("timer:ship-it", tick), TICK_MS);
     (timer as { unref?: () => void }).unref?.();
   };

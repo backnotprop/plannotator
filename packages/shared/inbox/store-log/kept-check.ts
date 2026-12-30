@@ -96,7 +96,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
   const lines = store.changesSince(0);
   const keyOf = new Map<number, string>();
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
-  const messages = [...store.streamMessages()].sort((a, b) => cursor(a.id) - cursor(b.id));
+  const messages = [...store.streamMessages("all")].sort((a, b) => cursor(a.id) - cursor(b.id));
   const threadOf = (line: InboxLine): string | null => {
     switch (line.kind) {
       case "message":
@@ -135,7 +135,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     onDisk: `${line.kind}:${line.id}@${line.seq}`,
   }));
 
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const messageId = (entry: number) => keyOf.get(entry)?.replace(/^message:/, "") ?? `?${entry}`;
   const cursors = [0, ...[0.25, 0.5, 0.9].map((share) => lines[Math.floor(lines.length * share)]?.seq ?? 0)];
 
@@ -420,7 +420,7 @@ function scansAgainstStore(
   const projects = [...new Set(messages.map((m) => m.project_id))].sort();
   const keys = [...new Set(messages.flatMap((m) => (m.idempotency_key ? [m.idempotency_key] : [])))].sort();
   const liveKeys = [...new Set(messages.flatMap((m) => (m.review_live?.key ? [m.review_live.key] : [])))].sort();
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const questions = [...store.allQuestionRecords()];
   const idOf = (m: InboxMessage | null | undefined) => m?.id ?? null;
   const threadsOfToday = (projectId: string) =>
@@ -453,7 +453,7 @@ function scansAgainstStore(
       changes: cursors.map((c) => store.changesSince(c).map((line) => `${line.kind}:${line.id}@${line.seq}`)),
       machines: [...sessions].map((s) => [s, store.sessionMachine(s), store.sessionMachine(s, { rootsHere: true })]),
       tagged: [...sessions].map((s) => [s, store.taggedThreadsOf(s), store.addressedThreadsOf(s)]),
-      threadsOf: projects.map((p) => store.threadsOf(p)),
+      threadsOf: projects.map((p) => store.threadsOf(p, "all")),
       agentByKey: projects.map((p) => keys.map((k) => idOf(store.agentMessageByKey(p, k)))),
       personByKey: keys.map((k) => idOf(store.personThreadByKey(k))),
       assistantByKey: keys.map((k) => idOf(store.assistantNoteByKey(k))),

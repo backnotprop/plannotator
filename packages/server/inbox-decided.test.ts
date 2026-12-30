@@ -54,7 +54,7 @@ test("each computer lists the other's lines by name, newest first, page by page,
     const offered = (await (await post(`${at(laptop)}/api/inbox/machines/offer`, {})).json()) as Json;
     expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.link, address: at(laptop), back: at(studio) })).status).toBe(201);
     const first = await send(laptop, "Done.\n\nDecided: Moved 74 customers to an archive file.\nDecided: Dates read 20 December.");
-    const query = { limit: 10, before: null, project: null };
+    const query = { limit: 10, before: null, project: null, inbox: "all" as const };
     const rule = { text: "Keep a backup.", at: new Date().toISOString(), host: "codex", session: "ses_a" };
     const sources = () => ownDecided(laptop.store, query, [rule]).filter(entry => entry.rule);
     expect(sources()).toMatchObject([{ message_id: first.id, thread: { id: first.thread_id } }]);

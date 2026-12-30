@@ -103,7 +103,7 @@ describe("an author kind this build does not know", () => {
     const told = { approvals: { "": { told: { at: "2026-12-19T10:00:00.000Z" } } } };
     const entry = (author: Record<string, unknown> | null) => {
       const { store, reply } = world(author, "Yes, ship harbor today.", told);
-      return ownApprovals(store).find((a) => a.subject === reply.id)!;
+      return ownApprovals(store, "all").find((a) => a.subject === reply.id)!;
     };
     expect(entry(null)).toMatchObject({ how: "told", relayed: false, words: "Yes, ship harbor today." });
     expect(entry(UNKNOWN)).toMatchObject({ how: "told", relayed: true, words: null });

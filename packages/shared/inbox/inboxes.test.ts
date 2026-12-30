@@ -141,6 +141,41 @@ describe("a file that is damaged, gone or old", () => {
     expect(open(dir).lost(["old", "new"])).toEqual([]);
   });
 
+  for (const name of [INBOXES_FILE, THREAD_INBOXES_FILE]) {
+    test.skipIf(process.platform === "win32")(`${name} that cannot be read at the start is not taken for an empty one, nor moved or written until it can be`, () => {
+      const dir = folder();
+      two(dir);
+      const before = files(name).map((one) => readFileSync(join(dir, one), "utf8"));
+      const allow = (mode: number) => files(name).forEach((one) => chmodSync(join(dir, one), mode));
+      allow(0);
+      const places = open(dir);
+      expect(places.blocked()).toBe("unread");
+      expect(places.lost(threads)).toEqual([]);
+      const far = open(folder());
+      far.create(inbox(HOME, "Home"), () => []);
+      if (name === INBOXES_FILE) {
+        expect(code(() => places.create(inbox(HOME, "Home"), () => threads))).toBe("inboxes_unread");
+        expect(code(() => places.take(far.shared(), () => threads))).toBe("inboxes_unread");
+      } else expect(code(() => places.move([{ id: "t2", inbox: WORK, after: null }], "m1"))).toBe("inboxes_unread");
+      allow(0o600);
+      expect(files(name).map((one) => readFileSync(join(dir, one), "utf8"))).toEqual(before);
+      expect(places.take(far.shared(), () => threads)).toBe(true);
+      expect([places.blocked(), places.inboxOf("t1"), open(dir).inboxOf("t1")]).toEqual([null, WORK, WORK]);
+      expect(open(dir).list().map((one) => one.name).sort()).toEqual(["Home", "Inbox", "Work"]);
+    });
+  }
+
+  test.skipIf(process.platform === "win32")("one copy that cannot be read may be the newer one: no move until it is read", () => {
+    const dir = folder();
+    two(dir);
+    const second = join(dir, files(THREAD_INBOXES_FILE)[1]!);
+    chmodSync(second, 0);
+    const places = open(dir);
+    expect(code(() => places.move([{ id: "t2", inbox: WORK, after: null }], "m1"))).toBe("inboxes_unread");
+    chmodSync(second, 0o600);
+    expect(places.move([{ id: "t2", inbox: WORK, after: null }], "m1").moved).toHaveLength(1);
+  });
+
   test("a newer Plannotator's file is never written over", () => {
     const dir = folder();
     two(dir);
@@ -150,6 +185,8 @@ describe("a file that is damaged, gone or old", () => {
     expect(code(() => places.place("t3", WORK))).toBe("inboxes_newer");
     expect(readFileSync(path, "utf8")).toBe('{"v":99}');
     expect(places.lost(["t3"])).toEqual([]);
+    writeFileSync(join(dir, "moved-tell.json"), '{"v":99}');
+    expect(code(() => places.owe("m1", new Map([["t1", ["s1"]]])))).toBe("inboxes_newer");
   });
 });
 

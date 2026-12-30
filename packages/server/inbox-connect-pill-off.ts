@@ -42,9 +42,9 @@ export function sidebarCustomizedByPerson(config: Pick<PlannotatorConfig, "inbox
 }
 
 /** The oldest agent message in the store (each thread's first agent message, in seq order). */
-export function firstAgentMessageAt(store: { threadIds(): readonly string[]; threadFirstAgentAt(threadId: string): number | null }): string | null {
+export function firstAgentMessageAt(store: { threadIds(inbox: "all"): readonly string[]; threadFirstAgentAt(threadId: string): number | null }): string | null {
   let oldest = Number.POSITIVE_INFINITY;
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds("all")) {
     const at = store.threadFirstAgentAt(threadId);
     if (at !== null && Number.isFinite(at) && at < oldest) oldest = at;
   }

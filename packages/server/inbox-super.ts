@@ -15,6 +15,7 @@
  *   collapsing bursts of >= 5 into a single deterministic, capped (30 lines) escaped digest line.
  * - Quiet/surfaced/`today` count updates coalesce to at most once every 10s on `event: super-counts`.
  */
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -99,6 +100,8 @@ import {
 } from "./inbox-super-github";
 
 export interface InboxSuperCreateInput {
+  /** The Inbox it is made in. */
+  inbox?: unknown;
   name?: unknown;
   triggers?: unknown;
   reach?: unknown;
@@ -614,7 +617,7 @@ export function createInboxSuperThreads(deps: {
     },
     listActiveCurated: () =>
       store
-        .scheduledThreads()
+        .scheduledThreads("all")
         .filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at && r.reach === "needs_me"),
     deliverToSession: deps.curateSessionDeliver,
     launcher: deps.curateLauncher,
@@ -641,7 +644,7 @@ export function createInboxSuperThreads(deps: {
   const watch = createSuperWatch({
     rootDir: join(deps.dataDir, "inbox", "super"),
     on: deps.on,
-    records: () => store.scheduledThreads().filter((r) => hasTriggers(r) && !r.deleted_at),
+    records: () => store.scheduledThreads("all").filter((r) => hasTriggers(r) && !r.deleted_at),
     launcher: deps.curateLauncher,
     wake: (superThreadId, session, command) => curateWakes.enqueue(superThreadId, session, command),
     post: (record, event, ctx) => surfaceCuratedEvent(record, event, 1, ctx),
@@ -1590,7 +1593,7 @@ export function createInboxSuperThreads(deps: {
         };
       }
       const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
-      for (const r of store.scheduledThreads()) {
+      for (const r of store.scheduledThreads("all")) {
         if (hasTriggers(r) && r.enabled && !r.deleted_at && githubTriggerOf(r)) targetsById.set(r.id, r);
       }
       const outcomes = await pollGitHubShared([...targetsById.values()]);
@@ -1617,7 +1620,7 @@ export function createInboxSuperThreads(deps: {
         };
       }
       const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
-      for (const r of store.scheduledThreads()) {
+      for (const r of store.scheduledThreads("all")) {
         if (hasTriggers(r) && r.enabled && !r.deleted_at && composioTriggerOf(r)) targetsById.set(r.id, r);
       }
       const outcomes = await pollComposioShared([...targetsById.values()]);
@@ -2205,7 +2208,7 @@ export function createInboxSuperThreads(deps: {
     if (pendingResumed || !deps.on()) return 0;
     pendingResumed = true;
     let total = 0;
-    for (const record of store.scheduledThreads()) {
+    for (const record of store.scheduledThreads("all")) {
       if (!hasTriggers(record) || record.deleted_at) continue;
       const entries = ledger.getPending(record.id);
       if (entries.length === 0) continue;
@@ -2231,7 +2234,7 @@ export function createInboxSuperThreads(deps: {
     void curatorEngine.tick().catch((error) =>
       log(`Inbox super curate tick failed: ${error instanceof Error ? error.message : String(error)}`),
     );
-    const enabledRecords = store.scheduledThreads().filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at);
+    const enabledRecords = store.scheduledThreads("all").filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at);
     const enabledGitHub = enabledRecords.filter((r) => githubTriggerOf(r) !== null);
     if (enabledGitHub.length > 0 && currentNow >= githubNextPollAt) {
       void pollGitHubShared(enabledGitHub).catch((error) =>
@@ -2254,11 +2257,11 @@ export function createInboxSuperThreads(deps: {
     modes: ["every", "needs_me"] as readonly InboxSuperReach[],
 
     list(): InboxSuperRow[] {
-      return store.scheduledThreads().filter(hasTriggers).map((r) => rowOf(r));
+      return store.scheduledThreads("all").filter(hasTriggers).map((r) => rowOf(r));
     },
 
-    async listWithReaderState(): Promise<InboxSuperRow[]> {
-      const records = store.scheduledThreads().filter(hasTriggers);
+    async listWithReaderState(inbox: InboxScope): Promise<InboxSuperRow[]> {
+      const records = store.scheduledThreads(inbox).filter(hasTriggers);
       return Promise.all(records.map(async (r) => rowOf(r, await readerStateAsync(r))));
     },
 
@@ -2273,12 +2276,13 @@ export function createInboxSuperThreads(deps: {
 
     /** The super thread a create with this key made (the window's key, kept on the record), unless it is gone. */
     withCreateKey(key: string): InboxSuperRow | null {
-      const record = store.scheduledThreads().find((r) => hasTriggers(r) && !r.deleted_at && r.create_key === key);
+      const record = store.scheduledThreads("all").find((r) => hasTriggers(r) && !r.deleted_at && r.create_key === key);
       return record ? rowOf(record) : null;
     },
 
     /** `createKey`: the window's key, kept on the record so a second press after a lost answer makes none (inbox-super-routes.ts). */
     async create(input: InboxSuperCreateInput, createKey?: string): Promise<InboxSuperRow> {
+      const inbox = store.inboxes.asked(input.inbox);
       if (typeof input.name !== "string" || !input.name.trim()) {
         throw new InboxError("validation_error", "name: required.", { field: "name" });
       }
@@ -2380,7 +2384,7 @@ export function createInboxSuperThreads(deps: {
         created_at: at,
         updated_at: at,
       };
-      const saved = store.putScheduledThread(record);
+      const saved = store.putScheduledThread(record, inbox);
       return rowOf(saved, await readerStateAsync(saved));
     },
 
@@ -2646,7 +2650,7 @@ export function createInboxSuperThreads(deps: {
 
     counts(): Record<string, InboxSuperCountEntry> {
       const out: Record<string, InboxSuperCountEntry> = {};
-      for (const r of store.scheduledThreads()) {
+      for (const r of store.scheduledThreads("all")) {
         if (hasTriggers(r)) out[r.id] = countsOf(r.id);
       }
       return out;

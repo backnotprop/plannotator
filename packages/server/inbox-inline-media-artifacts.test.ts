@@ -136,7 +136,7 @@ test("a film pinned while only its attached copy was an artifact keeps its pin o
   const film = store.message(message.id)!.inline_images!.find((record) => record.ref === "walkthrough.mp4")!;
   // One artifact now, under the shown record's id, and the pin is on it: in the thread's Pinned group and on the Wall.
   expect(store.threadArtifactPins(message.thread_id).map((pin) => pin.key)).toEqual([film.id]);
-  const wall = inboxWallEntries(store, false).filter((entry) => entry.pinnedAt !== null);
+  const wall = inboxWallEntries(store, false, "all").filter((entry) => entry.pinnedAt !== null);
   expect(wall.map((entry) => entry.ref.key)).toEqual([film.id]);
   expect(InboxStore.open(dataDir, { now }).threadArtifactPins(message.thread_id).map((pin) => pin.key)).toEqual([film.id]);
 });
@@ -308,7 +308,7 @@ test("a pin on an html block is taken, kept across a restart and a reread, and a
   expect(store.threadArtifactPins(message.thread_id).map((pin) => pin.key)).toEqual([berths]);
   const reopened = InboxStore.open(dataDir, { now });
   expect(reopened.threadArtifactPins(message.thread_id).map((pin) => pin.key)).toEqual([berths]);
-  expect(inboxWallEntries(reopened, false).filter((entry) => entry.pinnedAt !== null).map((entry) => entry.ref.key)).toEqual([berths]);
+  expect(inboxWallEntries(reopened, false, "all").filter((entry) => entry.pinnedAt !== null).map((entry) => entry.ref.key)).toEqual([berths]);
   let code = "ok";
   try {
     reopened.setArtifactPinned(message.thread_id, inboxHtmlArtifactKey(message.id, inboxHtmlBlockHash("<p>never sent</p>")), true);

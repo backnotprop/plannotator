@@ -141,14 +141,14 @@ export async function searchParityAnswers(readBack?: (stats: SearchParityReadBac
     let searched = store;
     if (readBack) {
       searched = InboxStore.open(dir, { now: () => new Date((clock += 60_000)), threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });
-      searched.listRows();
+      searched.listRows({ inbox: "all" });
       searched.kept().cache.evictAll();
     }
     const cache = searched.kept().cache;
     const readsBefore = cache.stats().reads;
     const index = new InboxSearchIndex(searched);
     await index.ensureBuilt();
-    readBack?.({ buildReads: cache.stats().reads - readsBefore, threadsAfterBuild: cache.stats().threads, threads: searched.threadIds().length });
+    readBack?.({ buildReads: cache.stats().reads - readsBefore, threadsAfterBuild: cache.stats().threads, threads: searched.threadIds("all").length });
     const projectNames = new Map([api, web, exp, studio, pn].map((p) => [p.id, p.name]));
     const label = (id: string) => labels.get(id) ?? projectNames.get(id) ?? `?${id.slice(0, 4)}`;
     const row = (r: InboxSearchRow) => {

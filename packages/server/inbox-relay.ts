@@ -929,7 +929,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     // The phones that take pushes, first: with none, nothing more is read.
     const phones = devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
     if (phones.length === 0) return null;
-    const summary = inboxPushSummary(store, messageId, context.rows ?? (() => store.listRows()), (kind) => phones.some((device) => takes(device.id, kind)), context.inDone);
+    const summary = inboxPushSummary(store, messageId, context.rows ?? (() => store.listRows({ inbox: "all" })), (kind) => phones.some((device) => takes(device.id, kind)), context.inDone);
     return summary ? { phones, summary } : null;
   };
   const pushFor = async (messageId: string): Promise<void> => {

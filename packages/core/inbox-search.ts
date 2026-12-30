@@ -825,6 +825,8 @@ export interface InboxSearchQuery {
   project?: string | null;
   status?: InboxSearchStatus | null;
   from?: InboxSearchFrom | null;
+  /** Only what is in this Inbox (a project is in every one); null: every Inbox. */
+  inbox?: `box_${string}` | null;
   /** Tag ids: only threads in any of them, and what is in those threads (no projects). An id this Inbox has no tag for matches nothing. */
   tags?: readonly string[] | null;
   /** One group only ('Show all'), from `offset`. */

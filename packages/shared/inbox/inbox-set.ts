@@ -3,8 +3,12 @@
  * no clocks; `inboxOf` is the one rule for which Inbox an entry means. The files are inboxes.ts.
  */
 
+export type InboxBoxId = `box_${string}`;
+/** What a read of many threads is of: one Inbox, or every thread whatever its Inbox. */
+export type InboxScope = InboxBoxId | "all";
+
 /** The same on every computer, so two that never met agree on it. It sorts before every other id. */
-export const INBOX_FIRST_ID = "box_00000000000000000000000000";
+export const INBOX_FIRST_ID: InboxBoxId = "box_00000000000000000000000000";
 const BOX_ID = /^box_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 export const INBOX_COLOURS = ["violet", "green", "blue", "amber", "red", "teal", "grey"] as const;
@@ -24,16 +28,16 @@ export interface InboxRecord {
   colour: InboxStamp<InboxColour>;
   deleted?: InboxStamp<boolean>;
   /** The Inbox of the same name this one became part of: always a smaller id, never undone. */
-  joined?: string;
+  joined?: InboxBoxId;
 }
 
 export interface InboxSet {
-  inboxes: Record<string, InboxRecord>;
-  order?: InboxStamp<string[]>;
+  inboxes: Record<InboxBoxId, InboxRecord>;
+  order?: InboxStamp<InboxBoxId[]>;
 }
 
 export interface InboxDef {
-  id: string;
+  id: InboxBoxId;
   name: string;
   colour: InboxColour;
   created_at: string;
@@ -45,7 +49,7 @@ const FIRST: InboxRecord = {
   colour: { value: "violet", rev: 0, by: "" },
 };
 
-export const isInboxBoxId = (value: unknown): value is string => typeof value === "string" && BOX_ID.test(value);
+export const isInboxBoxId = (value: unknown): value is InboxBoxId => typeof value === "string" && BOX_ID.test(value);
 export const isInboxColour = (value: unknown): value is InboxColour => (INBOX_COLOURS as readonly unknown[]).includes(value);
 
 /** A name as typed: one line, at most INBOX_NAME_MAX characters; null when nothing is left. */
@@ -56,7 +60,7 @@ export function cleanInboxName(value: unknown): string | null {
 
 const nameKey = (name: string): string => name.normalize("NFKC").toLowerCase();
 
-export const inboxRecord = (set: InboxSet, id: string): InboxRecord | undefined => (Object.hasOwn(set.inboxes, id) ? set.inboxes[id] : id === INBOX_FIRST_ID ? FIRST : undefined);
+export const inboxRecord = (set: InboxSet, id: InboxBoxId): InboxRecord | undefined => (Object.hasOwn(set.inboxes, id) ? set.inboxes[id] : id === INBOX_FIRST_ID ? FIRST : undefined);
 
 /** Above 0: `a` stands over `b`. Every pair of different stamps has an order, and it is the same on every computer. */
 export function compareStamps(a: InboxStamp<unknown>, b: InboxStamp<unknown>): number {
@@ -87,13 +91,14 @@ function mergeRecords(a: InboxRecord, b: InboxRecord): InboxRecord {
   };
 }
 
+const idsOf = (set: InboxSet): InboxBoxId[] => Object.keys(set.inboxes) as InboxBoxId[];
 const isLive = (record: InboxRecord): boolean => !record.joined && !record.deleted?.value;
 
 /** Live Inboxes of one name become one: the larger ids join the smallest. */
 function joinSameNames(set: InboxSet): InboxSet {
   const inboxes = { ...set.inboxes };
-  const byName = new Map([[nameKey(inboxRecord(set, INBOX_FIRST_ID)!.name.value), INBOX_FIRST_ID]]);
-  for (const id of Object.keys(inboxes).sort()) {
+  const byName = new Map<string, InboxBoxId>([[nameKey(inboxRecord(set, INBOX_FIRST_ID)!.name.value), INBOX_FIRST_ID]]);
+  for (const id of idsOf(set).sort()) {
     const record = inboxes[id]!;
     if (id === INBOX_FIRST_ID || !isLive(record)) continue;
     const key = nameKey(record.name.value);
@@ -109,8 +114,8 @@ function joinSameNames(set: InboxSet): InboxSet {
  * merges, repeats included, ends in the same set on every computer.
  */
 export function mergeInboxes(a: InboxSet, b: InboxSet): InboxSet {
-  const inboxes: Record<string, InboxRecord> = {};
-  for (const id of [...new Set([...Object.keys(a.inboxes), ...Object.keys(b.inboxes)])].sort()) {
+  const inboxes: Record<InboxBoxId, InboxRecord> = {};
+  for (const id of [...new Set([...idsOf(a), ...idsOf(b)])].sort()) {
     const [x, y] = [a.inboxes[id], b.inboxes[id]];
     inboxes[id] = x && y ? mergeRecords(x, y) : (x ?? y)!;
   }
@@ -118,23 +123,24 @@ export function mergeInboxes(a: InboxSet, b: InboxSet): InboxSet {
   return joinSameNames({ inboxes, ...(order ? { order } : {}) });
 }
 
-/**
- * The Inbox an entry means: a joined one is the one it joined, and no entry, a deleted Inbox or one not known here is
- * the first. A join always names a smaller id, so this ends.
- */
-export function inboxOf(set: InboxSet, entry: string | null | undefined): string {
-  let id = entry ?? INBOX_FIRST_ID;
+/** The live Inbox an id means (a joined one is the one it joined); null for a deleted one, or one not known here. A join always names a smaller id, so this ends. */
+export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+  let id = inbox;
   for (;;) {
+    if (id === INBOX_FIRST_ID) return id;
     const record = inboxRecord(set, id);
-    if (id === INBOX_FIRST_ID || !record || record.deleted?.value) return INBOX_FIRST_ID;
+    if (!record || record.deleted?.value) return null;
     if (!record.joined || record.joined >= id) return id;
     id = record.joined;
   }
 }
 
+/** The Inbox an entry means: with no entry, or none that stands, the first. */
+export const inboxOf = (set: InboxSet, entry: InboxBoxId | null | undefined): InboxBoxId => (entry && standingInbox(set, entry)) || INBOX_FIRST_ID;
+
 /** The live Inboxes in the person's order; one the order does not name (made on another computer meanwhile) is last. */
 export function orderedInboxes(set: InboxSet): InboxDef[] {
-  const live = [INBOX_FIRST_ID, ...Object.keys(set.inboxes).filter((id) => id !== INBOX_FIRST_ID && isLive(set.inboxes[id]!))].sort();
+  const live = [INBOX_FIRST_ID, ...idsOf(set).filter((id) => id !== INBOX_FIRST_ID && isLive(set.inboxes[id]!))].sort();
   const named = [...new Set(set.order?.value ?? [])].filter((id) => live.includes(id));
   return [...named, ...live.filter((id) => !named.includes(id))].map((id) => {
     const { name, colour, created_at } = inboxRecord(set, id)!;
@@ -143,7 +149,7 @@ export function orderedInboxes(set: InboxSet): InboxDef[] {
 }
 
 /** Another Inbox was ever made (deleted since or not): from then on every new thread's place is written down. */
-export const hadAnotherInbox = (set: InboxSet): boolean => Object.keys(set.inboxes).some((id) => id !== INBOX_FIRST_ID);
+export const hadAnotherInbox = (set: InboxSet): boolean => idsOf(set).some((id) => id !== INBOX_FIRST_ID);
 
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -155,7 +161,7 @@ function readStamp<T>(value: unknown, read: (v: unknown) => T | null): InboxStam
 
 /** A set from a file or a linked computer, picked by name; an entry that does not read as an Inbox is left out. */
 export function readInboxSet(value: unknown): InboxSet {
-  const inboxes: Record<string, InboxRecord> = {};
+  const inboxes: Record<InboxBoxId, InboxRecord> = {};
   if (!plain(value) || !plain(value.inboxes)) return { inboxes };
   for (const [id, entry] of Object.entries(value.inboxes)) {
     if (!isInboxBoxId(id) || !plain(entry) || typeof entry.created_at !== "string") continue;

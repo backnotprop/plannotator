@@ -4,6 +4,7 @@
  * Mutations are window-only (`isWindowRequest`), matching Routines and `:::run`; a local agent's two calls
  * (`verdict`, and a watch's `watch/composio`) are from this computer only instead.
  */
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import type { InboxComposioToolkit, InboxSuperComposioStatus, InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -55,6 +56,8 @@ export async function superThreadsRoute(
     superThreads: InboxSuperThreads;
     on: () => boolean;
     serverSession: string;
+    /** The Inbox a page names (`?inbox=`). */
+    shown?: (inbox: string | null) => InboxScope;
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
     via?: string;
@@ -82,7 +85,7 @@ export async function superThreadsRoute(
       // The window's merged read (`machines=1`): every linked computer's beside this one's (inbox-super-machines.ts).
       const merged = deps.far !== undefined && new URL(req.url).searchParams.get("machines") === "1";
       const [superRows, gh, composio, far] = await Promise.all([
-        superThreads.listWithReaderState(),
+        superThreads.listWithReaderState(deps.shown?.(new URL(req.url).searchParams.get("inbox")) ?? "all"),
         superThreads.githubStatus(),
         superThreads.composioStatus(false, false),
         merged ? deps.far!() : Promise.resolve([]),

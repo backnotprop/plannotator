@@ -397,11 +397,11 @@ async function serverLoops(dataDir: string, keep: boolean, collect: boolean): Pr
   }
   const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   const reads: [string, () => unknown][] = [
-    ["wall", () => inboxWallEntries(store, false).length],
+    ["wall", () => inboxWallEntries(store, false, "all").length],
     ["firstAgent", () => firstAgentMessageAt(store)],
     ["feedback", () => inboxStoreFeedbackAgents(store).length],
     ["pictures", () => recentInboxPictures(store).length],
-    ["looks", () => ownLooksRead(store, [], 5_000).items.length],
+    ["looks", () => ownLooksRead(store, [], 5_000, "all").items.length],
     ["personalAgents", () => personalAgentConnectedHere({ dataDir, config: {}, store })],
     ["reviews", () => createInboxReviewIndex(store).threads().length],
     ["usageFacts", () => Object.keys(inboxUsageFacts(day, { store, config: () => ({}), links: () => [], devices: () => [], budgetMs: Number.POSITIVE_INFINITY })).length],
@@ -435,8 +435,8 @@ function loops(dataDir: string): void {
     decisions: () => yielded(store.openDecisions().map((d) => d.thread.id)),
     decisionsBare: () => yielded(store.openDecisions({ bare: true }).map((d) => d.thread.id)),
     setAsideDue: () => yielded([...store.setAsideDue(0), ...store.setAsideDue(10_000)]),
-    approvals: () => yielded(ownApprovals(store).map((a) => a.thread.id)),
-    tidyPlan: () => yielded(inboxTidyPlan(store, { projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.flatMap((a) => a.items.flatMap((i) => (i.thread_id ? [i.thread_id] : [])))),
+    approvals: () => yielded(ownApprovals(store, "all").map((a) => a.thread.id)),
+    tidyPlan: () => yielded(inboxTidyPlan(store, { inbox: "all", projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.flatMap((a) => a.items.flatMap((i) => (i.thread_id ? [i.thread_id] : [])))),
     tidyRun: () => inboxTidyRun(store, { now, idleSince: () => null, reachOf })?.agents.length ?? null,
   };
   const out: Record<string, unknown> = { threads: store.threadIds().length, live: live.size };
