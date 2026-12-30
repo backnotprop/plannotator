@@ -15,7 +15,7 @@
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { onTakenOver, readKept, writeKept } from './tabKept';
+import { lookForClosedTabs, onTakenOver, readKept, writeKept } from './tabKept';
 import { isKeptByHost, joinDrafts, joinWords, type DraftMark, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
 import { isSpentDraft } from './spentDrafts';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
@@ -34,6 +34,8 @@ export type FileCommentDraft = { sha?: string } & (
 const drafts = new Map<string, FileCommentDraft[]>();
 /** The files whose boxes hold their drafts now: what they hold as they close replaces what waits. */
 const open = new Set<string>();
+/** By open file, its pane's way to take a closed tab's words now (lateWords.ts): false, they wait. */
+const late = new Map<string, (drafts: FileCommentDraft[]) => boolean>();
 const STORED = 'plannotator-inbox-file-drafts:';
 /** Before a file's draft key, in the `draftKey` of a box on it (boxDraftsReload.ts). */
 export const SCOPE = 'inbox-file:';
@@ -92,6 +94,19 @@ export function takeFileDrafts(key: string): FileCommentDraft[] {
   return kept;
 }
 
+function closed(key: string): void {
+  if (open.delete(key)) lookForClosedTabs();
+}
+
+/** For the file's pane, while it is open. */
+export function onLateDrafts(key: string, take: (drafts: FileCommentDraft[]) => boolean): () => void {
+  late.set(key, take);
+  return () => {
+    if (late.get(key) === take) late.delete(key);
+    closed(key);
+  };
+}
+
 const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => onePerSpot(sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
 
 /** Whether two drafts are one box's: on the same thing (or edits of the same comment), in the same version. */
@@ -137,7 +152,7 @@ function onePerSpot(kept: readonly FileCommentDraft[]): FileCommentDraft[] {
 
 /** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). `sha`: the bytes it showed. */
 export function keepFileDrafts(key: string, held: readonly FileCommentDraft[], sha?: string): void {
-  if (sha !== undefined) open.delete(key);
+  if (sha !== undefined) closed(key);
   const kept = writtenOn(held, sha);
   if (kept.length === 0) drafts.delete(key);
   else drafts.set(key, [...kept]);
@@ -255,7 +270,10 @@ export function moveFileDrafts(from: string, to: string, mine: (sha: string | un
 
 onTakenOver(STORED, (name, text) => {
   const key = name.slice(STORED.length);
-  if (open.has(key)) return false;
+  if (open.has(key)) {
+    const theirs = onePerSpot(readDrafts(() => text));
+    return theirs.length === 0 || (late.get(key)?.(theirs) ?? false);
+  }
   const own = waitingFor(key);
   const has = new Set(own.map((one) => JSON.stringify(one)));
   const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)));
@@ -283,6 +301,9 @@ export type CommentDraft = Extract<FileCommentDraft, { kind: 'comment' }>;
 /** A row draft, as the file's own comment row takes it. */
 export type RowDraft = Extract<FileCommentDraft, { kind: 'row' }>;
 
+/** Put a closed tab's words in the open row; false: it holds something, or cannot. */
+export type FillRow = (row: RowDraft) => boolean;
+
 /**
  * What the pane gives the file's own comment row (an image's, a film's):
  * the draft waiting for it as it mounts, and a way to be read as the file
@@ -292,18 +313,20 @@ export interface FileDraftSeat {
   /** The row's waiting draft (read in its first render: nothing is removed). */
   peekRow: () => RowDraft | null;
   /** Read the row's words as the file closes; returns the way to stop. */
-  register: (read: () => RowDraft | null) => () => void;
+  register: (read: () => RowDraft | null, fill?: FillRow) => () => void;
 }
 
 export const FileDraftContext = createContext<FileDraftSeat | null>(null);
 
 /** For the file's own comment row: its waiting draft (once, as it mounts), and its words read as the file closes. */
-export function useRowDraft(read: () => RowDraft | null): RowDraft | null {
+export function useRowDraft(read: () => RowDraft | null, fill?: FillRow): RowDraft | null {
   const seat = useContext(FileDraftContext);
   const [initial] = useState(() => seat?.peekRow() ?? null);
   const readRef = useRef(read);
   readRef.current = read;
+  const fillRef = useRef(fill);
+  fillRef.current = fill;
   // A layout effect: still registered when the pane, closing, reads it (a parent's cleanup runs before its children's).
-  useLayoutEffect(() => seat?.register(() => readRef.current()), [seat]);
+  useLayoutEffect(() => seat?.register(() => readRef.current(), (row) => fillRef.current?.(row) ?? false), [seat]);
   return initial;
 }

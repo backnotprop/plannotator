@@ -107,3 +107,20 @@ export const tab = (page: Page, state: 'hidden' | 'visible') =>
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
     document.dispatchEvent(new Event('visibilitychange'));
   }, state);
+/** A tab on `name` with 'Half a thought about' written, the file open in a second tab too, then the first tab gone: its lock is free only now. */
+export const lateWords = async (page: Page, url: string, name: Name, before: (next: Page) => Promise<void>) => {
+  const here = await page.context().newPage();
+  await here.addInitScript(() => window.addEventListener('pagehide', (event) => event.stopImmediatePropagation(), true));
+  await here.goto(url);
+  await drawn(here, name);
+  await write(here, name, 'Half a thought about');
+  await tab(here, 'hidden');
+  const next = await page.context().newPage();
+  await next.goto(url);
+  await drawn(next, name);
+  // Past its own looks as it loads.
+  await next.waitForTimeout(1_500);
+  await before(next);
+  await here.close();
+  return next;
+};

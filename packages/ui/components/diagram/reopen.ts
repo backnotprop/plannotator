@@ -10,4 +10,6 @@ export interface DiagramReopenRequest {
   readonly anchor: DiagramAnchor;
   readonly text: string;
   readonly onMissing?: () => void;
+  /** The person is on something else: the composer takes no focus. */
+  readonly quiet?: boolean;
 }

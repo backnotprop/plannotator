@@ -1,17 +1,11 @@
 /** Words half-written on one thing in several tabs: none lost, and none back once sent or thrown away (see inbox-file-comment-kept.spec.ts). */
 import { expect, test, type Page } from './inbox-test';
-import { keptCommentSetup, type Name, laptop, studio, thread, box, open, drawn, openBox, write, copies, tab } from './file-comment-kept';
+import { keptCommentSetup, type Name, NAMES, laptop, studio, thread, box, open, drawn, write, close, copies, tab, lateWords } from './file-comment-kept';
 import { read } from './linked-computers';
 
 keptCommentSetup();
 
 const TYPES = ['checkout.html', 'worker.ts', 'SCOPE.md'] as const;
-/** Press what a comment is on again: in markdown its Draft mark, once the words are there. */
-const again = async (page: Page, name: Name) => {
-  const mark = page.locator('[data-comment-draft-badge]');
-  if (await mark.count()) await mark.first().click();
-  else await openBox(page, name);
-};
 /** The tab closed with its box open, and its words taken over by `to`. */
 const closeWith = async (from: Page, to: Page, words: string) => {
   await from.goto('about:blank');
@@ -37,9 +31,9 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
           // It stores a closing tab's words once, with the file: they are here as the file opens.
           await page.reload();
           await drawn(page, name);
-        } else await again(page, name);
+        }
         await expect(box(page, name), end).toHaveValue('Move this');
-        // Its file's copy, which a tab with that file open refuses, goes to a third tab.
+        // A third tab looks for closed tabs' copies too.
         const third = await page.context().newPage();
         await third.goto(on.url.split('#')[0]!);
         await third.waitForTimeout(3_000);
@@ -157,6 +151,82 @@ for (const name of TYPES) {
     await page.reload();
     await drawn(page, name);
     await expect(box(page, name)).toHaveValue(/Asleep, and more/);
+    await page.context().close();
+  });
+}
+
+const shown = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  for (const name of NAMES) {
+    test(`${where}, ${name}: a closed tab's words that come once the file is open show in it, the reply still typed in; sent, they are not back`, async ({ browser }) => {
+      const { page, url } = await thread(browser, where === 'its own computer' ? laptop : studio, { attachments: [name] });
+      const reply = (at: Page) => at.getByRole('textbox', { name: /^Reply/ }).first();
+      const next = await lateWords(page, url(name), name, async (at) => {
+        await at.locator('section.ib-pane [data-reply-button]').click();
+        await expect(reply(at)).toBeFocused();
+        await at.keyboard.type('My re');
+      });
+      const places = () => next.evaluate(() => [...document.querySelectorAll('*')].flatMap((one) => (one.scrollTop > 0 && !(one instanceof HTMLTextAreaElement) ? [`${one.className} ${one.scrollTop}`] : [])));
+      const before = await places();
+      await shown(next);
+      await expect(box(next, name)).toHaveValue('Half a thought about');
+      await next.keyboard.type('ply');
+      await expect(reply(next)).toHaveValue('My reply');
+      await expect(box(next, name)).toHaveValue('Half a thought about');
+      expect(await places()).toEqual(before);
+      await close(next, name);
+      await open({ page: next, url }, name);
+      await expect(box(next, name)).toHaveValue('Half a thought about');
+      await box(next, name).press('ControlOrMeta+Enter');
+      if (name === 'shot.png') await expect(box(next, name)).toHaveValue('');
+      else await expect(box(next, name)).toHaveCount(0);
+      await close(next, name);
+      await open({ page: next, url }, name);
+      await next.waitForTimeout(1_500);
+      if (name === 'shot.png') await expect(box(next, name)).toHaveValue('');
+      else await expect(box(next, name)).toHaveCount(0);
+      await page.context().close();
+    });
+  }
+}
+
+for (const name of [...TYPES, 'flow.mmd'] as const) {
+  test(`${name}: words typed here stay as they are when a closed tab's come, and both are there once the file is closed and opened again`, async ({ browser }) => {
+    const { page, url } = await thread(browser, laptop, { attachments: [name] });
+    const next = await lateWords(page, url(name), name, (at) => write(at, name, 'Mine'));
+    await shown(next);
+    await next.waitForTimeout(1_500);
+    await expect(box(next, name)).toHaveValue('Mine');
+    await close(next, name);
+    // The lock request the close makes.
+    await next.waitForTimeout(500);
+    await open({ page: next, url }, name);
+    await expect(box(next, name)).toHaveValue(/Mine/);
+    await expect(box(next, name)).toHaveValue(/Half a thought about/);
+    await page.context().close();
+  });
+}
+
+for (const name of NAMES) {
+  test(`${name}: a closed tab's words are in the open file when its lock is freed only seconds later, with nothing pressed`, async ({ browser }) => {
+    const { page, url } = await thread(browser, laptop, { attachments: [name] });
+    const here = await page.context().newPage();
+    await here.goto(url(name));
+    await drawn(here, name);
+    await write(here, name, 'Half a thought about');
+    await here.goto('about:blank');
+    await here.close();
+    const next = await page.context().newPage();
+    await next.addInitScript(() => {
+      const request = navigator.locks.request.bind(navigator.locks) as (...args: unknown[]) => Promise<unknown>;
+      const late = (...args: unknown[]) =>
+        (args[1] as { ifAvailable?: boolean }).ifAvailable && performance.now() < 3_000 ? Promise.resolve((args[2] as (lock: null) => unknown)(null)) : request(...args);
+      Object.defineProperty(navigator.locks, 'request', { configurable: true, value: late });
+    });
+    await next.goto(url(name));
+    await drawn(next, name);
+    await expect(box(next, name)).toHaveValue('Half a thought about');
     await page.context().close();
   });
 }

@@ -49,6 +49,7 @@ export function DiagramComposer({
   onCancel,
   onAskAI,
   initialText,
+  autoFocus = true,
 }: {
   draft: DiagramComposerDraft;
   anchorRect: ScreenRect;
@@ -70,6 +71,8 @@ export function DiagramComposer({
   onAskAI?: (question: string) => Promise<boolean>;
   /** Opt-in: the words it opens with (a comment the host kept and put back). Absent: empty, as always. */
   initialText?: string;
+  /** Opt-out: it opens without taking the focus. */
+  autoFocus?: boolean;
 }) {
   // The comment card (opt-in, `configurePlannotatorUI({ commentCard })`): read once, so a box never changes look open.
   const [card] = useState(getCommentCardEnabled);
@@ -99,7 +102,8 @@ export function DiagramComposer({
   const [asking, setAsking] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    textareaRef.current?.focus();
+    if (autoFocus) textareaRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // A refused question hands the keyboard back to the textarea, once it is
   // enabled again (it is disabled while the question is pending).

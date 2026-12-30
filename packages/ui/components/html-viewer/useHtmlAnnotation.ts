@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObje
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
 import { openingId, openTyped } from "../../utils/typedOpening";
-import { joinCommentBoxDraft, returningMark, type DraftMark } from "../../utils/commentDraftStore";
+import { isArriving, joinCommentBoxDraft, returningMark, type DraftMark } from "../../utils/commentDraftStore";
 import { htmlCommentDraftKey } from "./htmlCommentDraft";
 import { getIdentity } from "../../utils/identity";
 import type {
@@ -1137,7 +1137,7 @@ export function useHtmlAnnotation({
         ) {
           // Release iframe focus so the popover's textarea autofocus lands in the
           // parent (otherwise the iframe keeps focus and swallows further keys).
-          iframeRef.current?.blur();
+          if (!isArriving(reopen?.mark)) iframeRef.current?.blur();
           const draftKey = draftKeyRef.current(message.text, message.anchor);
           // The box opens with what waits under its key: the host's words join it once, here.
           if (reopen) joinCommentBoxDraft(draftKey, { text: reopen.text, images: reopen.images, mark: reopen.mark });
