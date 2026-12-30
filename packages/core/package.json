@@ -131,6 +131,7 @@
     "./inbox-format": "./inbox-format.ts",
     "./inbox-opencode-budget": "./inbox-opencode-budget.ts",
     "./inbox-pi-plan": "./inbox-pi-plan.ts",
+    "./inbox-inboxes": "./inbox-inboxes.ts",
     "./inbox-snooze": "./inbox-snooze.ts",
     "./inbox-sidebar": "./inbox-sidebar.ts",
     "./inbox-artifact-marks": "./inbox-artifact-marks.ts",

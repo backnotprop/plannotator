@@ -168,6 +168,7 @@
     "./plannotator-server-marker": "./plannotator-server-marker.ts",
     "./plannotator-ports": "./plannotator-ports.ts",
     "./live-proxy-node": "./live-proxy-node.ts",
+    "./inbox/inboxes": "./inbox/inboxes.ts",
     "./inbox/snoozes": "./inbox/snoozes.ts",
     "./inbox/late-words": "./inbox/late-words.ts",
     "./inbox/artifact-marks": "./inbox/artifact-marks.ts",
