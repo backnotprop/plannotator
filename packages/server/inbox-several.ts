@@ -3,9 +3,20 @@ import type { InboxListRow, InboxReviewRow } from "@plannotator/core/inbox-types
 import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
+/** The row made from each kept one, so a row that did not change stays the same object from read to read. */
+const made = new WeakMap<InboxListRow, InboxListRow>();
+
 /** Each row with the Inbox its thread is in. */
 export function rowsWithInbox(store: InboxStore, rows: InboxListRow[]): InboxListRow[] {
-  return store.inboxes.places.active() ? rows.map((row) => ({ ...row, inbox: store.inboxes.inboxOf(row.thread_id) })) : rows;
+  if (!store.inboxes.places.active()) return rows;
+  return rows.map((row) => {
+    const inbox = store.inboxes.inboxOf(row.thread_id);
+    const was = made.get(row);
+    if (was?.inbox === inbox) return was;
+    const next = { ...row, inbox };
+    made.set(row, next);
+    return next;
+  });
 }
 
 /** A review is where its thread is; a pull request with no thread, wherever its projects have threads, else in the first. */

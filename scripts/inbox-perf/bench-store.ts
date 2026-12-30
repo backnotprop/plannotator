@@ -62,7 +62,7 @@ async function memChild(dataDir: string): Promise<void> {
   Bun.gc(true);
   const after = process.memoryUsage();
   const heap = heapStats();
-  const rows = store.listRows().length;
+  const rows = store.listRows({ inbox: "all" }).length;
   Bun.gc(true);
   const afterList = process.memoryUsage();
   process.stdout.write(
@@ -162,15 +162,15 @@ async function main(): Promise<void> {
 
   // ── Reads with no presence (the store alone) ──
   const internals = store as unknown as { rowsMemo: unknown; buildRows(filter: object): unknown[] };
-  time("listRows full build (no presence)", runs, () => store.listRows(), { before: () => (internals.rowsMemo = null), note: (rows) => ({ rows: (rows as unknown[]).length }) });
-  time("listRows memo hit (no presence)", runs, () => store.listRows());
-  time("listSections", runs, () => store.listSections());
+  time("listRows full build (no presence)", runs, () => store.listRows({ inbox: "all" }), { before: () => (internals.rowsMemo = null), note: (rows) => ({ rows: (rows as unknown[]).length }) });
+  time("listRows memo hit (no presence)", runs, () => store.listRows({ inbox: "all" }));
+  time("listSections", runs, () => store.listSections(null, "all"));
   time("listRow (the long thread)", runs, () => store.listRow(long));
   time("thread (400 messages)", runs, () => store.thread(long), { note: (t) => ({ messages: (t as { messages: unknown[] }).messages.length }) });
   time("windowThread (400 messages)", runs, () => store.windowThread(long));
   time("windowThread (an ordinary thread)", runs, () => store.windowThread(sample), { note: (t) => ({ messages: (t as { messages: unknown[] }).messages.length }) });
-  time("openDecisions", runs, () => store.openDecisions());
-  time("unsentRows", runs, () => store.unsentRows());
+  time("openDecisions", runs, () => store.openDecisions({ inbox: "all" }));
+  time("unsentRows", runs, () => store.unsentRows({ inbox: "all" }));
 
   // ── Pending replies: one walk per session against one pass for all ──
   time("pendingReplies x every session", runs, () => {
@@ -266,13 +266,13 @@ async function main(): Promise<void> {
   time("launch.sweep(false)", runs, () => launch.sweep(false), { note: () => ({ launched: store.launchedRoots().length }) });
   time("launch.signature()", runs, () => launch.signature());
   time("launch.agents()", runs, () => launch.agents());
-  const rowsNow = store.listRows();
+  const rowsNow = store.listRows({ inbox: "all" });
   time("launch.rowDecorator() over every row", runs, () => {
     const decorate = launch.rowDecorator();
     for (const row of rowsNow) decorate(row);
   });
-  time("listRows full build (server presence)", runs, () => store.listRows(), { before: () => (internals.rowsMemo = null) });
-  time("listRows memo check (server presence)", runs, () => store.listRows());
+  time("listRows full build (server presence)", runs, () => store.listRows({ inbox: "all" }), { before: () => (internals.rowsMemo = null) });
+  time("listRows memo check (server presence)", runs, () => store.listRows({ inbox: "all" }));
   // One delivery-watch tick with a window open (inbox.ts: sweep, then the signatures).
   time("delivery tick: sweep + signature + deliverySignature", runs, () => {
     launch.sweep(false);
@@ -281,7 +281,7 @@ async function main(): Promise<void> {
   });
   // The list route's store work: rows, every row decorated, the restart judgment.
   time("list read: listRows + rowDecorator + restartAgents", runs, () => {
-    const rows = store.listRows();
+    const rows = store.listRows({ inbox: "all" });
     const decorate = launch.rowDecorator();
     for (const row of rows) decorate(row);
     live.restartAgents();
@@ -317,10 +317,10 @@ async function main(): Promise<void> {
   time("append: person reply (sendReply)", runs, () => store.sendReply(lastAgent().id, { words: `Perf reply ${++k}.`, idempotency_key: `perf-reply-${k}` }));
   time("append + listRows (a new message, then the list)", runs, () => {
     store.sendMessage({ project_id: store.message(long)!.project_id, author: { kind: "agent", host: agent.host, session: agent.session, name: null }, body: `Perf append ${++k}.`, reply_to: long, idempotency_key: `perf-append-${k}` });
-    return store.listRows();
+    return store.listRows({ inbox: "all" });
   });
   let ranked = 0;
-  for (const id of store.threadIds()) {
+  for (const id of store.threadIds("all")) {
     if (ranked === 100) break;
     try {
       store.rankPriority(id, { why: "The release waits on this", urgency: "high" });
