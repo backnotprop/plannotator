@@ -35,6 +35,10 @@
  * of its own. `event: deliveries` names the threads whose line moved; until
  * one that does was heard (an older Inbox), it is read on every record too.
  *
+ * A swarm's thread (`swarm`) carries what its members have open and who they are, worked out from its records: one the
+ * cache applied reads it too. A delivery mark in its ghost thread (`quiet`) changes nothing here and reads none. Its
+ * members' live states move with no record: `event: deliveries` names the thread then, as for a run line.
+ *
  * A read the records do not need is replaced by what it did besides: once
  * the list read lands, the thread is read after all when that list no longer
  * has it (it was deleted elsewhere: no record says so). Its files (and the
@@ -90,6 +94,7 @@ export function onlyOwnRecords(batch: RecordBatch): boolean {
  */
 export function noteRecord(batch: RecordBatch, event: InboxEvent | null, applied = false, files = false): void {
   const threadId = event ? threadOfRecord(event) : null;
+  if (event?.kind === 'swarm' && event.quiet) return;
   if (threadId === null) batch.any = true;
   else if (applied) batch.applied.add(threadId);
   else batch.threads.add(threadId);
@@ -134,7 +139,7 @@ export interface OpenThreadState {
   /** On another machine (`machineOf`). */
   remote: boolean;
   /** Its last read that landed, or null (none yet since it opened). A message with `launch`: started from the Inbox. */
-  loaded: { thread_id: string; project: { repo?: unknown; repo_known?: true }; messages?: readonly { launch?: unknown }[] } | null;
+  loaded: { thread_id: string; project: { repo?: unknown; repo_known?: true }; messages?: readonly { launch?: unknown }[]; swarm?: unknown } | null;
   /** When that read landed (ms, the window's clock), and now. */
   loadedAt: number;
   now: number;
@@ -142,7 +147,7 @@ export interface OpenThreadState {
   settled: boolean;
   /** The latest list has its row (the header reads the list's row, not the thread read's). */
   listed: boolean;
-  /** The Inbox names the threads whose run line moved as it moves (shownReads.ts `launched`); never so for a linked computer's thread. */
+  /** The Inbox names the threads whose run line moved as it moves (shownReads.ts `launched`); a linked computer's thread only with the mark `swarm-moves`. */
   runsNamed?: boolean;
 }
 
@@ -154,6 +159,7 @@ export type OpenThreadRead = 'thread' | 'files' | 'none';
 
 export function openThreadRead(batch: RecordBatch, open: OpenThreadState): OpenThreadRead {
   if (batch.any || batch.threads.has(open.threadId)) return 'thread';
+  if (open.loaded?.swarm && (batch.applied.has(open.threadId) || batch.own.has(open.threadId))) return 'thread';
   if (onlyOwnRecords(batch) && batch.own.has(open.threadId)) return open.remote || !open.listed ? 'thread' : 'none';
   if (open.remote || !open.settled || !open.listed) return 'thread';
   // Started from the Inbox (by its root, or by a reply that started or resumed a session): its run line moves with no record.
@@ -169,7 +175,7 @@ export function openThreadRead(batch: RecordBatch, open: OpenThreadState): OpenT
 /**
  * The live sessions moved: whether a thread on screen is read for its run line. `runs`: the threads whose run line
  * moved, when the Inbox names them. `copy`: what the view holds of it, null while its first read is out. `launched`: it
- * has a run line. `live`: that line, or a swarm's members' states, moves unnamed.
+ * has a run line. `live`: that line, or an older linked computer's swarm's members' states, moves unnamed.
  *
  * A named one is read whatever the copy says: the frame can come before the answer of the Send that started the agent,
  * or before a read sent earlier.

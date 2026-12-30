@@ -370,9 +370,12 @@ describe("the list (rule 5)", () => {
       frames: [frame({ runs: ["msg_a"], steps: { msg_b: { stp_1: "working", stp_2: "idle" } } }), frame({ agents: true, runs: ["msg_c", "msg_a"], steps: { msg_b: { stp_1: "ended" } } })],
       threads: () => Response.json({ cursor: 3, sections: [{ threads: [{ thread_id: "msg_a" }] }] }),
     });
-    const { peer } = link(d.url, { onDeliveries: (change) => void told.push(change.moved) });
+    const atOnce: unknown[] = [];
+    const { peer } = link(d.url, { onDeliveries: (change) => void told.push(change.moved), onMoved: (threads) => void atOnce.push([told.length, ...threads]) });
     peer.start();
     await until("told", () => told.length === 1);
+    // A window showing one of them hears it before the list is read.
+    expect(atOnce).toEqual([[0, "msg_a"], [0, "msg_c", "msg_a"]]);
     expect(told).toEqual([{ runs: ["msg_a", "msg_c"], steps: { msg_b: { stp_1: "ended", stp_2: "idle" } } }]);
     peer.gridChanged();
     await until("told again", () => told.length === 2);

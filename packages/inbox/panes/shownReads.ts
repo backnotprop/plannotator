@@ -3,7 +3,7 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel } from '../api';
 import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
-import { machineOf } from '../inboxUrl';
+import { hasMachineMark, machineOf } from '../inboxUrl';
 import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch, runLineRead } from '../openThreadReads';
 import { noteDeliveriesReads } from '../readCauses';
 import type { KeyedSignal } from '../signal';
@@ -59,6 +59,8 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
   // swarm's members' states (swarm/) come from the live sessions with the read too, as does an own start's run line.
   const isLaunched = (id: string) =>
     reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id));
+  /** Its computer names the threads whose runs and swarms move, as they move. An older linked one's own records read its threads. */
+  const named = (id: string) => hasMachineMark(machineOf(id), 'swarm-moves');
   const onMachine = (machines: ReadonlySet<string>) => (id: string) => {
     const owner = machineOf(id);
     return owner !== null && machines.has(owner);
@@ -74,8 +76,7 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       now: Date.now(),
       settled: load === null || load.threadId !== threadId,
       listed: listsThread(latest(), threadId),
-      // A linked computer's moves gather for seconds before they are told here (inbox-peer-link.ts `deliveriesMs`): its own records read its threads.
-      runsNamed: runsNamed && machineOf(threadId) === null,
+      runsNamed: runsNamed && named(threadId),
     });
   };
   /** Each thread read again; none, nothing to wait for; one, its own read, as main awaited it. */
@@ -190,13 +191,13 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
     },
     /**
      * The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states.
-     * `runs`: the threads whose run line moved, when the Inbox names them; a swarm's and an own start's are not among them.
+     * `runs`: the threads whose run line or swarm moved, when the Inbox names them; an own start's are not among them.
      */
     launched: (runs?: ReadonlySet<string>) => {
       runsNamed ||= runs !== undefined;
       const moved = (id: string) => {
         const { loaded } = reads.readOf(id);
-        return runLineRead(runs, id, loaded?.thread_id === id ? { launched: isLaunched(id), live: !!loaded.swarm || !!ownStart?.(id) } : null);
+        return runLineRead(runs, id, loaded?.thread_id === id ? { launched: isLaunched(id), live: (!!loaded.swarm && !named(id)) || !!ownStart?.(id) } : null);
       };
       owe(moved);
       const launched = shown().filter(moved);
