@@ -180,6 +180,38 @@ test("the person's tick for a linked computer's agent is written there; away, it
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
 });
 
+test("while an Inbox is deleted both computers show a linked computer's agent where its threads are, and only in its own once it is back", async () => {
+  const poll = (session: string) => {
+    const { token } = JSON.parse(readFileSync(join(dirs.b, "inbox", "inbox.json"), "utf8")) as Json;
+    return fetch(`${at(b)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: "claude-code", waitMs: 0 }) });
+  };
+  const all = ["ses_b_moved", "ses_b_undone", "ses_b_unticked", "ses_b_wrote"];
+  const [moved, undone, unticked] = all.slice(0, 3).map((session) => thread(b.store, session, WORK));
+  b.store.inboxes.agents.join("ses_b_unticked", HOME);
+  thread(b.store, "ses_b_wrote", HOME);
+  const here = thread(a.store, "ses_a_work", WORK);
+  for (const session of all) await poll(session);
+  const both = (what: string, ...expected: InboxBoxId[][]) =>
+    waitFor(what, () => all.every((session, i) => [a.store.inboxes.links!.inboxesOf(session), b.store.inboxes.agents.of(session)].every((shown) => shown?.join() === expected[i]!.join())), 20_000);
+  await both("the agents on A", [WORK], [WORK], [WORK, HOME], [HOME]);
+  await press(a, `inboxes/${WORK}`, { deleted: true });
+  await both("the first stands in on both", [FIRST], [FIRST], [FIRST, HOME], [HOME]);
+
+  const move = (body: Json) => press(a, `m/${onB}/threads/inbox`, body);
+  expect((await move({ items: [moved, undone].map((id) => ({ id, after: null })), inbox: HOME, move: "move-stand-1" })).status).toBe(200);
+  await both("moved to Home", [FIRST, HOME], [FIRST, HOME], [FIRST, HOME], [HOME]);
+  expect((await move({ undo: "move-stand-1", move: "move-stand-2" })).status).toBe(200);
+  expect((await move({ items: [{ id: moved, after: "move-stand-2" }], inbox: HOME, move: "move-stand-3" })).status).toBe(200);
+  expect((await press(a, `m/${onB}/agents/inboxes`, { session: "ses_b_unticked", inbox: FIRST, in: false })).json.inboxes).toEqual([HOME]);
+  expect((await press(a, `m/${onB}/agents/inboxes`, { session: "ses_b_undone", inbox: FIRST, in: false })).json.code).toBe("agent_last_inbox");
+  a.store.sendMessage({ project_id: a.store.message(here)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_b_wrote", name: "B", machine: onB } as never, thread: "ses_a_work", subject: "ses_a_work", body: "From there." });
+  await both("each where its threads are", [FIRST, HOME], [FIRST], [HOME], [HOME, FIRST]);
+
+  await press(b, `inboxes/${WORK}`, { deleted: false });
+  await both("each only in its own", [WORK, HOME], [WORK], [HOME], [HOME, WORK]);
+  await waitFor("their threads too", async () => (await rowOn(a, undone!))?.inbox === WORK && (await rowOn(a, unticked!))?.inbox === WORK && (await rowOn(a, moved!))?.inbox === HOME, 15_000);
+});
+
 test("all of a linked computer's agent's open threads moved from here: its next one there goes with them, and Undo takes that back", async () => {
   const session = "ses_b_all";
   const next = () => nextOnB(session);

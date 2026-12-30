@@ -117,8 +117,9 @@ export class InboxPlacement {
   ) {
     this.places = new InboxPlaces(dir, () => this.self, store);
     this.agents = new AgentInboxes(dir, {
-      stands: (inbox) => this.places.stands(inbox),
-      ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.inboxOf(thread)),
+      means: (inbox) => this.means(inbox),
+      real: (inbox) => this.places.real(inbox),
+      ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.realInboxOf(thread)),
       continues: (session) => store.continues(session),
     });
   }
@@ -157,6 +158,11 @@ export class InboxPlacement {
     return this.places.inboxOf(this.store.ghostParentOf(threadId) ?? threadId);
   }
 
+  /** What an agent joins by a thread there: the one it is kept in, never the first for a deleted one. */
+  private realInboxOf(threadId: string): InboxBoxId {
+    return this.places.realInboxOf(this.store.ghostParentOf(threadId) ?? threadId);
+  }
+
   /**
    * Whether a read of `scope` takes the thread. The store's reads require one; a caller nothing type-checks (a test, a
    * dev script) that names none reads every Inbox.
@@ -191,8 +197,8 @@ export class InboxPlacement {
   /** An agent joins by itself, or the person puts it in or takes it out. `seen`: where one that wrote nothing yet is shown, which it is in from now on. */
   put(session: string, inbox: InboxBoxId, isIn: boolean, seen: readonly InboxBoxId[]): void {
     if (this.agents.of(session).length === 0) for (const one of seen) this.agents.join(session, one);
-    if (isIn) this.agents.join(session, this.means(inbox));
-    else this.agents.leave(session, this.means(inbox));
+    if (isIn) this.agents.join(session, this.places.real(inbox));
+    else this.agents.leave(session, this.places.real(inbox));
   }
 
   /**
@@ -235,7 +241,7 @@ export class InboxPlacement {
       const before = was();
       if (!before && message.id === message.thread_id && !message.ghost_of && !this.places.has(message.id)) this.places.place(message.id, this.placeNewThread(message));
       const there = new Set(before ? agentsIn(before, this.store) : []);
-      const inbox = this.inboxOf(message.thread_id);
+      const inbox = this.realInboxOf(message.thread_id);
       const byPerson = message.author.kind === "person" && !message.coordinator_note && !isInboxNote(message);
       for (const session of new Set(agentsIn(message, this.store))) if (!there.has(session)) this.agents.join(session, inbox, byPerson ? { thread: message.thread_id } : null);
       if (!before) this.tellFar(message, inbox, byPerson);
@@ -317,7 +323,7 @@ export class InboxPlacement {
   swarmJoined(threadId: string): void {
     if (!this.places.active()) return;
     try {
-      const inbox = this.inboxOf(threadId);
+      const inbox = this.realInboxOf(threadId);
       for (const session of this.store.swarmOf(threadId)) this.agents.join(session, inbox);
       const far = new Map([...this.store.farOf(threadId)].filter(([session]) => !this.links?.inboxesOf(session)?.includes(inbox)));
       for (const machine of new Set(far.values())) {
@@ -338,7 +344,7 @@ export class InboxPlacement {
 
   private joinsOf(items: Iterable<{ id: string; inbox: InboxBoxId }>): Map<string, Set<InboxBoxId>> {
     const joins = new Map<string, Set<InboxBoxId>>();
-    for (const { id, inbox } of items) for (const session of this.sessionsOf(id)) (joins.get(session) ?? joins.set(session, new Set()).get(session)!).add(this.means(inbox));
+    for (const { id, inbox } of items) for (const session of this.sessionsOf(id)) (joins.get(session) ?? joins.set(session, new Set()).get(session)!).add(this.places.real(inbox));
     return joins;
   }
 
@@ -384,7 +390,7 @@ export class InboxPlacement {
       const session = this.links?.heldBy(id) ? conversation(this.links.ownerOf(id)) : null;
       if (session) this.agents.leaveBehind(move, session, (one) => one !== this.means(from) || one === to || this.threadsIn(session, one));
     }
-    this.moveFar(moved, to, move);
+    this.moveFar(moved, this.places.real(inbox), move);
     return { moved, skipped };
   }
 
@@ -423,7 +429,7 @@ export class InboxPlacement {
     }
     if (move && inbox && ask.tell) this.places.owe(move, inbox, new Map(Object.entries(ask.tell)));
     const joins = Object.entries(ask.joins ?? {});
-    if (move) this.agents.follow(move, new Map(joins.map(([session, inboxes]) => [session, new Set(inboxes.map((one) => this.means(one)))])), null, ask.tell);
+    if (move) this.agents.follow(move, new Map(joins.map(([session, inboxes]) => [session, new Set(inboxes.map((one) => this.places.real(one)))])), null, ask.tell);
     else for (const [session, inboxes] of joins) for (const one of inboxes) this.agents.join(session, one, ask.by_person ? { thread: ask.by_person, far: true } : null);
   }
 

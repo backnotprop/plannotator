@@ -123,16 +123,21 @@ export function mergeInboxes(a: InboxSet, b: InboxSet): InboxSet {
   return joinSameNames({ inboxes, ...(order ? { order } : {}) });
 }
 
-/** The live Inbox an id means (a joined one is the one it joined); null for a deleted one, or one not known here. A join always names a smaller id, so this ends. */
-export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+/** The Inbox an id is really for, deleted or not: a joined one is the one it joined. A join always names a smaller id, so this ends. */
+export function realInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId {
   let id = inbox;
   for (;;) {
-    if (id === INBOX_FIRST_ID) return id;
     const record = inboxRecord(set, id);
-    if (!record || record.deleted?.value) return null;
-    if (!record.joined || record.joined >= id) return id;
+    if (id === INBOX_FIRST_ID || !record || record.deleted?.value || !record.joined || record.joined >= id) return id;
     id = record.joined;
   }
+}
+
+/** The live Inbox an id means; null for a deleted one, or one not known here. */
+export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+  const id = realInbox(set, inbox);
+  const record = inboxRecord(set, id);
+  return id === INBOX_FIRST_ID || (record && !record.deleted?.value) ? id : null;
 }
 
 /** The Inbox an entry means: with no entry, or none that stands, the first. */

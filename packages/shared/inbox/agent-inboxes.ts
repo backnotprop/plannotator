@@ -6,10 +6,11 @@
  * `moved` is the last move of its threads that changed them, and what they were, for its Undo; any later change drops it.
  * `in` is in the order it joined; `last` is where the person last wrote to it, and in which thread, once it is in several. A session that
  * continues another is the same agent (`as`). An agent with no entry (it was here before there was a second Inbox, or
- * the file is lost) is in its threads' Inboxes. One whose Inboxes are all deleted is in the first until one is back.
+ * the file is lost) is in its threads' Inboxes. A deleted Inbox is kept in `in` and reads as the first until it is back,
+ * as a thread's does; the first is never written down for one it only stands in for.
  */
 import { join } from "node:path";
-import { INBOX_FIRST_ID, isInboxBoxId, type InboxBoxId } from "./inbox-set";
+import { isInboxBoxId, type InboxBoxId } from "./inbox-set";
 import { InboxError } from "./schema";
 import { plain, TwoCopies } from "./two-copies";
 
@@ -31,9 +32,11 @@ interface Agent {
 
 /** What the agents' Inboxes are worked out from. */
 export interface AgentInboxesOf {
-  /** The live Inbox an id means; null for a deleted one. */
-  stands(inbox: InboxBoxId): InboxBoxId | null;
-  /** The Inboxes of the threads a session is in, in the order those began. */
+  /** The live Inbox an id reads as: the first for a deleted one. */
+  means(inbox: InboxBoxId): InboxBoxId;
+  /** The Inbox an id is really for, deleted or not. */
+  real(inbox: InboxBoxId): InboxBoxId;
+  /** The real Inboxes of the threads a session is in, in the order those began. */
   ofThreads(session: string): readonly InboxBoxId[];
   /** The sessions this one continues. */
   continues(session: string): readonly string[];
@@ -75,24 +78,24 @@ export class AgentInboxes {
   /** The Inboxes the agent is in, the first it joined first; none for an agent nobody here has met. */
   of(session: string): readonly InboxBoxId[] {
     this.fresh(false);
-    const kept = this.kept(session)?.agent.in;
-    if (!kept) return [...new Set([session, ...this.from.continues(session)].flatMap((one) => this.from.ofThreads(one)))];
-    const standing = [...new Set(kept.flatMap((inbox) => this.from.stands(inbox) ?? []))];
-    return standing.length > 0 ? standing : [INBOX_FIRST_ID];
+    return [...new Set(this.stored(session).map((inbox) => this.from.means(inbox)))];
+  }
+
+  private stored(session: string): readonly InboxBoxId[] {
+    return this.kept(session)?.agent.in ?? [...new Set([session, ...this.from.continues(session)].flatMap((one) => this.from.ofThreads(one)))];
   }
 
   /** Where the agent's new threads start by what is kept of it (`InboxPlacement` looks at its threads too): its one Inbox, else where the person last wrote to it, else its first. */
   startsIn(session: string): InboxBoxId | null {
     const last = this.lastWritten(session);
-    return last ? this.from.stands(last.inbox) : (this.of(session)[0] ?? null);
+    return last ? this.from.means(last.inbox) : (this.of(session)[0] ?? null);
   }
 
   /** Where the person last wrote to it, while it is in that Inbox. */
   lastWritten(session: string): LastWritten | null {
     const all = this.of(session);
     const last = this.kept(session)?.agent.last;
-    const now = last && this.from.stands(last.inbox);
-    return now && all.includes(now) ? last : null;
+    return last && all.includes(this.from.means(last.inbox)) ? last : null;
   }
 
   /** The agent is in this Inbox from now on, and still in its others. `wrote`: the thread the person wrote to it in there. */
@@ -108,10 +111,9 @@ export class AgentInboxes {
   /** What the agent is in, and that with these too. */
   private with(session: string, inboxes: Iterable<InboxBoxId>): { joined: readonly InboxBoxId[]; next: readonly InboxBoxId[] } {
     const all = this.of(session);
-    const joined = this.kept(session)?.agent.in ?? all;
-    const more = [...new Set(inboxes)].filter((inbox) => !all.includes(inbox));
-    // In the first only because its own was deleted: it stays there beside the one it joins.
-    return { joined, next: more.length === 0 ? joined : [...joined, ...all.filter((one) => !joined.some((id) => this.from.stands(id) === one)), ...more] };
+    const joined = this.stored(session);
+    const more = [...new Set(inboxes)].filter((inbox) => !all.includes(inbox) && !joined.includes(inbox));
+    return { joined, next: more.length === 0 ? joined : [...joined, ...more] };
   }
 
   /**
@@ -139,7 +141,7 @@ export class AgentInboxes {
     this.fresh(true);
     const kept = this.kept(session)?.agent;
     if (!kept) return;
-    const left = kept.in.filter((inbox) => stays(this.from.stands(inbox) ?? INBOX_FIRST_ID));
+    const left = kept.in.filter((inbox) => stays(this.from.means(inbox)));
     if (left.length === 0 || left.length === kept.in.length) return;
     const { moved, ...was } = kept;
     this.write(new Map([[session, { in: left, ...(was.last && left.includes(was.last.inbox) ? { last: was.last } : {}), moved: moved?.move === move ? moved : { move, was } }]]));
@@ -153,20 +155,19 @@ export class AgentInboxes {
       if ("as" in entry || entry.moved?.move !== move) continue;
       const { was } = entry.moved;
       const threads = new Set(this.from.ofThreads(session));
-      next.set(session, { ...was, in: [...was.in, ...entry.in.filter((inbox) => !was.in.includes(inbox) && threads.has(this.from.stands(inbox) ?? INBOX_FIRST_ID))] });
+      next.set(session, { ...was, in: [...was.in, ...entry.in.filter((inbox) => !was.in.includes(inbox) && threads.has(this.from.real(inbox)))] });
     }
     this.write(next);
   }
 
-  /** Refused for its last one: an agent is always in at least one. */
+  /** Out of the first is out of every deleted one it stands in for too. Refused for its last: an agent is always in at least one. */
   leave(session: string, inbox: InboxBoxId): void {
     this.fresh(true);
-    const all = this.of(session);
-    if (!all.includes(inbox)) return;
-    if (all.length === 1) throw new InboxError("agent_last_inbox", "An agent is always in at least one Inbox.", { field: "inbox" });
-    const kept = this.kept(session);
-    const left = (kept?.agent.in ?? all).filter((one) => this.from.stands(one) !== inbox);
-    const last = kept?.agent.last;
+    const all = this.stored(session);
+    const left = all.filter((one) => this.from.means(one) !== inbox && this.from.real(one) !== inbox);
+    if (left.length === all.length) return;
+    if (left.length === 0) throw new InboxError("agent_last_inbox", "An agent is always in at least one Inbox.", { field: "inbox" });
+    const last = this.kept(session)?.agent.last;
     this.write(new Map([[session, { in: left, ...(last && left.includes(last.inbox) ? { last } : {}) }]]));
   }
 

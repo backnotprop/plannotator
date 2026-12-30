@@ -21,6 +21,7 @@ import {
   nextStamp,
   orderedInboxes,
   readInboxSet,
+  realInbox,
   standingInbox,
   type InboxBoxId,
   type InboxColour,
@@ -173,6 +174,17 @@ export class InboxPlaces {
   inboxOf(item: string): InboxBoxId {
     this.fresh(false);
     return this.places ? inboxOf(this.set, this.places.get(item)?.inbox) : INBOX_FIRST_ID;
+  }
+
+  /** The Inbox an item is kept in, also while that one is deleted and the first stands in for it. */
+  realInboxOf(item: string): InboxBoxId {
+    this.fresh(false);
+    return this.real(this.places?.get(item)?.inbox ?? INBOX_FIRST_ID);
+  }
+
+  real(inbox: InboxBoxId): InboxBoxId {
+    this.fresh(false);
+    return realInbox(this.set, inbox);
   }
 
   /** The live Inbox an id kept elsewhere (an agent's) means; null for a deleted one. */
