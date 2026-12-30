@@ -2024,10 +2024,14 @@ export class InboxStore {
       ghostParentOf: (threadId) => this.ghostParentOf(threadId),
       answers: (message) => {
         const asked = message.reply_to && !isInboxNote(message) ? this.messages.get(message.reply_to) : undefined;
-        return asked?.author.kind === "agent" && !asked.author.machine ? asked.author.session : null;
+        return asked?.author.kind === "agent" ? asked.author : null;
       },
       messagesOf: (threadId) => this.threadMessageIds(threadId).flatMap((id) => this.messages.get(id) ?? []),
       swarmOf: (threadId) => (this.swarmsByThread.get(threadId)?.members ?? []).flatMap((member) => (member.machine ? [] : [member.session.replace(/~\d+$/, "")])),
+      farOf: (threadId) => new Map([
+        ...[...this.farSessions(threadId)].map(([session, { machine }]) => [session, machine] as const),
+        ...(this.swarmsByThread.get(threadId)?.members ?? []).flatMap((member) => (member.machine ? [[member.session.replace(/~\d+$/, ""), member.machine] as const] : [])),
+      ]),
       movable: (id) => this.scheduledThread(id) !== null || (this.cards.has(id) && !this.cards.get(id)!.moved_to) || (this.isThreadRoot(id) && !this.ghostParents.has(id)),
       goesWith: (id) => this.goesWith(id),
       settleTags: (threads, from, to) => this.settleTags(threads, from, to),
@@ -14927,7 +14931,7 @@ export class InboxStore {
     const tag = held ? this.initiativesById.get(held) : undefined;
     const initiative = tag?.deleted_at === null && (tag.inbox ?? INBOX_FIRST_ID) === inbox ? tag.id : null;
     const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}) };
+    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}), ...this.inboxes.placeOf(card.id, inbox) };
   }
 
   // ─────────────────────────── initiatives ───────────────────────────

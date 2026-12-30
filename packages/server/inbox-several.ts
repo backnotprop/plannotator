@@ -6,18 +6,36 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 /** The row made from each kept one, so a row that did not change stays the same object from read to read. */
 const made = new WeakMap<InboxListRow, InboxListRow>();
 
-/** Each row with the Inbox its thread is in. */
-export function rowsWithInbox(store: InboxStore, rows: InboxListRow[]): InboxListRow[] {
-  if (!store.inboxes.said()) return rows;
+/** Each row with where it is (`at`); with none, a row says nothing of Inboxes. */
+export function rowsPlaced<R extends InboxListRow>(rows: R[], at: ((row: R) => { inbox: InboxBoxId; moved: string | null }) | null): R[] {
   return rows.map((row) => {
-    const inbox = store.inboxes.inboxOf(row.thread_id);
-    const moved = store.inboxes.places.lastMove(row.thread_id);
-    const was = made.get(row);
-    if (was?.inbox === inbox && (was.moved ?? null) === moved) return was;
-    const next = { ...row, inbox, ...(moved ? { moved } : {}) };
+    const { inbox, moved } = at ? at(row) : { inbox: undefined, moved: null };
+    if (row.inbox === inbox && (row.moved ?? null) === moved) return row;
+    const was = made.get(row) as R | undefined;
+    if (was && was.inbox === inbox && (was.moved ?? null) === moved) return was;
+    const { inbox: _inbox, moved: _moved, ...rest } = row;
+    const next = { ...rest, ...(inbox ? { inbox } : {}), ...(moved ? { moved } : {}) } as R;
     made.set(row, next);
     return next;
   });
+}
+
+/** The switch, read once for everything a turn of the event loop asks: each row of a list asks it. */
+export function onceATurn(read: () => boolean): () => boolean {
+  let now: boolean | null = null;
+  return () => {
+    if (now === null) {
+      now = read();
+      queueMicrotask(() => (now = null));
+    }
+    return now;
+  };
+}
+
+/** Each row with the Inbox its thread is in. */
+export function rowsWithInbox(store: InboxStore, rows: InboxListRow[]): InboxListRow[] {
+  if (!store.inboxes.said()) return rows;
+  return rowsPlaced(rows, (row) => ({ inbox: store.inboxes.inboxOf(row.thread_id), moved: store.inboxes.places.lastMove(row.thread_id) }));
 }
 
 /** A review is where its thread is; a pull request with no thread, wherever its projects have threads, else in the first. */

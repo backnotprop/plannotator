@@ -186,7 +186,7 @@ describe("a file that is damaged, gone or old", () => {
     expect(readFileSync(path, "utf8")).toBe('{"v":99}');
     expect(places.lost(["t3"])).toEqual([]);
     writeFileSync(join(dir, "moved-tell.json"), '{"v":99}');
-    expect(code(() => places.owe("m1", new Map([["t1", ["s1"]]])))).toBe("inboxes_newer");
+    expect(code(() => places.owe("m1", WORK, new Map([["t1", ["s1"]]])))).toBe("inboxes_newer");
   });
 });
 
@@ -221,11 +221,11 @@ describe("a move", () => {
   test("tells each agent once, and none of a move that was undone or never made", () => {
     const dir = folder();
     const places = two(dir);
-    places.owe("m1", new Map([["t1", ["s1", "s2"]], ["t2", ["s1"]]]));
+    places.owe("m1", INBOX_FIRST_ID, new Map([["t1", ["s1", "s2"]], ["t2", ["s1"]]]));
     places.move([{ id: "t1", inbox: INBOX_FIRST_ID, after: null }], "m1");
-    expect([places.takeTell("t1", "s1"), open(dir).takeTell("t1", "s1"), places.takeTell("t2", "s1")]).toEqual([true, false, false]);
+    expect([places.takeTell("t1", ["s1"], true), open(dir).takeTell("t1", ["s1"], true), places.takeTell("t2", ["s1"], true)]).toEqual([INBOX_FIRST_ID, null, null]);
     places.move([{ id: "t1", inbox: WORK, after: "m1" }], "undo");
-    expect(places.takeTell("t1", "s2")).toBe(false);
+    expect(places.takeTell("t1", ["s2"], true)).toBeNull();
   });
 });
 

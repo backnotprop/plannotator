@@ -38,6 +38,9 @@ const INBOXES_VERSION = 3;
 const PLACES_VERSION = 2;
 const TELL_VERSION = 1;
 
+/** Moves taken back that are remembered: a repeat of one comes from an outbox, which keeps far fewer. */
+const UNDONE_KEPT = 1000;
+
 interface Place {
   inbox: InboxBoxId;
   /** Its last move, and where it was before it. */
@@ -82,6 +85,8 @@ function readPlaces(value: Record<string, unknown> | null): Map<string, Place> |
   return places;
 }
 
+const readUndone = (value: Record<string, unknown> | null): string[] => (Array.isArray(value?.undone) ? value.undone.filter((one): one is string => typeof one === "string") : []);
+
 interface Going {
   ids: string[];
   from: InboxBoxId;
@@ -101,6 +106,7 @@ export class InboxPlaces {
   private readonly placeFile: TwoCopies;
   private set: InboxSet;
   private places: Map<string, Place> | null;
+  private undone: string[];
 
   /** `self`: this computer's `ibx_…` id, on every change it makes. */
   constructor(
@@ -112,6 +118,7 @@ export class InboxPlaces {
     this.placeFile = new TwoCopies(join(dir, THREAD_INBOXES_FILE), PLACES_VERSION);
     this.set = settled(readInboxSet(this.setFile.value));
     this.places = readPlaces(this.placeFile.value);
+    this.undone = readUndone(this.placeFile.value);
   }
 
   /** Why places cannot be changed now, for a window to say; what shows then may not be where the person keeps it. */
@@ -122,7 +129,9 @@ export class InboxPlaces {
 
   private fresh(now: boolean): void {
     if (this.setFile.reread(now)) this.set = settled(readInboxSet(this.setFile.value));
-    if (this.placeFile.reread(now)) this.places = readPlaces(this.placeFile.value);
+    if (!this.placeFile.reread(now)) return;
+    this.places = readPlaces(this.placeFile.value);
+    this.undone = readUndone(this.placeFile.value);
   }
 
   /** The whole set, as linked computers exchange it. */
@@ -217,7 +226,7 @@ export class InboxPlaces {
   }
 
   /** One write for them all, their tags settled before it. The same move sent again changes nothing and is answered as it was. */
-  move(items: readonly InboxMoveItem[], move: string): InboxMoved {
+  move(items: readonly InboxMoveItem[], move: string, undone = this.undone): InboxMoved {
     this.fresh(true);
     const next = new Map(this.places);
     const out: InboxMoved = { moved: [], skipped: [] };
@@ -237,8 +246,21 @@ export class InboxPlaces {
         changed = true;
       }
     }
-    if (changed) this.settle(going, next);
+    if (changed) this.settle(going, next, undone);
+    else if (undone !== this.undone) this.savePlaces(next, true, undone);
     return out;
+  }
+
+  /** Whether this move was taken back: sent again, late, it is not made. */
+  wasUndone(move: string): boolean {
+    this.fresh(false);
+    return this.undone.includes(move);
+  }
+
+  /** `move` puts the items of `undone` back, in the one write that remembers it was taken back. */
+  undo(undone: string, items: readonly InboxMoveItem[], move: string): void {
+    this.fresh(true);
+    this.move(items, move, this.undone.includes(undone) ? this.undone : [...this.undone, undone].slice(-UNDONE_KEPT));
   }
 
   /**
@@ -266,9 +288,9 @@ export class InboxPlaces {
     return entry && inboxRecord(this.set, entry.inbox) ? (entry.tags ?? entry.inbox) : INBOX_FIRST_ID;
   }
 
-  private settle(going: ReadonlyMap<string, Going>, next: Map<string, Place>): void {
+  private settle(going: ReadonlyMap<string, Going>, next: Map<string, Place>, undone = this.undone): void {
     for (const { ids, from, to } of going.values()) this.settling?.settleTags(ids, from, to);
-    this.savePlaces(next, true);
+    this.savePlaces(next, true, undone);
     try {
       this.settling?.left(new Set([...going.values()].map((one) => one.from)));
     } catch {
@@ -299,33 +321,37 @@ export class InboxPlaces {
     });
   }
 
-  /** The agents to tell about a move, written before the move is made. */
-  owe(move: string, sessions: ReadonlyMap<string, readonly string[]>): void {
+  /** The agents to tell about a move, by thread, written before the move is made. A later move of a thread takes its place. */
+  owe(move: string, inbox: InboxBoxId, threads: ReadonlyMap<string, readonly string[]>): void {
+    if (threads.size === 0) return;
     const tell = this.readTell();
-    for (const [thread, owed] of sessions) tell[thread] = { move, sessions: [...owed] };
+    for (const [thread, sessions] of threads) tell[thread] = { move, inbox, sessions: [...sessions] };
     this.writeTell(tell);
   }
 
-  /** Whether this agent is still to be told of the thread's move; it is taken off first, so it is never told twice. */
-  takeTell(thread: string, session: string): boolean {
+  /**
+   * The Inbox this agent is still to be told its thread moved to; it is taken off first, so it is never told twice. Null
+   * for a move taken back, or one never made (`here`: a thread of this computer, whose last move is known).
+   */
+  takeTell(thread: string, sessions: readonly string[], here: boolean): InboxBoxId | null {
     const tell = this.readTell();
     const owed = Object.hasOwn(tell, thread) ? tell[thread]! : null;
-    if (!owed) return false;
-    const stands = owed.move === this.lastMove(thread);
-    if (stands && !owed.sessions.includes(session)) return false;
-    const rest = stands ? owed.sessions.filter((one) => one !== session) : [];
-    if (rest.length > 0) tell[thread] = { move: owed.move, sessions: rest };
+    if (!owed) return null;
+    const stands = here ? owed.move === this.lastMove(thread) : !this.wasUndone(owed.move);
+    const rest = stands ? owed.sessions.filter((one) => !sessions.includes(one)) : [];
+    if (rest.length === owed.sessions.length) return null;
+    if (rest.length > 0) tell[thread] = { ...owed, sessions: rest };
     else delete tell[thread];
     this.writeTell(tell);
-    return stands;
+    return stands ? owed.inbox : null;
   }
 
-  private readTell(): Record<string, { move: string; sessions: string[] }> {
+  private readTell(): Record<string, { move: string; inbox: InboxBoxId; sessions: string[] }> {
     const file = readSide(join(this.dir, MOVED_TELL_FILE), TELL_VERSION);
-    const out: Record<string, { move: string; sessions: string[] }> = {};
+    const out: Record<string, { move: string; inbox: InboxBoxId; sessions: string[] }> = {};
     if (file.state !== "ok" || !plain(file.value.tell)) return out;
     for (const [thread, owed] of Object.entries(file.value.tell)) {
-      if (plain(owed) && typeof owed.move === "string" && Array.isArray(owed.sessions)) out[thread] = { move: owed.move, sessions: owed.sessions.filter((one) => typeof one === "string") };
+      if (plain(owed) && typeof owed.move === "string" && isInboxBoxId(owed.inbox) && Array.isArray(owed.sessions)) out[thread] = { move: owed.move, inbox: owed.inbox, sessions: owed.sessions.filter((one) => typeof one === "string") };
     }
     return out;
   }
@@ -366,8 +392,9 @@ export class InboxPlaces {
   }
 
   /** `flush` for what only the person can say again: a new thread's place lost with the power is known to be. */
-  private savePlaces(places: Map<string, Place>, flush: boolean): void {
-    this.placeFile.write({ items: Object.fromEntries(places) }, flush);
+  private savePlaces(places: Map<string, Place>, flush: boolean, undone = this.undone): void {
+    this.placeFile.write({ items: Object.fromEntries(places), ...(undone.length > 0 ? { undone } : {}) }, flush);
     this.places = places;
+    this.undone = undone;
   }
 }

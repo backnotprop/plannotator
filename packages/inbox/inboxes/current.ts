@@ -5,7 +5,7 @@
  */
 import { INBOX_FIRST_ID, type InboxBoxId, type InboxDef } from '../../shared/inbox/inbox-set';
 import { storage } from '@plannotator/ui/utils/storage';
-import { inboxUrl } from '../inboxUrl';
+import { inboxUrl, linkedMachineFacts, localRoute } from '../inboxUrl';
 
 const SHOWN_KEY = 'plannotator-inbox-shown';
 
@@ -65,13 +65,19 @@ export const inboxOfRow = (row: { inbox?: string }): string => row.inbox ?? INBO
 const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards)$/;
 const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator)=/;
 const WRITES = /^(cards|cards\/seen|messages|scheduled|super|initiatives|tidy|board\/columns|drafts\/[^/]+|projects\/[^/]+\/(read|unread|resolve|tags))$/;
-/** This computer's own route, without `/api/inbox/`; a linked computer's is not one (it does not know these Inboxes yet). */
-const routeIn = (path: string): string | null => (path.startsWith(inboxUrl('/')) ? path.slice(inboxUrl('/').length) : null);
+const MAKES = /^(cards|messages|scheduled|super|later)$/;
+/** The route after `/api/inbox/`, a linked computer's (`/m/<machine>/…`) too: it keeps the same Inboxes. */
+const routeIn = (path: string): string => localRoute(path).slice(inboxUrl('/').length);
+/** A linked computer with one Inbox: what is made there goes in the first. A bulk change names the one shown, and is refused there. */
+const keepsOne = (path: string): boolean => {
+  const far = linkedMachineFacts(path.match(/\/m\/(ibx_[0-9A-Z]{26})\//)?.[1] ?? '');
+  return !!far?.listed && !far.marks.includes('inboxes');
+};
 
 /** A page's read, asked for the Inbox shown. */
 export function readHere(path: string): string {
   const inbox = shownInbox();
-  const [route, query = ''] = inbox ? (routeIn(path) ?? '').split('?') : [''];
+  const [route, query = ''] = inbox ? routeIn(path).split('?') : [''];
   if (!inbox || !READS.test(route!) || NAMES_ITS_OWN.test(query)) return path;
   return `${path}${query ? '&' : '?'}inbox=${inbox.id}`;
 }
@@ -81,8 +87,9 @@ export function writeHere(path: string, body: Record<string, unknown>): Record<s
   const inbox = shownInbox();
   const route = inbox && routeIn(path);
   if (!inbox || !route || body.inbox !== undefined) return body;
-  if (route === 'later') return body.kind !== 'new' ? body : { ...body, request: { inbox: inbox.id, ...(body.request as object) } };
-  return WRITES.test(route) ? { ...body, inbox: inbox.id } : body;
+  const id = MAKES.test(route) && keepsOne(path) ? INBOX_FIRST_ID : inbox.id;
+  if (route === 'later') return body.kind !== 'new' ? body : { ...body, request: { inbox: id, ...(body.request as object) } };
+  return WRITES.test(route) ? { ...body, inbox: id } : body;
 }
 
 /** `ending`: " in fern-api". With several Inboxes an agent may run in another one, so the words name this one. */
