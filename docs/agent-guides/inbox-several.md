@@ -33,6 +33,15 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **A pull request with no thread** shows in every Inbox that has threads of its project, else in the first.
 - **Board files.** Another Inbox's Board keeps `board-<id>.json` and `board-columns-<id>.json`.
 
+## What agents say of them
+
+Only while there are several live Inboxes and the switch is on (`several` in `placement.ts`). Otherwise nothing of this is in a tool's schema or in `--help`, and `inbox join` is an unknown word. The words are `agent-inbox-words.ts`, the rules `inbox-agent-inboxes.ts`.
+
+- **`send_message` takes `inbox`**, a name in any case, for a new thread only. With `reply_to`, or a `thread` name that is already an open thread, it is refused. A name no live Inbox has is refused with the names there are, and nothing is sent. The agent joins that Inbox, as it does wherever it writes.
+- **A card's `create` takes `inbox`** (`plannotator card create --inbox <name>`).
+- **`plannotator inbox join [<name>]`** (`POST /api/inbox/join`, an agent's command only, never through a device's door): the agent joins one more Inbox and stays in the others, or reads which there are. It cannot leave one, make one or move a thread. A linked computer's agent asks its own computer's Inbox. A paired cloud agent's goes through the agent door.
+- **An agent links a thread to a card of the same Inbox only** (`card_other_inbox`). A link made before one of them moved stays.
+
 ## Linked computers
 
 `inbox-several-linked.ts`. Both ends need the switch on; a list then has the mark `inboxes`.

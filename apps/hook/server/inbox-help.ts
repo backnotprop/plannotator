@@ -48,6 +48,7 @@ import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@pla
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_PRIORITY_COMMAND_LINE, INBOX_PRIORITY_ITEM_DESCRIPTION, INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
 import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
+import { inboxJoinHelpSection } from "./inbox-join-command";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
 import { commandTree } from "./inbox-cli/help";
 import { INBOX_AGENT_LABELS, INBOX_NOTE_AGENT_IDS, INBOX_NOTE_AUTO_AGENT_IDS } from "@plannotator/core/inbox-types";
@@ -346,6 +347,8 @@ export interface InboxHelpOptions {
   branchReviews?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
+  /** The person keeps several Inboxes. With one, the guide says nothing of them. */
+  severalInboxes?: boolean;
   /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
   coordinators?: boolean;
   /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
@@ -685,6 +688,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Swarm: only while it is on, so no other agent carries its words.
     ...(options.swarm === true ? [...INBOX_SWARM_HELP_SECTION, ""] : []),
+    ...(options.severalInboxes === true ? [...inboxJoinHelpSection(self, board), ""] : []),
     ...(options.coordinators === true ? [...INBOX_COORDINATORS_HELP_SECTION, ""] : []),
     "## Scripting the Inbox",
     "",

@@ -191,6 +191,7 @@ import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecision
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxMove, placementLinks } from "./inbox-move";
+import { createInboxJoin } from "./inbox-agent-inboxes";
 import { createInboxesLinked, linkedMarks } from "./inbox-several-linked";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { batchMovedOn, markMovedOn } from "./inbox-held-marks";
@@ -2814,6 +2815,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
     // switch says (it only hides the checklist in the window); never while code review only.
+    severalInboxes: () => store.inboxes.several(),
     stepsOn: () => agentStepsOn(),
     looksOn: () => coordinatorOn() || (machines?.farCoordinators.held().size ?? 0) > 0,
     // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
@@ -10434,6 +10436,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fromWindow: (req, body) => ((door) => (door ? door.platform === MACHINE_PLATFORM && door.window : isWindowRequest(req, body, serverSession)))(fromDeviceDoor.get(req)),
     changed: placesChanged,
   });
+  const agentJoins = createInboxJoin({
+    store,
+    readBody,
+    json,
+    fromDoor: (req) => fromDeviceDoor.has(req),
+    projectAt: async (folder) => store.projectByRoot((await projectRoots.resolve(folder)).root)?.id ?? null,
+    changed: placesChanged,
+  });
   const combine = createInboxCombine({
     store,
     serverSession,
@@ -10938,7 +10948,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's Rex showed a pane for this computer's own window: this computer's Rex app comes to the front (inbox-rex-far.ts).
         if (answer) return thisComputersWindow(req, via) ? await inboxRaiseAfterFarShow(path, answer, rex) : answer;
       }
-      const moving = await moveThreads(req, url);
+      const moving = (await moveThreads(req, url)) ?? (await agentJoins(req, url));
       if (moving) return moving;
       if (path === "/api/inbox/threads/archived" && req.method === "GET") return json(url.searchParams.get("machines") === "1" ? await mergedArchivedModel(url) : archivedModel(url));
       // Decision mode (Settings → Capabilities, on unless turned off): a read-only projection of every decision

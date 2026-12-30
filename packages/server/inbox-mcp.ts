@@ -94,6 +94,9 @@ import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
 import { INBOX_PRIORITY_LIST_DESCRIPTION, inboxNotRankedText } from "@plannotator/shared/inbox/priority";
 import { applyPriorityItem, holdsUpUnranked, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
+import { INBOX_FIELD_DESCRIPTION } from "@plannotator/shared/inbox/agent-inbox-words";
+import type { InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
+import { inboxField, sendInbox } from "./inbox-agent-inboxes";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
@@ -388,6 +391,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * a `steps` call answers `steps_off` with nothing written. Absent: off.
    */
   stepsOn?: () => boolean;
+  /** The person keeps several Inboxes: `inbox` on a new thread and a new card (inbox-agent-inboxes.ts). */
+  severalInboxes?: () => boolean;
   /** A coordinator follows threads here, from this computer or a linked one: send_message takes `look` (inbox-looks.ts). */
   looksOn?: () => boolean;
   /**
@@ -697,6 +702,8 @@ export type AgentSendInput = {
   project_path?: string;
   subject?: string;
   thread?: string;
+  /** The Inbox a new thread starts in (`sendInbox`). */
+  inbox?: InboxBoxId;
   reply_to?: string;
   idempotency_key?: string;
   /** Files to attach (send_message only): absolute, or relative to working_folder, else project_path. */
@@ -1131,6 +1138,7 @@ export async function sendAgentMessage(
       reply_to: ownMessageId(context.store, input.reply_to) ?? null,
       idempotency_key: input.idempotency_key ?? null,
       thread: input.thread ?? null,
+      ...(input.inbox ? { inbox: input.inbox } : {}),
       attachments,
       ...(attachmentQuestions.length > 0 ? { attachment_questions: attachmentQuestions } : {}),
       inline_images: captured?.images,
@@ -1557,12 +1565,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
           ...(context.branches?.on() ? { branch: BRANCH_FIELD.optional() } : {}),
+          ...inboxField(context.severalInboxes?.(), INBOX_FIELD_DESCRIPTION),
         })
         .strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (input, ctx) =>
       guarded(async () => {
+        if (input.reply_to) sendInbox(store, input.inbox, input.reply_to);
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farReply = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) ? context.farReply : undefined;
         const wakesHere = farReply ? senderWakes(context, ctx, input) : null;
@@ -1617,12 +1627,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
         // Asked already, or a merge of a look the person approved: not posted; the agent gets the answer (inbox-asked-before.ts).
         const target = { ...message, ...placed, ...own };
-        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
-          const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+        const sentBefore = !!target.idempotency_key && !!context.store.agentMessageByKey(project.id, target.idempotency_key);
+        const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+        const inbox = sentBefore ? undefined : sendInbox(store, input.inbox, into);
+        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !sentBefore) {
           const before = await context.askedBefore(into, target.body, callerWorkingFolder(ctx) ?? (target.project_path && isAbsolute(target.project_path) ? target.project_path : project.root));
           if (before) return ok(before.text, { thread_id: into, posted: false, asked_before: before.questions, kind: before.kind });
         }
-        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
+        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, inbox, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {

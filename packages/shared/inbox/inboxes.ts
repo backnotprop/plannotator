@@ -72,6 +72,11 @@ export interface InboxMoved {
   skipped: string[];
 }
 
+const nameKey = (name: string): string => name.normalize("NFKC").toLowerCase();
+
+/** The live Inboxes' names as the Inbox's folder has them, for a command that runs beside the Inbox. */
+export const inboxNamesIn = (dir: string): string[] => orderedInboxes(settled(readInboxSet(new TwoCopies(join(dir, INBOXES_FILE), INBOXES_VERSION).value))).map((one) => one.name);
+
 /** The set in its one form, same-named Inboxes joined. */
 const settled = (set: InboxSet): InboxSet => mergeInboxes(set, set);
 
@@ -142,6 +147,13 @@ export class InboxPlaces {
 
   list(): InboxDef[] {
     return orderedInboxes(this.set);
+  }
+
+  /** The live Inbox of this name, whatever its case. */
+  named(name: string): InboxDef | null {
+    this.fresh(false);
+    const clean = cleanInboxName(name);
+    return (clean && this.list().find((one) => nameKey(one.name) === nameKey(clean))) || null;
   }
 
   /** Whether places are written down: another Inbox was ever made. */
@@ -369,8 +381,7 @@ export class InboxPlaces {
     const name = cleanInboxName(value);
     if (!name) throw new InboxError("validation_error", "name: an Inbox's name.", { field: "name" });
     const others = this.list().filter((one) => one.id !== except);
-    const key = (text: string) => text.normalize("NFKC").toLowerCase();
-    if (others.some((one) => key(one.name) === key(name))) throw new InboxError("inbox_name_taken", `There is already an Inbox named ${name}.`, { field: "name" });
+    if (others.some((one) => nameKey(one.name) === nameKey(name))) throw new InboxError("inbox_name_taken", `There is already an Inbox named ${name}.`, { field: "name" });
     return name;
   }
 
