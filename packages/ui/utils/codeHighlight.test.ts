@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   codeBlockClassName,
+  codeBlockStyle,
   alignedColumns,
   CODE_BLOCK_CLASS,
   applyHighlight,
@@ -43,6 +44,16 @@ describe('alignedColumns', () => {
     expect(alignedColumns('https://example.com/a/very/long/path?x=1&y=2')).toBe(0);
     expect(alignedColumns('First sentence.  Second sentence!  Third?  Done.')).toBe(0);
     expect(alignedColumns('trailing hard break  \nnext line')).toBe(0);
+  });
+
+  test('diff markers do not turn indented prose into aligned columns', () => {
+    const prose = '変更した文章をここに表示します。'.repeat(12);
+    for (const lang of ['diff', 'patch']) {
+      expect(codeBlockStyle(`+  ${prose}\n-\t${prose}`, lang)).toBeUndefined();
+      // The marker still takes up one column in a real grid.
+      expect(codeBlockStyle(`+  ${prose}\n-key  value`, lang)?.minWidth).toBe('11ch');
+    }
+    expect(codeBlockStyle('+  value', 'text')?.minWidth).toBe('8ch');
   });
 
   test('long lines beside a grid, and minified code holding spaces, still wrap', () => {
