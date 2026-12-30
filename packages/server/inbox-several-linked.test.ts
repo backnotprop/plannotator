@@ -23,7 +23,7 @@ const envWas = { PLANNOTATOR_TEST_SANDBOX: process.env.PLANNOTATOR_TEST_SANDBOX,
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-several-linked-")));
 const dirs = { a: join(root, "a"), b: join(root, "b") };
 let [a, b]: World[] = [];
-let onB = "";
+let [onA, onB] = ["", ""];
 
 const at = (one: World) => `http://127.0.0.1:${one.port}`;
 const get = async (one: World, path: string) => (await (await fetch(`${at(one)}/api/inbox/${path}`)).json()) as Json;
@@ -74,7 +74,7 @@ test("two Inboxes of one name made apart are one once the computers are linked, 
   const there = thread(b.store, "ses_b1", WORK_B);
   const offered = (await press(b, "machines/offer", {})).json;
   expect((await press(a, "machines/link", { link: offered.link, address: at(b), back: at(a) })).status).toBe(201);
-  onB = b.store.inboxes.self;
+  [onA, onB] = [a.store.inboxes.self, b.store.inboxes.self];
   const names = (one: World) => one.store.inboxes.places.list().map((inbox) => [inbox.id, inbox.name]);
   await waitFor("the same Inboxes on both", () => JSON.stringify(names(a)) === JSON.stringify(names(b)) && names(a).length === 3, 15_000);
   expect(new Map(names(a) as [string, string][])).toEqual(new Map([[FIRST, "Inbox"], [WORK, "Work"], [HOME, "Home"]]));
@@ -92,6 +92,10 @@ test("a move of a linked computer's thread: only from the window, done there, an
   expect([done.status, done.json.moved]).toEqual([200, [{ id, from: FIRST }]]);
   expect(b.store.inboxes.inboxOf(id)).toBe(WORK);
   expect(await rowOn(a, id)).toMatchObject({ inbox: WORK, moved: "move-far-1" });
+  const other = thread(a.store, "ses_a2", FIRST);
+  await waitFor("A's thread on B", async () => (await rowOn(b, other))?.inbox === FIRST, 15_000);
+  expect((await press(b, `m/${onA}/threads/inbox`, { items: [{ id: other, after: null }], inbox: HOME, move: "move-far-2" })).status).toBe(200);
+  expect(a.store.inboxes.inboxOf(other)).toBe(HOME);
   const found = async (inbox: InboxBoxId) => ((await get(a, `search?q=zebraword&machines=1&inbox=${inbox}`)).groups.threads as Json[]).length;
   expect([await found(WORK), await found(FIRST)]).toEqual([1, 0]);
   const project = async (inbox: InboxBoxId) => ((await get(a, `projects?machines=1&inbox=${inbox}`)).projects as Json[]).find((one) => one.machine === onB)!.listed;
@@ -128,4 +132,30 @@ test("while that computer is away a move is shown and waits, its Undo waits behi
   await waitFor("the held moves on B", () => b.store.inboxes.inboxOf(stays) === HOME, 45_000);
   expect([b.store.inboxes.inboxOf(undone), b.store.inboxes.places.lastMove(undone)]).toEqual([FIRST, "move-held-2"]);
   await waitFor("A reads it from B", async () => (await rowOn(a, stays))?.inbox === HOME && (await rowOn(a, undone))?.inbox === FIRST, 15_000);
+});
+
+test("a card made for a linked computer's project starts in the Inbox it was made in, and is on that Inbox's Board alone", async () => {
+  const project = b.store.message(thread(b.store, "ses_b5", FIRST))!.project_id;
+  const made = await press(a, `m/${onB}/cards`, { project, title: "Far card", inbox: HOME });
+  expect(made.json).toHaveProperty("card");
+  const id = made.json.card.id as string;
+  expect(b.store.inboxes.inboxOf(id)).toBe(HOME);
+  const on = async (inbox: InboxBoxId) => ((await get(a, `cards?machines=1&inbox=${inbox}`)).cards as Json[]).some((card) => card.id === id);
+  await waitFor("the card on Home's Board", () => on(HOME), 15_000);
+  expect(await on(FIRST)).toBe(false);
+});
+
+test("a computer with one Inbox is in the first here: a move to another is refused, and nothing is held for it", async () => {
+  const id = thread(b.store, "ses_b6", FIRST);
+  b.store.inboxes.on = () => false;
+  expect((await rowOn(b, id))!.inbox).toBeUndefined();
+  thread(b.store, "ses_b7", FIRST);
+  await waitFor("B's threads in the first on A", async () => {
+    const rows = ((await get(a, "threads?machines=1")).sections as { threads: Json[] }[]).flatMap((section) => section.threads).filter((row) => row.machine === onB);
+    return rows.length > 5 && rows.every((row) => row.inbox === FIRST);
+  }, 15_000);
+  const refused = await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: WORK, move: "move-old-1" });
+  expect(refused.json.code).toBe("machine_needs_update");
+  expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
+  expect((await get(a, `m/${onB}/outbox`)).entries ?? []).toEqual([]);
 });

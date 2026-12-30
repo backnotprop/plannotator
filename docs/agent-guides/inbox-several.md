@@ -30,3 +30,15 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **The window filters one list.** `GET threads` is every Inbox's, each row with `inbox` and its last move (`moved`); `GET scheduled` and `super` rows carry `inbox` too; `GET sessions` and the list's `agents` say each agent's `inboxes`, and the cap on listed agents is then each Inbox's. These fields come only once there is a second Inbox (`inbox-several.ts`, `placement.ts` `seenIn`). An agent that wrote nothing yet is where its first thread would go.
 - **A pull request with no thread** shows in every Inbox that has threads of its project, else in the first.
 - **Board files.** Another Inbox's Board keeps `board-<id>.json` and `board-columns-<id>.json`.
+
+## Linked computers
+
+`inbox-several-linked.ts`. Both ends need the switch on; a list then has the mark `inboxes`.
+
+- **The Inboxes are one set.** Each computer's list tells the others (`inbox_set`), and so does every write that names an Inbox. Two of one name made apart become one, whichever computer hears of the other first; the id that went stays readable.
+- **One writer.** Where a thread, card, routine or agent is, only its own computer writes.
+- **A move pressed here** of a thread there goes through the window's forward (`POST /api/inbox/m/<machine>/threads/inbox`); without the window's mark the forward and the door both refuse it. That computer away, the answer is 202, the row shows the move at once (drawn over its last list), and the outbox sends it when it is back. An Undo waits behind its move in the same queue. The same `idempotency_key` asked again gives the answer.
+- **What this computer's own move or message means there** goes as `POST inbox-follow` (a machine's token only, never through the window's forward): a coordinator's threads there move when they are still beside it, agents there join, and an Undo reaches every linked computer. It is held like any other write. A move keeps its id on every computer.
+- **A start on a linked computer** by a coordinator names its chat's Inbox. The chat moved meanwhile, the thread follows it.
+- **Pages** merge as before, each filtered to the Inbox shown. A linked Board's rows carry `inbox`, and `seen_in` says what was seen of each other Inbox's Board.
+- **A computer without the mark** has one Inbox: all of it is in the first here. A move there, or a New message that names another Inbox, is refused with `machine_needs_update` before anything is held.
