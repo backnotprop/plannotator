@@ -28,7 +28,7 @@ export const INBOX_SWARM_USAGE = [
   '  plannotator inbox swarm propose "<plan>"',
   '  plannotator inbox swarm doing "<one line>"',
   "  plannotator inbox swarm status [<thread>]",
-  '  plannotator inbox swarm say "<text>" [--to <name>]',
+  '  plannotator inbox swarm say "<text>" [--to <name>] [--key <key>]',
   "  plannotator inbox swarm leave",
   "",
   "A swarm is agents working on one Inbox thread as one team. The person starts it; you take part with this command.",
@@ -50,6 +50,9 @@ export const INBOX_SWARM_USAGE = [
   "                   when it was set. An agent the person sent the thread to that has not joined shows \"not joined yet\".",
   'say "<text>"       Write in the ghost thread, the agents\' own thread: every other member gets it as a message.',
   "                   The person can read it but is not notified.",
+  "  say -            Read the words from stdin.",
+  "  --key <key>      Reuse this key with the same words and target to recover the original receipt in this swarm.",
+  "                   message_id confirms the ghost thread append only. A held send has no receipt yet.",
   "  --to <name>      Only that member gets it.",
   "leave              Leave the swarm when your part is done.",
   "",
@@ -76,7 +79,7 @@ export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
   'plannotator inbox swarm propose "<plan>"',
   'plannotator inbox swarm doing "<one line>"',
   "plannotator inbox swarm status [<thread>]",
-  'plannotator inbox swarm say "<text>" [--to <name>]',
+  'plannotator inbox swarm say "<text>" [--to <name>] [--key <key>]',
   "plannotator inbox swarm leave",
   "```",
   "",
@@ -91,7 +94,7 @@ const ACTIONS = ["join", "propose", "say", "doing", "status", "leave"] as const;
 type Action = (typeof ACTIONS)[number];
 
 export type ParsedSwarmCommand =
-  | { ok: true; call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string }; session: string | null; json: boolean }
+  | { ok: true; call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string; key?: string }; session: string | null; json: boolean }
   | { ok: false; error: string; notYet?: boolean };
 
 export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
@@ -105,7 +108,7 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
       json = true;
       continue;
     }
-    if (["--as", "--for", "--to", "--thread", "--session"].includes(arg)) {
+    if (["--as", "--for", "--to", "--key", "--thread", "--session"].includes(arg)) {
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) return { ok: false, error: `${arg} takes a value.` };
       if (arg === "--session") session = value;
@@ -119,10 +122,10 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
   if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
-  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
+  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "key", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
   if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
-  const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
+  const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string; key?: string } = { action, ...flags };
   if (action === "join") {
     if (rest.length !== 1) return { ok: false, error: "swarm join takes the thread's id." };
     call.thread = rest[0];
@@ -149,6 +152,7 @@ export interface SwarmCommandDeps {
   env: Record<string, string | undefined>;
   ensureRunning: () => Promise<InboxRegistryEntry>;
   askAiChild?: boolean;
+  stdin?: () => Promise<string>;
   out?: (text: string) => void | Promise<void>;
   err?: (text: string) => void;
   timeoutMs?: number;
@@ -195,6 +199,15 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
     }
     body.by = { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name };
   }
+  if (body.action === "say" && body.text === "-") {
+    try {
+      const words = await (deps.stdin ?? (() => Bun.stdin.text()))();
+      if (!words.trim()) return refused("validation_error", SWARM_WORDS.emptySay);
+      body.text = words;
+    } catch {
+      return refused("stdin_error", "Could not read the message from stdin.");
+    }
+  }
   let route: InboxRouteFetch;
   if (deps.fetchRoute) route = deps.fetchRoute;
   else if (paired) {
@@ -221,6 +234,7 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
   if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
     return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
   }
-  await out(parsed.json ? `${JSON.stringify(answer.json)}\n` : `${answer.json.text}\n`);
+  const receipt = body.action === "say" && typeof answer.json.message_id === "string" ? `\nmessage_id: ${answer.json.message_id}` : "";
+  await out(parsed.json ? `${JSON.stringify(answer.json)}\n` : `${answer.json.text}${receipt}\n`);
   return 0;
 }

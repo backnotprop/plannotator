@@ -125,3 +125,17 @@ test("the help names every subcommand that exists and none that does not", () =>
     for (const sub of ["add", "take", "done", "tasks"]) expect(text).not.toContain(`swarm ${sub}`);
   }
 });
+
+test("say - sends multiline stdin with its key and prints the append receipt", async () => {
+  const w = inbox(() => ({ status: 200, json: { text: "Written.", message_id: "msg_42" } }));
+  const deps = { ...w.deps, stdin: async () => "one\n--two\n" };
+  const argv = ["say", "-", "--key", "step-1", "--to", "Pi"];
+  expect(await runInboxSwarmCommand(argv, deps)).toBe(0);
+  expect(w.asked[0]!.body).toMatchObject({ key: "step-1", text: "one\n--two\n", to: "Pi" });
+  expect(w.out[0]).toContain("msg_42");
+  expect(await runInboxSwarmCommand([...argv, "--json"], deps)).toBe(0);
+  expect(JSON.parse(w.out[1]!).message_id).toBe("msg_42");
+  expect(await runInboxSwarmCommand(argv, { ...deps, stdin: async () => " " })).toBe(1);
+  expect(w.asked).toHaveLength(2);
+  expect(parseSwarmCommand(["doing", "tests", "--key", "step-1"]).ok).toBe(false);
+});

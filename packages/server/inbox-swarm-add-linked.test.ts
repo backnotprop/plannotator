@@ -220,6 +220,13 @@ describe("Swarm's Add an agent and Remove for an agent on a linked computer, two
       await waitFor("Pi joined on Studio", async () => (await members(a, thread)).find((m) => m.session === FAR_PI.session)?.joined === true);
       expect((await members(a, thread)).find((m) => m.session === FAR_PI.session)).toMatchObject({ joined: true, machine_name: bName });
 
+      // Two commands on Laptop, each with its own outbox write, append only once on Studio.
+      const say = { action: "say", thread, text: "Checking cents", key: "pricing" };
+      const receipt = await swarmAsk(b, FAR_PI, say);
+      expect(receipt.json.message_id).toBeString();
+      expect((await swarmAsk(b, FAR_PI, say)).json.message_id).toBe(receipt.json.message_id);
+      expect(a.store.ghostMessages(joined.json.swarm.ghost_id).map((m) => m.id)).toEqual([receipt.json.message_id]);
+
       // 3. Remove: out of the members, the status, and the person's ghost "to everyone".
       expect((await press(a, `/api/inbox/threads/${thread}/remove-agent`, { session: FAR_PI.session })).status).toBe(200);
       expect((await members(a, thread)).map((m) => m.session)).not.toContain(FAR_PI.session);

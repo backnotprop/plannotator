@@ -258,3 +258,28 @@ test("the join line is handed even when the wake is built inside the write that 
   store.writeSwarm({ ...store.swarmOf(root.id)!, on: false });
   expect(command(store.message(root.id)!).body.endsWith(swarmJoinLine(root.id))).toBe(false);
 });
+
+test("say retries are scoped to a member and swarm, and a one-recipient broadcast differs from a direct say", async () => {
+  const { ctx, thread, store, project } = world();
+  const ghost = startSwarm(store, thread).ghost_id!;
+  for (const by of [CLAUDE, CODEX]) await ask(ctx, { action: "join", thread, by });
+  const call = { action: "say", thread, by: CLAUDE, text: "Ready", key: "k1" };
+  const first = await ask(ctx, call);
+  const id = store.ghostMessages(ghost)[0]!.id;
+  expect(first.json.message_id).toBe(id);
+  expect((await ask(ctx, call)).json.message_id).toBe(id);
+  for (const change of [{ text: "Later" }, { to: "Codex" }]) {
+    const conflict = await ask(ctx, { ...call, ...change });
+    expect(conflict.status).toBe(409);
+    expect(conflict.json.code).toBe("idempotency_key_reused");
+  }
+  expect((await ask(ctx, { ...call, key: " " })).status).toBe(422);
+  expect(store.ghostMessages(ghost)).toHaveLength(1);
+  expect((await ask(ctx, { ...call, by: CODEX })).status).toBe(200);
+  expect(store.ghostMessages(ghost)).toHaveLength(2);
+  const other = store.startPersonThread({ project_id: project.id, body: "Other", idempotency_key: "k2", to: CLAUDE }).message.id;
+  const second = startSwarm(store, other).ghost_id!;
+  await ask(ctx, { action: "join", thread: other, by: CLAUDE });
+  expect((await ask(ctx, { ...call, thread: other })).status).toBe(200);
+  expect(store.ghostMessages(second)).toHaveLength(1);
+});
