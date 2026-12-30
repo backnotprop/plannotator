@@ -31,7 +31,8 @@ The first three are kept in two copies (`two-copies.ts`). A file that could not 
 - **Pages** take `?inbox=`: cards, scheduled, super, later, archived threads, decisions, decided, approvals, looks, artifacts and their pins, drafts, search, activity, projects (their counts), reviews and Tidy. None named: every Inbox. A read that names a thread answers for it whatever Inbox is shown.
 - **What a page makes or changes** takes `inbox` in the body: `POST cards`, `messages`, `scheduled`, `super`, `later`'s `request`, `drafts`, `initiatives`, a project's tags, `board/columns`, `cards/seen`, Mark all as read, Archive all and their Undo, and Tidy. Empty trash names its files or its Inbox once there are several, and is refused when it names neither.
 - **The window filters one list.** `GET threads` is every Inbox's, each row with `inbox` and its last move (`moved`); `GET scheduled` and `super` rows carry `inbox` too; `GET sessions` and the list's `agents` say each agent's `inboxes`, and the cap on listed agents is then each Inbox's. These fields come only once there is a second Inbox (`inbox-several.ts`, `placement.ts` `seenIn`). An agent that wrote nothing yet is where its first thread would go.
-- **A pull request with no thread** shows in every Inbox that has threads of its project, else in the first.
+- **A pull request with no thread**, and Reviews' work on this computer (`reviews/local`), shows in every Inbox that has threads of its project, else in the first (`projectsIn`). An agent's command reads every Inbox's.
+- **A search of every Inbox** says each result's own (`inbox`; a project's is where most of its open threads are), a linked computer's too.
 - **Board files.** Another Inbox's Board keeps `board-<id>.json` and `board-columns-<id>.json`.
 
 ## The window
@@ -44,6 +45,7 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **Routines and super threads** are read whole, since thread rows take their marks from them; their pages filter by `inbox`.
 - **A change** answers the whole list of Inboxes and sends `event: tags`, on which every window reads its list again.
 - **Move to Inbox** is in a thread's ⋯, a row's right-click menu, the picked rows' ⋯ and a coordinator's ⋯ (`inboxes/MoveToInbox.tsx`). The rows go at once: `current.ts` `place` draws the move over the lists until one names it. Each computer is asked for its own threads with one move id, and Undo goes to all of them (`moveThreads.ts`). A thread a coordinator runs, or one on a computer that keeps one Inbox, does not offer it.
+- **Search** looks in the Inbox shown. Its first chip is that Inbox, with All Inboxes beside it, and the line under the results and "No matches" offers every Inbox in one press. A result from another names it, and opening one shows that Inbox (`inboxes/searchScope.ts`). Every open starts from the Inbox shown.
 - **An agent's Inboxes** are ticked in its ⋯ in the sidebar (`AgentInboxes.tsx`, `agentHomes.ts`). Its last one stays ticked, and its row stays while the list is open.
 - **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.
 

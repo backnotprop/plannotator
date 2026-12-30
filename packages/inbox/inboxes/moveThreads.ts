@@ -47,7 +47,7 @@ export async function moveThreads(asked: readonly InboxListRow[], along: readonl
         const answer = await ask(machine, { items: rows.map((row) => ({ id: row.thread_id, after: row.moved ?? null })), inbox: to.id, move });
         back(answer.skipped);
         left += answer.skipped.length;
-        went += answer.moved.filter(({ id }) => !rows.some((row) => row.thread_id === id)).length;
+        went += answer.moved.filter(({ id }) => id.startsWith('msg_') && !rows.some((row) => row.thread_id === id)).length;
       } catch (cause) {
         try {
           held = heldFor(cause);

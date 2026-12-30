@@ -26,6 +26,8 @@ export interface InboxSearchMachines {
   linked(): InboxSearchMachine[];
   projectOwner(projectId: string): string | null;
   forward(req: Request, url: URL): Promise<Response | null>;
+  /** A linked computer's rows, each in the Inbox it is in here. */
+  placed?<T extends InboxSearchRow>(rows: T[]): T[];
 }
 
 type Answer = InboxSearchAnswer & { serverSession: string; recent_searches?: string[] };
@@ -94,7 +96,10 @@ export async function searchAcrossMachines(input: SearchAcrossInput): Promise<An
     }
     return params;
   };
-  const theirRows = <T extends InboxSearchRow>(rows: readonly T[] | null | undefined, machine: string): T[] => (rows ?? []).map((row) => ({ ...row, project: { ...row.project, machine } }));
+  const theirRows = <T extends InboxSearchRow>(rows: readonly T[] | null | undefined, machine: string): T[] => {
+    const theirs = (rows ?? []).map((row) => ({ ...row, project: { ...row.project, machine } }));
+    return inbox === "all" && machines.placed ? machines.placed(theirs) : theirs;
+  };
 
   const project = own.searchParams.get("project");
   if (project && isInboxId("prj", project) && !input.hasProject(project)) {

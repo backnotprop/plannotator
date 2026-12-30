@@ -56,6 +56,9 @@ export function showInbox(id: InboxBoxId): void {
   set(now?.list ?? null);
 }
 
+/** A tab about to be opened from here shows this one: it reads what the last window showed. */
+export const openNextIn = (id: InboxBoxId): void => storage.setItem(SHOWN_KEY, id);
+
 /** The Inbox shown, once there is more than one to choose from; else null. */
 export const shownInbox = (inboxes: Inboxes | null = now): InboxDef | null => (inboxes && inboxes.list.length > 1 ? inboxes.current : null);
 
@@ -77,7 +80,7 @@ export function inboxOfRow(row: Placeable): string {
   return here?.over.includes(row.moved ?? null) ? here.inbox : (row.inbox ?? INBOX_FIRST_ID);
 }
 
-const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards)$/;
+const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards|reviews\/local(\/refs)?)$/;
 const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator)=/;
 const WRITES = /^(cards|cards\/seen|messages|scheduled|super|initiatives|tidy|board\/columns|drafts\/[^/]+|projects\/[^/]+\/(read|unread|resolve|tags))$/;
 const MAKES = /^(cards|messages|scheduled|super|later)$/;

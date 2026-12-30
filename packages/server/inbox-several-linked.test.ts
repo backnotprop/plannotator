@@ -99,6 +99,8 @@ test("a move of a linked computer's thread: only from the window, done there, an
   expect(a.store.inboxes.inboxOf(other)).toBe(HOME);
   const found = async (inbox: InboxBoxId) => ((await get(a, `search?q=zebraword&machines=1&inbox=${inbox}`)).groups.threads as Json[]).length;
   expect([await found(WORK), await found(FIRST)]).toEqual([1, 0]);
+  const everywhere = (await get(a, "search?q=zebraword&machines=1")).groups.threads as Json[];
+  expect(everywhere.map((row) => [row.thread_id, row.project.machine, row.inbox])).toEqual([[id, onB, WORK]]);
   const project = async (inbox: InboxBoxId) => ((await get(a, `projects?machines=1&inbox=${inbox}`)).projects as Json[]).find((one) => one.machine === onB)!.listed;
   expect([await project(WORK), await project(HOME)]).toEqual([2, 0]);
 });

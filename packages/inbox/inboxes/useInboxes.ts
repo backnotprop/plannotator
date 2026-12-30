@@ -21,6 +21,8 @@ let held: ListModel | null = null;
 let rows: ReadonlyMap<string, InboxListRow> = new Map();
 /** A thread's row in the list held; none without several Inboxes. */
 export const heldRow = (thread: string): InboxListRow | undefined => rows.get(thread);
+/** Whether the list held has a thread of the project in the Inbox. */
+export const hasProjectIn = (project: string, inbox: string): boolean => [...rows.values()].some((row) => row.project.id === project && inboxOfRow(row) === inbox);
 const homeOf = (thread: string): string | undefined => {
   const row = rows.get(thread);
   return row && inboxOfRow(row);

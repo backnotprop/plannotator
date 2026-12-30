@@ -433,7 +433,8 @@ export class InboxPlacement {
     return { moved: this.places.movedBy(move), skipped: [] };
   }
 
-  private mostOf(projectId: string): InboxBoxId {
+  /** The Inbox most of a project's open threads are in; the first with none. */
+  mostOf(projectId: string): InboxBoxId {
     const count = new Map<InboxBoxId, number>();
     for (const thread of this.store.openThreadsOf(projectId)) {
       const inbox = this.inboxOf(thread);

@@ -1,4 +1,4 @@
-/** Move to Inbox over two computers. Regressions: a thread left behind keeping its new place here, a move held for a computer that is away shown as lost, and an Undo that misses a computer. */
+/** Move to Inbox over two computers. Regressions: a thread left behind keeping its new place here, a move held for a computer that is away shown as lost, an Undo that misses a computer, and a card that moved with its thread counted as a thread. */
 import { afterEach, expect, test } from 'bun:test';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { INBOX_FIRST_ID, type InboxDef } from '../../shared/inbox/inbox-set';
@@ -49,4 +49,17 @@ test('each computer is asked for its own threads; what was left alone goes back,
   expect(asked.slice(2).map(({ path, body }) => [path, body.undo])).toEqual([[own, move], [linked, move]]);
   // The list may not know of the move yet, or know only of it: either way the thread is back.
   expect([here, row('msg_here', { moved: move, inbox: home.id })].map(inboxOfRow)).toEqual([INBOX_FIRST_ID, INBOX_FIRST_ID]);
+});
+
+test('what went with a thread is said in threads: its card is not one', async () => {
+  takeInboxes([first, home]);
+  const along = [{ id: 'msg_a', from: INBOX_FIRST_ID }, { id: 'crd_a', from: INBOX_FIRST_ID }];
+  let moved = along;
+  globalThis.fetch = (async () => Response.json({ moved, skipped: [] })) as unknown as typeof fetch;
+  const said: Omit<InboxToastModel, 'id'>[] = [];
+  useInboxToasts((toast) => said.push(toast), (cause) => { throw cause; });
+  await moveThreads([row('msg_a')], [], home, (n) => `${n} moved`);
+  moved = [{ id: 'msg_b', from: INBOX_FIRST_ID }, { id: 'crd_b', from: INBOX_FIRST_ID }, { id: 'msg_child', from: INBOX_FIRST_ID }];
+  await moveThreads([row('msg_b')], [], home, (n) => `${n} moved`);
+  expect(said.map((toast) => toast.detail)).toEqual([undefined, '1 thread went with it']);
 });

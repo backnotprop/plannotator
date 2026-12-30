@@ -637,7 +637,7 @@ import { createPullAvatars, type PullAvatarOptions } from "./inbox-pull-avatars"
 import { pullMediaResponse, pullMediaSizesResponse } from "./inbox-pull-media";
 import { createProjectPictures, parseProjectLook, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
 import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOpen, inboxPullItems, inboxPullSafeBranch, inboxPullStacks, inboxReviewLandingChanges, inboxReviewLinkOf, inboxReviewRows, inboxReviewStartOf, type InboxPullReason, type InboxReviewStart, inboxPullRepoKey } from "@plannotator/core/inbox-types";
-import { onceATurn, reviewRowsIn, rowsWithInbox } from "./inbox-several";
+import { onceATurn, projectsIn, reviewRowsIn, rowsWithInbox } from "./inbox-several";
 import { createInboxPullStates, createInboxReviewIndex, readInboxReviewLink } from "./inbox-reviews";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, inboxPullUrlOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
 import { inboxThreadPullsSummary, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
@@ -11518,13 +11518,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `keep=<row key>` (its +): what the person opened there, each read again (inbox-local-refs.ts), at most 20.
         if (path === "/api/inbox/reviews/local") {
           const keep = url.searchParams.getAll("keep");
-          const [answer, kept] = await Promise.all([localWork.list(url.searchParams.get("project") || null), keep.length > 0 ? localRefs.kept(keep) : null]);
-          return json({ serverSession, ...answer, ...(kept ? { kept } : {}) });
+          const inbox = shownInbox(url);
+          const isIn = projectsIn(store, inbox);
+          const [answer, kept] = await Promise.all([localWork.list(url.searchParams.get("project") || null, inbox === "all" ? null : isIn), keep.length > 0 ? localRefs.kept(keep) : null]);
+          // A folder of no project shows in every Inbox: it was opened by hand.
+          return json({ serverSession, ...answer, ...(kept ? { kept: kept.filter((row) => !row.project_id || isIn([row.project_id])) } : {}) });
         }
         // The + (inbox-local-refs.ts): the projects, or one project's worktree folders and branches.
         if (path === "/api/inbox/reviews/local/refs") {
           const id = url.searchParams.get("project");
-          if (id === null) return json({ serverSession, ...(await localRefs.projects()) });
+          if (id === null) {
+            const isIn = projectsIn(store, shownInbox(url));
+            const answer = await localRefs.projects();
+            return json({ serverSession, ...answer, projects: answer.projects.filter((one) => isIn([one.project_id])) });
+          }
           const project = store.project(id);
           if (!project) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
           const answer = await localRefs.refs(project).catch(() => undefined);
@@ -12668,6 +12675,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         linked: () => machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked").map((machine) => ({ id: machine.id, name: machine.name, online: machine.state === "online", marks: machine.marks })),
         projectOwner: (projectId) => machines.projectOwner(projectId),
         forward: (forwarded, target) => machines.route(forwarded, target, via),
+        placed: (rows) => inboxesLinked.placed(rows) as typeof rows,
       });
       if (searched) return searched;
       // The composers' skill picker and the SKILL.md a Send pastes in (inbox-skills.ts): read routes.

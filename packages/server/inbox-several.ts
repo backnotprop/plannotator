@@ -1,4 +1,5 @@
 /** What the window's reads say about Inboxes once there are several (docs/agent-guides/inbox-several.md). With one, nothing. */
+import type { InboxSearchAnswer, InboxSearchRow } from "@plannotator/core/inbox-search";
 import type { InboxListRow, InboxReviewRow } from "@plannotator/core/inbox-types";
 import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -38,18 +39,38 @@ export function rowsWithInbox(store: InboxStore, rows: InboxListRow[]): InboxLis
   return rowsPlaced(rows, (row) => ({ inbox: store.inboxes.inboxOf(row.thread_id), moved: store.inboxes.places.lastMove(row.thread_id) }));
 }
 
-/** A review is where its thread is; a pull request with no thread, wherever its projects have threads, else in the first. */
-export function reviewRowsIn(store: InboxStore, inbox: InboxScope, rows: InboxReviewRow[], projectsByRepo: ReadonlyMap<string, readonly string[]>): InboxReviewRow[] {
-  if (inbox === "all") return rows;
+/**
+ * Whether what belongs to projects and to no thread (a pull request, this computer's local work) is in the Inbox: in
+ * every Inbox that has a thread of one of them, else in the first.
+ */
+export function projectsIn(store: InboxStore, inbox: InboxScope): (projects: readonly string[]) => boolean {
+  if (inbox === "all") return () => true;
   const known = new Map<string, ReadonlySet<InboxBoxId>>();
   const homes = (project: string) => {
     const found = known.get(project) ?? new Set(store.threadsOf(project, "all").map((thread) => store.inboxes.inboxOf(thread.thread_id)));
     known.set(project, found);
     return found;
   };
-  return rows.filter((row) => {
-    if (row.thread_id) return store.inboxes.holds(inbox, row.thread_id);
-    const at = row.stacks.flatMap((stack) => projectsByRepo.get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? []).map(homes);
+  return (projects) => {
+    const at = projects.map(homes);
     return at.some((inboxes) => inboxes.size > 0) ? at.some((inboxes) => inboxes.has(inbox)) : inbox === INBOX_FIRST_ID;
-  });
+  };
+}
+
+/** A review is where its thread is; a pull request with no thread, where its projects are. */
+export function reviewRowsIn(store: InboxStore, inbox: InboxScope, rows: InboxReviewRow[], projectsByRepo: ReadonlyMap<string, readonly string[]>): InboxReviewRow[] {
+  if (inbox === "all") return rows;
+  const isIn = projectsIn(store, inbox);
+  return rows.filter((row) => (row.thread_id ? store.inboxes.holds(inbox, row.thread_id) : isIn(row.stacks.flatMap((stack) => projectsByRepo.get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? []))));
+}
+
+/** What a search of every Inbox found, each row with the one it is in: a project's is where most of its open threads are. */
+export function searchPlaced<A extends Pick<InboxSearchAnswer, "groups" | "recent">>(store: InboxStore, answer: A): A {
+  if (!store.inboxes.said()) return answer;
+  const placed = <R extends InboxSearchRow>(rows: readonly R[]): R[] => rows.map((row) => ({ ...row, inbox: row.type === "project" ? store.inboxes.mostOf(row.id) : store.inboxes.inboxOf(row.thread_id) }));
+  return {
+    ...answer,
+    groups: answer.groups && Object.fromEntries(Object.entries(answer.groups).map(([id, rows]) => [id, placed(rows)])),
+    recent: answer.recent && placed(answer.recent),
+  };
 }

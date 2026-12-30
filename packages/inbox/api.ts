@@ -960,7 +960,7 @@ export interface SearchRequest {
   q: string;
   project?: string | null;
   status?: InboxSearchStatus | null;
-  from?: InboxSearchFrom | null;
+  from?: InboxSearchFrom | null; inbox?: 'all';
   group?: InboxSearchGroupId | null;
   offset?: number;
   limit?: number;
@@ -1065,7 +1065,7 @@ export async function searchInbox(request: SearchRequest, signal?: AbortSignal):
   if (request.limit) query.set('limit', String(request.limit));
   if (request.current) query.set('current', request.current);
   if (request.sort === 'newest') query.set('sort', 'newest');
-  return rememberSearchMachines(await readJson<SearchModel>(await fetch(readHere(inboxUrl(`/search?${query}`)), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })));
+  return rememberSearchMachines(await readJson<SearchModel>(await fetch((request.inbox ? String : readHere)(inboxUrl(`/search?${query}`)), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })));
 }
 
 /** Remember a search the person opened a result from (the last 6), or forget them all. */

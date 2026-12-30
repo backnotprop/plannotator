@@ -4,6 +4,7 @@
  * other Inbox's. Starts an Inbox: CI runs it.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ let server: InboxServer;
 let project = "";
 const threads: Record<string, string[]> = { alphaword: [], omegaword: [] };
 
-const turn = (on: boolean) => writeFileSync(join(root, "data", "config.json"), JSON.stringify(on ? { inboxMultipleInboxes: true } : {}));
+const turn = (on: boolean, more: Json = {}) => writeFileSync(join(root, "data", "config.json"), JSON.stringify(on ? { inboxMultipleInboxes: true, ...more } : {}));
 const url = (path: string) => `http://127.0.0.1:${server.port}/api/inbox/${path}`;
 const get = async (path: string) => (await (await fetch(url(path))).json()) as Json;
 const post = async (path: string, body: Json) => {
@@ -162,6 +163,46 @@ test("a review shows where its thread is; a pull request with none, where its pr
   ] as unknown as InboxReviewRow[];
   const shown = (inbox: InboxBoxId) => reviewRowsIn(server.store, inbox, rows, new Map([["github.com/acme/shop", [project]]])).map((row) => row.id);
   expect([shown(FIRST), shown(WORK)]).toEqual([["a", "both", "none"], ["b", "both"]]);
+});
+
+test("Reviews' work on this computer is in the Inboxes with threads of its project, else in the first", async () => {
+  const at = (name: string) => {
+    const repo = join(root, name);
+    mkdirSync(repo);
+    for (const args of [["init", "--quiet", "-b", "main"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "base"]]) spawnSync("git", ["-C", repo, ...args]);
+    writeFileSync(join(repo, "new.txt"), "new\n");
+    return server.store.ensureProject({ name, root: repo }).id;
+  };
+  const [work, quiet] = [at("only-work"), at("no-thread")];
+  server.store.inboxes.agents.join("ses_only_work", WORK);
+  server.store.sendMessage({ project_id: work, author: { kind: "agent", host: "codex", session: "ses_only_work", name: null }, subject: "Only here", body: "Work" } as never);
+  const seen = async (path: string) => (await (await fetch(url(path), { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+  const listed = async (query: string) => [
+    (await seen(`reviews/local${query}`)).items.map((item: Json) => item.project_id).sort(),
+    (await seen(`reviews/local/refs${query}`)).projects.map((one: Json) => one.project_id).sort(),
+  ];
+  turn(true, { inboxCodeReview: true });
+  try {
+    expect(await listed(`?inbox=${WORK}`)).toEqual([[work], [work]]);
+    expect(await listed(`?inbox=${FIRST}`)).toEqual([[quiet], [quiet]]);
+    expect(await listed("")).toEqual([[work, quiet].sort(), [work, quiet].sort()]);
+  } finally {
+    turn(true);
+  }
+});
+
+test("a search of every Inbox says which one each result is in; of one Inbox, or with the switch off, it says nothing", async () => {
+  const found = async (query: string) => (await get(`search?q=plan&group=threads${query}`)).groups.threads as Json[];
+  await waitFor("the search index", async () => (await get("search?q=words")).indexing === false, 15_000);
+  const at = Object.fromEntries((await found("")).map((row) => [row.thread_id, row.inbox]));
+  expect([at[threads.alphaword![0]!], at[threads.omegaword![0]!]]).toEqual([FIRST, WORK]);
+  expect((await found(`&inbox=${WORK}`)).some((row) => "inbox" in row)).toBe(false);
+  turn(false);
+  try {
+    expect((await found("")).some((row) => "inbox" in row)).toBe(false);
+  } finally {
+    turn(true);
+  }
 });
 
 test("an agent is listed with its Inboxes, one that wrote nothing where its first thread would go, and each Inbox has its own cap", () => {
