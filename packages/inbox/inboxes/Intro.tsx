@@ -24,10 +24,15 @@ import './intro.css';
 
 export const INBOXES_VIDEO_URL = 'https://plannotator.ai/inboxes/';
 
-const LINES = ['Keep work and home apart, each with its own threads and projects', 'Agents show only in the Inboxes they work in', 'The same Inboxes on all your linked computers'];
+const LINES = ['Keep work, money, job hunting and side projects apart', 'Agents show only in the Inboxes they work in', 'The same Inboxes on all your linked computers'];
+
+/** Made after Work in the picture, one after another. They hold nothing. */
+const MORE = ['Personal finances', 'Job hunting', 'StarCraft Rebuild'];
+/** A line of the card (inboxes.css `.ib-ibx-row`), and of the sidebar under it. */
+const LINE = 46, NAV = 32;
 
 /** The picture's steps, and when each starts, ms. The last one is where it rests. */
-const STEPS = { one: 0, naming: 900, made: 2_500, open: 3_200, back: 4_300, moved: 5_600 } as const;
+const STEPS = { one: 0, naming: 900, made: 2_500, open: 3_100, third: 3_800, fourth: 4_200, fifth: 4_600, back: 5_700, moved: 6_900 } as const;
 type Step = keyof typeof STEPS;
 const ORDER = Object.keys(STEPS) as Step[];
 
@@ -55,13 +60,17 @@ function Picture({ phone, sections, names }: PictureProps) {
     return () => timers.forEach(clearTimeout);
   }, []);
   const since = (from: Step) => ORDER.indexOf(step) >= ORDER.indexOf(from);
-  const added = { name: mine.name === 'Work' ? 'Home' : 'Work', colour: INBOX_COLOURS.find((colour) => colour !== mine.colour)! };
-  const showing = step === 'made' || step === 'open' ? 'added' : 'mine';
+  const [colour, ...spare] = INBOX_COLOURS.filter((one) => one !== mine.colour);
+  const added = { name: mine.name === 'Work' ? 'Home' : 'Work', colour: colour! };
+  const more = MORE.map((name, at) => ({ name, colour: spare[at * 2 + 1]! }));
+  const toCome = more.length - (['third', 'fourth', 'fifth'] as const).filter(since).length;
+  const showing = since('made') && !since('back') ? 'added' : 'mine';
 
   // How far each row goes: those that move, onto the other Inbox's line in the card; those under them, up into their
-  // place. On a phone the card covers the end of the list, so a row it would cut is not drawn while it is up.
+  // place. On a phone the list is longer
+  // than the picture and the card covers its end: a row either would cut is not drawn.
   const frame = useRef<HTMLDivElement>(null);
-  const [laid, setLaid] = useState<{ moves: { x: number; y: number; scale: number }[]; ends: Record<'mine' | 'added', number[]>; cards: number[] }>();
+  const [laid, setLaid] = useState<{ moves: { x: number; y: number; scale: number }[]; ends: Record<'mine' | 'added', number[]>; cards: number[]; foot: number }>();
   useEffect(() => {
     // The dialog opens in its own effect, after this one: until then nothing in it has a size.
     const measuring = requestAnimationFrame(() => {
@@ -77,7 +86,7 @@ function Picture({ phone, sections, names }: PictureProps) {
         gone += el.offsetHeight;
         return { x: target.x - at.x, y: target.y + (to.offsetHeight - el.offsetHeight * scale) / 2 - at.y, scale };
       });
-      setLaid({ moves, ends: { mine: all('[data-intro-list="mine"] .ib-in-row', end), added: all('[data-intro-list="added"] .ib-in-row', end) }, cards: all('.ib-in-card', (el) => el.offsetTop) });
+      setLaid({ moves, ends: { mine: all('[data-intro-list="mine"] .ib-in-row', end), added: all('[data-intro-list="added"] .ib-in-row', end) }, cards: all('.ib-in-card', (el) => el.offsetTop), foot: box.offsetHeight });
     });
     return () => cancelAnimationFrame(measuring);
   }, []);
@@ -85,7 +94,7 @@ function Picture({ phone, sections, names }: PictureProps) {
     if (!laid) return undefined;
     const moved = which === 'mine' && since('moved');
     const { x, y, scale } = moved ? laid.moves[at]! : { x: 0, y: 0, scale: 1 };
-    const card = step === 'naming' ? laid.cards[0]! : since('open') ? laid.cards[1]! : Infinity;
+    const card = step === 'naming' ? laid.cards[0]! : since('open') ? laid.cards[1]! + toCome * LINE : laid.foot;
     if (phone && laid.ends[which][at]! + (goes ? 0 : y) > card) return { opacity: 0, transform: goes ? undefined : `translateY(${y}px)` };
     if (!moved) return undefined;
     return goes ? ({ transform: `translate(${x}px, ${y}px) scale(${scale})`, opacity: 0, '--at': first.slice(0, at).filter((item) => item.goes).length } as CSSProperties) : { transform: `translateY(${y}px)` };
@@ -98,10 +107,12 @@ function Picture({ phone, sections, names }: PictureProps) {
   );
   const shape = phone ? 'phone' : 'wide';
   const projects = (rows: typeof other) => [...new Map(rows.map(({ row }) => [row.project.id, names.get(row.project.id) ?? row.project.name])).entries()].slice(0, 7);
+  // The sidebar's lines the card reaches are not drawn while it is up, so none is half under it.
+  const under = step === 'naming' ? 3 : since('open') ? Math.ceil(((2 + more.length - toCome) * LINE + 4) / NAV) : 0;
   const nav = (rows: typeof other) => (
     <>
-      <div className="ib-nav ib-on"><Icon name="inbox" />Inbox{introWaits(rows).waiting > 0 && <span className="ib-n">{introWaits(rows).waiting}</span>}</div>
-      {projects(rows).map(([id, name]) => <div key={id} className="ib-nav"><span className="ib-in-cut">{name}</span></div>)}
+      <div className="ib-nav ib-on" data-under={under > 0 ? '' : undefined}><Icon name="inbox" />Inbox{introWaits(rows).waiting > 0 && <span className="ib-n">{introWaits(rows).waiting}</span>}</div>
+      {projects(rows).map(([id, name], at) => <div key={id} className="ib-nav" data-under={under > at + 1 ? '' : undefined}><span className="ib-in-cut">{name}</span></div>)}
     </>
   );
   const title = (name: string) => <span className="ib-in-title">{name}{phone && since('made') && <Icon name="chevD" size={14} />}</span>;
@@ -174,9 +185,13 @@ function Picture({ phone, sections, names }: PictureProps) {
             </div>
           </div>
         </div>
-        <div className="ib-pm ib-ibx-card ib-in-card" data-in={since('open') ? '' : undefined}>
+        <div className="ib-pm ib-ibx-card ib-in-card ib-in-several" data-in={since('open') ? '' : undefined} style={{ '--to-come': toCome } as CSSProperties}>
+          <i className="ib-in-face" />
+          <i className="ib-in-top"><i /></i>
+          <i className="ib-in-grow"><i /></i>
           {row(mine, showing === 'mine', counts(first, stay), false)}
           {row(added, showing === 'added', counts(other, [...other, ...go]), true)}
+          {more.map((inbox, at) => <div key={inbox.name} className="ib-in-more" data-in={at < more.length - toCome ? '' : undefined}>{row(inbox, false, null, false)}</div>)}
         </div>
       </div>
     </div>

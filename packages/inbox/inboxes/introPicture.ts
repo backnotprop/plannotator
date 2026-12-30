@@ -16,12 +16,12 @@ export function introSplit(sections: readonly InboxListSection[], phone = false)
   const stays = rows.slice(0, rows.length - third);
   const other = rows.slice(rows.length - third);
   // One project's rows go together where there is such a project; else a few from down the list.
-  // On a phone, two near the top: the card covers the rest.
+  // On a phone, the top two: the card covers the rest.
   const project = phone ? undefined : [...new Set(stays.map(projectOf))].find((id) => {
     const count = stays.filter((item) => projectOf(item) === id).length;
     return count > 1 && count <= 3 && count < stays.length - 1;
   });
-  const goes = (item: IntroRow, at: number) => (project ? projectOf(item) === project : (phone ? [1, 2] : [1, 2, 4]).slice(0, third).includes(at));
+  const goes = (item: IntroRow, at: number) => (project ? projectOf(item) === project : (phone ? [0, 1] : [1, 2, 4]).slice(0, third).includes(at));
   return { first: stays.map((item, at) => ({ ...item, goes: goes(item, at) })), other };
 }
 

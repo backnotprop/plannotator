@@ -571,13 +571,15 @@ describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s
   });
 });
 
-test("the introduction to several Inboxes is due only with the switch on and one Inbox", async () => {
+test("the introduction to several Inboxes is due only with the switch on, one Inbox and three threads", async () => {
   const on = await world({ threads: 3, days: 0, config: { inboxMultipleInboxes: true } });
   expect(await on.next()).toBe("inboxes");
   await on.post("/api/inbox/inboxes", { name: "Work", colour: "blue" });
   expect(await on.next()).not.toBe("inboxes");
   const off = await world({ threads: 3, days: 0 });
   expect(await off.next()).not.toBe("inboxes");
+  const fresh = await world({ threads: 2, days: 0, config: { inboxMultipleInboxes: true } });
+  expect(await fresh.next()).not.toBe("inboxes");
 });
 
 test("the list's new default is everyone's first dialog, on a first day too, shown once; under three threads it waits and holds nobody back", async () => {

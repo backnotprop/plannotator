@@ -17,7 +17,7 @@
 .ib-in-tail[data-plus] > .ib-in-plus { opacity: 1; }
 .ib-in-navs { position: relative; }
 .ib-in-nav { position: absolute; inset: 0 0 auto; }
-.ib-in-pic[data-intro-step="naming"] .ib-in-nav > .ib-nav:nth-child(-n+3) { opacity: 0; }
+.ib-in-nav > .ib-nav[data-under] { opacity: 0; }
 .ib-in-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; min-width: 0; height: 100%; overflow: visible; border-right: 0; background: var(--card); }
@@ -34,6 +34,19 @@ dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: aut
 .pn-inbox .ib-in-card .ib-ibx-row { border-radius: 6px; }
 .pn-inbox .ib-in-card .ib-ibx-row .ib-pmi-check { opacity: 0; }
 .pn-inbox .ib-in-card .ib-ibx-row[data-intro-on] .ib-pmi-check { opacity: 1; }
+/* The switcher grows by a line at a time: its lower part slides down from behind its top, so only transforms move. Each
+   is seen through a window whose edge fades, or their shadows would meet in a step; the face is behind that fade. */
+.pn-inbox .ib-in-card.ib-in-several.ib-ibx-card { z-index: 2; overflow: visible; background: none; box-shadow: none; }
+.ib-in-face, .ib-in-top, .ib-in-grow { position: absolute; z-index: -1; }
+.ib-in-face { inset: 0 0 auto; height: 100px; }
+.ib-in-top { inset: -40px -40px auto; height: 100px; overflow: hidden; mask-image: linear-gradient(#000 52px, transparent 72px); }
+.ib-in-top > i { position: absolute; inset: 40px 40px auto; height: 100px; }
+.ib-in-grow { inset: 12px -40px -40px; overflow: hidden; mask-image: linear-gradient(transparent, #000 20px); }
+.ib-in-grow > i { position: absolute; inset: -12px 40px 40px; transform: translateY(calc(var(--to-come) * -46px)); }
+.ib-in-face, .ib-in-top > i, .ib-in-grow > i { border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); }
+.ib-in-top > i, .ib-in-grow > i { box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); }
+.ib-in-more { opacity: 0; }
+.ib-in-more[data-in] { opacity: 1; }
 .ib-in-counts { position: relative; display: block; height: 17px; }
 .ib-in-count { position: absolute; inset: 0; white-space: nowrap; }
 .ib-in-typed { font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); }
@@ -54,6 +67,9 @@ dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: aut
   .ib-in-card { transform: translateY(-4px) scale(0.98); transform-origin: 40px 0; transition: opacity 180ms var(--in-out), transform 180ms var(--in-out); }
   .ib-in-card[data-in] { transform: none; }
   .ib-in-card .ib-pmi-check { transition: opacity 160ms ease; }
+  .ib-in-grow > i { transition: transform 260ms var(--in-out); }
+  .ib-in-more { transform: translateY(-6px); transition: opacity 200ms var(--in-out) 60ms, transform 260ms var(--in-out) 60ms; }
+  .ib-in-more[data-in] { transform: none; }
   .ib-in-typed span { transition: opacity 60ms linear; }
   .ib-in-card:not([data-in]) .ib-in-typed span { transition-delay: 0ms !important; }
   .ib-in-tail > * { transition: opacity 120ms ease-out; }
@@ -68,14 +84,24 @@ dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: aut
 .pn-inbox .ib-in-tip .ib-tc-acts { justify-content: flex-end; gap: 4px; margin: 6px -4px -4px; }
 
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-in-pic { height: clamp(270px, 40dvh, 330px); margin: 16px 16px 0; }
+  .ib-in-pic { --s: 0.66; height: clamp(270px, 100dvh - 372px, 430px); margin: 16px 16px 0; }
   .ib-in-frame::after { display: none; }
   .ib-in-lhead { height: 52px; }
   .ib-in-title .ib-ic { width: 14px; height: 14px; color: var(--muted-foreground); }
   .pn-inbox .ib-in-card.ib-ibx-card:not([data-sheet]) { left: 0; right: 0; top: auto; bottom: 0; width: auto; border-radius: 14px 14px 0 0; }
   .pn-inbox .ib-in-card .ib-btn.ib-sm { flex: none; height: 28px; min-height: 0; }
+  .pn-inbox .ib-in-card.ib-in-several.ib-ibx-card { background: var(--popover); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); }
+  .pn-inbox .ib-in-card.ib-in-several.ib-ibx-card[data-in] { transform: translateY(calc(var(--to-come) * 46px)); }
+  .ib-in-face, .ib-in-top, .ib-in-grow { display: none; }
   dialog.ib-in > .ib-dlg-in { padding: 0; }
   .ib-in-lines { margin: 12px 18px 0; }
-  .ib-in .ib-ld-foot { flex-wrap: wrap; }
+  .ib-in .ib-ld-foot { position: sticky; bottom: 0; z-index: 3; flex-wrap: wrap; border-radius: 0 0 12px 12px; background: var(--popover); }
   .ib-in-video { flex-basis: 100%; padding: 4px 2px 8px; }
+}
+
+/* A phone on its side has no height for the picture above the words. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  dialog.ib-in > .ib-dlg-in { display: grid; grid-template: auto auto 1fr / minmax(0, 2fr) minmax(0, 3fr); }
+  .ib-in-pic { grid-row: 1 / -1; height: clamp(230px, 100dvh - 82px, 340px); margin: 16px 0 16px 16px; }
+  .ib-in .ib-ld-foot { align-self: end; margin-left: 2px; padding: 10px 16px 16px 14px; border-radius: 0 0 12px 0; }
 }

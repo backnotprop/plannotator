@@ -22,7 +22,7 @@ export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & 
       ) : (
         <div className="ib-brand-name">
           <b>Plannotator</b>
-          <span>Inbox</span>
+          <span className="ib-brand-word">Inbox</span>
         </div>
       )}
       {!phone && <NewInboxPlus />}
