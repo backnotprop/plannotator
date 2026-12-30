@@ -63,6 +63,18 @@ test("a card is on one Board: the one it was made on, its thread's, its tag's or
   expect(w.store.initiatives(FIRST).map((one) => one.name)).toEqual(["bug"]);
 });
 
+test("a card and a routine an agent makes while its Inbox is deleted go back there with it", () => {
+  const w = open();
+  const there = w.thread(WORK, "ses_w");
+  w.store.inboxes.places.change(WORK, { deleted: true });
+  const at = "2026-01-01T00:00:00.000Z";
+  const routine = w.store.putScheduledThread({ id: `sch_${"0".repeat(25)}9`, name: "Nightly", enabled: true, approved_at: at, prompt: "Check.", schedule: null, if_missed: "skip", runs_on: "this_computer", folder: { project_id: w.project_id }, agent: "claude-code", attachments: [], thread_id: null, handled_through: null, created_at: at, updated_at: at, made_by: { host: "claude-code", session: "ses_w", thread_id: "" } } as never, null);
+  const made = [w.card({}, agent("ses_w")).id, w.card({ threads: [there] }).id, routine.id];
+  expect([made.map(w.of), w.store.inboxes.lookIn("ses_w")]).toEqual([[FIRST, FIRST, FIRST], [FIRST]]);
+  w.store.inboxes.places.change(WORK, { deleted: false });
+  expect(made.map(w.of)).toEqual([WORK, WORK, WORK]);
+});
+
 test("a card shows only its own Inbox's links, and has them again when they are together", () => {
   const w = open();
   const [here, there] = [w.thread(FIRST), w.thread(WORK)];

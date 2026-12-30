@@ -151,6 +151,8 @@ export interface InboxAgentsEvidence {
   now?: () => number;
   /** The Inboxes an agent is in, once there are several: then the cap is each one's. */
   inboxesOf?: ((session: string, projectId: string | null, threadId: string | null) => readonly string[]) | null;
+  /** The same as they are kept, when a deleted one is among them (`inboxes_kept`). */
+  keptOf?: (session: string) => readonly string[] | null;
   /** This machine's records, before the cap so badges also reach agents with no listed row. */
   movedOf?: (session: string) => InboxAgentMoved | undefined;
   runsIn?: (session: string, host: string | null, full: boolean) => InboxAgent["runs_in"];
@@ -355,7 +357,11 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   }
   const order = (a: InboxAgent, b: InboxAgent) => firstSeen.get(b)! - firstSeen.get(a)! || a.session.localeCompare(b.session) || a.id.localeCompare(b.id);
   const all = [...bySession.values()].sort(order);
-  if (evidence.inboxesOf) for (const agent of all) agent.inboxes = [...evidence.inboxesOf(agent.session, agent.project?.id ?? null, agent.launch?.thread_id ?? null)];
+  if (evidence.inboxesOf) for (const agent of all) {
+    agent.inboxes = [...evidence.inboxesOf(agent.session, agent.project?.id ?? null, agent.launch?.thread_id ?? null)];
+    const kept = evidence.keptOf?.(agent.session);
+    if (kept) agent.inboxes_kept = [...kept];
+  }
   const capped = (list: readonly InboxAgent[]) => {
     if (!evidence.inboxesOf) return list.slice(0, cap);
     const taken = new Map<string, number>();

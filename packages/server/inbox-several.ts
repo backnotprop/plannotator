@@ -67,7 +67,7 @@ export function reviewRowsIn(store: InboxStore, inbox: InboxScope, rows: InboxRe
 /** What a search of every Inbox found, each row with the one it is in: a project's is where most of its open threads are. */
 export function searchPlaced<A extends Pick<InboxSearchAnswer, "groups" | "recent">>(store: InboxStore, answer: A): A {
   if (!store.inboxes.said()) return answer;
-  const placed = <R extends InboxSearchRow>(rows: readonly R[]): R[] => rows.map((row) => ({ ...row, inbox: row.type === "project" ? store.inboxes.mostOf(row.id) : store.inboxes.inboxOf(row.thread_id) }));
+  const placed = <R extends InboxSearchRow>(rows: readonly R[]): R[] => rows.map((row) => ({ ...row, inbox: row.type === "project" ? store.inboxes.means(store.inboxes.mostOf(row.id)) : store.inboxes.inboxOf(row.thread_id) }));
   return {
     ...answer,
     groups: answer.groups && Object.fromEntries(Object.entries(answer.groups).map(([id, rows]) => [id, placed(rows)])),

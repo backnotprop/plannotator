@@ -3523,7 +3523,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return wrote ? projectById(wrote.project_id) : null;
       },
       projectById,
-      inboxesOf: store.inboxes.seenIn(),
+      inboxesOf: store.inboxes.seenIn(), keptOf: (session) => store.inboxes.keptIn(session),
       cardSessions: cardSessions(),
       lastHeardOf: live.lastHeardOf,
       continuedBy: live.continuedBy,

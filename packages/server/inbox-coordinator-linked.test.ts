@@ -1685,6 +1685,16 @@ describe("a coordinator's agents on a linked computer", () => {
       const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "In Work", body: "Look at it." }, "ses-inbox");
       expect(started.status, started.error).toBe(200);
       expect((await rows(there)).find((row) => row.thread_id === started.json.thread)).toMatchObject({ inbox: work });
+
+      // Another while that Inbox is deleted: in the first there for now, and with its chat when it is back.
+      const remove = async (deleted: boolean) => expect((await post(here, `/api/inbox/inboxes/${work}`, { serverSession, deleted }, true)).status).toBe(200);
+      await remove(true);
+      const later = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Later", body: "And this." }, "ses-inbox");
+      expect(later.status, later.error).toBe(200);
+      const isIn = async (inbox: string) => (await rows(there)).find((row) => row.thread_id === later.json.thread)?.inbox === inbox;
+      await waitFor("the later one in the first there", () => isIn(INBOX_FIRST_ID));
+      await remove(false);
+      await waitFor("and in Work once it is back", () => isIn(work));
     } finally {
       for (const [file, was] of switched) writeFileSync(file, was);
     }
