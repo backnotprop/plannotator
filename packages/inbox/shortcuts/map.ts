@@ -5,7 +5,7 @@
  */
 import type { ShortcutScopeDefinition } from '@plannotator/ui/shortcuts';
 import type { OpenReviewKeys } from './review';
-import { inboxAppShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxFileViewerShortcuts, inboxListShortcuts, inboxListPickShortcuts, inboxPrBoardShortcuts, inboxSearchShortcuts, inboxThreadShortcuts, inboxTileShortcuts } from './index';
+import { inboxAppShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxDecisionShortcuts, inboxFileViewerShortcuts, inboxListShortcuts, inboxListPickShortcuts, inboxPrBoardShortcuts, inboxSearchShortcuts, inboxThreadShortcuts, inboxTileShortcuts } from './index';
 
 export type Ref = { scope: ShortcutScopeDefinition<any>; action: string; only?: number };
 
@@ -16,6 +16,8 @@ export interface MapRow {
   keys: Ref[];
   /** Actions the row stands for without showing their keys again (Escape in every scope). */
   also?: Ref[];
+  /** The keys are a range's ends: 1–9. */
+  range?: true;
 }
 
 export interface MapGroup {
@@ -32,6 +34,7 @@ const file = (action: string, only?: number): Ref => ({ scope: inboxFileViewerSh
 const grid = (action: string, only?: number): Ref => ({ scope: inboxArtifactsShortcuts, action, only });
 const board = (action: string, only?: number): Ref => ({ scope: inboxBoardShortcuts, action, only });
 const tiles = (action: string, only?: number): Ref => ({ scope: inboxTileShortcuts, action, only });
+const decide = (action: string, only?: number): Ref => ({ scope: inboxDecisionShortcuts, action, only });
 /** The four arrows of a move, each its own keycap with no "or" between them. */
 const arrows = (ref: (action: string, only?: number) => Ref, action: string): Ref[] => [0, 1, 2, 3].map((i) => ref(action, i));
 
@@ -62,6 +65,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
         { label: 'Move between threads', keys: [list('previous'), list('next')] },
         { label: 'First or last thread', keys: [list('first'), list('last')] },
         { keys: [list('open')] },
+        { keys: [list('filter')] },
         { keys: [thread('markRead')] },
         { keys: [thread('archive')] },
         { keys: [thread('snooze')] },
@@ -76,6 +80,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
     {
       title: 'Thread',
       rows: [
+        { keys: [thread('find')] },
         { keys: [thread('reply')] },
         { label: 'Send the reply', keys: [thread('send')] },
         { label: 'Next or previous thread', keys: [thread('nextThread'), thread('previousThread')] },
@@ -83,6 +88,13 @@ export const MAP_COLUMNS: MapGroup[][] = [
         { keys: [thread('firstNew')] },
         { keys: [thread('openItems')] },
         { keys: [thread('close')], also: [app('leavePage'), file('escape'), { scope: inboxPrBoardShortcuts, action: 'leaveSelect' }, { scope: inboxListPickShortcuts, action: 'leavePicks' }] },
+      ],
+    },
+    {
+      title: 'Decide',
+      rows: [
+        { keys: [decide('pick', 0), decide('pick', 8)], also: [decide('pick')], range: true },
+        { keys: [decide('accept')] },
       ],
     },
     {
@@ -97,6 +109,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
         { label: 'Next or previous file', keys: [file('next', 0), file('previous', 0)], also: [file('next'), file('previous')] },
         { keys: [file('toggleTools')] },
         { keys: [file('toggleAnnotate')] },
+        { keys: [file('commentVideo')] },
       ],
     },
   ],

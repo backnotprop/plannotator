@@ -21,6 +21,8 @@ import { join } from "node:path";
 import { resolveInboxPhones } from "@plannotator/shared/config";
 import { isPidAlive, readInboxRegistry, writeInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { createInboxWorld, destroyInboxWorld, registry, stopInbox, removeStubbedHtml, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

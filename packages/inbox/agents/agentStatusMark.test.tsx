@@ -140,22 +140,21 @@ test.skipIf(!hasDom)('on: each agent its mark and words, a terminal prompt sayin
   expect(marksOf(el)).toEqual(['Working', 'Working', null, 'Waiting on you', 'Waiting for your permission in the agent', 'Waiting for your answer in the agent', null]);
   const perm = markOf(el, 4);
   // The same jelly mark Rex draws for a blocked pane, its words as its text alternative only.
-  expect([perm.dataset.rxState, perm.dataset.rxWhere, perm.getAttribute('title'), perm.hasAttribute('data-rx-wait')]).toEqual(['permission', 'terminal', 'Waiting for your permission in the agent', true]);
+  expect([perm.dataset.rxState, perm.dataset.rxWhere, perm.getAttribute('aria-label'), perm.hasAttribute('data-rx-wait')]).toEqual(['permission', 'terminal', 'Waiting for your permission in the agent', true]);
   // Waiting on the person in the Inbox: Rex's question jelly (the "?"), never the bare waiting disc; its own words.
   const here = markOf(el, 3);
   expect([here.dataset.rxState, here.getAttribute('aria-label')]).toEqual(['question', 'Waiting on you']);
   expect(el.textContent).toBe('');
 });
 
-test.skipIf(!hasDom)("on: a thread row's icon never gains a setting mark (one waiting row, one finished row of the same agent); Rex's still shows", () => {
+test.skipIf(!hasDom)("on: the icon at the top of a thread never gains a setting mark (one waits, one is finished, both of the same agent); Rex's still shows", () => {
   setInboxAgents(list(AGENTS, true));
-  // Two rows of the agent that waits on the person in the Inbox (one row waits, one is finished), and a Rex agent's row.
   const el = draw(
     <>
-      <HostMark host="claude-code" agent="ses_here" />
-      <HostMark host="claude-code" agent="ses_here" />
-      <HostMark host="claude-code" agent="ses_perm" />
-      <HostMark host="claude-code" agent="ses_rex" />
+      <HostMark status host="claude-code" agent="ses_here" />
+      <HostMark status host="claude-code" agent="ses_here" />
+      <HostMark status host="claude-code" agent="ses_perm" />
+      <HostMark status host="claude-code" agent="ses_rex" />
     </>,
   );
   expect([...el.querySelectorAll<HTMLElement>('.ib-mk')].map((mk) => mk.querySelector('.ib-rxm')?.getAttribute('aria-label') ?? null)).toEqual([null, null, null, 'Working']);

@@ -13,7 +13,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseInboxThreadPullRefs, type InboxAuthor, type InboxListRow } from "@plannotator/core/inbox-types";
+import { parseInboxThreadPullRefs, type InboxAuthor, type InboxGridNudgeRow, type InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { gridNudgeKey } from "@plannotator/shared/inbox/grid-nudge-key";
 import { gridNudgeCheck, gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal, gridStretchReader } from "./inbox-grid-nudge";
@@ -360,7 +360,7 @@ describe("a nudge on the store", () => {
     const { store, project } = setup();
     const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
     let reads = 0;
-    const counted = { threadMessageIds: (id: string) => (reads++, store.threadMessageIds(id)), message: (id: string) => store.message(id), messageCursor: (id: string) => store.messageCursor(id), threadVersion: (id: string) => store.threadVersion(id) };
+    const counted = { threadMessageIds: (id: string) => (reads++, store.threadMessageIds(id)), message: (id: string) => store.message(id), messageCursor: (id: string) => store.messageCursor(id), threadVersion: (id: string) => store.threadVersion(id), threadNudge: (id: string): InboxGridNudgeRow | undefined => gridNudgeOfThread(counted, id) };
     const read = gridNudgeReader(counted);
     const waiting = { thread_id: asked.thread_id, section: "stopped", waiting_since: asked.created_at, questions: { open: 1 } } as InboxListRow;
     expect(read(waiting)).toBeUndefined();

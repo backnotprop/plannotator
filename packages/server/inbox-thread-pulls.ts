@@ -15,11 +15,18 @@
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
  *   computer's own gh is signed in to it (#2187's rule).
- * - GitLab and Bitbucket Cloud: the hover cards' lookup (`RefCards`), with its
- *   own cap, cache and rate-limit hold. Bitbucket reads through the review
- *   app's API token (`fetchBbPRCard`), since Bitbucket has no CLI.
+ *   Run as gh's active account; when GitHub refuses it, each other account
+ *   signed in on that host is tried once through its own token for that
+ *   query only, and the one that saw a repo is remembered for it in memory
+ *   (the hover cards' rule, #2157).
+ * - GitLab, Bitbucket Cloud, Forgejo and Gitea: the hover cards' lookup
+ *   (`RefCards`), with its own cap, cache and rate-limit hold. Bitbucket reads
+ *   through the review app's API token (`fetchBbPRCard`), since Bitbucket has
+ *   no CLI; a Forgejo or Gitea through the review app's token for that host
+ *   (`fetchFjPRCard`), and only a host with one (#4700).
  * - Only PRs still in play (open, a draft, or not read yet) are read: merged
- *   and closed are final. Only on view: when the window lists threads (the
+ *   and closed are final (one stored without its end: inbox-pull-ends.ts).
+ *   Only on view: when the window lists threads (the
  *   threads not archived), when it reads one thread's PRs, and when an agent
  *   reads the thread (read_thread, `thread_pulls`: inbox-mcp-pulls.ts).
  * - Cache per PR: an answer is fresh for 5 min, a failure for 1 min, and the
@@ -56,7 +63,8 @@
  *   held forever (`createRefSlots`).
  */
 
-import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
+import { goalReleases } from "./inbox-pull-release";
+import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
   ownGithubRowOffGithub,
   inboxThreadPullGroups,
@@ -66,6 +74,7 @@ import {
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
+  type InboxThreadPullActor,
   type InboxThreadPullChecks,
   type InboxThreadPullRef,
   type InboxThreadPullReview,
@@ -73,6 +82,7 @@ import {
   type InboxThreadPullState,
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { commandByOf, commandSenderOf } from "./inbox-command-by";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
@@ -80,7 +90,7 @@ import type { ProblemDiag } from "@plannotator/core/problem";
 import { createToolStatus, type ToolStatus } from "@plannotator/shared/tool-state";
 import { githubPullFailure, gitlabPullFailure, type ThreadPullFailure } from "./inbox-thread-pull-problem";
 import { threadPullLogLine, threadPullLogState, type ThreadPullSilentFailure } from "./inbox-thread-pull-log";
-import { createRefSlots, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
+import { createRefSlots, readOtherGithubAccounts, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_REPO_ACCOUNTS_MAX, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, remember, touch, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
 
 /** What the reader learns about one PR. */
 export interface ThreadPullRead {
@@ -90,6 +100,8 @@ export interface ThreadPullRead {
   head: string | null;
   checks: InboxThreadPullChecks | null;
   review: InboxThreadPullReview | null;
+  /** Merged or closed: when, as the forge says. */
+  ended_at?: string | null;
 }
 
 /** The batch query for one repository's coupled PRs: what the mark, the stacks and the popover need, nothing else. */
@@ -97,7 +109,7 @@ export function githubThreadPullsQuery(numbers: readonly number[]): string {
   const items = numbers
     .map((n) => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error("thread pulls: a PR number is a whole number");
-      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
+      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergedAt closedAt commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
     })
     .join("\n    ");
   return `query ThreadPulls($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${items}\n  }\n}`;
@@ -107,6 +119,16 @@ if (!/^query\b/.test(githubThreadPullsQuery([1]))) throw new Error("thread pulls
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/** The repository object of a batch answer, or null when the answer has none (a refusal, or not JSON). */
+function githubRepositoryOf(stdout: string): Json | null {
+  try {
+    const r = obj(obj(JSON.parse(stdout)).data).repository;
+    return r && typeof r === "object" ? (r as Json) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** One PR from the batch answer's node; null when the node is not a PR the answer describes. */
 export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
@@ -118,7 +140,7 @@ export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
     rollup === "SUCCESS" ? "passing" : rollup === "FAILURE" || rollup === "ERROR" ? "failing" : rollup === "PENDING" || rollup === "EXPECTED" ? "running" : null;
   const review: InboxThreadPullReview | null =
     n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : n.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : null;
-  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review };
+  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review, ended_at: str(n.mergedAt) ?? str(n.closedAt) };
 }
 
 /** The hover card's data as a read (GitLab, Bitbucket). */
@@ -134,6 +156,7 @@ export function cardDataThreadPullRead(data: ForgeRefCardData): ThreadPullRead |
     head: data.pull?.head || null,
     checks: checks === "success" ? "passing" : checks === "failure" ? "failing" : checks === "pending" ? "running" : null,
     review: data.pull?.review ?? null,
+    ended_at: data.closedAt || null,
   };
 }
 
@@ -164,9 +187,9 @@ export interface ThreadPullStates {
    * write each change on every thread that holds that PR. `refresh`: a read
    * older than 30 s counts as stale (a thread opened, the window's focus);
    * `retry`: the person's Try again, so a held failure is read again too.
-   * Never throws.
+   * `ends`: a merged or closed PR stored without when it ended is read too (inbox-pull-ends.ts). Never throws.
    */
-  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean }): Promise<void>;
+  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean; ends?: boolean }): Promise<void>;
 }
 
 /**
@@ -232,6 +255,8 @@ export function createThreadPullStates(options: {
   // A rate-limit answer holds its host, longer each time in a row (60 s, doubling to 15 min), so the reader does not
   // try again into the same burst every minute for hours; the first read that gets through starts it at 60 s again.
   const holdFor = new Map<string, number>();
+  /** host/owner/repo → the env of the other GitHub account that could see it (a token, in memory only). */
+  const accountFor = new Map<string, Record<string, string>>();
   const rateLimited = (host: string) => {
     // A batch beside it already held the host for this burst: one answer, one step.
     if (now() < (holdUntil.get(host) ?? 0)) return;
@@ -275,7 +300,7 @@ export function createThreadPullStates(options: {
 
   const tellWindows = (key: string) => {
     if (!options.onLiveChange) return;
-    const threads = [...new Set(store.allThreadPulls().filter((pull) => pull.pull === key).map((pull) => pull.thread_id))];
+    const threads = [...new Set(store.threadPullsOfKey(key).map((pull) => pull.thread_id))];
     if (threads.length > 0) options.onLiveChange(threads);
   };
 
@@ -314,8 +339,7 @@ export function createThreadPullStates(options: {
       return;
     }
     if ((before?.checks ?? null) !== read.checks || (before?.review ?? null) !== read.review || problemBefore !== null) tellWindows(key);
-    for (const pull of store.allThreadPulls()) {
-      if (pull.pull !== key) continue;
+    for (const pull of store.threadPullsOfKey(key)) {
       try {
         store.setThreadPullState(pull.thread_id, key, read);
       } catch {
@@ -348,13 +372,29 @@ export function createThreadPullStates(options: {
       }
       const numbers = [...new Set(items.map((i) => i.number))];
       const startedAt = now();
-      const result = await run("gh", ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`]);
+      const args = ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`];
+      const repoKey = `${host}/${owner}/${repo}`.toLowerCase();
+      const known = accountFor.get(repoKey);
+      if (known) touch(accountFor, repoKey, known);
+      // The active account first (or the one that last saw this repo); when GitHub refuses it, each other signed-in
+      // account once, through its own token for that child only (the hover cards' rule, #2157).
+      const tries: (Record<string, string> | undefined)[] = [known];
+      let result = await run("gh", args, known);
       let repository: Json | null = null;
-      try {
-        const r = obj(obj(JSON.parse(result.stdout)).data).repository;
-        repository = r && typeof r === "object" ? (r as Json) : null;
-      } catch {
-        repository = null;
+      for (let i = 0; i < tries.length; i++) {
+        if (i > 0) result = await run("gh", args, tries[i]);
+        repository = githubRepositoryOf(result.stdout);
+        if (repository) {
+          if (tries[i]) remember(accountFor, repoKey, tries[i]!, REF_REPO_ACCOUNTS_MAX);
+          break;
+        }
+        // Only a refusal moves on: a rate limit or a timeout would be the same for the next account.
+        if (refErrorOf("gh", { ...result, exitCode: result.exitCode || 1 }) !== "refused") break;
+        if (i === 0) {
+          accountFor.delete(repoKey);
+          if (tries[0]) tries.push(undefined);
+          tries.push(...(await readOtherGithubAccounts(run, host)));
+        }
       }
       if (!repository) {
         const failed = { ...result, exitCode: result.exitCode || 1 };
@@ -379,7 +419,8 @@ export function createThreadPullStates(options: {
     const result = options.refCards ? await options.refCards.get(url, retry ? { retry } : undefined).catch(() => null) : null;
     const read = result?.ok ? cardDataThreadPullRead(result.data) : null;
     if (read || result?.ok) return land(key, read, undefined, { silent: "card_failed" });
-    // Bitbucket is read with an API token, not a CLI: no tool state to name.
+    // Bitbucket and Forgejo are read with an API token, not a CLI: no tool state to name. A Forgejo host with no token
+    // is never asked (`unsupported`): the PR keeps its last state, as on a host glab is not signed in to.
     if (ref.platform !== "gitlab") return land(key, null, undefined, { silent: "card_failed" });
     const unread = !result || (!result.ok && result.error === "unsupported");
     const hosts = unread ? await cliHosts("glab") : null;
@@ -394,7 +435,7 @@ export function createThreadPullStates(options: {
     land(
       pull.pull,
       named?.state
-        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null }
+        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null, ended_at: named.ended_at }
         : null,
       undefined,
       { quiet: true },
@@ -437,7 +478,7 @@ export function createThreadPullStates(options: {
     diag(key) {
       return cache.get(key)?.failure?.diag;
     },
-    async refresh(pulls, { refresh = false, retry = false } = {}) {
+    async refresh(pulls, { refresh = false, retry = false, ends = false } = {}) {
       const githubBatches = new Map<string, { host: string; owner: string; repo: string; items: { key: string; number: number; url: string; projectHost: string | null }[] }>();
       const jobs: Promise<void>[] = [];
       const seen = new Set<string>();
@@ -448,8 +489,9 @@ export function createThreadPullStates(options: {
         // Merged is final: never read again. Closed can be reopened: one closed in the last week is read again, at most
         // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark). A closed taken from
         // another thread and not read since is read as an unknown one would be.
-        if (pull.state === "merged") continue;
-        if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
+        const endWanted = ends && pull.ended_at === undefined;
+        if (pull.state === "merged" && !endWanted) continue;
+        if (pull.state === "closed" && !endWanted && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
         // A github.com row an older Inbox stored for the project's own path while the project is on another forge
         // (#4700): never asked of github.com, which would get the private path on every read. It keeps its place and
         // its last state ("unknown"); another project that holds the same PR still reads it.
@@ -461,7 +503,7 @@ export function createThreadPullStates(options: {
           continue;
         }
         const ref = parseForgeRefUrl(pull.url);
-        if (retry && ref && ref.platform !== "bitbucket") tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
+        if (retry && ref && (ref.platform === "github" || ref.platform === "gitlab")) tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
         const projectHost = options.projectHostOf?.(pull.project_id) ?? null;
         if (!ref || ref.kind !== "pull" || forgeRefKey(ref) !== pull.pull) {
           land(pull.pull, null, undefined, { silent: "key_mismatch" });
@@ -482,14 +524,21 @@ export function createThreadPullStates(options: {
   };
 }
 
+/** `knownElsewhere` by the store's list, which is another array once any PR's record changes. */
+const knownByList = new WeakMap<readonly InboxThreadPull[], ReadonlyMap<string, InboxThreadPull>>();
+
 /** Each PR's best stored state over every thread that holds it: merged first, else the latest read. */
-function knownElsewhere(store: InboxStore): Map<string, InboxThreadPull> {
+function knownElsewhere(store: InboxStore): ReadonlyMap<string, InboxThreadPull> {
+  const pulls = store.allThreadPulls();
+  const read = knownByList.get(pulls);
+  if (read) return read;
   const best = new Map<string, InboxThreadPull>();
-  for (const pull of store.allThreadPulls()) {
+  for (const pull of pulls) {
     if (pull.state === "unknown") continue;
     const had = best.get(pull.pull);
     if (!had || (had.state !== "merged" && (pull.state === "merged" || (pull.read_at ?? "") > (had.read_at ?? "")))) best.set(pull.pull, pull);
   }
+  knownByList.set(pulls, best);
   return best;
 }
 
@@ -550,6 +599,9 @@ function shortGithubRef(value: unknown): boolean {
   return "key" in parsed && parsed.ref.platform === "github";
 }
 
+/** A Forgejo-shaped `/pulls/N` link: read only once its project's host is looked up (`parseProjectPullRefs`). */
+export const forgejoUrl = (value: unknown): boolean => typeof value === "string" && parseForgeRefUrl(value.trim())?.platform === "forgejo";
+
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
  * the project's own GitLab host, and a short `owner/repo#123` on its GitHub
@@ -571,22 +623,39 @@ export async function parseProjectPullRefs(
   hostOf: ProjectHostOf | undefined,
   onThread?: (key: string) => boolean,
 ): Promise<ReturnType<typeof parseInboxThreadPullRefs>> {
-  const parsed = parseInboxThreadPullRefs(values, field);
+  // A Forgejo link is taken only on a host the Inbox has learned: looking the project up first learns the token hosts
+  // and the project's own host.
+  if (hostOf && Array.isArray(values) && values.some(forgejoUrl)) await hostOf(projectId).catch(() => null);
+  // A removal takes a Forgejo row on the thread off whether or not its host is still learned (its token removed, say).
+  const stored = (value: unknown): InboxThreadPullRef | null => {
+    const ref = onThread && typeof value === "string" ? parseForgeRefUrl(value.trim()) : null;
+    if (ref?.platform !== "forgejo" || ref.kind !== "pull" || !onThread!(forgeRefKey(ref))) return null;
+    return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
+  };
+  const parsed = Array.isArray(values) && values.some(stored) ? eachRef(values, field, (value) => stored(value) ?? parseInboxThreadPullRef(value)) : parseInboxThreadPullRefs(values, field);
   if ("error" in parsed || !hostOf || !Array.isArray(values)) return parsed;
   if (!values.some(shortGithubRef) && !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
   const host = await hostOf(projectId).catch(() => null);
   if (!host) return parsed;
-  const refs: InboxThreadPullRef[] = [];
-  for (const [index, value] of values.entries()) {
+  return eachRef(values, field, (value) => {
+    const own = stored(value);
+    if (own) return own;
     const there = parseInboxThreadPullRef(value);
     const mine = parseInboxThreadPullRef(value, host);
-    const ref = onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+    return onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+  });
+}
+
+/** Each value read once, in order, or the first refusal with its index. */
+function eachRef(values: readonly unknown[], field: string, read: (value: unknown) => InboxThreadPullRef | { error: string }): ReturnType<typeof parseInboxThreadPullRefs> {
+  const refs: InboxThreadPullRef[] = [];
+  for (const [index, value] of values.entries()) {
+    const ref = read(value);
     if ("error" in ref) return { error: ref.error, field: `${field}[${index}]` };
     if (!refs.some((known) => known.key === ref.key)) refs.push(ref);
   }
   return { refs };
 }
-
 /** A thread's PRs as the window reads them: the live list with stack groups, and what was removed in the last 7 days. */
 export function threadPullsAnswer(store: InboxStore, states: Pick<ThreadPullStates, "live">, threadId: string, now: number = Date.now()): InboxThreadPullsAnswer {
   const live = store.threadPulls(threadId);
@@ -615,6 +684,8 @@ export function createThreadPullsRoute(options: {
   sessionMismatch: (body: Record<string, unknown>) => Response | null;
   /** For a short `group/project!45` (`parseProjectPullRefs`). Absent: gitlab.com. */
   projectHost?: ProjectHostOf;
+  /** Whether a write is a window's press (this one, a linked computer's, the phone's); absent, every write is. */
+  fromWindow?: (req: Request, body: Record<string, unknown>) => boolean;
   now?: () => number;
 }) {
   const { store, states, json } = options;
@@ -636,7 +707,12 @@ export function createThreadPullsRoute(options: {
         const all = Array.isArray(body.remove) && body.remove.length === 1 && body.remove[0] === "all";
         const remove = all || body.remove === undefined ? { refs: [] } : await parseProjectPullRefs(body.remove, "remove", message.project_id, options.projectHost, (key) => store.threadPulls(threadId).some((pull) => pull.pull === key));
         if ("error" in remove) throw new InboxError("validation_error", remove.error, { field: remove.field });
-        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by: { kind: "person" } });
+        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's; so is
+        // one that names no one and is not a window's press.
+        const command = commandByOf(body) ?? (options.fromWindow && !options.fromWindow(req, body) ? {} : null);
+        const sender = command ? commandSenderOf(command) : null;
+        const by: InboxThreadPullActor = sender ? { kind: "agent", session: sender.session ?? "command", host: sender.host, name: sender.name } : { kind: "person" };
+        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by });
         // A PR just added is read at once, so the popover shows its state; a forge slower than
         // THREAD_PULLS_ADD_WAIT_MS answers later, over the stream (a `thread_pull` record, `event: thread-pulls`).
         if (change.added.length > 0) await settledWithin(states.refresh(change.added), THREAD_PULLS_ADD_WAIT_MS);
@@ -649,7 +725,15 @@ export function createThreadPullsRoute(options: {
         // what the read changes reaches the window over the stream (a `thread_pull` record, `event: thread-pulls`).
         void states.refresh(store.threadPulls(threadId), { refresh: true });
       }
-      return json({ serverSession: options.serverSession, ...threadPullsAnswer(store, states, threadId, now()) });
+      const answer = threadPullsAnswer(store, states, threadId, now());
+      if (req.method === "GET" && new URL(req.url).searchParams.get("releases") === "1" && answer.pulls.some(p => p.state === "merged")) {
+        const project = store.project(message.project_id);
+        const remote = await options.projectHost?.(message.project_id);
+        if (project && remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") {
+          await goalReleases(project.root, answer.pulls);
+        }
+      }
+      return json({ serverSession: options.serverSession, ...answer });
     },
   };
 }

@@ -28,6 +28,8 @@ export interface MentionPerson {
    */
   readonly avatar?: { readonly url?: string; readonly initials?: string; readonly tint?: string };
   readonly mark?: ReactNode;
+  /** Drawn on one line with the inline people beside it, the last of the list: Up and Down take the line as one row, Left and Right move along it. */
+  readonly inline?: true;
   /**
    * Whether this person can open the document. Host data: rows render
    * identically either way, and a `false` row is only special when the host
@@ -82,6 +84,10 @@ export interface MentionSource {
   readonly tokenClassName?: string;
   /** Fires on every text change with the ids whose token still survives in the body. */
   readonly onMentionsChange?: (ids: readonly string[]) => void;
+  /** Ids the words tag that came back with them (a kept draft): tagged again while their token stands in the body. */
+  readonly restoreIds?: readonly string[];
+  /** Names that are someone's here: a picked name the words go on to make a longer one of these ("@Claude Code", then " 2") names nobody picked. */
+  readonly fullNames?: ReadonlySet<string>;
   /**
    * Which kinds of people this composer offers. Absent → users only,
    * as before (an agent is not taggable in a host's comments by default). A
@@ -106,6 +112,18 @@ export interface MentionSource {
    * person inserts like any other.
    */
   readonly onPickBlocked?: (person: MentionPerson) => void;
+  /**
+   * Match by name: the query may hold one space ("@Dana Ru") and ends at a second, and a user is found from the start
+   * of any word of their name. Absent → today's trigger and matching.
+   */
+  readonly names?: boolean;
+  /**
+   * The host's own search: what `query` offers, in its order, less the ids tagged already. With it a query starts right
+   * after the `@` ("@ noon" is words), and a tag already in the words is never searched again. Absent → the rules above.
+   */
+  readonly match?: (query: string, tagged: ReadonlySet<string>) => readonly MentionPerson[];
+  /** One extra row after the matches, for what was typed, or null for none. Absent → no extra row. */
+  readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }
 
 /**
@@ -114,6 +132,9 @@ export interface MentionSource {
  * because a textarea walks the string.
  */
 export const MENTION_QUERY_RE = /@[\p{L}\p{M}\p{N}_ .-]*$/u;
+
+/** A host's `names` trigger: at most two words, so a name with a space can be typed ("@Dana Ru"); a second space ends it. */
+const NAME_QUERY_RE = /@[\p{L}\p{M}\p{N}_.-]{0,40}(?: [\p{L}\p{M}\p{N}_.-]{0,40})?$/u;
 
 /**
  * Sanitize a display label for the inserted token: byte shapes that would
@@ -141,16 +162,25 @@ export interface MentionTrigger {
  * email guard: the character before the `@` must be a line start or
  * whitespace, so typing `a@b.com` never opens the picker.
  */
-export function mentionTrigger(text: string, caret: number): MentionTrigger | null {
+export function mentionTrigger(text: string, caret: number, names = false): MentionTrigger | null {
   const before = text.slice(0, caret);
-  const match = MENTION_QUERY_RE.exec(before);
+  const match = (names ? NAME_QUERY_RE : MENTION_QUERY_RE).exec(before);
   if (match === null) return null;
   const from = match.index;
   if (from > 0) {
     const prior = before.charAt(from - 1);
     if (!/\s/u.test(prior)) return null;
   }
-  return { query: match[0].slice(1).trim().toLowerCase(), from, to: caret };
+  // `from`/`to` are offsets into the text as typed; only the query is normalized.
+  return { query: foldMentionText(match[0].slice(1).trim()), from, to: caret };
+}
+
+/**
+ * Text as a query compares it: lowercased and in NFC, so a name typed with a
+ * decomposed accent ("Rene" + U+0301) finds the stored "René", and back.
+ */
+function foldMentionText(text: string): string {
+  return text.toLowerCase().normalize('NFC');
 }
 
 /**
@@ -165,19 +195,25 @@ export function mentionMatches(
   alreadyTagged: ReadonlySet<string>,
   kinds: readonly MentionPerson['kind'][] = ['user'],
   matchDetail = true,
+  names = false,
 ): readonly MentionPerson[] {
   const seen = new Set<string>();
+  // A trigger built by hand (not by `mentionTrigger`) compares the same way.
+  const query = foldMentionText(trigger.query);
   return people.filter((person) => {
     if (!kinds.includes(person.kind)) return false;
     if (alreadyTagged.has(person.id) || seen.has(person.id)) return false;
     seen.add(person.id);
-    if (trigger.query === '') return true;
-    return (
-      person.label.toLowerCase().includes(trigger.query) ||
-      (person.alsoKnownAs ?? []).some((name) => name.toLowerCase().includes(trigger.query)) ||
-      (matchDetail && (person.detail ?? '').toLowerCase().includes(trigger.query))
-    );
+    if (query === '') return true;
+    // With `names`, a user is found from the start of any word of their name ("ruiz", "dana r").
+    const finds = names && person.kind === 'user' ? (name: string) => startsAWord(foldMentionText(name), query) : (name: string) => foldMentionText(name).includes(query);
+    return finds(person.label) || (person.alsoKnownAs ?? []).some(finds) || (matchDetail && finds(person.detail ?? ''));
   });
+}
+
+function startsAWord(name: string, query: string): boolean {
+  const words = name.replace(/\s+/gu, ' ').trim();
+  return words.startsWith(query) || words.includes(` ${query}`);
 }
 
 /** The readable token this person's name becomes in the body. */
@@ -201,6 +237,15 @@ export function applyMentionPick(
   };
 }
 
+/** Whether the words at `at` go on from `token` to all of a longer name of `fullNames`. */
+export function saysLongerName(text: string, at: number, token: string, fullNames: ReadonlySet<string> | undefined): boolean {
+  for (const name of fullNames ?? []) {
+    const other = `@${sanitizeMentionLabel(name)}`;
+    if (other.length > token.length && other.startsWith(token) && text.startsWith(other, at) && !/^[\p{L}\p{N}_-]/u.test(text.slice(at + other.length))) return true;
+  }
+  return false;
+}
+
 /**
  * The people a draft still tags. A token the author deleted from the text
  * stops being a tag: the body and the reported ids never disagree about who
@@ -209,13 +254,14 @@ export function applyMentionPick(
 export function survivingMentions(
   text: string,
   tagged: readonly MentionPerson[],
+  fullNames?: ReadonlySet<string>,
 ): readonly MentionPerson[] {
   const tokens = tagged.map(mentionToken);
   // An occurrence that is the start of a longer tagged token belongs to that
   // token ("@Fix" in "@Fix login" when "Fix login" is tagged too). Anything
   // else still counts as before, whatever follows it ("@Ann2", "@Annさん").
   const standsAt = (token: string, at: number) =>
-    !tokens.some((other) => other.length > token.length && other.startsWith(token) && text.startsWith(other, at));
+    !tokens.some((other) => other.length > token.length && other.startsWith(token) && text.startsWith(other, at)) && !saysLongerName(text, at, token, fullNames);
   return tagged.filter((_, index) => {
     const token = tokens[index]!;
     for (let at = text.indexOf(token); at !== -1; at = text.indexOf(token, at + 1)) {

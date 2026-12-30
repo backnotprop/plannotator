@@ -21,7 +21,8 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -30,6 +31,10 @@ import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { expectFocusOn } from '../../tests/helpers/focus';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { ActionChecklist, taskMarkdown } = (hasDom ? await import('./components/ActionChecklist') : {}) as typeof import('./components/ActionChecklist');
@@ -278,6 +283,8 @@ test.skipIf(!hasDom)('rows are disclosures, one open at a time; the first open i
   const b = rowOf(el, 1);
   expect(toggleOf(a).getAttribute('aria-expanded')).toBe('true');
   expect(toggleOf(b).getAttribute('aria-expanded')).toBe('false');
+  // The fold chevron follows the task's words, before any chip.
+  expect(a.querySelector('.ib-fold-chev[data-open]')!.previousElementSibling!.matches('[data-action-task]')).toBe(true);
   expect(toggleOf(b).getAttribute('aria-controls')).toBe(panelOf(b).id);
   expect(panelOf(a).hidden).toBe(false);
   expect(panelOf(b).hidden).toBe(true);
@@ -798,11 +805,9 @@ test.skipIf(!hasDom)('the row draws open action items as the box pill and open q
   const rowOf = (shape: string, id: string) => el.querySelector(`${shape}[data-thread-id="${id}"]`)!;
   // A wide row: both sit in the open counts' column before the time; the words column says nothing for them.
   for (const [id, want] of Object.entries(expected)) {
-    expect(counts(rowOf('.ib-row', id).querySelector('.ib-cq')!)).toEqual(want as never);
-    if (id !== 'msg_e') expect(rowOf('.ib-row', id).querySelector('.ib-cw')!.textContent).toBe('');
+    expect(counts(rowOf('.ib-row', id))).toEqual(want as never);
+    expect(rowOf('.ib-row', id).querySelector('[data-count-words]')).toBeNull();
   }
-  // Words of their own (here an older Inbox's "Answered") still take the place of the counts.
-  expect(rowOf('.ib-row', 'msg_e').querySelector('.ib-cw [data-count-words]')!.getAttribute('data-count-words')).toBe('Answered, not sent');
   // The row's accessible name (its text less what is hidden from a screen reader) carries the counts' words apart.
   const named = rowOf('.ib-row', 'msg_b').cloneNode(true) as Element;
   named.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());

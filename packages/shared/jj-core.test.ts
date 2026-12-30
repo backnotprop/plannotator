@@ -159,6 +159,86 @@ describe("jj diff args", () => {
   });
 });
 
+describe("jj-commits ranges against a fake jj", () => {
+  // harbor, first parent down the left; `merge` takes `side` as its SECOND
+  // parent, so the rail lists three, merge, two, one, base (never `side`).
+  //
+  //   root -> base -> one -> two -> merge -> three
+  //                     \-> side --/
+  const ROOT = "0".repeat(40);
+  const ids = {
+    base: "aaaaaaaaaaaa", one: "bbbbbbbbbbbb", side: "cccccccccccc",
+    two: "dddddddddddd", merge: "eeeeeeeeeeee", three: "ffffffffffff",
+  };
+  const parents: Record<string, string[]> = {
+    [ids.base]: [ROOT], [ids.one]: [ids.base], [ids.side]: [ids.one],
+    [ids.two]: [ids.one], [ids.merge]: [ids.two, ids.side], [ids.three]: [ids.merge],
+  };
+  const changeOf = (id: string) => `${"klmnopqr"[Object.values(ids).indexOf(id)]}`.repeat(8);
+  const ancestors = (id: string): Set<string> => {
+    const seen = new Set<string>();
+    const walk = (at: string) => {
+      if (seen.has(at) || !parents[at]) return;
+      seen.add(at);
+      for (const parent of parents[at]) walk(parent);
+    };
+    walk(id);
+    return seen;
+  };
+  const idIn = (revset: string) => /^commit_id\(([0-9a-f]+)\)$/.exec(revset)?.[1] ?? "";
+
+  // Answers `jj log -r X::Y` the way jj does (every revision that is both a
+  // descendant of X and an ancestor of Y), and records every `jj diff`.
+  function fakeJj() {
+    const diffs: string[][] = [];
+    const runtime: ReviewJjRuntime = {
+      async runJj(args: string[]) {
+        if (args[0] === "diff") {
+          diffs.push(args);
+          return { stdout: "diff --git a/dock.ts b/dock.ts\n", stderr: "", exitCode: 0 };
+        }
+        const [from, to] = args[args.indexOf("-r") + 1].split("::").map(idIn);
+        const rows = [...ancestors(to)].filter((id) => ancestors(id).has(from));
+        const stdout = rows.map((id) => `${id}\t${changeOf(id)}\t${parents[id].join(",")}\n`).join("");
+        return { stdout, stderr: "", exitCode: 0 };
+      },
+    };
+    return { runtime, diffs };
+  }
+
+  test("diffs the oldest revision's first parent against the newest, counted along the rail", async () => {
+    const jj = fakeJj();
+    const result = await runJjDiff(jj.runtime, `jj-commits:${ids.one}..${ids.three}`, "trunk()");
+    expect(result.error).toBeUndefined();
+    // one, two, merge and three: four revisions, not five (`side` is off the rail).
+    expect(result.label).toBe(`4 commits: ${changeOf(ids.one)}..${changeOf(ids.three)}`);
+    expect(jj.diffs).toEqual([["diff", "--git", "--from", `commit_id(${ids.base})`, "--to", `commit_id(${ids.three})`]]);
+
+    const hidden = await runJjDiff(jj.runtime, `jj-commits:${ids.one}..${ids.two}`, "trunk()", undefined, { hideWhitespace: true });
+    expect(hidden.label).toBe(`2 commits: ${changeOf(ids.one)}..${changeOf(ids.two)}`);
+    expect(jj.diffs[1]).toEqual(["diff", "--git", "-w", "--from", `commit_id(${ids.base})`, "--to", `commit_id(${ids.two})`]);
+  });
+
+  test("a range from the first revision diffs from the virtual root", async () => {
+    const jj = fakeJj();
+    const result = await runJjDiff(jj.runtime, `jj-commits:${ids.base}..${ids.one}`, "trunk()");
+    expect(result.error).toBeUndefined();
+    expect(jj.diffs).toEqual([["diff", "--git", "--from", "root()", "--to", `commit_id(${ids.one})`]]);
+  });
+
+  test("refuses a reversed range or one whose oldest end is off the rail, without diffing", async () => {
+    const jj = fakeJj();
+    const reversed = await runJjDiff(jj.runtime, `jj-commits:${ids.three}..${ids.one}`, "trunk()");
+    expect(reversed.patch).toBe("");
+    expect(reversed.error).toBeTruthy();
+    // `side` is an ancestor of `three`, but only through the merge's second parent.
+    const offRail = await runJjDiff(jj.runtime, `jj-commits:${ids.side}..${ids.three}`, "trunk()");
+    expect(offRail.patch).toBe("");
+    expect(offRail.error).toBeTruthy();
+    expect(jj.diffs).toEqual([]);
+  });
+});
+
 describe("jj compare targets", () => {
   const testIfJj = (() => {
     try {

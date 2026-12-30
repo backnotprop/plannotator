@@ -2,7 +2,7 @@
  * Who gets Code review's one-time offer ("A new way to review", approval "inbox-code-review-offer": "for people who
  * already use the Inbox"). Pure, so a test needs no Inbox.
  *
- * Decided as the tab icon dialog's is (packages/server/inbox.ts, `tab_icon`): at the first release start of the version
+ * Decided as the retired tab icon dialog's was (`tab_icon`, removed 2026-12-16): at the first release start of the version
  * that shows it (`CODE_REVIEW_OFFER_SHOWN`), someone who used an earlier Inbox (`inboxUsedBefore`) is marked due
  * (`dueAt`), and a fresh install is marked fresh (`freshAt`) and never sees it, on day 0 or after. Someone who already
  * decided Code review (config.json `inboxCodeReview` set, on or off) is never asked, so nothing is written for them. A

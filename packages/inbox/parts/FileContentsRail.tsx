@@ -18,7 +18,7 @@ type Props = Omit<MarkdownContentsRailProps, 'minHeadings' | 'contentSelector' |
  * where the gutter is short, then says so and the Contents button takes over. Hidden by choice, it still measures.
  * Given `annotations` and `onSelectAnnotation`, the file's comments show as dots at the end of the open panel's rows
  * (the closed rail draws none); a dot selects its comment as the comments panel does. Settings' "Annotation minimap" off (data/contentsDots.ts), the rail gets neither and
- * draws no dots; its ticks and panel stay. A Markdown plan on the Plans page (plans/PlanAnnotate.tsx, through AttachmentPane) and a plan's other pages (plans/PlanDocument.tsx) mount it too.
+ * draws no dots; its ticks and panel stay.
  */
 export function FileContentsRail({ onHide, full = false, annotations, onSelectAnnotation, ...rail }: Props) {
   const dots = useContentsDotsShown();

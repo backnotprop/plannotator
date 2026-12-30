@@ -1,7 +1,7 @@
 /**
  * The sidebar's saved layout (config.json `inboxSidebar`, `inboxSidebarRev`): read and save, for `inbox.ts`.
  *
- * `off` names the items of a switch that is off (Plans, while config.json `inboxPlans` is off). Such an item is never
+ * `off` names the items of a switch that is off (Grid, while its experimental switch is off). Such an item is never
  * written: the layout is read leniently (`inboxSidebarRead`, which puts back every item it does not name), so a save is
  * stored without them, and the read-back check compares the read form of what was stored. Turned on later, the item
  * takes its default place.
@@ -23,11 +23,11 @@ export function inboxSidebarState(): InboxSidebarState {
 }
 
 /**
- * The items never written now: each capability's that is off (Plans), and Grid's while its experimental switch is off
- * (approval "inbox-agent-grid": off, nothing of Grid is written).
+ * The items never written now: Grid's while its experimental switch is off (approval "inbox-agent-grid": off, nothing
+ * of Grid is written).
  */
-export function inboxSidebarOff(capabilities: readonly { key: string; on(): boolean }[], gridOn: boolean): string[] {
-  return [...capabilities.filter((capability) => !capability.on()).map((capability) => capability.key), ...(gridOn ? [] : ["grid"])];
+export function inboxSidebarOff(gridOn: boolean): string[] {
+  return gridOn ? [] : ["grid"];
 }
 
 /** The layout as stored: without the items named in `off`. */

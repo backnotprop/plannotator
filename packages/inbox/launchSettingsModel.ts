@@ -1,10 +1,17 @@
 /** Settings → Agents: starting agents from New message (config.json `inboxLaunch`). Off, only `enabled` and a false `full_permissions`. */
 export interface InboxLaunchSettings {
-  /** "Start agents from New message": on unless config.json `inboxLaunch.enabled` is false (off by default on Windows). */
+  /** "Start agents from New message": on unless config.json `inboxLaunch.enabled` is false. */
   enabled: boolean;
-  /** Windows: launch has no support there, so Settings → Agents shows no switch (config.json only). */
+  /** Older Windows servers hid the switch; keep reading their answer. */
   unsupported?: boolean;
-  /** "Start new sessions with full permissions": Claude Code starts in bypass mode (otherwise auto mode). */
+  /** From a 0.29.52 Windows server only: the agents it could start. */
+  supported_agents?: string[];
+  /**
+   * "Start new sessions with full permissions", one switch for every agent New message starts that can run without
+   * asking: Claude Code in bypass mode (otherwise its own default mode or auto mode), Codex with approvals never and no
+   * sandbox, OpenCode's asks allowed once, Oh My Pi in yolo mode. Pi never asks; T3 Code and Orca use their own setting.
+   * Never set, it shows what Claude Code follows (`follows`); the other agents ask first until the person sets it.
+   */
   full_permissions: boolean;
   /** Never set by the person, and on because their Claude settings (`claude`) or their shell (`shell`) run Claude in bypass mode. */
   follows?: 'claude' | 'shell' | null;

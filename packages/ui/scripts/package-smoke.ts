@@ -256,6 +256,7 @@ try {
     "configure.ts",
     "HANDOFF.md",
     "styles.css",
+    "styles.scoped.css",
     "contents-rail.css",
     "inbox-thread.css",
     "components/frame/index.ts",

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { fileAwayOf, useMarksVersion } from '../data/artifactMarks';
 import { fitViewport, paddingInset, type ZoomClear, type ZoomSize } from '@plannotator/ui/components/imageZoom';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { imageFitAxis } from '../attachments';
@@ -98,13 +99,9 @@ export function ImageSwipePeek({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const isImage = (step: AttachmentStep | undefined): step is AttachmentStep => step !== undefined && isImageStep(step);
-  const shown: { step: AttachmentStep; place: PeekPlace }[] = [];
-  if (cover) shown.push({ step: cover, place: 'cover' });
+  useMarksVersion();
+  const shown = peeksOf(steps, index, cover);
   const prev = steps[index - 1];
-  const next = steps[index + 1];
-  if (isImage(prev) && prev.attachment.id !== cover?.attachment.id) shown.push({ step: prev, place: 'previous' });
-  if (isImage(next) && next.attachment.id !== cover?.attachment.id) shown.push({ step: next, place: 'next' });
   if (!stage || shown.length === 0) return null;
   return (
     <div className="ib-imgpeeks" aria-hidden="true" data-image-peeks="" style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}>
@@ -116,6 +113,18 @@ export function ImageSwipePeek({
       ))}
     </div>
   );
+}
+
+/** The pictures drawn beside and under a swipe; one in the trash or removed is never drawn. */
+export function peeksOf(steps: readonly AttachmentStep[], index: number, cover: AttachmentStep | null | undefined): { step: AttachmentStep; place: PeekPlace }[] {
+  const isImage = (step: AttachmentStep | null | undefined): step is AttachmentStep => step != null && isImageStep(step) && !fileAwayOf(step.attachment.id);
+  const shown: { step: AttachmentStep; place: PeekPlace }[] = [];
+  if (isImage(cover)) shown.push({ step: cover, place: 'cover' });
+  const prev = steps[index - 1];
+  const next = steps[index + 1];
+  if (isImage(prev) && prev.attachment.id !== cover?.attachment.id) shown.push({ step: prev, place: 'previous' });
+  if (isImage(next) && next.attachment.id !== cover?.attachment.id) shown.push({ step: next, place: 'next' });
+  return shown;
 }
 
 function PeekImage({ src, place, stage, clear, phone }: { src: string; place: PeekPlace; stage: StageBox; clear?: ZoomClear; phone: boolean }) {

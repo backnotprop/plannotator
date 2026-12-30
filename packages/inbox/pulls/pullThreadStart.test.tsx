@@ -396,6 +396,7 @@ test.skipIf(!hasDom)("the thread's first message shows the person's words, and t
   expect(host.textContent!.includes('Pull request')).toBe(false);
   const toggle = host.querySelector<HTMLButtonElement>('[data-pull-details-toggle]')!;
   expect(toggle.textContent).toBe('Sent with: this PR’s details');
+  expect(toggle.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   await act(async () => toggle.click());
   expect(host.querySelector('[data-pull-details-text]')!.textContent).toBe(pullHandoffMessage(inboxPullStacks([single])[0]!, { kind: 'thread' }));
@@ -469,7 +470,7 @@ test.skipIf(!hasDom)("a PR given to another thread while this page's thread wasn
   expect(sends()).toHaveLength(1);
   expect(ties()).toHaveLength(1);
   expect(went).toEqual(['thread thr_other in place, reply: And the tests?']);
-  expect(toasts).toEqual(['Already has a thread: This pull request was given to another thread before yours was tied to it. That thread is open, with your new words in its reply box, not sent; yours stays in the Inbox.']);
+  expect(toasts).toEqual(['Already has a thread: It is open now, with your words in its reply box, not sent. Your own thread stays in the Inbox.']);
 });
 
 test.skipIf(!hasDom)('a PR another window gave to a thread first: Send starts nothing and opens that thread with the words in its reply box, unsent, saying so', async () => {
@@ -481,7 +482,7 @@ test.skipIf(!hasDom)('a PR another window gave to a thread first: Send starts no
   expect(sends()).toHaveLength(0);
   expect(ties()).toHaveLength(0);
   expect(went).toEqual([`thread thr_other in place, reply: ${ASK}`]);
-  expect(toasts).toEqual(['Already has a thread: This pull request already has a thread, so nothing new started. That thread is open, with your words in its reply box, not sent.']);
+  expect(toasts).toEqual(['Already has a thread: It is open now, with your words in its reply box, not sent.']);
 });
 
 test.skipIf(!hasDom)('Send is pale while the box is empty; words of spaces only say to write first', async () => {

@@ -102,9 +102,15 @@ const tokens = () => [...document.querySelectorAll('[data-skill-ref-token^="ib-m
 /** The caret a pointer would put in the words: `offset` in the mirror's text. */
 function caretAt(offset: number) {
   (document as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = () => {
-    const mirror = document.querySelector('.ib-rmirror')!;
-    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    const mirror = document.querySelector<HTMLElement>('.ib-rmirror')!;
     const range = document.createRange();
+    // As a browser hit-tests: a hidden or click-through mirror is skipped and the point lands on the box around it
+    // (a plain reply's mirror is hidden, the textarea drawing its words).
+    if (mirror.style.visibility === 'hidden' || mirror.style.pointerEvents !== 'auto') {
+      range.setStart(mirror.parentElement!, 0);
+      return range;
+    }
+    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
     range.setStart(text, offset);
     return range;
   };
@@ -164,6 +170,8 @@ describe.skipIf(!hasDom)('a row dragged onto the reply box', () => {
     drag.over(field());
     expect(box().getAttribute('data-thread-drop')).toBe('over');
     expect(box().querySelector('.ib-tdrop')?.textContent).toContain('Drop to mention this thread');
+    // The plain words' mirror, shown only for the reading under the pointer, is hidden again.
+    expect(document.querySelector<HTMLElement>('.ib-rmirror')!.style.visibility).toBe('hidden');
     drag.drop();
     // Snapped to the end of the word under the pointer, with its spaces.
     expect(words).toBe('Same as the failure Flaky login test on CI we saw.');
@@ -317,6 +325,38 @@ describe.skipIf(!hasDom)('the ways that are not a drag', () => {
     expect(tokens()).toEqual([[`ib-mention:${FLAKY.id}`, FLAKY.title]]);
     paste({ files: [new File(['x'], 'shot.png', { type: 'image/png' })] });
     expect(boxPastes).toBe(1);
+  });
+
+  test('a pasted thread link is still a mention when the browser types its space as a non-breaking one', () => {
+    draw(<Box initial="Like " />);
+    const doc = document as { execCommand?: unknown };
+    const had = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    doc.execCommand = (command: string, _ui: boolean, insert: string) => {
+      if (command !== 'insertText') return false;
+      const el = field();
+      const typed = insert.replace(/ $/, '\u00a0');
+      const at = el.selectionStart + typed.length;
+      const next = el.value.slice(0, el.selectionStart) + typed + el.value.slice(el.selectionEnd);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, next);
+      el.setSelectionRange(at, at);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    };
+    try {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { getData: () => `https://plannotator.example/#thread=${FLAKY.id}`, files: [], items: [], types: ['text/plain'] } });
+      act(() => {
+        field().focus();
+        field().setSelectionRange(5, 5);
+        field().dispatchEvent(event);
+      });
+      expect(words).toBe(`Like ${FLAKY.title}\u00a0`);
+      expect(tokens()).toEqual([[`ib-mention:${FLAKY.id}`, FLAKY.title]]);
+      expect(replyWordsWithMentions(HERE, words)).toContain(FLAKY.id);
+    } finally {
+      if (had) Object.defineProperty(document, 'execCommand', had);
+      else delete doc.execCommand;
+    }
   });
 
   test('Backspace right after a mention takes it whole', () => {

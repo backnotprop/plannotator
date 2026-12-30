@@ -30,6 +30,8 @@ function useInboxThreadPicker(host: FieldThreadPickerHost): InboxThreadPicker {
     replyThread: replace ? host.replyThread : undefined,
     replace: replace ?? NO_REPLACE,
     mentions: own.mentions ?? NO_MENTIONS,
+    firstActive: host.firstActive,
+    reader: host.reader,
   });
 }
 

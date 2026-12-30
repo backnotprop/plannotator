@@ -26,7 +26,7 @@ function onlyRecipient({ rows, chosen, onTagAnother, onRemove, rename }: Pick<Re
 }
 
 export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { phone: boolean; recipients: ReplyBoxRecipients; parts?: RecipientParts; words?: Partial<RecipientWords> }) {
-  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, rename, labels = NO_LABELS, folderOf = NO_FOLDER, section = null } = recipients;
+  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, rename, labels = NO_LABELS, folderOf = NO_FOLDER, section = null, handOff } = recipients;
   const max = maxRecipients ?? RECIPIENTS_MAX;
   const alone = (id: string) => rows.find((row) => row.session === id)?.alone !== false;
   return (
@@ -52,6 +52,7 @@ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { 
       folderOf={folderOf}
       max={max}
       many={max > 1 ? recipients.many : undefined}
+      handOff={handOff}
     />
   );
 }

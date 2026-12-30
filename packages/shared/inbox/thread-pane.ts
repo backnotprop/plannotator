@@ -16,6 +16,7 @@
  *
  * Pure and browser-safe: the window imports it (`@plannotator/shared/inbox/thread-pane`).
  */
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { OpenActionItem, OpenQuestion } from "@plannotator/core/inbox-open-questions";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import {
@@ -263,7 +264,7 @@ export function threadPaneDecided(messages: readonly InboxMessageWire[]): Thread
   const byId = new Map(messages.map((m) => [m.id, m]));
   const found: { decision: ThreadPaneDecision; order: number }[] = [];
   for (const message of messages) {
-    if (message.author.kind !== "agent") continue;
+    if (!isAgentAuthor(message.author)) continue;
     for (const q of message.questions ?? []) {
       const decision = decisionOf(message, q, byId);
       if (decision) found.push({ decision, order: found.length });

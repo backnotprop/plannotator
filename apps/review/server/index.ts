@@ -72,8 +72,8 @@ const server = await startReviewServer({
   // This dev server emits the full decision JSON below — feedback included on
   // approve — so it advertises approve-with-notes (spec §6.4).
   approvalNotesSupported: true,
-  onReady: (url, isRemote, port) => {
-    handleReviewServerReady(url, isRemote, port);
+  onReady: async (url, isRemote, port) => {
+    await handleReviewServerReady(url, isRemote, port);
     console.error(`Code review at ${url}`);
     if (isRemote) {
       console.error(`(Remote mode detected — if no browser opens automatically, use the URL above)`);
@@ -87,8 +87,8 @@ const result = await server.waitForDecision();
 // Give browser time to receive response and update UI
 await Bun.sleep(500);
 
-// Cleanup
-server.stop();
+// Cleanup (awaited: an external presentation closes before the exit)
+await server.stop();
 
 // Output the feedback as JSON
 console.log(

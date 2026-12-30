@@ -15,9 +15,9 @@
  * original touches nothing; a phone adds from the viewer's toolbar or a tile's
  * 44 px ⋯, which rests on every file tile; full screen's card shows the file under
  * Reply; a linked machine's thread offers none of it (its tile's ⋯ still
- * downloads). The next thread: New message over an open thread offers that
+ * downloads). The next thread: New thread over an open thread offers that
  * thread's files, sends to an agent in another project with no word of the first;
- * an archived thread's tile ⋯ opens New message with the file. A picture copied
+ * an archived thread's tile ⋯ opens New thread with the file. A picture copied
  * from this Inbox pastes as that file, and anything else as a plain paste.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -30,6 +30,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeComman
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { fakeTailscale } from './fake-tailscale';
+import { openInFileViewer } from './option-viewer';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -178,6 +179,20 @@ async function open(p: Page, threadId: string, url = studio.url): Promise<void> 
 
 const preview = (p: Page, name: string) => p.locator(`[data-gallery-image][data-attachment-name="${name}"]`).first();
 const tile = (p: Page, name: string) => p.locator(`.ib-attachments:not(.ib-hatts-tiles) .ib-att-t[data-attachment-name="${name}"]`).first();
+async function viewerReuse(p: Page) {
+  await p.locator('[data-attachment-pane] [data-full-view-more]').click();
+  return p.locator('[data-full-view-menu] [data-tile-reuse]');
+}
+
+async function expectAdded(p: Page) {
+  await expect(p.locator('[data-full-view-menu]')).toHaveCount(0);
+  const item = await viewerReuse(p);
+  await expect(item).toHaveAttribute('data-reuse-state', 'added');
+  await item.press('Escape');
+  await expect(item).toBeHidden();
+  await expect(p.locator('[data-attachment-pane]')).toHaveAttribute('data-full-view', '');
+}
+
 const button = (p: Page, surface: string, name: string) => p.locator(`[data-reuse-surface="${surface}"][data-reuse][aria-label*="${name}"]`).first();
 /** A file tile's ⋯ at a message's foot: always shown; its menu leads with Add to your reply (TileMenu). */
 const tileMore = (p: Page, name: string) => p.locator('.ib-attachments:not(.ib-hatts-tiles)').getByRole('button', { name: `More: ${name}`, exact: true }).first();
@@ -202,7 +217,9 @@ async function addFromTile(p: Page, name: string, tap = false) {
 /** The tile's state, read from its ⋯'s item (`idle` | `added`); the menu closed again. */
 async function expectTileState(p: Page, name: string, state: 'idle' | 'added') {
   await expect(await tileReuse(p, name)).toHaveAttribute('data-reuse-state', state);
-  await p.keyboard.press('Escape');
+  // The key goes to the menu itself (the locator focuses it first): pressed at the page it can land in the reply
+  // field, which sets the reply aside, or on the body, which closes the thread, and the tiles are then gone.
+  await tileMenu(p).press('Escape');
   await expect(tileMenu(p)).toHaveCount(0);
 }
 const replyTiles = (p: Page) => p.locator('[data-reply-files] [data-compose-file]');
@@ -260,7 +277,10 @@ test.beforeAll(async ({ browser }) => {
   billingSession = new LiveSession(studio, 'ses-billing', 'pi', scratchProject(join(studio.root, 'src'), 'billing-svc'));
   const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 }, permissions: browser.browserType().name() === 'chromium' ? ['notifications'] : [] });
   page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation or close as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
 });
 
 test.afterAll(async () => {
@@ -306,7 +326,9 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   expect(spot.y).toBeGreaterThanOrEqual(picture.y);
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
-  await expect(page.locator('[data-reuse-surface="pane"]').first()).toBeVisible();
+  await openInFileViewer(page);
+  await expect(await viewerReuse(page)).toBeVisible();
+  await page.keyboard.press('Escape');
 });
 
 test('one click adds, the place and the focus stay, the check shows everywhere; a second click or the × undoes it', async () => {
@@ -456,15 +478,16 @@ test('deleting the original touches nothing of the new message', async () => {
   expect(held.upload.sha256).toBe(sha(bytes));
 });
 
-test('full screen: the toolbar has the button, and the card shows the file under Reply', async () => {
+test('full screen: More offers Add to reply, and the card shows the file under Reply', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await page.locator('[data-full-screen-toggle]').first().click();
-  const bar = page.locator('[data-reuse-surface="bar"]').first();
+  const bar = await viewerReuse(page);
   await expect(bar).toBeVisible();
   await bar.click();
-  await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+  await expectAdded(page);
   await expect(page.locator('[data-fcomp-mode-on="reply"]')).toBeVisible();
   await expect(page.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();
 });
@@ -488,12 +511,16 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
+    await openInFileViewer(phone);
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
-    const box = (await bar.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    // More scales in from 95%. Measure the settled touch target.
+    await expect.poll(async () => {
+      const box = await bar.boundingBox();
+      return box ? Math.min(box.width, box.height) : 0;
+    }).toBeGreaterThanOrEqual(44);
     await bar.tap();
-    await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await expect(phone.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();
     await phone.locator('[data-full-view-exit]').first().tap();
     await expect(replyTiles(phone)).toHaveCount(1);
@@ -503,7 +530,7 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
   }
 });
 
-test("a phone's HTML page opens clear: the pill keeps its room; the button comes with the card", async ({ browser, browserName }) => {
+test("a phone's HTML page opens clear: the pill keeps its room; More is available with the card", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const page_ = 'page.html';
   const { thread_id } = await threadWithFiles({ attachments: [art(page_, '<!doctype html><title>Page</title><h1>A page</h1>')] });
@@ -514,13 +541,13 @@ test("a phone's HTML page opens clear: the pill keeps its room; the button comes
     await phone.getByRole('button', { name: `Open ${page_}` }).tap();
     const pill = phone.locator('[data-fcomp-pill]');
     await expect(pill).toBeVisible();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
     // Not drawn, not merely hidden: every button in the bar stays a 44 px target (inbox-phone-stepping.spec.ts).
     await expect(phone.locator('[data-reuse-surface="bar"]')).toHaveCount(0);
     const pillBox = (await pill.boundingBox())!;
     const toolbar = (await phone.locator('[data-full-view-bar]').boundingBox())!;
     expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(toolbar.x);
     await pill.tap();
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     await bar.tap();
     await expect(phone.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${page_}"]`)).toBeVisible();
@@ -547,9 +574,10 @@ test("a phone's tiles: Open sits clear of the ⋯ inside the tile, a size is who
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
+    await openInFileViewer(phone);
+    const bar = await viewerReuse(phone);
     await bar.tap();
-    await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await phone.locator('[data-full-view-exit]').first().tap();
     const item = await tileReuse(phone, REF_A, true);
     await expect(item).toHaveAttribute('data-reuse-state', 'added');
@@ -653,7 +681,7 @@ for (const [width, height] of [[320, 700], [1366, 900]] as const) {
   });
 }
 
-test("a phone reaches a file that downloads through the viewer's steps: the button is on its card's toolbar", async ({ browser, browserName }) => {
+test("a phone reaches a file that downloads through the viewer's steps: Add to reply is in More", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const { thread_id } = await threadWithFiles();
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -661,13 +689,15 @@ test("a phone reaches a file that downloads through the viewer's steps: the butt
   try {
     await open(phone, thread_id);
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     await phone.locator('[data-full-view-position].ib-fvpill').tap();
     await phone.getByRole('gridcell', { name: new RegExp(SHEET.replace('.', '\\.')) }).first().tap();
     await expect(phone.locator('[data-download-card]')).toBeVisible();
-    const bar = phone.locator(`[data-reuse-surface="bar"][aria-label="Add ${SHEET} to your reply"]`).first();
+    await expect(phone.locator('[data-attachment-pane]')).toHaveAttribute('aria-label', new RegExp(SHEET));
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     await bar.tap();
-    await expect(phone.locator('[data-reuse-surface="bar"]').first()).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await phone.locator('[data-full-view-exit]').first().tap();
     await expect(phone.locator(`[data-reply-files] [data-compose-file="done"][data-compose-file-name="${SHEET}"]`)).toBeVisible();
   } finally {
@@ -676,7 +706,7 @@ test("a phone reaches a file that downloads through the viewer's steps: the butt
 });
 
 for (const width of [1440, 390]) {
-  test(`New message at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
+  test(`New thread at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const compose = await context.newPage();
     const kb = 1024;
@@ -743,6 +773,14 @@ test('a refused add shows no check; the button tries again in its place', async 
   await expectTileState(page, REF_A, 'added');
 });
 
+/** The colour a tile's picture is drawn in now, whatever its address says. */
+const drawn = (p: Page, name: string) => tile(p, name).locator('img').evaluate((img: HTMLImageElement) => {
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+  pen.drawImage(img, 0, 0, 1, 1);
+  const [r, , b] = pen.getImageData(0, 0, 1, 1).data;
+  return img.complete && b! > r! + 60 ? 'blue' : r! > 150 ? 'grey' : 'nothing';
+});
+
 test('a tab that read the thread before the agent changed the file adds what it showed', async () => {
   const path = art('stale.png', png(400, 300, [200, 200, 200]));
   const v1 = sha(readFileSync(path));
@@ -763,6 +801,9 @@ test('a tab that read the thread before the agent changed the file adds what it 
       inFlight--;
     }
   });
+  // Nor does it hear of a change on disk: it names no file it shows.
+  const watch = '**/api/inbox/machines/steps-watch';
+  await page.route(watch, (route) => route.abort());
   await open(page, thread_id);
   await tile(page, 'stale.png').scrollIntoViewIfNeeded();
   await expect(tile(page, 'stale.png')).not.toContainText('Changed');
@@ -770,12 +811,56 @@ test('a tab that read the thread before the agent changed the file adds what it 
   held = true;
   await expect.poll(() => inFlight).toBe(0);
   writeFileSync(path, png(400, 300, [10, 80, 200]));
+  await page.waitForTimeout(1500);
+  expect(await drawn(page, 'stale.png')).toBe('grey');
   await addFromTile(page, 'stale.png');
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.unroute(reads);
+  await page.unroute(watch);
   await sendReply(page);
   const reply = await agent.nextReply(thread_id);
   expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(v1);
+});
+
+test('a tab that hears of the change adds what its card draws: the old picture while the new one loads, then the new', async () => {
+  const bytes = png(400, 300, [10, 80, 200]);
+  for (const loading of [true, false]) {
+    const name = loading ? 'loading.png' : 'heard.png';
+    const path = art(name, png(400, 300, [200, 200, 200]));
+    const v1 = sha(readFileSync(path));
+    const { thread_id } = await threadWithFiles({ attachments: [path] });
+    let release = () => {};
+    const released = new Promise<void>((done) => (release = done));
+    let asked = false;
+    const newer = (url: URL) => /\/attachments\/[^/]+\/image$/.test(url.pathname) && url.searchParams.get('h') === sha(bytes);
+    if (loading)
+      await page.route(newer, async (route) => {
+        asked = true;
+        await released;
+        await route.continue();
+      });
+    await open(page, thread_id);
+    await tile(page, name).scrollIntoViewIfNeeded();
+    await expect.poll(() => drawn(page, name)).toBe('grey');
+    await page.waitForTimeout(500);
+    writeFileSync(path, bytes);
+    if (loading) {
+      await expect.poll(() => asked, { timeout: 15_000 }).toBe(true);
+      await expect(tile(page, name)).not.toContainText('Changed');
+    } else await expect(tile(page, name)).toContainText('Changed', { timeout: 15_000 });
+    expect(await drawn(page, name)).toBe(loading ? 'grey' : 'blue');
+    await addFromTile(page, name);
+    await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
+    if (loading) {
+      release();
+      await expect(tile(page, name)).toContainText('Changed');
+      await expect.poll(() => drawn(page, name)).toBe('blue');
+      await page.unroute(newer);
+    }
+    await sendReply(page);
+    const reply = await agent.nextReply(thread_id);
+    expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(loading ? v1 : sha(bytes));
+  }
 });
 
 test('the viewer adds the version on screen: the version it sent stays the version it sent', async () => {
@@ -786,12 +871,14 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   await open(page, thread_id);
   await tile(page, 'versions.png').scrollIntoViewIfNeeded();
   await tile(page, 'versions.png').click();
+  await openInFileViewer(page);
   const pane = page.locator('[data-attachment-pane]').first();
   await expect(pane).toHaveAttribute('data-version', 'current');
-  await pane.getByRole('button', { name: 'View sent version' }).click();
+  await pane.locator('[data-versions], [data-full-view-more]').click();
+  await page.locator('[data-full-view-version]').click();
   await expect(pane).toHaveAttribute('data-version', 'sent');
   const before = blobsOf(studio);
-  await pane.locator('[data-reuse-surface="pane"], [data-reuse-surface="bar"]').first().click();
+  await (await viewerReuse(page)).click();
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]').first()).toBeAttached();
   expect(blobsOf(studio)).toEqual(before);
   await page.locator('[data-full-view-close]').first().click();
@@ -833,7 +920,9 @@ async function bigChanged(name: string, tint: [number, number, number]) {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replaceAll(`"sha256":"${hash}"`, `"sha256":"${stat}"`) });
       }),
-    notListedByStat: () => page.unroute(/\/api\/inbox\/threads\/[^/]+\/attachments/),
+    // A plain unroute hands a read still in the handler back to the network, and its fulfill then throws. This is the
+    // page's only route here, so wait for that read to land, then remove it.
+    notListedByStat: () => page.unrouteAll({ behavior: 'wait' }),
   };
 }
 
@@ -876,6 +965,8 @@ test('the draft already holds those bytes under another name: one tile, and the 
   const asked = page.waitForResponse(reuse);
   await add.click();
   await asked;
+  // The claim, before any key is pressed: still one tile.
+  await expect(replyTiles(page)).toHaveCount(1);
   await expectTileState(page, name, 'added');
   await expect(replyTiles(page)).toHaveCount(1);
   await big.notListedByStat();
@@ -929,13 +1020,14 @@ test("a linked machine's thread offers no button, on any surface", async () => {
   await page.keyboard.press('Escape');
   await expect(tileMenu(page)).toHaveCount(0);
   await preview(page, 'away.png').click();
+  await openInFileViewer(page);
   await expect(page.locator('[data-attachment-pane], [data-full-view-bar]').first()).toBeVisible();
   await expect(page.locator('[data-reuse]')).toHaveCount(0);
 });
 
 const composeDialog = (p: Page) => p.locator('dialog[data-compose]');
 /**
- * Leaves New message with files in it, keeping nothing: Escape closes it and keeps a draft (approval
+ * Leaves New thread with files in it, keeping nothing: Escape closes it and keeps a draft (approval
  * "inbox-compose-escape-keeps"), so the toast's Reopen and the draft's Delete draft throw it away.
  */
 const discardCompose = async (p: Page) => {
@@ -947,7 +1039,7 @@ const discardCompose = async (p: Page) => {
   await expect(composeDialog(p)).toHaveCount(0);
 };
 const openNewMessage = async (p: Page) => {
-  await p.getByRole('button', { name: /New message/ }).first().click();
+  await p.getByRole('button', { name: /New thread/ }).first().click();
   await expect(composeDialog(p)).toBeVisible();
 };
 const post = (route: string, body: Record<string, unknown>) => {
@@ -984,7 +1076,7 @@ const openReply = async (p: Page) => {
 const idOf = async (threadId: string, name: string) =>
   ((await (await fetch(`${studio.url}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { attachments?: { id: string; name: string }[] }[] } }).thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name)!.id;
 
-test("New message with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
+test("New thread with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
@@ -1015,12 +1107,12 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect(wake).not.toContain(thread_id);
 });
 
-test("an archived thread's tile ⋯ opens New message with the file, To empty", async () => {
+test("an archived thread's tile ⋯ opens New thread with the file, To empty", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
   const add = await tileReuse(page, REF_B);
-  await expect(add).toHaveText('New message with this');
+  await expect(add).toHaveText('New thread with this');
   await add.click();
   await expect(composeDialog(page)).toBeVisible();
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
@@ -1046,7 +1138,7 @@ test('paste: a picture copied from this Inbox is that file, its name and no new 
   await expect(replyTiles(page)).toHaveCount(1);
 });
 
-test('paste into New message: the same file under its own name, no new bytes', async () => {
+test('paste into New thread: the same file under its own name, no new bytes', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   const id = await idOf(thread_id, REF_B);

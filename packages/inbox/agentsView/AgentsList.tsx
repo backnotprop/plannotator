@@ -10,21 +10,24 @@
  * the row menu, a phone's swipe, the keys and a settle's slide find them there. The rows drawn are told to the list
  * (`onDrawn`): Select all picks those, never a folded agent's or the rows behind "N more".
  */
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { ListWindowContext } from '../listWindow/listWindow';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import type { AgentMarkPicks } from '../agents/AgentMark';
 import { agentFaceChains, useAgentFaceChainsRev } from '../agents/agentFaces';
 import { useInboxAgents } from '../agentsList';
-import { useSessionLabels, type SessionLabels } from '../sessionLabels';
-import { usePictureWorld } from '../pictureWorld';
+import { useSessionLabels } from '../sessionLabels';
 import { machineTakes, type MachinesModel } from '../machines';
 import { GroupBand } from '../components/GroupBand';
 import type { ListSort } from '../listView';
+import { focusRow, useSayListRows, type ListRowsGroup } from '../listRows';
 import { agentsLayout, rowWaits, type AgentBlock, type AgentPlaces, type AgentRow, type AgentsLayout, type ViewAgent } from './model';
 import { ENDED_BAND, NONE_BAND, agentFoldKey, foldHash, useAgentFolds } from './folds';
 import { AgentHead, agentMarks } from './AgentHead';
 import { LineAgent } from './LineRow';
+
+const rowIdOf = ({ row }: AgentRow): string => row.thread_id;
 
 /** How many of an open agent's threads show before "N more". */
 export const AGENT_ROWS_SHOWN = 5;
@@ -42,13 +45,9 @@ export interface AgentsListProps {
   shows?: number;
   /** The rows drawn, in order, whenever they change (Select all picks only these). */
   onDrawn?: (ids: readonly string[]) => void;
-  /** Agents (their ids) folded by the caller, never kept: the view choice's picture folds its demo agents (viewChoiceFolds.ts). */
-  folded?: ReadonlySet<string>;
 }
 
 const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new Map(), away: new Set() };
-const NO_LABELS: SessionLabels = {};
-const NO_CHAINS: ReturnType<typeof agentFaceChains> = new Map();
 
 /** The rows an agent shows: none folded; open, the first few (and the open thread past them), or all after "N more". */
 function shownRows(rows: readonly AgentRow[], open: boolean, more: boolean, selected: string | null): readonly AgentRow[] {
@@ -81,12 +80,9 @@ function keepSessions(layout: AgentsLayout, kept: Map<string, readonly string[]>
 const timesOf = (layout: AgentsLayout | null) =>
   new Map((layout ? [...[...layout.live, ...layout.ended].flatMap((b) => b.rows), ...layout.none] : []).map(({ row }) => [row.thread_id, row.last_agent_at ?? row.last_at]));
 
-export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThreadId, phone, remember, renderRow, shows = 0, onDrawn, folded }: AgentsListProps) {
+export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThreadId, phone, remember, renderRow, shows = 0, onDrawn }: AgentsListProps) {
   const groups = useInboxAgents();
-  // In a picture (pictureWorld.ts, the view choice's demo): its own agents, no name or face chain the person gave.
-  const world = usePictureWorld();
-  const givenLabels = useSessionLabels();
-  const labels = world ? NO_LABELS : givenLabels;
+  const labels = useSessionLabels();
   const chainsRev = useAgentFaceChainsRev();
   const folds = useAgentFolds(remember);
   const [more, setMore] = useState<ReadonlySet<string>>(() => new Set());
@@ -96,15 +92,16 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
   const epoch = sort?.epoch;
   const keep = sort?.keep ?? null;
   const layout = useMemo(
-    () => keepSessions(agentsLayout({ sections, groups, machines, labels, chains: world ? NO_CHAINS : agentFaceChains() }, epoch === undefined ? null : places.current, { epoch: epoch ?? 0, keep }), sessions.current),
+    () => keepSessions(agentsLayout({ sections, groups, machines, labels, chains: agentFaceChains() }, epoch === undefined ? null : places.current, { epoch: epoch ?? 0, keep }), sessions.current),
     // `chainsRev`: a kept face's chain changed (agentFaceChains), read again.
-    [sections, groups, machines, labels, epoch, keep, chainsRev, world],
+    [sections, groups, machines, labels, epoch, keep, chainsRev],
   );
   const foldKey = (agent: ViewAgent) => agentFoldKey(agent, machines.self);
-  const openOf = (block: AgentBlock) => !folded?.has(block.agent.id) && folds.open(foldKey(block.agent), block.open, waitsSince(block.rows));
+  const openOf = (block: AgentBlock) => folds.open(foldKey(block.agent), block.open, waitsSince(block.rows));
   const endedOpen = folds.open(ENDED_BAND, true);
   const noneOpen = folds.open(NONE_BAND, false);
 
+  const drawRows = useContext(ListWindowContext);
   // Show: the agents (and bands) its rows land under open, and "N more" opens where a row lands past it.
   const seen = useRef<{ layout: AgentsLayout | null; shows: number; before: Map<string, string> | null; epoch: number }>({ layout: null, shows, before: null, epoch: 0 });
   useLayoutEffect(() => {
@@ -142,7 +139,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
     places.current = layout.places;
   });
 
-  // The rows drawn, for Select all.
+  // The groups as drawn, for the keys and J K (listRows.ts); the rows drawn, for Select all.
   const drawn: string[] = [];
   const shownOf = new Map<string, readonly AgentRow[]>();
   for (const block of [...layout.live, ...(endedOpen ? layout.ended : [])]) {
@@ -154,18 +151,33 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
   const drawnKey = drawn.join('\n');
   useLayoutEffect(() => onDrawn?.(drawnKey ? drawnKey.split('\n') : []), [drawnKey, onDrawn]);
 
+  useSayListRows('agents', () => {
+    const agentGroup = ({ agent, rows }: AgentBlock): ListRowsGroup => {
+      const shown = shownOf.get(agent.key) ?? [];
+      return { at: `agent:${agent.key}`, name: agent.name, head: 'agent', ids: shown.map(({ row }) => row.thread_id), more: shown.length > 0 && rows.length > shown.length };
+    };
+    return [
+      ...layout.live.map(agentGroup),
+      ...(layout.ended.length > 0 ? [{ at: 'agents-ended', name: 'Ended', head: 'band' as const, ids: [] }] : []),
+      ...(endedOpen ? layout.ended.map(agentGroup) : []),
+      ...(layout.none.length > 0 ? [{ at: 'agents-none', name: 'No agent', head: 'band' as const, ids: noneOpen ? layout.none.map(({ row }) => row.thread_id) : [] }] : []),
+    ];
+  });
+
   // "N more": focus goes to the first row it shows (the button goes away).
-  const focusAfter = useRef<{ group: HTMLElement; before: Set<string> } | null>(null);
+  const moreAt = useRef<HTMLElement | null>(null);
+  const focusAfter = useRef<{ key: string; before: Set<string> } | null>(null);
   useLayoutEffect(() => {
     const pending = focusAfter.current;
     if (!pending) return;
     focusAfter.current = null;
-    const next = [...pending.group.querySelectorAll<HTMLElement>('[data-thread-id]')].find((el) => !pending.before.has(el.getAttribute('data-thread-id')!));
-    next?.focus({ preventScroll: true });
+    const next = shownOf.get(pending.key)?.find(({ row }) => !pending.before.has(row.thread_id));
+    const body = moreAt.current?.closest('.ib-lbody');
+    if (next && body) focusRow(body, next.row.thread_id);
   }, [more]);
   const onMore = (key: string, event: ReactMouseEvent<HTMLButtonElement>) => {
-    const group = event.currentTarget.parentElement;
-    if (group) focusAfter.current = { group, before: new Set((shownOf.get(key) ?? []).map(({ row }) => row.thread_id)) };
+    moreAt.current = event.currentTarget.parentElement;
+    focusAfter.current = { key, before: new Set((shownOf.get(key) ?? []).map(({ row }) => row.thread_id)) };
     setMore((was) => new Set(was).add(key));
   };
 
@@ -205,7 +217,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
           phone={phone}
           onToggle={onToggle}
         />
-        {shown.length > 0 && <LineAgent.Provider value={agent.sessions}>{shown.map((r) => renderRow(r.row, r.drawn))}</LineAgent.Provider>}
+        {shown.length > 0 && <LineAgent.Provider value={agent.sessions}>{drawRows(`agent:${agent.key}`, shown, rowIdOf, (r) => renderRow(r.row, r.drawn))}</LineAgent.Provider>}
         {hidden > 0 && (
           <button type="button" className="ib-agmore" data-agent-more="" onClick={(event) => onMore(agent.key, event)}>
             {formatCount(hidden)} more
@@ -231,7 +243,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
           <GroupBand open={noneOpen} onToggle={() => folds.toggle(NONE_BAND, false)}>
             No agent <span className="ib-n">{formatCount(layout.none.length)}</span>
           </GroupBand>
-          {noneOpen && layout.none.map((r) => renderRow(r.row, r.drawn))}
+          {noneOpen && drawRows('agents-none', layout.none, rowIdOf, (r) => renderRow(r.row, r.drawn))}
         </div>
       )}
     </>

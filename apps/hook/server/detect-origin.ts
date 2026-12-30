@@ -1,4 +1,5 @@
 import { AGENT_CONFIG, type Origin } from "@plannotator/shared/agents";
+import { isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 
 /**
@@ -27,6 +28,12 @@ import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
  *     process started from a ZCode shell detected as itself. The plugin's
  *     hooks and commands also pass `--origin zcode` (the explicit override
  *     below), so detection does not depend on environment inheritance.
+ *   > Antigravity (ANTIGRAVITY_CONVERSATION_ID, which agy puts in the
+ *     environment of every command its agent runs, beside ANTIGRAVITY_LS_ADDRESS
+ *     and ANTIGRAVITY_CSRF_TOKEN), skipped when the caller carries another
+ *     agent's own marker: a Claude Code started from such a shell keeps
+ *     CLAUDECODE and stays claude-code. The other way round (agy started from
+ *     a Claude Code shell) is ambiguous from env alone; the marker wins.
  *   > oh-my-pi harness (OMPCODE) — checked after the runtimes above because
  *     OMP exports OMPCODE into every shell it spawns; runtimes launched from
  *     an OMP session must still be detected as themselves.
@@ -73,6 +80,7 @@ export function detectOrigin(
     (env.QWEN_CODE_SESSION_ID || env.QWEN_CODE === "1") ? "qwen-code" :
     (env.ZCODE_SESSION_ID || env.ZCODE_PROJECT_DIR || env.ZCODE_PLUGIN_ROOT) &&
       !hasOtherAgentMarker(env) ? "zcode" :
+    isAntigravityConversationId(env.ANTIGRAVITY_CONVERSATION_ID) && !hasOtherAgentMarker(env) ? "antigravity" :
     env.OMPCODE ? "oh-my-pi" :
     env.DSH_SHELL && !hasOtherAgentMarker(env) ? "dsh" :
     "claude-code";
@@ -113,7 +121,8 @@ export function takeOriginFlag(args: readonly string[]): { args: string[]; origi
  * agent launched from a ZCode shell (which may inherit ZCODE_SESSION_ID /
  * ZCODE_PROJECT_DIR) keeps its own marker and must not be labelled zcode. An
  * inherited DSH_SHELL beside one is not the caller either; such an agent falls
- * back to claude-code, as it did before DSH was detected.
+ * back to claude-code, as it did before DSH was detected. The same holds for an
+ * inherited ANTIGRAVITY_CONVERSATION_ID.
  *   CLAUDECODE, CLAUDE_CODE_ENTRYPOINT: Claude Code, its hooks and the Agent SDK.
  *   PI_SESSION_ID: Pi, on each bash call.
  *   CURSOR_AGENT: Cursor's agent CLI, in the shells it runs commands in

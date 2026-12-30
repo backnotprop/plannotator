@@ -274,8 +274,9 @@ describe("the window's card routes and the event stream", () => {
     expect((await fetch(`${base}/api/inbox/cards?column=later`)).status).toBe(422);
     expect((await fetch(`${base}/api/inbox/cards?project=prj_00000000000000000000000000`)).status).toBe(404);
 
+    // The person's press in the window: its Origin and the page's session (a bare call is an agent's).
     const post = (path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
-      fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+      fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base, ...headers }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
     // An older window's Icebox: the person parks the card in Backlog, and the agent cannot take it out; the person can.
     const iced = await post(`/api/inbox/cards/${b.id}`, { op: "icebox" });
     expect(iced.status).toBe(200);

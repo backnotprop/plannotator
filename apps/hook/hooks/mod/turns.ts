@@ -192,6 +192,10 @@ export class TurnTracker {
    * a turn nothing attributes to another plugin is treated as today.
    */
   private otherPluginTurns = new Set<string>()
+  /** Main turns a prompt someone else submitted started (`prompt.submit` saw it, `fromUs: false`): never an Inbox wake's. */
+  private foreignTurns = new Set<string>()
+  /** Main turns this mod aborts itself (a cancelled question's, a dropped prompt's): their end is not the person's stop. */
+  private abortedHere = new Set<string>()
 
   /**
    * A prompt reached the mod's prompt.submit hook, before the hooks beneath it
@@ -353,6 +357,8 @@ export class TurnTracker {
     const foreign = this.takeForeign(text)
     if (foreign) {
       if (foreign.originKind === OTHER_PLUGIN_ORIGIN) this.otherPluginTurns.add(turnId)
+      this.foreignTurns.add(turnId)
+      if (this.foreignTurns.size > MAX_DROPS) this.foreignTurns.delete(this.foreignTurns.keys().next().value!)
       return null
     }
     this.prune('failed')
@@ -360,13 +366,32 @@ export class TurnTracker {
     const drop = this.drops.findIndex((prompt) => sameQuestion(text, prompt.text))
     if (drop >= 0) {
       this.drops.splice(drop, 1)
-      return turnId
+      return this.abortHere(turnId)
     }
     const ask = this.ask
     if (ask && !ask.finished && ask.turnId === null && sameQuestion(text, ask.text)) {
       ask.turnId = turnId
     }
     return null
+  }
+
+  private abortHere(turnId: string): string {
+    this.abortedHere.add(turnId)
+    if (this.abortedHere.size > MAX_DROPS) this.abortedHere.delete(this.abortedHere.keys().next().value!)
+    return turnId
+  }
+
+  /** Whether this mod aborted `turnId` itself (until the turn ends). */
+  abortedByMod(turnId: string): boolean {
+    return this.abortedHere.has(turnId)
+  }
+
+  /**
+   * Whether `turnId` is a main turn of the mod's own that is no question's: no prompt someone else submitted started
+   * it, and the mod does not abort it. An Inbox wake's turn is one (inbox-taken-wake.ts).
+   */
+  isOwnPlainTurn(turnId: string): boolean {
+    return !this.foreignTurns.has(turnId) && !this.ownsTurn(turnId) && !this.abortedHere.has(turnId)
   }
 
   ownsTurn(turnId: string): boolean {
@@ -415,8 +440,10 @@ export class TurnTracker {
 
   onTurnComplete(turnId: string, answer: string, aborted: boolean): void {
     if (this.runningTurnId === turnId) this.runningTurnId = null
+    this.abortedHere.delete(turnId)
     this.takenOverTurns.delete(turnId)
     this.otherPluginTurns.delete(turnId)
+    this.foreignTurns.delete(turnId)
     // A prompt the engine took before this turn STARTED has had its turn start: one still held never runs.
     // A turn this tracker never saw start (it began before a /clear) proves nothing.
     const started = this.startedAt.get(turnId)
@@ -471,7 +498,7 @@ export class TurnTracker {
       ask.sink.error('aborted')
       return null
     }
-    if (ask.turnId) return ask.turnId
+    if (ask.turnId) return this.abortHere(ask.turnId)
     // Still queued behind another turn: confirm now, abort its turn when it starts.
     ask.finished = true
     this.addDrop(ask.prompt)

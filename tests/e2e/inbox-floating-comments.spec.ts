@@ -8,8 +8,8 @@
  *  - the count opens the panel over the page's right side: the page keeps its whole width, the toolbar does not move;
  *  - » (the top bar's Hide tools) and the reply card's ⌄ (the bottom bar's) each take the panel away with the tools,
  *    and the corner control brings it back open;
- *  - the panel closes by its × and the count, and on its own when full screen ends or another file opens, but stays
- *    open (focus on the card) when a comment on another file is picked in it;
+ *  - the panel closes by its × and the count, keeps its state across files and views, and focuses the selected
+ *    card when a comment on another file is picked in it;
  *  - a comment picked in the panel whose mark is under it scrolls the page so the mark shows below the panel;
  *  - at 1280 px the reply card moves left so it never runs under the panel;
  *  - a 390 px phone keeps the bottom sheet.
@@ -20,6 +20,7 @@
  * set, the walk-through test also records a video there.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, type Browser, type BrowserContext, type Frame, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -295,6 +296,8 @@ test('the panel floats over the page: the page keeps its width and the toolbar s
   const page = await open(context, world.two, 'pricing.html');
   const frameBefore = (await pane(page).locator('iframe').first().boundingBox())!;
   const barBefore = (await box(page, '[data-full-view-bar]'))!;
+  await expect(count(page)).toHaveText('2· 3');
+  await expect(count(page)).toHaveAccessibleName('Comments, 2, 3 earlier');
   await shot(page, 'html-1440-closed', ['light', 'dark']);
 
   await count(page).click();
@@ -357,25 +360,23 @@ test('putting the top bar or the reply card away takes the panel with them; the 
   await context.close();
 });
 
-test('the panel closes on its own when full screen ends or another file opens', async ({ browser }) => {
+test('the open comments panel follows a step, Side by side and Full screen', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await open(context, world.two, 'pricing.html');
   await count(page).click();
   await expect(panel(page)).toBeVisible();
-  // Another file of the thread (`]`, from the window): full screen stays, the panel goes.
+  // Another file of the thread (`]`, from the window): full screen stays, the panel stays.
   await pane(page).focus();
   await page.keyboard.press(']');
   await expect(pane(page)).toHaveAttribute('data-attachment-pane', world.two.files['checkout.png']!);
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
-  await expect(panel(page)).toBeHidden();
-  // Full screen ends (Side by side), and starts again: the panel stays closed.
-  await count(page).click();
   await expect(panel(page)).toBeVisible();
-  await page.locator('[data-full-view-exit="exit"]').click();
+  await chooseSideBySide(page);
   await expect(pane(page)).not.toHaveAttribute('data-full-view', '');
+  await expect(panel(page)).toBeVisible();
   await pane(page).locator('.ib-vhead [data-full-screen-toggle]').click();
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
-  await expect(panel(page)).toBeHidden();
+  await expect(panel(page)).toBeVisible();
   await context.close();
 });
 

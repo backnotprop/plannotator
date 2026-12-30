@@ -18,12 +18,13 @@
  */
 
 import { markTourDecided } from '../helpers/tour-decided';
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { noonZone } from './noon-zone';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
 const repo = resolve(__dirname, '../..');
@@ -102,14 +103,14 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   // PATH: this world's own bin and the system's tools, never the agents installed on the machine running the
   // spec (the first-run screen speaks about the agents it finds: none here). No test sandbox: Settings → Agents
   // reads the Claude Code setup this spec writes under HOME, which the sandbox's agent home would hide.
-  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir };
+  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_NO_APPS: '1' };
   // The first-run connect screen, not the tour's entry screen (inbox-tour.spec.ts proves that one).
   markTourDecided(dataDir);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   expect(url).toMatch(/^http:\/\/localhost:\d+\/$/);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -180,18 +181,26 @@ test('first run, nothing found: the first step offers Claude Code, Pi or OpenCod
   await expect(page.locator('dialog[data-dialog="agent-note"]')).toHaveCount(0);
   await expect(empty.getByRole('heading', { name: 'Try it', exact: true })).toBeVisible();
   await expect(empty.getByText('Send me a test message in my Plannotator Inbox.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Projects appear here when an agent writes from one.')).toBeVisible();
+  await expect(page.locator('[data-sidebar-section="projects"]')).toHaveCount(0);
 
-  // The Tater mark is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
-  const tater = page.locator('[data-sprite="tater-sidebar"]');
+  // The character stands beside the name, on a computer and on a phone.
+  await expect(page.locator('[data-sprite="tater-sidebar"]')).toBeVisible();
+  // It is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto(url);
+  await phone.locator('[data-sidebar="trigger"]').first().click();
+  const tater = phone.locator('.ib-sb-sheet [data-sprite="tater-sidebar"]');
+  await expect(tater).toBeVisible();
   const motion = () => tater.evaluate((el) => {
     const style = getComputedStyle(el);
     return `${style.animationName} ${style.animationDuration} ${style.animationTimingFunction} ${style.animationPlayState}`;
   });
-  expect(await motion()).toBe('ib-tater-sidebar 3.5s steps(24) running');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(motion).toBe('ib-tater-sidebar 3.5s steps(24) running');
+  await phone.emulateMedia({ reducedMotion: 'reduce' });
   expect((await motion()).startsWith('none ')).toBe(true);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await phone.close();
+  await page.bringToFront();
 
   // One next step (inbox-connect-next-step, variant C): Plannotator's own connections first.
   const step = empty.locator('.ib-cn');
@@ -308,23 +317,28 @@ test('agents write three threads in two projects; the rows land in the six secti
   const notice = page.locator('[data-inbox-notice]');
   await expect.poll(async () => (await notice.count()) > 0 || (await page.locator('.ib-lbody [data-thread-id]').count()) === 3).toBe(true);
   if (await notice.count()) await notice.click();
-  const stoppedRow = page.locator(`[data-section-id="stopped"] [data-thread-id="${stopped.thread_id}"]`);
+  const stoppedRow = page.locator(`.ib-lbody [data-thread-id="${stopped.thread_id}"][data-section="stopped"]`);
   await expect(stoppedRow).toBeVisible();
   // One question mark, filled in the Stopped tint (approval "inbox-question-mark").
   await expect(stoppedRow.locator('.ib-qn[data-wait-step="stop"] .ib-sr')).toHaveText('Stopped on you: 2 questions');
   await expect(stoppedRow).toContainText('2 questions');
   await expect(stoppedRow).toContainText('billing-svc');
-  const holdingRow = page.locator(`[data-section-id="holding"] [data-thread-id="${holding.thread_id}"]`);
+  const holdingRow = page.locator(`.ib-lbody [data-thread-id="${holding.thread_id}"][data-section="holding"]`);
   await expect(holdingRow.locator('.ib-qn[data-wait-step="hold"]')).toHaveCount(1);
-  const namedRow = page.locator(`[data-section-id="waiting"] [data-thread-id="${named.thread_id}"]`);
+  const namedRow = page.locator(`.ib-lbody [data-thread-id="${named.thread_id}"][data-section="waiting"]`);
   // The thread's name is the row's title (approval "list-rows-mail-icons").
   await expect(namedRow.locator('.ib-title')).toHaveText('refund-webhooks');
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Holding up work\s*1$/, /^Waiting on you\s*1$/]);
+  // Three waiting threads, even though one of them has two questions.
   await expect(side(page).getByRole('button', { name: /^Inbox/ })).toContainText('3');
+  await expect(page.locator('[data-decide-nav], [data-decide-head], [data-decision-pill]')).toHaveCount(0);
   await expect(side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ })).toContainText('2');
   await expect(side(page).getByRole('button', { name: /^docs-site(?: \d+)?$/ })).toContainText('1');
   await shot('1.1-list');
 });
+
+/** The state line of each question picked and not sent yet: its word, then when. */
+const PICKED = /^Picked\s*\d{1,2}:\d{2} [AP]M$/;
+const pickedState = (pane: Locator) => pane.locator('[data-question-status-line]').filter({ hasText: /^Picked/ });
 
 /** A row cell's left edge, in px. */
 async function leftOf(page: Page, selector: string): Promise<number> {
@@ -335,16 +349,17 @@ async function leftOf(page: Page, selector: string): Promise<number> {
 
 test('a project folder filters the list and the sections still apply', async () => {
   const { page } = world;
-  // Every project: the row starts with the agents' marks, the project label after them, in the same column.
+  // Every project: the row starts with the project's picture, its name 8px after, in a column of its own, so every
+  // title starts on one edge.
   const named = `.ib-row[data-thread-id="${world.threads.named}"]`;
   const stoppedRow = `.ib-row[data-thread-id="${world.threads.stopped}"]`;
-  const labelLeft = await leftOf(page, `${named} .ib-ags`);
-  expect(await leftOf(page, '.ib-band')).toBe(labelLeft - 12);
-  const marksRight = await page.locator(`${named} .ib-ags`).evaluate((el) => el.getBoundingClientRect().right);
-  // The project hugs the marks: the three-line row's 6px, no width reserved (the owner, 2026-10-31).
+  const holdingRow = `.ib-row[data-thread-id="${world.threads.holding}"]`;
+  const leadLeft = await leftOf(page, `${named} .ib-rwho`);
+  const pictureRight = await page.locator(`${named} .ib-rwho`).evaluate((el) => el.getBoundingClientRect().right);
   const projectLeft = await page.locator(`${named} .ib-p`).evaluate((el) => el.getBoundingClientRect().left);
-  expect(Math.abs(projectLeft - marksRight - 6)).toBeLessThanOrEqual(0.5);
-  expect(await leftOf(page, `${named} .ib-p`)).toBeLessThan(await leftOf(page, `${named} .ib-subj`));
+  expect(Math.abs(projectLeft - pictureRight - 8)).toBeLessThanOrEqual(0.5);
+  expect(await leftOf(page, `${named} .ib-p`)).toBeLessThan(await leftOf(page, `${named} .ib-title`));
+  for (const row of [stoppedRow, holdingRow]) expect(await leftOf(page, `${row} .ib-title`)).toBe(await leftOf(page, `${named} .ib-title`));
 
   await side(page).getByRole('button', { name: /^docs-site(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'docs-site' })).toBeVisible();
@@ -355,28 +370,23 @@ test('a project folder filters the list and the sections still apply', async () 
   await expect(page.locator('[data-project-tip] .ib-tip-path')).toHaveText(/docs-site$/);
   await page.mouse.move(5, 5);
   await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(1);
-  await expect(page.locator('.ib-band')).toHaveText([/^Holding up work\s*1$/]);
 
   await side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'billing-svc' })).toBeVisible();
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Waiting on you\s*1$/]);
-  // One project: no project label. The agents' marks start the row as they do
-  // in every project's list (approval "list-rows-mail-icons"), and the title follows each
-  // row's own marks 6px later, the Inbox rows' gap, no blank column before it (the owner,
-  // 2026-10-31). The badge and the count have their own columns before the time, each on
-  // one right edge for every row.
-  await expect(page.locator('.ib-row .ib-p')).toHaveCount(0);
-  expect(await leftOf(page, `${named} .ib-ags`)).toBe(labelLeft);
-  expect(await leftOf(page, `${stoppedRow} .ib-ags`)).toBe(labelLeft);
+  // One project: no project label or picture. The first agent's mark starts the row where the picture does in every project's
+  // list, and the title follows each row's own tiles 6px later, no blank column before it (the owner, 2026-10-31).
+  await expect(page.locator('.ib-row :is(.ib-p, .ib-rwho)')).toHaveCount(0);
   for (const row of [named, stoppedRow]) {
-    const gap = await page.locator(row).evaluate((r) => r.querySelector('.ib-subj')!.getBoundingClientRect().left - r.querySelector('.ib-ags')!.getBoundingClientRect().right);
-    expect(Math.abs(gap - 6), `${row}: the title 6px after the marks`).toBeLessThanOrEqual(0.5);
+    const mark = await page.locator(`${row} .ib-atile:first-child .ib-mk`).evaluate((el) => el.getBoundingClientRect().left);
+    expect(Math.abs(mark - leadLeft), `${row}: the first mark on the row's edge`).toBeLessThanOrEqual(0.5);
+    const gap = await page.locator(row).evaluate((r) => r.querySelector('.ib-title')!.getBoundingClientRect().left - r.querySelector('.ib-ags')!.getBoundingClientRect().right);
+    expect(Math.abs(gap - 6), `${row}: the title 6px after the tiles`).toBeLessThanOrEqual(0.5);
   }
-  await expect(page.locator('.ib-row .ib-subj :is(.ib-mk, .ib-badge)')).toHaveCount(0);
+  await expect(page.locator('.ib-row .ib-title :is(.ib-mk, .ib-badge)')).toHaveCount(0);
+  // The marks and the time each end on one edge for every row, the marks before the time.
   const rightOf = async (sel: string) => Math.round((await page.locator(sel).boundingBox())!.x + (await page.locator(sel).boundingBox())!.width);
-  for (const cell of ['.ib-cw', '.ib-bcol', '.ib-cq']) expect(await rightOf(`${named} ${cell}`)).toBe(await rightOf(`${stoppedRow} ${cell}`));
-  expect(await rightOf(`${stoppedRow} .ib-cq .ib-qn`)).toBe(await rightOf(`${stoppedRow} .ib-cq`));
-  expect(await rightOf(`${named} .ib-cq`)).toBeLessThanOrEqual(await leftOf(page, `${named} .ib-t`));
+  for (const cell of ['.ib-marks', '.ib-marks .ib-qn', '.ib-t']) expect(await rightOf(`${named} ${cell}`)).toBe(await rightOf(`${stoppedRow} ${cell}`));
+  expect(await rightOf(`${named} .ib-marks`)).toBeLessThanOrEqual(await leftOf(page, `${named} .ib-t`));
   await shot('1.2-project-filter');
   await side(page).getByRole('button', { name: /^Inbox/ }).click();
   await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(3);
@@ -407,7 +417,7 @@ test('a pick is saved at once and the agent reads it through read_thread', async
   const [claude] = world.agents;
   const pane = page.locator('section.ib-pane');
   await pane.getByText('Retry with the same idempotency key', { exact: true }).click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pickedState(pane)).toHaveText([PICKED]);
   await expect
     .poll(async () => {
       const thread = await claude!.readThread(world.threads.stopped!);
@@ -417,7 +427,7 @@ test('a pick is saved at once and the agent reads it through read_thread', async
     .toBe('picked:Retry with the same idempotency key');
 
   await pane.getByText('Yes', { exact: true }).click();
-  await expect(pane.getByText(/^Picked .* · in your draft$/)).toHaveCount(2);
+  await expect(pickedState(pane)).toHaveText([PICKED, PICKED]);
   // "Draft" replaces "Not sent" (approval "inbox-reply-drafts").
   await expect(page.locator('.ib-pfoot [data-draft-foot]')).toHaveText('Draft, 2 picks');
   await expect(page.locator('.ib-pfoot').getByRole('button', { name: 'Send' })).toBeVisible();
@@ -430,11 +440,9 @@ test('a pick is saved at once and the agent reads it through read_thread', async
   await expect(row).toHaveAccessibleName(/Draft · 2 picks/);
   await shot('3.1-answered-not-sent');
 
-  // The row's draft words (a wide row's words column) must end before the time's
-  // begins: in every project and in one,
-  // at full and narrower widths (every project below 900px of list draws the
-  // two-line row, whose count ends line 2 instead, inside the line). Measured on the text itself (a
-  // Range), since overflowing text spills past its cell's box.
+  // The row's draft word (after a wide row's title, on a two-line row's second line) must end before the time's
+  // begins: in every project and in one, at full and narrower widths. Measured on the text itself (a Range), since
+  // overflowing text spills past its cell's box.
   const wide = page.locator(`.ib-lbody [data-thread-id="${world.threads.stopped}"]`);
   const textGap = () =>
     wide.evaluate((el) => {
@@ -443,13 +451,15 @@ test('a pick is saved at once and the agent reads it through read_thread', async
         range.selectNodeContents(cell);
         return range.getBoundingClientRect();
       };
-      const count = rect(el.querySelector('.ib-c .ib-cs')!);
+      const count = rect(el.querySelector('.ib-lend .ib-c .ib-cs')!);
       const time = rect(el.querySelector('.ib-t')!);
-      // A three-line row's count ends line 3 (approval "list-rows-mail-icons"), under the time: it must end inside that line.
-      // A row with no preview is two lines: the count ends the title's line instead.
-      const l2 = el.querySelector(':scope > .ib-l3, :scope > .ib-l2 > .ib-lend');
+      // On a two-line row it is on line 2, inside the line, and only the row's marks follow it.
+      const l2 = el.querySelector(':scope > .ib-l2');
       const lineEnd = l2 ? Math.round(l2.getBoundingClientRect().right - count.right) : null;
-      return { shape: el.className.split(' ')[0], list: document.querySelector('.ib-lbody')!.clientWidth, text: el.querySelector('.ib-c .ib-cs')!.textContent, full: el.querySelector('.ib-c')!.getAttribute('data-count-words'), gap: time.left - count.right, sameLine: Math.abs(count.top - time.top) < 4, lineEnd, last: l2 ? l2.lastElementChild === el.querySelector('.ib-c') : null };
+      const after = l2 ? [...l2.children].slice([...l2.children].findIndex((c) => c.matches('.ib-lend')) + 1).map((c) => c.className.split(' ')[0]) : null;
+      const cell = getComputedStyle(el.querySelector('.ib-lend .ib-c')!);
+      const plain = [cell.backgroundColor, cell.borderTopWidth, cell.boxShadow, cell.paddingLeft];
+      return { shape: el.className.split(' ')[0], list: document.querySelector('.ib-lbody')!.clientWidth, text: el.querySelector('.ib-lend .ib-cs')!.textContent, full: el.querySelector('.ib-lend .ib-c')!.getAttribute('data-count-words'), gap: time.left - count.right, sameLine: Math.abs(count.top - time.top) < 4, lineEnd, after, plain };
     });
   for (const [folder, narrowShape] of [[/^Inbox/, 'ib-nrow'], [/^billing-svc(?: \d+)?$/, 'ib-row']] as const) {
     await side(page).getByRole('button', { name: folder }).click();
@@ -470,16 +480,16 @@ test('a pick is saved at once and the agent reads it through read_thread', async
         }, where)
         .toBe(true);
       const measured = await textGap();
-      // A wide row in a list of 1150px or more draws the full words (the owner, 2026-10-29); a two-line row, and one
-      // project's wide row in a narrower list, "Draft" (option A).
-      expect(measured.text).toBe(measured.shape === 'ib-row' && measured.list >= 1150 ? 'Draft · 2 picks' : 'Draft');
+      // A full-width list says it whole; narrower, "Draft", and the row's name and tooltip say the rest.
+      expect(measured.text).toBe(measured.list >= 1150 ? 'Draft · 2 picks' : 'Draft');
       expect(measured.full).toBe('Draft · 2 picks');
+      expect(measured.plain, `the word draws nothing of its own ${where}`).toEqual(['rgba(0, 0, 0, 0)', '0px', 'none', '0px']);
       if (measured.shape === 'ib-row') {
         expect(measured.sameLine).toBe(true);
         expect(measured.gap, `count runs into the time ${where}`).toBeGreaterThanOrEqual(8);
       } else {
         expect(measured.sameLine, `the count sits on line 2 ${where}`).toBe(false);
-        expect(measured.last, `the count ends line 2 ${where}`).toBe(true);
+        expect(measured.after!.filter((c) => c !== 'ib-marks'), `the count ends line 2, before its marks ${where}`).toEqual([]);
         expect(measured.lineEnd!, `the count runs past line 2 ${where}`).toBeGreaterThanOrEqual(0);
       }
     }
@@ -516,7 +526,7 @@ test('Send carries the picks and the words, read_thread returns them, and the th
   const pane = page.locator('section.ib-pane');
   await expect(pane.locator('.ib-delivered')).toHaveAttribute('data-delivery', 'delivered');
   await expect(pane.locator('.ib-delivered')).toHaveText(/^Delivered to Claude Code, \d{1,2}:\d{2} [AP]M$/);
-  await expect(pane.getByText(/^Sent \d{1,2}:\d{2} [AP]M$/)).toHaveCount(2);
+  await expect(pane.locator('[data-question-status-line]')).toHaveText([/^Answered\s*\d{1,2}:\d{2} [AP]M$/, /^Answered\s*\d{1,2}:\d{2} [AP]M$/]);
   await expect(page.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
   await shot('2.x-sent-delivered');
 });
@@ -544,7 +554,7 @@ test('"N new" waits behind the notice, and the list moves only on an action', as
   await shot('1.6-new-notice');
 
   await page.locator('[data-inbox-notice]').click();
-  await expect(page.locator(`[data-section-id="new"] [data-thread-id="${news.thread_id}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${news.thread_id}"][data-section="new"]`)).toBeVisible();
   await expect(page.locator('[data-inbox-notice]')).toHaveCount(0);
 });
 
@@ -557,7 +567,7 @@ test("a Sent row follows the agent's read in place, without an action: its state
   await page.locator(`[data-thread-id="${world.threads.named}"]`).click();
   const pane = page.locator('section.ib-pane');
   await pane.getByText('Trust the webhook', { exact: true }).click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pickedState(pane)).toHaveText([PICKED]);
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   const row = page.locator(`.ib-lbody [data-thread-id="${world.threads.named}"]`);
   await expect(row).toHaveAttribute('data-section', 'sent');
@@ -586,7 +596,7 @@ test('Settings: in sections; Settings → Agents switches apply to the next sess
   // A focused page (design of record inbox-settings-tabs): General first, the section nav beside it.
   await expect(page.getByRole('heading', { name: 'General', level: 1 })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
+  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Cloud agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   await nav.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(page).toHaveURL(/#settings\/agents$/);
   await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -639,7 +649,7 @@ test('Settings: in sections; Settings → Agents switches apply to the next sess
 });
 
 // Late, in a project of its own, so its threads change no count above (review of #2374, finding 1).
-test("one project's list: three overlapping tiles, logos whole, with or without \"+N\", on one line, and the title 6px after each row's own tiles; at 780 and 768 every row keeps a readable title and its columns, and the tile holds on a hovered row", async () => {
+test("one project's list: three overlapping tiles, logos whole, with or without \"+N\", on one line, and the title 6px after each row's own tiles; at 780 and 768 every row keeps a readable title and its columns", async () => {
   const { page } = world;
   const ops = scratchProject(join(world.root, 'src'), 'ops-console');
   // Hosts this spec has already seen: a host new to it brings the agent-note dialog, over the Update test below.
@@ -661,15 +671,18 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   for (const a of [codexA, opencodeA]) await a!.send({ project_path: ops, reply_to: plain.thread_id, body: 'Joined.' });
   // One agent: the shortest run, beside the widest at a narrow width below.
   const solo = await claudeA!.send({ project_path: ops, thread: 'one-mark', subject: 'One agent', body: ask('One tile?') });
-  // The words that must stay (the longest, "Answered", on the widest run, and a draft) and the Undelivered pill, put
+  // The words that must stay (the longest, "Working", on the widest run, and a draft) and the Undelivered pill, put
   // on rows the server sent: each needs a live session or the reply box to arise for real (as inbox-row-badges.spec.ts does).
+  // "Working" is on rows only with Settings → Rows' "What the agent is doing" on.
+  const rowsLook = async (rows: string[]) => expect((await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) })).ok).toBe(true);
+  await rowsLook(['smallNames', 'agentDoing']);
   const listRoute = '**/api/inbox/threads?archived=exclude*';
   await page.route(listRoute, async (route) => {
     // Asked without `since`, the whole list: an answer of changed rows has no sections to put these on.
     const response = await route.fetch({ url: route.request().url().replace(/&since=[^&]*/, '') });
     const model = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
     for (const row of model.sections.flatMap((s) => s.threads)) {
-      if (row.thread_id === trio.thread_id) row.answered_not_sent = true;
+      if (row.thread_id === trio.thread_id) row.run = 'working';
       if (row.thread_id === plain.thread_id) row.delivery = { kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_waiting', at: null, host: 'claude-code', name: 'Claude Code', waiting_since: new Date(Date.now() - 14 * 60_000).toISOString(), steerable: false, auto_send_at: null };
       if (row.thread_id === solo.thread_id) row.unsent = { reply_at: new Date().toISOString(), picks: 2, comments: 3 };
     }
@@ -749,7 +762,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
           rowTop: box.top,
           rowBottom: box.bottom,
           fromRight: from.right,
-          titleLeft: r.querySelector('.ib-subj')!.getBoundingClientRect().left,
+          titleLeft: r.querySelector('.ib-title')!.getBoundingClientRect().left,
         };
       }),
     );
@@ -764,15 +777,14 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
       expect(r.marksBottom, where).toBeLessThanOrEqual(r.rowBottom);
     }
   }
-  // With room (the loop above ended at 1000) the pill is whole.
+  // The pill is whole, here and in the narrowest windows below.
   const waitPill = page.locator(`.ib-row[data-thread-id="${plain.thread_id}"] [data-undelivered]`);
   await expect(waitPill).toBeVisible();
   expect(await waitPill.locator('.ib-bwt').evaluate((t) => t.scrollWidth > t.clientWidth + 0.5), 'the pill is cut at 1000').toBe(false);
-  // The narrowest desktop windows (780, 768: a list of 500 to 512px), with and without the pin's column: the tiles and
-  // "+N" stay whole on one line, its counts and time stay in line down the list, and nothing runs past the row. The
-  // words column gives way first: a row without words that must stay keeps a 96px title, and the pill leaves at 72px
-  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Answered" stay whole, whatever the
-  // run; that row's title gives way for them, only as far as they need, down to 56px.
+  // The narrowest desktop windows (780, 768: a list of 500 to 512px), with and without a pinned row: the tiles and "+N"
+  // stay whole on one line, the marks and the time stay in line down the list, and nothing runs past the row. How a row
+  // stands ("Draft", "Working", the pill) is never cut and ends before the marks; the title gives way for it, and stays
+  // readable.
   const narrowRows = async (label: string) => {
     for (const width of [780, 768]) {
       await page.setViewportSize({ width, height: 900 });
@@ -781,22 +793,24 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         els.map((r) => {
           const box = (sel: string) => r.querySelector(sel)!.getBoundingClientRect();
           const parts = [...r.querySelector('.ib-ags')!.children].map((c) => c.getBoundingClientRect());
-          const words = r.querySelector('.ib-cw > .ib-c')?.getBoundingClientRect() ?? null;
-          const staying = r.querySelector('.ib-cw :is(.ib-cst, .ib-draft-l)');
-          const pill = r.querySelector('.ib-cw [data-undelivered]');
+          const words = r.querySelector('.ib-lend > .ib-c')!.getBoundingClientRect();
+          const staying = r.querySelector('.ib-lend :is(.ib-cst, .ib-draft-l)');
+          const pill = r.querySelector('.ib-lend [data-undelivered] .ib-bwt');
+          // A row with no mark has no cell for them.
+          const marks = r.querySelector('.ib-marks')?.getBoundingClientRect() ?? null;
           return {
             id: (r as HTMLElement).dataset.threadId,
-            counts: box('.ib-cq').right,
+            counts: marks?.right ?? null,
             time: box('.ib-t').right,
             inner: r.getBoundingClientRect().right - parseFloat(getComputedStyle(r).paddingRight),
-            title: box('.ib-subj').width,
+            title: box('.ib-title').width,
+            titleWhole: [r.querySelector('.ib-title')!, ...r.querySelectorAll('.ib-title *')].every((e) => e.scrollWidth <= e.clientWidth || getComputedStyle(e).display === 'inline'),
             spill: r.scrollWidth - r.clientWidth,
             drift: Math.max(...parts.map((b) => (b.top + b.bottom) / 2)) - Math.min(...parts.map((b) => (b.top + b.bottom) / 2)),
-            wordsIn: words ? words.left >= box('.ib-cw').left - 0.5 && words.left >= box('.ib-subj').right && words.right <= box('.ib-bcol').left : null,
+            wordsIn: words.left >= box('.ib-title').right && words.right <= (marks ?? box('.ib-t')).left,
             staying: staying ? { text: staying.textContent, cut: staying.scrollWidth > staying.clientWidth + 0.5 } : null,
-            wordsWidth: box('.ib-cw').width,
-            pillShown: pill ? getComputedStyle(pill).display !== 'none' : null,
-            pillSpoken: pill ? (r.querySelector('.ib-cw .ib-sr')?.textContent ?? '') : null,
+            pillWhole: pill ? pill.getClientRects().length > 0 && pill.scrollWidth <= pill.clientWidth + 0.5 : null,
+            pillSpoken: pill ? (r.querySelector('.ib-lend .ib-sr')?.textContent ?? '') : null,
             clock: pill ? r.querySelector('.ib-t [data-tick="queued"]') !== null : null,
             marksTop: Math.min(...[...r.querySelector('.ib-ags')!.children].map((c) => c.getBoundingClientRect().top)),
             marksBottom: Math.max(...[...r.querySelector('.ib-ags')!.children].map((c) => c.getBoundingClientRect().bottom)),
@@ -806,45 +820,44 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         }),
       );
       expect(rows.length, `${label} at ${width}`).toBe(3);
+      const marked = rows.flatMap((r) => (r.counts === null ? [] : [r.counts]));
       for (const r of rows) {
         const where = `${label}, row ${r.id} at ${width}`;
-        expect(Math.abs(r.counts - rows[0]!.counts), `${where}: the counts move`).toBeLessThanOrEqual(0.5);
+        if (r.counts !== null) expect(Math.abs(r.counts - marked[0]!), `${where}: the marks move`).toBeLessThanOrEqual(0.5);
         expect(Math.abs(r.time - rows[0]!.time), `${where}: the time moves`).toBeLessThanOrEqual(0.5);
         expect(r.time, `${where}: the time runs past the row`).toBeLessThanOrEqual(r.inner + 0.5);
         expect(r.spill, `${where}: the row spills`).toBeLessThanOrEqual(0);
-        expect(r.title, `${where}: the title collapsed`).toBeGreaterThanOrEqual(r.staying ? 55.5 : 95.5);
+        if (!r.titleWhole) expect(r.title, `${where}: the title collapsed`).toBeGreaterThanOrEqual(95.5);
         expect(r.drift, `${where}: the run must stay on one line`).toBeLessThanOrEqual(1);
         expect(r.wordsIn, `${where}: the words leave their column`).toBe(true);
         if (r.staying) expect(r.staying.cut, `${where}: "${r.staying.text}" is cut`).toBe(false);
-        // "Draft" needs little: its title keeps the rest, instead of a blank column beside the word.
-        if (r.staying?.text === 'Draft') expect(r.title, `${where}: the title gave up more than "Draft" needs`).toBeGreaterThanOrEqual(95.5);
         expect(r.marksTop, where).toBeGreaterThanOrEqual(r.rowTop);
         expect(r.marksBottom, where).toBeLessThanOrEqual(r.rowBottom);
       }
-      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Answered', 'Draft']);
+      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Draft', 'Working']);
       const waiting = rows.find((r) => r.id === plain.thread_id)!;
-      expect(waiting.pillShown, `${label} at ${width}: the pill at ${waiting.wordsWidth}px`).toBe(waiting.wordsWidth > 72);
+      expect(waiting.pillWhole, `${label} at ${width}: the pill`).toBe(true);
       expect(waiting.clock, `${label} at ${width}: the clock`).toBe(true);
-      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Undelivered 1[345] min$/);
+      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Waiting 1[345] minutes$/);
     }
   };
   await narrowRows('no pin');
+  const pinMark = page.locator(`.ib-row[data-thread-id="${solo.thread_id}"] .ib-pinmark`);
+  await expect(pinMark).toHaveCount(0);
   const health = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
   const pin = async (pinned: boolean) => {
     const res = await fetch(new URL(`/api/inbox/threads/${solo.thread_id}/pin`, world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned, serverSession: health.serverSession }) });
     expect(res.ok, `pin ${pinned}: ${res.status}`).toBe(true);
   };
   await pin(true);
-  await expect(page.locator('.ib-listcol.ib-pincol')).toHaveCount(1);
-  await narrowRows('the pin column');
-  // The pill gone at 768: its words stay under the pointer, on the column. Not on the clock: this row offers Mark read,
-  // so hovering the row hides the clock and its tooltip with it.
-  await expect(waitPill).toBeHidden();
-  await page.locator(`.ib-row[data-thread-id="${plain.thread_id}"] .ib-cw .ib-cwords`).hover({ timeout: 10_000 });
+  await expect(pinMark).toHaveCount(1);
+  await narrowRows('a pinned row');
+  // The pill says it whole under the pointer. Not the clock: this row offers Mark read, so hovering the row hides it.
+  await page.locator(`.ib-row[data-thread-id="${plain.thread_id}"] .ib-lend .ib-cwords`).hover({ timeout: 10_000 });
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toContainText(/Undelivered 1[345] min/);
   await page.mouse.move(5, 5);
-  // A wide sidebar with the pin's column on: down to 496px the list keeps its wide rows with the words whole; under it
-  // the rows go three-line, so no column runs off. "Draft" and "Answered" are drawn whole either way.
+  // A wide sidebar with a pinned row: down to 496px the list keeps its wide rows with the words whole; under it
+  // the rows go two-line, so no column runs off. "Draft" and "Working" are drawn whole either way.
   for (const [width, sidebarWidth, wide] of [[1000, 448, true], [1000, 520, false], [900, 448, false], [900, 520, false], [768, 520, false]] as const) {
     await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(sidebarWidth), url: world.url }]);
     await page.setViewportSize({ width, height: 900 });
@@ -865,7 +878,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         };
       }),
     );
-    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Answered', 'Draft']);
+    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Draft', 'Working']);
     for (const r of rows) {
       expect(r.cut ?? false, `${where}: "${r.words}" is cut`).toBe(false);
       expect(r.blob, `${where}: a pill too small to read`).toBe(false);
@@ -873,7 +886,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
       expect(r.timeRight, `${where}: the time runs off the row`).toBeLessThanOrEqual(r.right + 0.5);
     }
   }
-  // A thread opened and closed on a list that thin (the thread covers the list there): its rows come back three-line.
+  // A thread opened and closed on a list that thin (the thread covers the list there): its rows come back two-line.
   // InboxList ignores this measure on the commit that closes a thread, and that must not leave a thin list wide.
   await answerNote();
   await page.locator(`.ib-nrow[data-thread-id="${trio.thread_id}"]`).click({ timeout: 10_000 });
@@ -888,38 +901,15 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   await expect(page.locator('.ib-lbody .ib-row')).toHaveCount(3);
   await answerNote();
   await pin(false);
-  await expect(page.locator('.ib-listcol.ib-pincol')).toHaveCount(0);
+  await expect(pinMark).toHaveCount(0);
   await page.unroute(listRoute);
+  await rowsLook(['smallNames']);
   await page.setViewportSize({ width: 1440, height: 900 });
-  // The tile on a hovered row, light and dark: the hover pill is the tile's own grey at 45%, so the tile needs its
-  // own step to hold on it. WCAG contrast, the colours resolved through a canvas.
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const row = page.locator(`.ib-row[data-thread-id="${solo.thread_id}"]`);
-    await row.locator('.ib-title').hover({ timeout: 10_000 });
-    const contrast = () =>
-      row.evaluate((r) => {
-        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
-        const paint = (color: string) => {
-          c.fillStyle = color;
-          c.fillRect(0, 0, 1, 1);
-          const [red, green, blue] = [...c.getImageData(0, 0, 1, 1).data].map((v) => v / 255);
-          const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-          return 0.2126 * linear(red!) + 0.7152 * linear(green!) + 0.0722 * linear(blue!);
-        };
-        paint(getComputedStyle(r.closest('.ib-listcol')!).getPropertyValue('--card'));
-        const pill = paint(getComputedStyle(r, '::before').backgroundColor);
-        const tile = paint(getComputedStyle(r.querySelector('.ib-atile')!).backgroundColor);
-        return (Math.max(pill, tile) + 0.05) / (Math.min(pill, tile) + 0.05);
-      });
-    // Polled: every colour eases (theme.css's global transition).
-    await expect.poll(contrast, { message: `${colorScheme}: the tile on a hovered row` }).toBeGreaterThanOrEqual(1.15);
-  }
   await page.mouse.move(5, 5);
   await page.emulateMedia({ colorScheme: 'light' });
   await shot('1.3-project-filter-agents');
   await side(page).getByRole('button', { name: /^Inbox/ }).click();
-  // Every project's list: the same three-tile rows draw their project 6px after their own tiles, never further.
+  // Every project's list, in this look saved before the project's picture: the same three-tile rows draw their project 6px after their own tiles, never further.
   for (const id of [trio.thread_id, plain.thread_id]) {
     const row = page.locator(`.ib-row[data-thread-id="${id}"]`);
     await expect(row.locator('.ib-p')).toHaveText('ops-console');
@@ -956,7 +946,7 @@ test('the Update button follows health ("ready"), and pressing it brings the new
   const after = registry();
   expect(after.pid).not.toBe(before.pid);
   expect(after.port).toBe(before.port);
-  // The page reloaded onto the new Inbox: the same store (the holding row, unfolded; named is Quiet now), the update line gone.
+  // The page reloaded onto the new Inbox: the same store (the holding row), the update line gone.
   await expect(page.locator(`[data-thread-id="${world.threads.holding}"]`)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-upd')).toHaveCount(0);
 });

@@ -34,7 +34,6 @@ import { resetAITransport, setAITransport, useAIChat, type AITransport } from '@
 import { exportAnnotations, formatDraftAnnotationsForAsk, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import { askAIAnnotationParams } from './askAIDrafts';
-import { ASK_DRAFTS_CLEARED, ASK_DRAFTS_END, ASK_DRAFTS_LABEL, buildTerminalAskPrompt } from './agentTerminalIntegration';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -272,28 +271,12 @@ describe.if(hasDom)('Ask this session: unsubmitted annotations (#1748)', () => {
   });
 });
 
-describe('separate AI and the agent terminal', () => {
+describe('separate AI', () => {
   test('a separate AI keeps the feedback export as its context update', () => {
     const exportText = exportAnnotations(BLOCKS, DRAFTS, [], 'Message Feedback', 'message');
     expect(askAIAnnotationParams({ sessionBridge: false, hasSession: true, feedbackExport: exportText, draftList: () => 'x' }))
       .toEqual({ contextUpdate: exportText });
     expect(askAIAnnotationParams({ sessionBridge: false, hasSession: false, feedbackExport: exportText, draftList: () => 'x' }))
       .toEqual({ contextUpdate: undefined });
-  });
-
-  test('the agent terminal gets the same read-only frame, not the export', () => {
-    expect([ASK_DRAFTS_LABEL, ASK_DRAFTS_END, ASK_DRAFTS_CLEARED]).toEqual([
-      SESSION_ASK_DRAFTS_LABEL,
-      SESSION_ASK_DRAFTS_END,
-      SESSION_ASK_DRAFTS_CLEARED,
-    ]);
-    const prompt = buildTerminalAskPrompt({
-      scopedQuestion: 'Is draft 1 right?',
-      documentPath: 'agent message',
-      draftAnnotations: formatDraftAnnotationsForAsk({ annotations: DRAFTS, blocks: BLOCKS }),
-    });
-    expect(prompt).toContain([ASK_DRAFTS_LABEL, ...DRAFT_LINES, ASK_DRAFTS_END].join('\n'));
-    expect(prompt).not.toContain('Current annotations');
-    expect(prompt).not.toContain('pieces of feedback');
   });
 });

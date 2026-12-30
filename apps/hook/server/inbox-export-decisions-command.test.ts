@@ -14,6 +14,8 @@ import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { startInboxServer, type InboxServer } from "../../../packages/server/inbox";
 import { createFakePRRuntime } from "../../../tests/helpers/fake-pr-runtime";
 import { parseExportDecisionsCommand, runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];

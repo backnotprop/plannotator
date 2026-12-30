@@ -1,9 +1,11 @@
-import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Icon } from '../icons';
-import { holdView, restoreView, type ViewHold } from '../holdView';
+import { useEffect, useRef, useState } from 'react';
 import type { InboxListGroupId } from '@plannotator/core/inbox-types';
+import { Icon } from '../icons';
 import { countLine, type NewsLine } from '../newsWords';
+import { markHeldBar, markHeldBarTwo } from '../pageMarks';
+import { ProjectName } from './ProjectName';
 import { isTextCut, Tip } from './Tip';
+import { HeldTip, type HeldTipHost } from '../app/heldTip';
 
 /** The mark in front of a held line's words. */
 type NoticeIcon = 'inbox' | 'refresh';
@@ -12,11 +14,14 @@ type NoticeIcon = 'inbox' | 'refresh';
 export interface ListNotice {
   count: number;
   project?: string | null;
-  lands?: readonly InboxListGroupId[];
   /** What came in this list (newsWords.ts `hereLine`); absent: "N new in <project>", the words before it said what came. */
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */
   elsewhere?: NewsLine | null;
+  /** Smart groups: the groups Show's rows land in (smartGroups.ts), read at the press. */
+  lands?: () => InboxListGroupId[];
+  /** The one-time "straight into the list" tip's host (app/heldTip.tsx `useNoticeWithHeldTip`): absent, no tip. */
+  tip?: HeldTipHost;
 }
 
 /** The bar's lines: here while threads are held (`held`), elsewhere when the list can leave its view; the words said. */
@@ -49,7 +54,8 @@ function NewsButton({ line, onPress, elsewhere, icon }: { line: NewsLine; onPres
           {line.name && ' '}
           {line.name && (
             <bdi className="ib-notice-proj" data-notice-project={line.name}>
-              {line.name}
+              {/* A thread's name comes in quotes (newsWords.ts). */}
+              {line.name.startsWith('“') ? line.name : <ProjectName name={line.name} />}
             </bdi>
           )}
           {line.from && ' '}
@@ -76,41 +82,17 @@ function lineCut(button: Element): boolean {
  * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged. `icon`: the mark in
  * front of the words (Reviews draws the footer's refresh mark, its line quiet: inbox.css `.ib-prlist .ib-notice`).
  */
-export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox' }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon }) {
+export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox', tip }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon; tip?: HeldTipHost }) {
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
-    <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
+    <div ref={lines === 2 ? markHeldBarTwo : markHeldBar} className="ib-notice-stick" data-held-bar="" data-lines={lines}>
       {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
       {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
+      {/* The one-time "straight into the list" tip (app/heldTip.tsx), hanging from this line's Show. */}
+      {here && tip && <HeldTip host={tip} onShow={onShow} />}
     </div>
   );
-}
-
-/**
- * The bar's arrival never moves what the person is reading (the owner, 2026-11-18: a sticky bar must not make the
- * list jump under the finger). The bar is drawn in the flow at the list's top, so it coming (or a second line coming,
- * or it going without Show) moves every row by its height. Chromium's scroll anchoring makes up for that on a
- * desktop; Safari has none and a phone's list turns it off. So while the list is scrolled down, the rows on screen
- * are noted before the commit (`getSnapshotBeforeUpdate`, before any DOM change) and put back after it (holdView.ts,
- * the rule Show uses), by however far they moved: 0 where the browser already kept them. At the list's very top the
- * bar takes its place above the rows, as it always has: held there, it would cover the first row.
- */
-export class HoldViewOnBar extends Component<{ body: RefObject<HTMLElement | null>; lines: number; children?: ReactNode }> {
-  getSnapshotBeforeUpdate(prev: { lines: number }): ViewHold | null {
-    const body = this.props.body.current;
-    if (prev.lines === this.props.lines || !body || body.scrollTop <= 0) return null;
-    return holdView(body);
-  }
-
-  componentDidUpdate(_prev: unknown, _state: unknown, hold: ViewHold | null) {
-    const body = this.props.body.current;
-    if (hold && body) restoreView(body, hold);
-  }
-
-  render() {
-    return this.props.children ?? null;
-  }
 }
 
 /**

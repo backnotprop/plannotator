@@ -156,6 +156,21 @@ describe.skipIf(!hasDom)('fences a host draws', () => {
   });
 });
 
+describe.skipIf(!hasDom)('fences inside a question card', () => {
+  // Regressed as: a card about a diagram or a page showed their source as code.
+  test('a diagram and a page draw in the card, each diagram under its own id', async () => {
+    const card = (prompt: string) => [':::question', prompt, '', '```mermaid', 'graph TD', '  A-->B', '```', '', '```html', PAGE, '```', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
+    const embeds = servedAt('/api/inbox/embeds/abc');
+    const el = await mount(embeds, `${card('Ship the new queue?')}\n\n${card('Ship the old one?')}\n`);
+    const contexts = [...el.querySelectorAll('[data-question-part="context"]')];
+    expect(contexts).toHaveLength(2);
+    const ids = contexts.map((context) => context.querySelector('[data-diagram-block="mermaid"]')?.getAttribute('data-block-id'));
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect(contexts.every((context) => context.querySelector('[data-html-embed] iframe'))).toBe(true);
+  });
+});
+
 describe.skipIf(!hasDom)('readiness', () => {
   test('a frame whose page never speaks (the browser refused it) shows the code, not a blank box', async () => {
     readyModule!.setEmbedReadyTimeoutForTests(400);

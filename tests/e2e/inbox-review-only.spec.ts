@@ -159,7 +159,6 @@ function world(firstRun: boolean): World {
       inboxSound: { dialogShownFor: VERSION },
       inboxListIntro: { shownAt: past, version: 2 },
       inboxVoiceIntro: { shownAt: past },
-      favicon: 'glass',
       inboxSnoozeIntro: { shownAt: lastShown },
       inboxPriorityIntro: { usedAt: lastShown },
       inboxReveals: { ...E2E_LAUNCH_OFF.inboxReveals, lastShownAt: lastShown, view_choice: { shownAt: past }, star: { shownAt: past }, sidebar_tip: { shownAt: past } },

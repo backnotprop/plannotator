@@ -34,6 +34,12 @@ export interface PullSessionBridgeClientOptions {
 	deltaFlushMs?: number;
 	/** Consecutive failed polls before giving up. Default 6 (backoff 0.5s..4s). */
 	maxFailures?: number;
+	/**
+	 * How long to stay away after the server answered `superseded` (another client polled this bridge after us).
+	 * Default 10 s plus up to 4 s of jitter, as the Claude Code mod's (`BRIDGE_SUPERSEDED_WAIT_MS`): polling again at
+	 * once makes two clients supersede each other in a busy loop, and both can take the same question.
+	 */
+	supersededWaitMs?: { min: number; jitter: number };
 	fetch?: typeof fetch;
 	log?: (message: string) => void;
 }
@@ -44,6 +50,9 @@ interface HostAsk {
 	/** What streamed so far: the answer a `taken_over` fallback settles with. */
 	text: string;
 }
+
+/** The default stay-away after `superseded` (see `PullSessionBridgeClientOptions.supersededWaitMs`). */
+export const SUPERSEDED_WAIT_MS = { min: 10_000, jitter: 4_000 } as const;
 
 /** Used when a host sends `taken_over` without a message (in-process hosts rely on the provider's). */
 const TAKEN_OVER_FALLBACK_NOTE = "Another message entered this session while it was answering, so the rest of the reply went to that message.";
@@ -295,6 +304,10 @@ export async function runPullSessionBridgeClient(options: PullSessionBridgeClien
 				if (command && typeof command === "object" && typeof command.type === "string") handleCommand(command);
 			}
 			if (body.closing) stopped = true;
+			else if ((body as { superseded?: unknown }).superseded === true) {
+				const wait = options.supersededWaitMs ?? SUPERSEDED_WAIT_MS;
+				await sleep(wait.min + Math.round(Math.random() * wait.jitter), signal);
+			}
 		}
 	} finally {
 		clearInterval(statusTimer);

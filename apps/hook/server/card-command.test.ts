@@ -19,6 +19,8 @@ import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { HIDDEN_SUBCOMMANDS } from "./cli";
 import { parseCardCommand } from "./card-command";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -159,6 +161,14 @@ describe.if(INBOX_CARD_ACTION_ON)("plannotator card", () => {
     const mine = await card(box, ["list", "--json"], session);
     expect((JSON.parse(mine.stdout) as { cards: { title: string }[] }).cards.map((c) => c.title)).toEqual(["Delivery ticks"]);
     expect((JSON.parse((await card(box, ["list", "--anyone", "--json"], session)).stdout) as { total: number }).total).toBe(2);
+  }, 30_000);
+
+  test("from an agent's shell that names no session, the card still carries that agent's name", async () => {
+    const box = sandbox();
+    await seed(box);
+    const agentOf = async (title: string, env: Record<string, string>) => JSON.parse((await card(box, ["create", title, "--json"], env)).stdout).card.agent;
+    expect(await agentOf("Retry queue", { CLAUDECODE: "1" })).toEqual({ kind: "agent", host: "claude-code", session: null, name: "Claude Code" });
+    expect(await agentOf("Rate limits", { CURSOR_AGENT: "1" })).toEqual({ kind: "agent", host: null, session: null, name: "Cursor" });
   }, 30_000);
 
   test("a refusal exits 1 with the tool's code; bad usage exits 2", async () => {

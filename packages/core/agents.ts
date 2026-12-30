@@ -31,6 +31,7 @@ export const AGENT_CONFIG = {
   'qwen-code':   { name: 'Qwen Code',   badge: 'bg-indigo-500/15 text-indigo-400', aiProviderTypes: ['qwen-sdk'] },
   'dsh':         { name: 'DeepSeek Harness', badge: 'bg-teal-500/15 text-teal-400' },
   'zcode':       { name: 'ZCode',       badge: 'bg-red-500/15 text-red-400' },
+  'antigravity': { name: 'Antigravity', badge: 'bg-yellow-500/15 text-yellow-400' },
 } as const satisfies Record<string, AgentConfigEntry>;
 
 /** All recognized origin values. */

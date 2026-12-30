@@ -65,7 +65,7 @@ function model(threadId: string) {
 }
 
 const WINDOW = { left: 0, top: 0, right: 1440, bottom: 900 };
-const PANE = { left: 628, top: 8, right: 1432, bottom: 892 };
+const PANE = { left: 628, top: 0, right: 1440, bottom: 900 };
 const realRect = (hasDom ? HTMLElement.prototype.getBoundingClientRect : undefined) as HTMLElement['getBoundingClientRect'];
 function rect(b: { left: number; top: number; right: number; bottom: number }): DOMRect {
   return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON: () => b } as DOMRect;
@@ -74,9 +74,8 @@ function rect(b: { left: number; top: number; right: number; bottom: number }): 
 function paneEl(): HTMLElement {
   const pane = document.createElement('section');
   pane.className = 'ib-pane';
-  pane.style.setProperty('border-radius', '12px');
-  pane.style.setProperty('border-top-right-radius', '12px');
-  pane.style.setProperty('--ib-pane-shadow', '0 0 0 1px rgb(0 0 0 / 0.1), 0 6px 18px -8px rgb(0 0 0 / 0.12)');
+  // The panes switch on (inbox.css), the pane square and wearing nothing, as flush panes are.
+  pane.style.setProperty('--ib-pane-r-s', '10px');
   pane.innerHTML = '<div class="ib-pbody"><p class="msg">The retry budget is four calls.</p><button type="button" data-pane-reply="">Reply</button></div>';
   return pane;
 }

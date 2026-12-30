@@ -6,6 +6,9 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxPull, InboxPullStack } from '@plannotator/core/inbox-types';
+import { forgeName } from '../pulls/labels';
+import { approvePlan } from './bulkApprove';
+import { closePlan } from './bulkClose';
 import { cantMergeWhy, mergeHint, mergePlan } from './bulkMerge';
 
 function pull(number: number, fields: Partial<InboxPull> = {}): InboxPull {
@@ -39,6 +42,16 @@ function pull(number: number, fields: Partial<InboxPull> = {}): InboxPull {
     ...fields,
   };
 }
+
+test('a Bitbucket pick is left out of Approve, Merge and Close with Bitbucket named; the GitHub pick beside it goes', () => {
+  const github = pull(1, { mine: false });
+  // As the list reads it: approved, no conflict read, no head.
+  const bitbucket = pull(2, { mine: false, platform: 'bitbucket', host: 'bitbucket.org', key: 'bitbucket.org/northwind/ledger#2:pull', conflicts: undefined, head_sha: null, checks: null });
+  expect(approvePlan([github, bitbucket])).toEqual({ approve: [github], skip: [{ pull: bitbucket, why: 'Approve it on Bitbucket.' }] });
+  expect(mergePlan([github, bitbucket], () => null)).toEqual({ merge: [github], skip: [{ pull: bitbucket, why: 'merge it on Bitbucket' }] });
+  expect(closePlan([github, bitbucket])).toEqual({ close: [github], skip: [{ pull: bitbucket, ok: false, why: 'Close it on Bitbucket.' }] });
+  expect([forgeName(github), forgeName(bitbucket)]).toEqual(['GitHub', 'Bitbucket']);
+});
 
 test('a PR merges only when the popover would offer Merge; each other pick names its own reason', () => {
   expect(cantMergeWhy(pull(1), null)).toBeNull();

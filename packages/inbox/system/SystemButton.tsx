@@ -30,6 +30,11 @@ export function SystemButton({ projects, open, phone, portalRef, onOpen, onMenu 
   const [menuOpen, setMenuOpen] = useState(false);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(portalRef.current?.closest<HTMLElement>('.pn-inbox') ?? null), [portalRef]);
+  // Warm the drawing when its entry appears, before a project can be picked.
+  // A failed warm-up leaves the pane free to try again on open.
+  useEffect(() => {
+    void import('@plannotator/system/react').catch(() => {});
+  }, []);
   const listed = (projects ?? []).filter(systemListed);
   const current = open ? (projects?.find((p) => p.id === open) ?? null) : null;
   return (

@@ -1,7 +1,7 @@
 import type { Origin } from "@plannotator/shared/agents";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { getAnnotateApprovedWithNotesPrompt } from "@plannotator/shared/prompts";
-import { dismissedClosedByFields, type AnnotateOutcome } from "./strict-annotate-result";
+import { annotateDecisionRecord, type AnnotateOutcome, type AnnotateTarget } from "./strict-annotate-result";
 
 export type { AnnotateOutcome } from "./strict-annotate-result";
 
@@ -67,10 +67,10 @@ export function supportsAnnotateClientLease(
  * was of, in full (absolute path, URL, or a bundle's files), so a consumer
  * that delivers the decision as a message (the OpenCode CLI bridge) names it
  * from the CLI's own resolution, never from the words it passed in. Additive:
- * plaintext and `--hook` output never carry it.
+ * plaintext and `--hook` output never carry it; the strict gate record does.
  */
 export interface AnnotateOutcomeExtra {
-  target?: string | readonly string[];
+  target?: AnnotateTarget;
 }
 
 export function formatAnnotateOutcome(
@@ -86,34 +86,7 @@ export function formatAnnotateOutcome(
       : null;
   }
 
-  if (options.json) {
-    // Additive: how many annotations the decision carried, so a host can name
-    // the count in the message it delivers (the OpenCode bridge's decision
-    // heading). Absent when the decision carried no annotations list.
-    const count = Array.isArray(result.annotations) ? { annotationCount: result.annotations.length } : {};
-    const target = extra.target === undefined || extra.target.length === 0
-      ? {}
-      : { target: typeof extra.target === "string" ? extra.target : [...extra.target] };
-    if (result.approved) {
-      return JSON.stringify({
-        decision: "approved",
-        ...(result.feedback ? { feedback: result.feedback } : {}),
-        ...count,
-        ...target,
-      });
-    }
-    if (result.exit) return JSON.stringify({ decision: "dismissed", ...dismissedClosedByFields(result), ...target });
-    return JSON.stringify({
-      decision: "annotated",
-      feedback: result.feedback || "",
-      // Additive, and only on a Done with nothing to send: `feedback` keeps
-      // the zero-state sentence, and a consumer that starts agent turns (the
-      // OpenCode CLI bridge) skips the turn (#1701).
-      ...(result.nothingToSend === true ? { nothingToSend: true } : {}),
-      ...count,
-      ...target,
-    });
-  }
+  if (options.json) return annotateDecisionRecord(result, extra.target, { nothingToSend: true });
 
   if (result.exit) return null;
   if (result.approved) {

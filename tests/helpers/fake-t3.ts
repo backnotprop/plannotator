@@ -21,13 +21,15 @@
  * A send is idempotent by `clientRequestId`, as T3's is: a retry under the
  * same id returns the first receipt and records no second turn.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface FakeT3 {
   endpoint: URL;
   /** Every t3_thread_send T3 took as a new turn. */
   turns: { threadId: string; message: string; clientRequestId: string; mode: string }[];
+  /** Every t3_thread_organize call (settle, archive …). */
+  organized: { threadId: string; action: string }[];
   /** Every t3_thread_send call, a retry or a denied one included. */
   sendCalls: number;
   /** Every orchestrator_capabilities call (`capabilities`: its answer, T3's `OrchestratorMcpCapabilitiesResult`). */
@@ -122,14 +124,15 @@ export function t3ScopeOf(access: T3Access): string {
  * is ever run.
  */
 /**
- * - "up": sends start a turn; "down": no runtime file, as T3 closed; "starting": a runtime file written now, and every
+ * - "up": sends start a turn; "busy": a turn runs, so each send waits in T3's queue until `startQueued`; "down": no runtime file, as T3 closed; "starting": a runtime file written now, and every
  *   thread "not available" (a server that has not loaded its threads);
  * - "stale", "fail": every call fails ("Could not reach …", another failure), nothing taken;
+ * - "queued-then-fail": as "taken-then-fail", but behind a running turn: `thread show` leaves a queued message out;
  * - "taken-then-fail": a send is taken (the thread shows it), then the call fails as a connection cut mid-request does;
  * - "hang": a call never answers, nothing taken; "taken-then-hang": a send is taken, then the call never answers;
  * - "gone": T3 has no such thread.
  */
-export type FakeT3HomeState = "up" | "down" | "starting" | "stale" | "hang" | "taken-then-hang" | "taken-then-fail" | "gone" | "fail";
+export type FakeT3HomeState = "up" | "busy" | "down" | "starting" | "stale" | "hang" | "taken-then-hang" | "queued-then-fail" | "taken-then-fail" | "gone" | "fail";
 
 export interface FakeT3Home {
   dir: string;
@@ -145,6 +148,16 @@ export interface FakeT3Home {
   /** Every thread `thread start` made: its id, the folder it ran in, the base, the title, the provider, model and options asked for, and the message. */
   starts(): { id: string; cwd: string; project: string; base: string | null; title: string | null; provider: string | null; model: string | null; options: string[]; text: string }[];
   setState(state: FakeT3HomeState): void;
+  /** T3 starts the oldest turn it holds queued. */
+  startQueued(): void;
+  /** The person removes from T3's queue the newest message it holds: T3 keeps it, its turn cancelled before it began. */
+  removeQueued(): void;
+  /** The person edits the oldest message T3 holds: the same message, with these words. */
+  editQueued(text: string): void;
+  /** T3's Send now on the oldest message it holds: its own turn is cancelled, and it joins the running one. */
+  sendQueuedNow(): void;
+  /** Messages the person typed in T3 itself. */
+  typed(thread: string, texts: string[]): void;
   /** The status `thread show` gives every thread's run ("completed" until set; "running" has an active run). */
   setRunStatus(status: string): void;
   /** The folders `t3 project add` added, as T3 keeps them (real paths). */
@@ -166,7 +179,7 @@ export interface FakeT3Home {
 }
 
 /** T3's state database (`userdata/statev2.sqlite`), one provider thread row per Codex thread. Bun only (`bun:sqlite`). */
-function writeStateDb(dir: string, threads: Record<string, string>, schema: "0.1.9" | "unknown" | undefined): void {
+function writeStateDb(dir: string, threads: Record<string, string>, schema: "0.1.9" | "unknown" | undefined, t3Threads: readonly string[]): void {
   const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
   const db = new Database(join(dir, "userdata", "statev2.sqlite"));
   if (schema === "unknown") {
@@ -180,8 +193,18 @@ function writeStateDb(dir: string, threads: Record<string, string>, schema: "0.1
       db.query(`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, NULL, 'codex', 'codex', 'codex', NULL, 'idle', 1, 1, ?, ?)`).run(id, t3Thread, payload.updatedAt, JSON.stringify(payload));
     }
   }
+  if (schema !== "unknown") {
+    db.run(`CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL)`);
+    db.run(`CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, node_id TEXT NOT NULL, provider_turn_id TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, payload_json TEXT NOT NULL)`);
+    db.run(`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER, status TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}')`);
+    for (const thread of new Set([...Object.values(threads), ...t3Threads])) db.query(T3_MESSAGE_ROW).run(`first:${thread}`, thread, null, "assistant", JSON.stringify({ role: "assistant", text: "Hello." }));
+  }
   db.close();
 }
+
+const OLDEST_QUEUED_RUN = `SELECT run_id FROM orchestration_v2_projection_runs WHERE status = 'queued' ORDER BY rowid LIMIT 1`;
+const T3_RUN_ROW = `INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status) VALUES (?, ?, ?)`;
+const T3_MESSAGE_ROW = `INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, NULL, ?, 0, '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z', ?)`;
 
 export interface FakeT3UsedThread {
   threadId: string;
@@ -218,7 +241,7 @@ export function makeFakeT3Home(
   const dir = join(home, ".t3");
   mkdirSync(join(dir, "userdata"), { recursive: true });
   mkdirSync(join(dir, "bin"), { recursive: true });
-  if (options.db !== false) writeStateDb(dir, threads, options.schema);
+  if (options.db !== false) writeStateDb(dir, threads, options.schema, options.t3Threads ?? []);
   const log = join(dir, "calls.log");
   const envLog = join(dir, "envs.log");
   const turnsLog = join(dir, "turns.log");
@@ -226,6 +249,12 @@ export function makeFakeT3Home(
   const startsLog = join(dir, "starts.log");
   const runtimeFile = join(dir, "userdata", "server-runtime.json");
   writeFileSync(log, "");
+  const withState = (change: (db: import("bun:sqlite").Database) => void) => {
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const db = new Database(join(dir, "userdata", "statev2.sqlite"));
+    change(db);
+    db.close();
+  };
   const setState = (state: FakeT3HomeState) => {
     writeFileSync(stateFile, state);
     if (state === "down") rmSync(runtimeFile, { force: true });
@@ -271,7 +300,15 @@ const flag = (name) => flags(name)[0];
 const used = ${JSON.stringify(options.used ?? {})};
 const fallback = ${JSON.stringify(options.defaultModel ?? { provider: "claudeAgent", model: "opus" })};
 const runsOf = (id) => { const made = started().find((s) => s.id === id); return made ? { providerInstanceId: made.provider ?? fallback.provider, model: made.model ?? fallback.model } : { providerInstanceId: fallback.provider, model: fallback.model }; };
-const take = (text) => fs.appendFileSync(turnsFile, JSON.stringify([thread, text]) + "\\n");
+const take = (text) => {
+  fs.appendFileSync(turnsFile, JSON.stringify([thread, text, ...(state === "queued-then-fail" || state === "busy" ? ["queued"] : [])]) + "\\n");
+  if (${options.db === false || options.schema === "unknown"}) return;
+  const db = new (require("bun:sqlite").Database)(${JSON.stringify(join(dir, "userdata", "statev2.sqlite"))});
+  const run = require("node:crypto").randomUUID();
+  if (state === "busy") db.query(${JSON.stringify(T3_RUN_ROW)}).run(run, thread, "queued");
+  db.query(${JSON.stringify(T3_MESSAGE_ROW)}).run(require("node:crypto").randomUUID(), thread, run, "user", JSON.stringify({ role: "user", text }));
+  db.close();
+};
 if (state === "hang") setTimeout(() => {}, 60000);
 else if (state === "down") say("No running T3 Code server uses ${dir}. Start T3 Code, then retry.", 1);
 else if (state === "stale") say("Could not reach the T3 Code server at http://127.0.0.1:9. connect ECONNREFUSED", 1);
@@ -281,16 +318,20 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   // session id and the flags are written down here, never the token.
   if (fs.existsSync(${JSON.stringify(join(dir, "auth-refused"))})) say("Unknown option --subject.", 1);
   const sessionId = "session-" + require("node:crypto").randomUUID();
-  fs.appendFileSync(${JSON.stringify(join(dir, "issued.log"))}, JSON.stringify({ sessionId, scope: flag("--scope") ?? null, subject: flag("--subject") ?? null, ttl: flag("--ttl") ?? null, label: flag("--label") ?? null, json: args.includes("--json") }) + "\\n");
+  fs.appendFileSync(${JSON.stringify(join(dir, "issued.log"))}, JSON.stringify({ sessionId, scope: args.filter((a) => a.startsWith("--scope=")).map((a) => a.slice(8)).join(" ") || null, subject: flag("--subject") ?? null, ttl: flag("--ttl") ?? null, label: flag("--label") ?? null, json: args.includes("--json") }) + "\\n");
   process.stdout.write(JSON.stringify({ sessionId, token: ${JSON.stringify(options.authToken ?? "t3-test-access")}, method: "bearer-session-token", scopes: (flag("--scope") ?? "").split(" "), subject: flag("--subject") ?? "cli", client: { label: flag("--label") ?? null }, expiresAt: new Date(Date.now() + 60000).toISOString() }, null, 2) + "\\n");
 } else if (args[0] === "auth" && args[1] === "session" && args[2] === "revoke") {
   fs.appendFileSync(${JSON.stringify(join(dir, "revoked.log"))}, args[3] + "\\n");
   process.stdout.write("Revoked session " + args[3] + ".\\n");
 } else if (args[0] === "project" && args[1] === "add") {
-  // T3's cli/project.ts: adds the folder as a project, or says it has one there already.
+  // T3's cli/project.ts: adds the folder as a project, or says it has one there already the way a real T3 0.1.15
+  // does: its runtime logs the uncaught error on stdout, a log prefix before it and stack lines after, nothing on stderr.
   if (fs.existsSync(${JSON.stringify(join(dir, "project-add-refused"))})) say("Something went wrong.", 1);
   const root = fs.realpathSync(args[2]);
-  if (projects.includes(root)) say("An active project already exists for '" + root + "'.", 1);
+  if (projects.includes(root)) {
+    process.stdout.write("[11:29:21.860] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '" + root + "'.\\n    at projectAddMutation (file:///t3/binCli.mjs:9599:26374)\\n    at runProjectMutation (file:///t3/binCli.mjs:9599:27433)\\n");
+    process.exit(1);
+  }
   fs.appendFileSync(addedFile, root + "\\n");
   process.stdout.write("Added project project:" + require("node:path").basename(root) + " (" + require("node:path").basename(root) + ") at " + root + ".\\n");
 } else if (args[0] === "thread" && args[1] === "start") {
@@ -336,12 +377,12 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   const text = args[3] === "-" ? fs.readFileSync(0, "utf8") : args[3];
   take(text);
   if (state === "taken-then-hang") setTimeout(() => {}, 60000);
-  else if (state === "taken-then-fail") say("Could not reach the T3 Code server at http://127.0.0.1:9. fetch failed", 1);
-  else process.stdout.write(JSON.stringify({ threadId: thread, messageId: "message-1", runId: "run-1", status: "starting", delivery: "started" }) + "\\n");
+  else if (state === "taken-then-fail" || state === "queued-then-fail") say("Could not reach the T3 Code server at http://127.0.0.1:9. fetch failed", 1);
+  else process.stdout.write(JSON.stringify({ threadId: thread, messageId: "message-1", runId: "run-1", ...(state === "busy" ? { status: "queued", delivery: "queued" } : { status: "starting", delivery: "started" }) }) + "\\n");
 } else if (args[0] === "thread" && args[1] === "show") {
   if (state === "gone" || state === "starting" || !known.includes(thread)) say("Thread " + thread + " is no longer available.", 1);
   const limit = Number(flag("--messages") ?? 20);
-  const messages = turns().filter((turn) => turn[0] === thread).map((turn, n) => ({ role: "user", runId: "run:" + n, text: turn[1] }));
+  const messages = turns().filter((turn) => turn[0] === thread && turn[2] !== "queued").map((turn, n) => ({ role: "user", runId: "run:" + n, text: turn[1] }));
   // T3's OrchestratorMcpThreadDetail, in part: the run's status ("running" holds an active run; "completed" is over).
   const status = fs.existsSync(runFile) ? fs.readFileSync(runFile, "utf8").trim() : "completed";
   const ended = ["idle", "completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
@@ -362,6 +403,16 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
     envs: () => (existsSync(envLog) ? readFileSync(envLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, string>) : []),
     starts: () => (existsSync(startsLog) ? readFileSync(startsLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as ReturnType<FakeT3Home["starts"]>[number]) : []),
     setState,
+    startQueued: () => withState((db) => db.run(`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE rowid = (SELECT min(rowid) FROM orchestration_v2_projection_runs WHERE status = 'queued')`)),
+    removeQueued: () => withState((db) => db.run(`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE rowid = (SELECT max(rowid) FROM orchestration_v2_projection_runs WHERE status = 'queued')`)),
+    editQueued: (text: string) => withState((db) => db.query(`UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE run_id = (${OLDEST_QUEUED_RUN})`).run(JSON.stringify({ role: "user", text }))),
+    sendQueuedNow: () =>
+      withState((db) => {
+        const { run_id: run } = db.query(OLDEST_QUEUED_RUN).get() as { run_id: string };
+        db.query(`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ?`).run(run);
+        db.query(`UPDATE orchestration_v2_projection_messages SET run_id = 'run:active' WHERE run_id = ?`).run(run);
+      }),
+    typed: (thread: string, texts: string[]) => appendFileSync(turnsLog, texts.map((text) => `${JSON.stringify([thread, text])}\n`).join("")),
     setRunStatus: (status: string) => writeFileSync(join(dir, "run-status"), status),
     /** The folders `t3 project add` added. */
     added: () => (existsSync(join(dir, "projects-added")) ? readFileSync(join(dir, "projects-added"), "utf8").split("\n").filter(Boolean) : []),
@@ -380,7 +431,7 @@ export function startFakeT3(options: { threads: string[]; token?: string; access
   const turns: FakeT3["turns"] = [];
   const receipts = new Map<string, Record<string, unknown>>();
   const state: FakeT3["state"] = { token: options.token ?? "t3-test-access", access: options.access ?? "full-access", modes: options.modes ?? {}, deny: null, readFailure: null, stallMs: 0 };
-  const fake = { turns, sendCalls: 0, capabilityCalls: 0, threads: options.threads, state } as Omit<FakeT3, "endpoint" | "stop">;
+  const fake = { turns, organized: [], sendCalls: 0, capabilityCalls: 0, threads: options.threads, state } as Omit<FakeT3, "endpoint" | "stop">;
   const text = (value: unknown, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(value) }], ...(isError ? { isError: true } : { structuredContent: value }) });
   const failure = (code: string, message: string) => text({ _tag: "OrchestratorMcpFailure", code, message }, true);
   const modeOf = (threadId: string): T3RuntimeMode => state.modes[threadId] ?? "auto";
@@ -428,6 +479,10 @@ export function startFakeT3(options: { threads: string[]; token?: string; access
             }
             result = text(receipts.get(key));
           }
+        } else if (name === "t3_thread_organize") {
+          // T3's word on a command it took: its place in its log.
+          fake.organized.push({ threadId, action: String(args.action) });
+          result = state.deny ? failure(state.deny.code, state.deny.message) : text({ sequence: fake.organized.length });
         } else result = failure("invalid_request", `No tool ${name}.`);
       }
       return Response.json({ jsonrpc: "2.0", id: rpc.id, result });

@@ -130,7 +130,7 @@ export interface PullSessionBridge {
 
 const STATUSES: ReadonlySet<string> = new Set(["ready", "busy", "blocked", "gone"]);
 const ERROR_CODES: ReadonlySet<string> = new Set(["busy", "blocked", "gone", "aborted", "failed", "taken_over"]);
-const BRIDGE_HOSTS: ReadonlySet<string> = new Set(["pi", "opencode", "claude-code", "t3"]);
+const BRIDGE_HOSTS: ReadonlySet<string> = new Set(["pi", "opencode", "claude-code", "t3", "antigravity"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
@@ -165,7 +165,7 @@ export function parseSessionBridgeModes(value: string | undefined | null): { tur
 /**
  * Read (and REMOVE) the pull-bridge config a host put in the environment, so
  * the token is not inherited by anything this process spawns later (agent
- * jobs, the agent terminal). Returns undefined when absent or malformed.
+ * jobs). Returns undefined when absent or malformed.
  */
 export function takePullSessionBridgeConfig(env: Record<string, string | undefined>): PullSessionBridgeConfig | undefined {
 	const token = env[SESSION_BRIDGE_TOKEN_ENV]?.trim();

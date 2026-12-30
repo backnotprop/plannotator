@@ -226,7 +226,8 @@ describe.skipIf(!hasDom)("full screen's Hide tools", () => {
     expect(host.querySelector('[data-fcomp]')).toBeNull();
     expect(mic).toEqual(['stopped', 'transcribing']);
     await hear('said before minimizing');
-    expect(late).toEqual([{ text: 'said before minimizing' }]);
+    expect(late).toMatchObject([{ text: 'said before minimizing' }]);
+    if ('text' in late[0]) late[0].landed?.();
   });
 });
 
@@ -263,6 +264,42 @@ describe.skipIf(!hasDom)("the thread's reply box while it says Transcribing", ()
     await settle();
   };
   const boxText = (el: HTMLElement) => (el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement | null)?.value ?? '';
+
+  test('a saved take waits in its own thread with the box closed, then Retry in the reopened field inserts once', async () => {
+    const { IDBFactory, IDBKeyRange } = await import('fake-indexeddb');
+    const { closeVoiceStore, saveVoiceTail, readVoiceTakes } = await import('./voiceStore');
+    const { refreshVoiceRecovery } = await import('./voiceRecovery');
+    const old = ['indexedDB', 'IDBKeyRange'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      Object.assign(globalThis, { indexedDB: new IDBFactory(), IDBKeyRange });
+      await saveVoiceTail({ id: 'take', target: `reply:${THREAD}`, created: Date.now(), parts: 0, ms: 0, tailOverlap: false, tailMs: 1000 }, 1, new Int16Array(24_000).fill(8000));
+      refreshVoiceRecovery();
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      show(other());
+      await settle();
+      expect(host.querySelector('[data-voice-retry]')).toBeNull();
+      show(thread());
+      await settle();
+      expect(host.querySelector('[data-voice-retry]')).not.toBeNull();
+      await openBox(host);
+      expect(mic).toEqual([]);
+      const retry = host.querySelector<HTMLButtonElement>('.ib-rbox [data-voice-retry]')!;
+      act(() => retry.click());
+      for (let i = 0; i < 20 && !answer; i++) await settle();
+      expect(mic).toEqual(['transcribing']);
+      await hear('recovered words');
+      expect(boxText(host)).toBe('recovered words');
+      expect(await readVoiceTakes()).toHaveLength(0);
+    } finally {
+      await closeVoiceStore();
+      for (const [key, descriptor] of old) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
 
   /** The thread with its reply box open, the mic held and listening. */
   async function recording(): Promise<HTMLElement> {

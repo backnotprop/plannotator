@@ -114,6 +114,8 @@ describe("extractCandidateCodePaths", () => {
 			["<!-- src/a.ts -->\n```\n<!-- inside -->\n```\n<!-- open src/b.ts", "\n<!-- open src/b.ts"],
 			["<!--->text-->after<!-->x-->", "after"],
 			["```\n<!--\n```\nsrc/a.ts -->\nend", "src/a.ts -->\nend"],
+			// A fence line inside a comment opens nothing.
+			["<!--\n```\n\nsrc/a.ts -->\nafter src/b.ts", "\nafter src/b.ts"],
 			["text\r\n```\r\ncode\r\n```\r\nend", "text\r\nend"],
 		];
 		for (const [md, shown] of cases) {

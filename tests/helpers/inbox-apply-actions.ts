@@ -118,15 +118,18 @@ export async function runAction(w: ApplyWorld, action: Action, step: number): Pr
       agentSend(w, t, { body: ASK(step) });
       return;
     case 'agent-files': {
-      const name = `file-${step}-${c % 3}.md`;
+      const gated = b % 2 === 0;
+      const name = gated ? `approve-${c % 2}.md` : `file-${step}-${c % 3}.md`;
       const folder = w.server.store.project(messagesOf(w, t)[0]!.project_id)?.root ?? project.root;
       writeFileSync(join(folder, name), `# File ${step}\n\nText ${step}.\n`);
-      agentSend(w, t, { body: `See the file ${step}.`, attachments: await recordInboxAttachments(store.dir, [name], { base: folder, at: new Date().toISOString() }) });
+      agentSend(w, t, { body: `See the file ${step}.`, attachments: (await recordInboxAttachments(store.dir, [name], { base: folder, at: new Date().toISOString() })).map((file) => (gated ? { ...file, needs_approval: true as const } : file)) });
       return;
     }
     case 'agent-supersede': {
       const open = at(openQuestions(w, t), b);
-      if (open) agentSend(w, t, { body: ASK(step), supersedes: [`${open.message}/${open.question.key}`] });
+      const asked = messagesOf(w, t).find((m) => m.approval_waits);
+      if (asked && c % 2 === 0) agentSend(w, t, { body: `No need to approve it ${step}.`, supersedes: [asked.id] });
+      else if (open) agentSend(w, t, { body: ASK(step), supersedes: [`${open.message}/${open.question.key}`] });
       return;
     }
     case 'agent-action':

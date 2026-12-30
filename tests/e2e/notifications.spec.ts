@@ -14,8 +14,8 @@
  * reads as the recorded title, body and tag.
  *
  * The rules (approval "inbox-notify-every-thread"): every new thread an agent
- * starts notifies, the tab in front or not; a new question notifies unless it
- * is in the thread open on screen; plain news in a thread never does.
+ * starts notifies, the tab in front or not; a new question notifies unless the
+ * person sees it arrive in the open thread; plain news in a thread never does.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * PNGs of the proved states land in .local/proof/notifications/.
@@ -24,6 +24,7 @@
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { readable } from './readable';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
@@ -295,6 +296,27 @@ test('the first-run screen asks before the first question; once the first thread
   // Nothing was raised: the browser has not been asked.
   expect(await calls()).toEqual([]);
   await shot('6.1-ask');
+  // Its filled button can be read, light and dark.
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect.poll(() => readable(ask.getByRole('button', { name: 'Turn on' })), scheme).toBeGreaterThanOrEqual(4.5);
+    // The default palette's own colours, as its theme writes them.
+    expect(await ask.evaluate((el) => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const probe = el.appendChild(document.createElement('i'));
+      const drawn = (value: string) => {
+        probe.style.color = value;
+        pen.fillStyle = getComputedStyle(probe).color;
+        pen.fillRect(0, 0, 1, 1);
+        return [...pen.getImageData(0, 0, 1, 1).data];
+      };
+      const pairs = { '--look-ground': '--background', '--look-wait': '--warning', '--look-done': '--success', '--look-stop': '--destructive', '--look-new-dot': '--primary', '--ib-sel': '--ib-sel-today' };
+      const moved = Object.entries(pairs).filter(([look, own]) => drawn(`var(${look})`).some((c, i) => Math.abs(c - drawn(`var(${own})`)[i]!) > 1)).map(([look]) => look);
+      probe.remove();
+      return moved;
+    }), scheme).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
 
   // A reload keeps it: a missing permission fails silently, so the line stays until it is answered.
   await page.reload();
@@ -317,6 +339,14 @@ test('the first-run screen asks before the first question; once the first thread
   expect(textBox!.width).toBeGreaterThan(lineBox!.width * 0.7);
   expect(actsBox!.y).toBeGreaterThanOrEqual(textBox!.y + textBox!.height);
   await shot('6.1-ask-beside-thread');
+
+  // Opened from a link, the thread's title draws no frame when the page gives it the focus.
+  await page.goto('about:blank');
+  await page.goto(new URL(`#thread=${sent.thread_id}`, world.url).href);
+  const title = page.locator('section.ib-pane h2.ib-subject');
+  await title.evaluate((el: HTMLElement) => el.focus());
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS('outline-style', 'none');
   await page.goto(world.url);
 });
 
@@ -380,10 +410,12 @@ test('Settings shows the status, a test and the reach; after a port change "move
   // On by default, and allowed by the browser: the one notifications switch reads on.
   await expect(main).toHaveAttribute('aria-checked', 'true');
   await expect(block.getByRole('switch', { name: 'Desktop notifications' })).toHaveCount(1);
-  // The card's other switches are named: the sound's and the Mark read warning's; no second notifications switch.
+  // The card's other switches are named: the sound's, the Mark read warning's and straight-in's (off by default);
+  // no second notifications switch.
   await expect(block.getByRole('switch', { name: 'Play a sound' })).toHaveCount(1);
   await expect(block.getByRole('switch', { name: 'Warn before Mark read sets questions aside' })).toHaveCount(1);
-  await expect(block.getByRole('switch')).toHaveCount(3);
+  await expect(block.locator('[data-settings-straight-in="off"]').getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+  await expect(block.getByRole('switch')).toHaveCount(4);
   await main.click();
   await expect(main).toHaveAttribute('aria-checked', 'false');
   await expect.poll(() => config().inboxNotifications?.enabled).toBe(false);
@@ -440,8 +472,10 @@ test('an Inbox restart forgets the windows; the open tab reconnects and reports 
   await page.goto(url);
 });
 
-test('with permission, a Stopped thread raises exactly one notification with the subject', async () => {
+test('with Decision mode off, a Stopped thread raises exactly one notification with the subject', async () => {
   const { page } = world;
+  // Exercise the thread and burst fallback (including the desktop click signal) until the queue test below.
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: false } } })).ok()).toBe(true);
   await page.goto(world.url);
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   await setFront(false, false);
@@ -498,11 +532,13 @@ test('in front: every new thread notifies, a question in the thread open on scre
   await pageSaw(news.thread_id);
   await shot('6.3-focused-new-thread');
 
-  // Open Codex's thread: a new question in it, on screen, raises nothing.
+  // Open Codex's thread: a new question the person sees arrive raises nothing.
   await page.evaluate((id) => {
     location.hash = `thread=${id}`;
   }, sent.thread_id);
   await expect(page.locator('section.ib-pane')).toContainText('Ship the install page?');
+  await page.mouse.move(700, 300);
+  await page.mouse.move(720, 320);
   const opened = (await calls()).length;
   const again = await codex.send({ project_path: world.docs, body: question('And publish the changelog with it?'), reply_to: sent.message_id });
   expect(again.thread_id).toBe(sent.thread_id);
@@ -778,6 +814,34 @@ test('a fresh load of an address that kept its click= opens that screen and drop
   // `#settings` alone is General on a desktop, so only another section shows the value was read past.
   await loaded('#settings/about', 'about');
   await fresh.close();
+});
+
+test('Decision mode on: one banner counts questions across projects and opens the thread that raised it', async () => {
+  const { page } = world;
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: true } } })).ok()).toBe(true);
+  const summary = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/inbox/decisions' && url.searchParams.has('summary');
+  });
+  await page.goto(world.url);
+  const before = (await (await summary).json()).decisions.length;
+  expect(before).toBeGreaterThan(0);
+  await setFront(false, false);
+  const baseline = (await calls()).length;
+  const codex = await agent('Codex', 'codex');
+  let latest = '';
+  for (const [i, project] of [world.docs, world.billing].entries()) {
+    const sent = await codex.send({ project_path: project, body: question('Publish the migration guide for ' + i + '?') });
+    await expect.poll(async () => (await calls()).length).toBe(baseline + i + 1);
+    latest = sent.thread_id;
+    const current = (await calls()).at(-1)!;
+    expect(current.title.startsWith(`${before + i + 1} `)).toBe(true);
+    expect(current.tag).toBe('plannotator-inbox-decisions');
+  }
+  const addresses = await addressesDuring(async () => void (await clickLast()));
+  expect(addresses.some(hash => hash.includes('click='))).toBe(true);
+  await expect(page.locator(`section.ib-pane[data-thread-id="${latest}"]`)).toBeVisible();
+  await expect(page.locator('[data-decision-mode], [data-decision-pill]')).toHaveCount(0);
 });
 
 test('no page errors along the way', () => {

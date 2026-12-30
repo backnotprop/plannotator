@@ -201,6 +201,16 @@ for (const [device, phone] of [['computer', false], ['phone', true]] as const) {
     for (const position of look.captions) expect(position).not.toBe('sticky');
   });
 
+  if (phone) test("phone: the sheet's foot has a line above it only while rows are hidden below it", async () => {
+    const { page } = world;
+    const scope = await open(phone);
+    const { max } = await sweep(page, scope, [0]);
+    const line = () => page.evaluate((selector) => getComputedStyle(document.querySelector(`${selector} .ib-side-foot`)!).borderTopColor, scope);
+    await expect.poll(line).not.toMatch(/rgba\(.*, 0\)|transparent/);
+    await sweep(page, scope, [max]);
+    await expect.poll(line).toMatch(/rgba\(.*, 0\)|transparent/);
+  });
+
   test(`${device}: down and back, headings never overlap, the next one pushes a heading off, and the two lines never show at once`, async () => {
     const { page } = world;
     const scope = await open(phone);

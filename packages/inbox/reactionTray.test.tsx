@@ -1,13 +1,12 @@
 /**
- * The reaction tray on 👍 Looks good (approval "inbox-reaction-tray"), as the window draws it. Failures to
+ * The reaction tray a message's face opens (approval "inbox-reaction-tray"), as the window draws it. Failures to
  * catch: the tray not being 👍, the saved emoji, the free +, then … in that order; the always-one-free-+ rule
  * broken (two at the start, one from one saved to four, none at five); words drawn on the tray; a + that
  * reacts instead of saving, or a save that loses its optional name (or invents one), a click away that throws
  * the typed name away; the name not reaching config.json through POST /api/inbox/settings `{ reaction_change }`;
  * the tray coming back after the name with a gap (it blinks) or a fade; Escape after a keyboard save dropping
  * focus to the page; … saving its emoji, or not reacting with it;
- * a saved emoji not reacting with its name; the 👍 no longer one click (a tray in the way, two calls, or a
- * reaction where Looks good was), or not taking the mark back when pressed; Escape not closing the tray or
+ * a saved emoji not reacting with its name; another emoji on a marked message sent without the one it had; Escape not closing the tray or
  * the picker; a just-saved emoji that cannot react until the person names it or closes and opens the tray
  * again (the owner's phone, 2026-11-07): the row under the name field must react at once, named or not.
  *
@@ -16,11 +15,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { expectFocusNotOn } from '../../tests/helpers/focus';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { ReactionTray } = (hasDom ? await import('./components/ReactionTray') : {}) as typeof import('./components/ReactionTray');
+const { TrayOnFace } = (hasDom ? await import('./trayOnFace.fixtures') : {}) as typeof import('./trayOnFace.fixtures');
 const { resetSavedReactionsForTests, savedReactions } = await import('./reactions');
 
 let root: Root | null = null;
@@ -75,7 +74,7 @@ async function render(opts: { on?: boolean; current?: InboxReaction | null; save
   act(() =>
     root!.render(
       <div className="ib-pfoot">
-        <ReactionTray messageId="msg_1" agent="Claude Code" on={opts.on ?? false} current={opts.current ?? null} phone={opts.phone ?? false} onAck={(on, reaction, was) => acks.push(was === undefined ? [on, reaction] : [on, reaction, was])} />
+        <TrayOnFace messageId="msg_1" agent="Claude Code" on={opts.on ?? false} current={opts.current ?? null} phone={opts.phone ?? false} onAck={(on, reaction, was) => acks.push(was === undefined ? [on, reaction] : [on, reaction, was])} />
       </div>,
     ),
   );
@@ -99,15 +98,9 @@ async function press(el: HTMLElement) {
   await settle();
 }
 
-/** The keyboard's way in: "More reactions" after the 👍. */
+/** The face's press opens the tray beside it. */
 async function openTray() {
-  const more = $('[data-react-more]')!;
-  await act(async () => {
-    more.focus();
-    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  });
-  await settle();
-  if (!tray()) await press(more);
+  await press($('[data-test-face]')!);
   expect(tray()).not.toBeNull();
 }
 
@@ -253,7 +246,7 @@ test.skipIf(!hasDom)('a click away from the name field keeps the name typed (a p
   expect(settingsPosts()).toEqual([{ op: 'add', emoji: '🧪' }]);
 });
 
-test.skipIf(!hasDom)('after a save by keys, Escape on the tray that comes back gives focus back to "More reactions"', async () => {
+test.skipIf(!hasDom)('after a save by keys, Escape on the tray that comes back gives focus back to the face', async () => {
   await render();
   const field = await saveRocket('Ship it');
   await act(async () => {
@@ -264,7 +257,7 @@ test.skipIf(!hasDom)('after a save by keys, Escape on the tray that comes back g
   await key('Escape');
   await settle(200);
   expect(tray()).toBeNull();
-  expect(document.activeElement?.hasAttribute('data-react-more')).toBe(true);
+  expectFocusOn($('[data-test-face]'), 'the face that opened the tray');
 });
 
 test.skipIf(!hasDom)('… reacts once with any emoji: the agent\'s message gets it, nothing is saved; Escape closes the picker', async () => {
@@ -289,32 +282,7 @@ test.skipIf(!hasDom)('… reacts once with any emoji: the agent\'s message gets 
   expect(settingsPosts()).toEqual([]);
 });
 
-test.skipIf(!hasDom)('👍 is still one click: Looks good at once, no tray in the way; pressed, one click takes the mark back', async () => {
-  await render({ saved: [{ emoji: '🚀', label: 'Ship it' }] });
-  const thumb = $('[data-ack]') as HTMLButtonElement;
-  expect(thumb.textContent).toBe('👍Looks good');
-  expect(thumb.getAttribute('aria-pressed')).toBe('false');
-  await act(async () => thumb.click());
-  await settle();
-  expect(acks).toEqual([[true, null]]);
-  expect(tray()).toBeNull();
-  expect($('.ib-emo')).toBeNull();
-
-  // Marked with a saved emoji: the button shows it, and one click takes it back (the one taken back named).
-  act(() => root?.unmount());
-  host?.remove();
-  acks = [];
-  await render({ on: true, current: { emoji: '🚀', label: 'Ship it' }, saved: [{ emoji: '🚀', label: 'Ship it' }] });
-  const pressed = $('[data-ack]') as HTMLButtonElement;
-  expect(pressed.getAttribute('aria-pressed')).toBe('true');
-  expect(pressed.textContent).toBe('🚀Ship it');
-  await act(async () => pressed.click());
-  await settle();
-  expect(acks).toEqual([[false, { emoji: '🚀', label: 'Ship it' }]]);
-
-  // Another emoji on a marked message is a change, sent with the one it had (so Z puts that back, never unmarks).
-  act(() => root?.unmount());
-  host?.remove();
+test.skipIf(!hasDom)('another emoji on a marked message is a change, sent with the one it had (so Z puts that back, never unmarks)', async () => {
   acks = [];
   await render({ on: true, current: { emoji: '🚀', label: 'Ship it' }, saved: [{ emoji: '🚀', label: 'Ship it' }, { emoji: '🧪' }] });
   await openTray();

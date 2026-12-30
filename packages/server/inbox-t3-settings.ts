@@ -4,9 +4,7 @@
  * and the saved sign-ins. Read on every agents read, so it runs no process:
  * files, `which` and the wake's own grants only.
  *
- * Found: T3's home folder, its launcher, or a `t3` on PATH, Windows included
- * (where the local route is off, inbox-t3-local.ts, and a sign-in is the
- * only way a reply wakes a thread).
+ * Found: T3's home folder, its launcher, or a `t3` on PATH, Windows included.
  */
 
 import { existsSync } from "node:fs";

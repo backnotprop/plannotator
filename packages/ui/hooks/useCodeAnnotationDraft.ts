@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CodeAnnotation, Annotation, CommentAnnotation } from '../types';
 import { getDraftTransport, type DraftTransport } from './useAnnotationDraft';
 import { flushBeforeReload } from '../utils/beforeReload';
+import { DraftRefusedError, nextRetry, RETRY_MS } from '../utils/unsavedDraft';
 
 const DEBOUNCE_MS = 500;
 /** Bound on one read of a switched-onto target's draft (#1590). */
@@ -16,7 +17,7 @@ export const TARGET_LOAD_TIMEOUT_MS = 5000;
 
 /** A target-bound transport refuses to write into a different review. The host
  * must refresh/adopt a target before saving can resume; retrying cannot fix it. */
-export class DraftTargetChangedError extends Error {
+export class DraftTargetChangedError extends DraftRefusedError {
   constructor() { super('Review draft target changed'); }
 }
 
@@ -32,6 +33,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 interface DraftData {
   codeAnnotations: CodeAnnotation[];
+  contextNotes?: readonly CodeAnnotation[];
   descriptionAnnotations?: Annotation[];
   commentAnnotations?: CommentAnnotation[];
   viewedFiles?: string[];
@@ -71,10 +73,36 @@ function formatTimeAgo(ts: number): string {
   return `${days} day${days !== 1 ? 's' : ''} ago`;
 }
 
+interface CodeDraftBanner {
+  count: number;
+  viewedCount: number;
+  timeAgo: string;
+}
+
+function readContextNotes(data: DraftData | null, enabled: boolean): CodeAnnotation[] {
+  return enabled && Array.isArray(data?.contextNotes)
+    ? data.contextNotes.filter(note => note?.role === 'context')
+    : [];
+}
+
+function buildDraftBanner(data: DraftData | null, persistViewedFiles: boolean): CodeDraftBanner | null {
+  if (!data) return null;
+  const count = (Array.isArray(data.codeAnnotations) ? data.codeAnnotations.length : 0)
+    + (Array.isArray(data.descriptionAnnotations) ? data.descriptionAnnotations.length : 0)
+    + (Array.isArray(data.commentAnnotations) ? data.commentAnnotations.length : 0);
+  const viewedCount = persistViewedFiles && Array.isArray(data.viewedFiles) ? data.viewedFiles.length : 0;
+  return count || viewedCount ? { count, viewedCount, timeAgo: formatTimeAgo(data.ts || 0) } : null;
+}
+
 interface UseCodeAnnotationDraftOptions {
   /** Optional target-bound transport; the configured host transport is the default. */
   transport?: DraftTransport;
   annotations: CodeAnnotation[];
+  /** Context notes for the active draft target. Pass an empty list to enable
+   *  context recovery before the host has any live notes. */
+  contextNotes?: readonly CodeAnnotation[];
+  /** Receives saved context for the active target after its draft loads. */
+  onRestoreContextNotes?: (notes: CodeAnnotation[], patchChanged: boolean) => void;
   descriptionAnnotations?: Annotation[];
   commentAnnotations?: CommentAnnotation[];
   viewedFiles: Set<string>;
@@ -107,6 +135,8 @@ export interface CodeDraftMergeItems {
 export interface CodeDraftTargetState {
   found: boolean;
   draftGeneration: number | null;
+  /** The new target's `Plannotator-Draft-Key` value, when it has one. */
+  draftKey?: string;
 }
 
 interface UseCodeAnnotationDraftResult {
@@ -114,7 +144,7 @@ interface UseCodeAnnotationDraftResult {
   flushBeforeSwitch: () => Promise<void>;
   /** Keep unsaved annotations in memory and offer an in-place refresh. */
   draftTargetChanged: boolean;
-  draftBanner: { count: number; viewedCount: number; timeAgo: string } | null;
+  draftBanner: CodeDraftBanner | null;
   /** `patchChanged` is true when the server served the draft for a patch other
    *  than the one it was saved on (the host re-checks line anchors). */
   restoreDraft: () => { annotations: CodeAnnotation[]; descriptionAnnotations: Annotation[]; commentAnnotations: CommentAnnotation[]; viewedFiles: string[]; autoViewSuppressed: string[]; patchChanged: boolean };
@@ -133,6 +163,8 @@ interface UseCodeAnnotationDraftResult {
 export function useCodeAnnotationDraft({
   transport: transportOverride,
   annotations,
+  contextNotes,
+  onRestoreContextNotes,
   descriptionAnnotations = [],
   commentAnnotations = [],
   viewedFiles,
@@ -159,18 +191,19 @@ export function useCodeAnnotationDraft({
   }, []);
   const [draftTargetChanged, setDraftTargetChanged] = useState(false);
   const targetChangedRef = useRef(false);
-  const [draftBanner, setDraftBanner] = useState<{ count: number; viewedCount: number; timeAgo: string } | null>(null);
+  const [draftBanner, setDraftBanner] = useState<CodeDraftBanner | null>(null);
   const draftDataRef = useRef<DraftData | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const submittedRef = useRef(submitted);
+  submittedRef.current = submitted;
   const hasMountedRef = useRef(false);
   const draftGenerationRef = useRef(0);
   const persistViewedRef = useRef(persistViewedFiles);
   persistViewedRef.current = persistViewedFiles;
-  // True once the user has actually had annotations this session. Used to decide
-  // whether an empty state is a real "cleared everything" edit (persist it) vs a
-  // fresh/unengaged session (leave the server alone). Keyed on annotations only —
-  // see the autosave effect for why viewedFiles must not count.
+  // Distinguish clearing draft content from a fresh page with nothing to save.
   const hasHadAnnotationsRef = useRef(false);
+  const hasHadContextRef = useRef(false);
   // In-place switch bookkeeping (#1590). Every adoptDraftTarget call starts a
   // new switch id; a load that resolves for an older id is ignored. While the
   // current switch's draft load is in flight, autosave skips writing (it
@@ -199,8 +232,19 @@ export function useCodeAnnotationDraft({
   loadTimeoutRef.current = targetLoadTimeoutMs;
   const onMergeRef = useRef(onDraftTargetMerge);
   onMergeRef.current = onDraftTargetMerge;
-  const latestRef = useRef({ annotations, descriptionAnnotations, commentAnnotations });
-  latestRef.current = { annotations, descriptionAnnotations, commentAnnotations };
+  const restoreContextRef = useRef(onRestoreContextNotes);
+  restoreContextRef.current = onRestoreContextNotes;
+  const latestRef = useRef({ annotations, descriptionAnnotations, commentAnnotations, contextNotes });
+  latestRef.current = { annotations, descriptionAnnotations, commentAnnotations, contextNotes };
+  const contextEnabled = contextNotes !== undefined;
+  const waitingForRestore = contextEnabled && draftBanner !== null;
+  function restoreSavedContext(data: DraftData | null): boolean {
+    const notes = readContextNotes(data, latestRef.current.contextNotes !== undefined);
+    if (!notes.length || !restoreContextRef.current) return false;
+    hasHadContextRef.current = true;
+    restoreContextRef.current(notes, data?.patchChanged === true);
+    return true;
+  }
   // Ids the reviewer removed during this session, so a later merge offer
   // (switching back onto a target saved before the removal) never brings a
   // deleted comment back. Re-adding an id (undo) clears it again.
@@ -240,19 +284,12 @@ export function useCodeAnnotationDraft({
         if (generation !== null) {
           draftGenerationRef.current = Math.max(draftGenerationRef.current, generation);
         }
-        const annotationCount = (Array.isArray(data?.codeAnnotations) ? data.codeAnnotations.length : 0)
-          + (Array.isArray(data?.descriptionAnnotations) ? data.descriptionAnnotations.length : 0)
-          + (Array.isArray(data?.commentAnnotations) ? data.commentAnnotations.length : 0);
-        const viewedCount = persistViewedRef.current && Array.isArray(data?.viewedFiles) ? data.viewedFiles.length : 0;
-        if (annotationCount > 0 || viewedCount > 0) {
-          draftDataRef.current = data;
-          setDraftBanner({
-            count: annotationCount,
-            viewedCount,
-            timeAgo: formatTimeAgo(data?.ts || 0),
-          });
-        }
+        const liveContext = latestRef.current.contextNotes;
+        const recoveredContext = restoreSavedContext(data);
         hasMountedRef.current = true;
+        setDraftBanner(buildDraftBanner(data, persistViewedRef.current));
+        // Notes can arrive while the initial GET still holds autosave.
+        if (liveContext?.length || recoveredContext) setSaveNudge(n => n + 1);
       })
       .catch((error) => {
         if (!cancelled && seq === switchSeqRef.current) {
@@ -266,31 +303,27 @@ export function useCodeAnnotationDraft({
   useEffect(() => {
     const data = draftDataRef.current;
     if (!data) return;
-    const count = (data.codeAnnotations?.length ?? 0)
-      + (data.descriptionAnnotations?.length ?? 0) + (data.commentAnnotations?.length ?? 0);
-    const viewedCount = persistViewedFiles ? data.viewedFiles?.length ?? 0 : 0;
-    setDraftBanner(count || viewedCount ? { count, viewedCount, timeAgo: formatTimeAgo(data.ts || 0) } : null);
+    setDraftBanner(buildDraftBanner(data, persistViewedFiles));
   }, [persistViewedFiles]);
 
-  // Debounced auto-save on annotation/viewed changes
+  // Debounced auto-save on annotation/context/viewed changes.
   useEffect(() => {
     if (!isApiMode || submitted) return;
     if (!hasMountedRef.current) return;
+    // Live notes can arrive before the reviewer accepts the saved draft.
+    // Keep the existing draft on disk until that choice is made.
+    if (waitingForRestore) return;
 
-    // Track engagement on USER-AUTHORED annotations only. Two things that arrive
-    // without user action must NOT count as "had content", or a later empty state
-    // would look like the user deleted everything and wrongly delete the draft:
-    //   - viewedFiles are seeded from GitHub's already-viewed state on mount
-    //     (review App.tsx) before the user does anything.
-    //   - external/SSE annotations (source-tagged, e.g. an eslint plugin) arrive
-    //     via `allAnnotations` and have their own lifecycle, separate from the draft.
+    // Viewed files can be seeded from a platform, and ordinary external
+    // findings have their own lifecycle. Context is explicit draft content.
+    const hasContext = (contextNotes?.length ?? 0) > 0;
+    if (hasContext) hasHadContextRef.current = true;
     if (annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0) hasHadAnnotationsRef.current = true;
 
-    const isEmpty = annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && (!persistViewedFiles || viewedFiles.size === 0);
-    // Leave the server alone for an empty state until the user has actually had
-    // annotations this session. This preserves an unrestored draft sitting on disk
-    // at mount (the draft-recovery banner can still offer it).
-    if (isEmpty && !hasHadAnnotationsRef.current) return;
+    const hadContext = hasHadContextRef.current;
+    const isEmpty = !hasContext && annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && (!persistViewedFiles || viewedFiles.size === 0);
+    // Leave an unrestored draft alone while this page has never had content.
+    if (isEmpty && !hasHadAnnotationsRef.current && !hadContext) return;
 
     if (timerRef.current) clearTimeout(timerRef.current);
 
@@ -311,7 +344,9 @@ export function useCodeAnnotationDraft({
       const draftGeneration = draftGenerationRef.current + 1;
       draftGenerationRef.current = draftGeneration;
 
-      if (isEmpty) {
+      // Removing the last context note is a save to this target. A draft
+      // DELETE can also clear other local drafts touched by this page.
+      if (isEmpty && !hadContext) {
         // The user cleared everything (#948). Delete the draft with a generation
         // tombstone so it can't resurface on refresh and a late save can't revive
         // it. Mirrors useAnnotationDraft.persistNow — routed through the draft
@@ -322,6 +357,7 @@ export function useCodeAnnotationDraft({
 
       const payload: DraftData = {
         codeAnnotations: annotations,
+        ...(hadContext && { contextNotes: contextNotes ?? [] }),
         descriptionAnnotations,
         commentAnnotations,
         ...(persistViewedFiles ? { viewedFiles: [...viewedFiles] } : {}),
@@ -332,7 +368,27 @@ export function useCodeAnnotationDraft({
         ts: Date.now(),
       };
 
-      await transport.save(payload, { keepalive: false });
+      const send = async () => {
+        await transport.save(payload, { keepalive: false });
+        if (!hasContext && seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current && !latestRef.current.contextNotes?.length) {
+          hasHadContextRef.current = false;
+        }
+      };
+      // The server is away: the same body again, until it is back or a newer save takes its place.
+      const again = (wait: number) => (error: unknown) => {
+        if (error instanceof DraftRefusedError) reportTargetChanged(error, seq);
+        else {
+          clearTimeout(retryRef.current);
+          retryRef.current = setTimeout(() => {
+            if (!mountedRef.current || submittedRef.current || switchPausedRef.current) return;
+            if (seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current) send().catch(again(nextRetry(wait)));
+          }, wait);
+        }
+      };
+      try { await send(); } catch (error) {
+        again(RETRY_MS)(error);
+        throw error;
+      }
     };
     const save = async () => {
       try { await persist(); } catch (error) {
@@ -358,7 +414,7 @@ export function useCodeAnnotationDraft({
         if (!mountedRef.current && !switchPausedRef.current) save().catch(() => {});
       });
     };
-  }, [annotations, descriptionAnnotations, commentAnnotations, viewedFiles, autoViewSuppressed, isApiMode, submitted, saveNudge, persistViewedFiles, transport]);
+  }, [annotations, descriptionAnnotations, commentAnnotations, contextNotes, waitingForRestore, viewedFiles, autoViewSuppressed, isApiMode, submitted, saveNudge, persistViewedFiles, transport]);
 
   // A failure box's Reload (ui's RegionBoundary) sends the save waiting for the pause first.
   useEffect(() => flushBeforeReload(async () => {
@@ -422,7 +478,10 @@ export function useCodeAnnotationDraft({
 
   // Unmount supersedes any in-flight target read, so a retry never fires
   // after the page (or a test host) is gone.
-  useEffect(() => () => { switchSeqRef.current += 1; }, []);
+  useEffect(() => () => {
+    switchSeqRef.current += 1;
+    clearTimeout(retryRef.current);
+  }, []);
 
   const adoptDraftTarget = useCallback((state: CodeDraftTargetState | undefined, nextTransport?: DraftTransport) => {
     if (!isApiMode) return;
@@ -439,6 +498,13 @@ export function useCodeAnnotationDraft({
     // A failed/superseded request did not adopt another target. Its current
     // draft may still be loading (or unreadable); retain that write protection.
     if (!state) return;
+    if (latestRef.current.contextNotes !== undefined) {
+      // A restore banner belongs to the target that offered it.
+      draftDataRef.current = null;
+      setDraftBanner(null);
+      hasHadContextRef.current = false;
+      hasHadAnnotationsRef.current = false;
+    }
     // An applied switch supersedes the page-load read (its seq guard drops
     // the result), so it must open autosave itself. A failed/superseded
     // switch must not: the page-load read may still be in flight, and
@@ -446,6 +512,7 @@ export function useCodeAnnotationDraft({
     // offered yet.
     hasMountedRef.current = true;
     const targetTransport = nextTransport ?? transportRef.current;
+    if (state.draftKey || !nextTransport) targetTransport.adopt?.(state.draftKey ?? null);
     // Every switch starts clean: a previous switch's load (if still in
     // flight) is superseded, an unreadable-target block is lifted, and any
     // write either of them held back resumes (under the new target).
@@ -480,6 +547,7 @@ export function useCodeAnnotationDraft({
       ]);
       const fresh = <T extends { id: string }>(items: T[] | undefined) =>
         (Array.isArray(items) ? items : []).filter((item) => !skip.has(item.id));
+      if (restoreSavedContext(draft)) skippedWhileAwaitingRef.current = true;
       const items: CodeDraftMergeItems = {
         annotations: fresh(draft.codeAnnotations),
         descriptionAnnotations: fresh(draft.descriptionAnnotations),

@@ -8,6 +8,12 @@ describe("which lines a selection in the Guide tab asks about", () => {
     expect(askLines({ start: 12, end: 9, side: "deletions", endSide: "deletions" })).toEqual({ side: "old", start: 9, end: 12 });
   });
 
+  it("a bare blank context row in a CRLF patch is a row, so the lines after it are found at their own numbers", () => {
+    const bare = ["--- a/a.ts", "+++ b/a.ts", "@@ -1,5 +1,5 @@", " one", "", "-two", "+TWO", " three", " four", ""].join("\r\n");
+    expect(askLines({ start: 4, end: 5, side: "additions", endSide: "additions" }, bare)).toEqual({ side: "new", start: 4, end: 5 });
+    expect(askLines({ start: 2, end: 3, side: "additions", endSide: "deletions" }, bare)).toEqual({ side: "old", start: 2, end: 3 });
+  });
+
   it("a selection across removed and added lines is not asked", () => {
     expect(askLines({ start: 12, end: 23, side: "deletions", endSide: "additions" })).toBeNull();
     expect(askLines({ start: 20, end: 13, side: "additions", endSide: "deletions" })).toBeNull();

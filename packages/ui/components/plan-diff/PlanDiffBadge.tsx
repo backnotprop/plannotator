@@ -11,7 +11,8 @@ import type { PlanDiffStats } from "../../utils/planDiffEngine";
 interface PlanDiffBadgeProps {
   stats: PlanDiffStats | null;
   isActive: boolean;
-  onToggle: () => void;
+  /** Absent: the counts show as a plain label, not a button. */
+  onToggle?: () => void;
   hasPreviousVersion: boolean;
   /**
    * Optional baseline context for surfaces whose diff baseline is NOT "the
@@ -40,6 +41,29 @@ export const PlanDiffBadge: React.FC<PlanDiffBadgeProps> = ({
   const hasChanges = stats.additions > 0 || stats.deletions > 0 || stats.modifications > 0;
   if (!hasChanges) return null;
 
+  const counts = (
+    <>
+      <span className={isActive ? "text-success" : "text-success/70"}>
+        +{stats.additions}
+      </span>
+      <span className="text-muted-foreground/50 mx-0.5">/</span>
+      <span className={isActive ? "text-destructive" : "text-destructive/70"}>
+        -{stats.deletions}
+      </span>
+      {baselineLabel && (
+        <span className="text-muted-foreground/60 ml-1">{baselineLabel}</span>
+      )}
+    </>
+  );
+
+  if (!onToggle) {
+    return (
+      <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${isActive ? "bg-primary/15" : "bg-muted/50"}`}>
+        {counts}
+      </span>
+    );
+  }
+
   return (
     <button
       onClick={onToggle}
@@ -54,16 +78,7 @@ export const PlanDiffBadge: React.FC<PlanDiffBadgeProps> = ({
           : baselineTooltip ?? "Show what changed from previous version"
       }
     >
-      <span className={isActive ? "text-success" : "text-success/70"}>
-        +{stats.additions}
-      </span>
-      <span className="text-muted-foreground/50 mx-0.5">/</span>
-      <span className={isActive ? "text-destructive" : "text-destructive/70"}>
-        -{stats.deletions}
-      </span>
-      {baselineLabel && (
-        <span className="text-muted-foreground/60 ml-1">{baselineLabel}</span>
-      )}
+      {counts}
     </button>
   );
 };

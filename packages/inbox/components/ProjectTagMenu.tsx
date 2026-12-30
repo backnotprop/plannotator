@@ -11,7 +11,9 @@ import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 
 export function useProjectTagSwap(projectId: string): { item: ReactNode; list: ReactNode } {
-  const host = useThreadTags()?.projects;
+  // Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`).
+  const tags = useThreadTags();
+  const host = tags?.unused ? undefined : tags?.projects;
   const target = host?.can(projectId) ? host.target(projectId) : null;
   const [open, setOpen] = useState(false);
   const backed = useRef(false);

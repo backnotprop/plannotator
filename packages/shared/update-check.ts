@@ -29,6 +29,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MANAGED_SERVER_ROUTES, managedServer } from "./config";
 import { getPlannotatorDataDir } from "./data-dir";
 import { fetchTrustingThisComputer } from "./system-trusted-ca";
 
@@ -147,8 +148,26 @@ export function compareStableVersions(a: string, b: string): number | null {
   return 0;
 }
 
-/** True only for a strictly newer stable release: never a downgrade or re-install. */
+/** A candidate build's version (`X.Y.Z-rc.N`, `plannotator update --candidate`): its release and number, or null. */
+export function parseCandidateVersion(value: unknown): { release: [number, number, number]; rc: number } | null {
+  if (typeof value !== "string") return null;
+  const m = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})-rc\.(\d{1,9})$/.exec(value.trim());
+  if (!m) return null;
+  return { release: [Number(m[1]), Number(m[2]), Number(m[3])], rc: Number(m[4]) };
+}
+
+/** A release or a candidate (`X.Y.Z` or `X.Y.Z-rc.N`): a build that updates. Anything else is a development build. */
+export function isUpdatableVersion(value: unknown): boolean {
+  return parseStableVersion(value) !== null || parseCandidateVersion(value) !== null;
+}
+
+/**
+ * True only for a strictly newer stable release: never a downgrade or re-install. A candidate `X.Y.Z-rc.N`
+ * is older than its release `X.Y.Z`, so the release it leads to is offered once it ships.
+ */
 export function isNewerStableVersion(latest: string, current: string): boolean {
+  const candidate = parseCandidateVersion(current);
+  if (candidate && parseStableVersion(latest)) return (compareStableVersions(latest, candidate.release.join(".")) ?? -1) >= 0;
   return compareStableVersions(latest, current) === 1;
 }
 
@@ -159,6 +178,8 @@ export function normalizeStableVersion(value: unknown): string | null {
 }
 
 export function releaseUrlFor(version: string): string {
+  const server = managedServer();
+  if (server) return `${server}${MANAGED_SERVER_ROUTES.releasePage(version.replace(/^v/, ""))}`;
   return `https://github.com/${REPO}/releases/tag/v${version.replace(/^v/, "")}`;
 }
 
@@ -1510,12 +1531,16 @@ export function installerFlagArgs(flags: readonly InstallFlagId[], platform: Nod
  */
 export function installCommandFor(platform: NodeJS.Platform, flags: readonly InstallFlagId[] = []): string {
   const args = installerFlagArgs(flags, platform);
+  const server = managedServer();
+  const script = (name: string) => (server && isAllowedOverrideUrl(server) ? `${server}${name}` : null);
   if (platform === "win32") {
+    const url = script(MANAGED_SERVER_ROUTES.installPs1) ?? INSTALL_PS1_URL;
     return args.length > 0
-      ? `& ([scriptblock]::Create((irm ${INSTALL_PS1_URL}))) ${args.join(" ")}`
-      : `irm ${INSTALL_PS1_URL} | iex`;
+      ? `& ([scriptblock]::Create((irm ${url}))) ${args.join(" ")}`
+      : `irm ${url} | iex`;
   }
-  return args.length > 0 ? `curl -fsSL ${INSTALL_SH_URL} | bash -s -- ${args.join(" ")}` : `curl -fsSL ${INSTALL_SH_URL} | bash`;
+  const url = script(MANAGED_SERVER_ROUTES.installSh) ?? INSTALL_SH_URL;
+  return args.length > 0 ? `curl -fsSL ${url} | bash -s -- ${args.join(" ")}` : `curl -fsSL ${url} | bash`;
 }
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@
  * origin) and a paste anywhere else is a picture (`image/png`, the one picture
  * type every browser's clipboard takes; another type is drawn to PNG first).
  */
+import { outsideImageUrl } from './images';
 
 /** The HTML Chrome's Copy Image writes: a charset `<meta>` and one `<img>` with the absolute address. */
 export function copiedImageHtml(src: string, alt: string): string {
@@ -41,7 +42,7 @@ async function pngOf(src: string): Promise<Blob> {
 export async function copyImageToClipboard(src: string, alt: string): Promise<boolean> {
   if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) return false;
   try {
-    const absolute = new URL(src, location.href).href;
+    const absolute = new URL(outsideImageUrl(src), location.href).href;
     const png = pngOf(absolute);
     // A refused write may never read it: its failure is the write's, not an unhandled rejection.
     png.catch(() => {});

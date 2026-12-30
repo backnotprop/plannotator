@@ -13,11 +13,16 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { armTip } from './testing/tooltip';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -167,7 +172,10 @@ test.skipIf(!hasDom)('a cut preview shows the whole text in a tooltip on hover; 
 });
 
 test.skipIf(!hasDom)('the grey line is the latest message in every row shape, an unnamed thread\'s too', async () => {
-  const { adoptSavedRows, resetListLookForTests } = await import('./listLook');
+  const start = 'echo "· +99 lines"';
+  const latest_preview = `${start} · +1 line · ~/work/app · Effects unknown`;
+  const COMMAND = { ...row('msg_command', 'Release checks', 'release'), latest_preview, latest_command: start.length };
+  const PROSE = { ...row('msg_prose', 'Ordinary reply', 'reply'), latest_preview };
   const NAMED = { ...row('msg_named', 'Pagefind or Algolia for docs search?', 'search-index'), latest_preview: 'Pagefind index built: 1.2 MB for 340 pages.' };
   const REPLIED = { ...row('msg_replied', 'Migration plan for the billing tables', null), message_count: 2, latest_preview: 'You: Go with option B.' };
   const FIRST = { ...row('msg_first', 'Can I delete the old fixtures folder?', null), latest_preview: null };
@@ -190,7 +198,13 @@ test.skipIf(!hasDom)('the grey line is the latest message in every row shape, an
   for (const shape of shapes) {
     resetListLookForTests();
     act(() => adoptSavedRows(['smallNames', ...shape.rows], 1));
-    const el = render(shape.phone, [NAMED, REPLIED, FIRST, ECHO, SENT], shape.wide);
+    const el = render(shape.phone, [NAMED, REPLIED, FIRST, ECHO, SENT, COMMAND, PROSE], shape.wide);
+    // A quoted lookalike count belongs to the command, the real count gets its own space when the code clips.
+    const code = rowEl(el, 'msg_command').querySelector('.ib-pv code');
+    expect(code?.textContent).toBe(start);
+    expect(code?.nextElementSibling?.textContent).toBe(' · +1 line');
+    expect(preview(el, 'msg_command')).toBe(latest_preview);
+    expect(rowEl(el, 'msg_prose').querySelector('.ib-pv code')).toBeNull();
     expect([shape.name, preview(el, 'msg_named')]).toEqual([shape.name, 'Pagefind index built: 1.2 MB for 340 pages.']);
     expect([shape.name, preview(el, 'msg_replied')]).toEqual([shape.name, 'You: Go with option B.']);
     expect([shape.name, preview(el, 'msg_first')]).toEqual([shape.name, null]);

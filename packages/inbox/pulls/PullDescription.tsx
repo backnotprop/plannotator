@@ -14,6 +14,7 @@ import type { InboxPull } from '@plannotator/core/inbox-types';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { forgeBody, forgeFileUrl, isLiveLink } from './descriptionLinks';
 import { ForgeMedia, forgeImageResolver } from './ForgeMedia';
+import { forgeName } from './labels';
 
 /** How much of a body is parsed while folded: far past what the fold shows. */
 const FOLDED_CHARS = 4000;
@@ -53,7 +54,7 @@ function keepInPage(event: MouseEvent) {
 export function ForgeMarkdown({ markdown, layer, headSha }: { markdown: string; layer: InboxPull; headSha?: string | null }) {
   const resolveImage = useMemo(() => forgeImageResolver(layer), [layer]);
   const resolveLink = useMemo<LocalLinkResolver>(() => {
-    const forge = layer.platform === 'gitlab' ? 'GitLab' : 'GitHub';
+    const forge = forgeName(layer);
     return (href) => {
       const url = forgeFileUrl(layer, headSha, href);
       if (!url) return { kind: 'unavailable', title: `Not a file on ${forge}` };

@@ -30,6 +30,7 @@ const { ChatWindowStore } = (hasDom ? await import('@plannotator/ui/components/c
 const { replyDraftUnsaved, resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { createSignal } = (hasDom ? await import('./signal') : {}) as typeof import('./signal');
 const { keepWords } = (hasDom ? await import('./replyWordsKept') : {}) as typeof import('./replyWordsKept');
+const { setLongWordsStoreForTests } = (hasDom ? await import('./replyWordsLong') : {}) as typeof import('./replyWordsLong');
 const { inboxReconnected } = (hasDom ? await import('./sessionAdopt') : {}) as typeof import('./sessionAdopt');
 const { rememberMachine, resetMachineRoutes } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
@@ -1242,4 +1243,114 @@ test.skipIf(!hasDom)('words typed on after ones that did not land, sent as the p
   expect(next.querySelector('[data-draft-failed]') === null).toBe(true);
   expect(keptInBrowser()).toEqual([]);
   expect(drafts.get(ONE)?.body).toBe('Ship it tomorrow.');
+});
+
+/** The browser's IndexedDB, as a map (happy-dom has none). */
+function longWordsKept(): Map<string, string> {
+  const kept = new Map<string, string>();
+  setLongWordsStoreForTests({
+    get: async (key) => kept.get(key),
+    put: async (key, words) => void kept.set(key, words),
+    delete: async (key) => void kept.delete(key),
+    keys: async () => [...kept.keys()],
+  });
+  return kept;
+}
+const LONG = 'y'.repeat(1_000_001);
+
+test.skipIf(!hasDom)('a reply longer than a draft holds, and the tab ended: a new page has all of it back, never the older draft; cut to size, it is saved', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    const next = await newPageAfterTabEnded();
+    await until(() => box(next)?.value.length === 6 + LONG.length, 'the long words back');
+    expect([next.querySelector('[data-draft-too-long]') !== null, drafts.get(ONE)?.body]).toEqual([true, 'Short.']);
+    editTo(next, 'Cut to size.', 12);
+    await until(() => drafts.get(ONE)?.body === 'Cut to size.', 'the save');
+    await until(() => kept.size === 0 && keptInBrowser().length === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
+});
+
+test.skipIf(!hasDom)('long words the new page fails to read are not let go: the thread opened again has them; and their first copy stays until the new one is written', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    let fails = 2;
+    let fewest = 1;
+    setLongWordsStoreForTests({
+      get: async (key) => {
+        if (fails-- > 0) throw new Error('Connection to Indexed Database server lost');
+        return kept.get(key);
+      },
+      put: async (key, words) => (await new Promise((done) => setTimeout(done, 50)), void kept.set(key, words)),
+      delete: async (key) => (kept.delete(key), void (fewest = Math.min(fewest, kept.size))),
+      keys: async () => [...kept.keys()],
+    });
+    await newPageAfterTabEnded();
+    await settle(20);
+    expect([kept.size, keptInBrowser().length]).toEqual([1, 1]);
+    const next = await newPageAfterTabEnded();
+    await until(() => box(next)?.value.length === 6 + LONG.length, 'the long words back');
+    await settle(20);
+    expect([fewest, kept.size, keptInBrowser().length]).toEqual([1, 1, 1]);
+    editTo(next, 'Cut to size.', 12);
+    await until(() => drafts.get(ONE)?.body === 'Cut to size.', 'the save');
+    await until(() => kept.size === 0 && keptInBrowser().length === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
+});
+
+test.skipIf(!hasDom)('long words taken back whose new copy could not be written, then cut short and saved: the old ones never come back', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    setLongWordsStoreForTests({ get: async (key) => kept.get(key), put: async () => Promise.reject(new Error('quota')), delete: async (key) => void kept.delete(key), keys: async () => [...kept.keys()] });
+    const next = await newPageAfterTabEnded();
+    await until(() => box(next)?.value.length === 6 + LONG.length, 'the long words back');
+    await settle(20);
+    expect(kept.size).toBe(1);
+    editTo(next, 'Cut to size.', 12);
+    await until(() => drafts.get(ONE)?.body === 'Cut to size.', 'the save');
+    await until(() => kept.size === 0 && keptInBrowser().length === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
+});
+
+test.skipIf(!hasDom)('a reply longer than a draft holds, the tab ended, and another device wrote meanwhile: both are kept, as a conflict', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    saveElsewhere(ONE, 'The iPad wrote this.');
+    const next = await newPageAfterTabEnded();
+    await until(() => next.querySelector('[data-draft-conflict]') !== null, 'the conflict');
+    expect([box(next)?.value.length, drafts.get(ONE)?.body]).toEqual([6 + LONG.length, 'The iPad wrote this.']);
+    act(() => conflictButton(next, 'Discard mine').click());
+    await until(() => kept.size === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
 });

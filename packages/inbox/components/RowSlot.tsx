@@ -5,8 +5,10 @@ import { rowSlot, type SlotNames } from '../rowSlot';
 import { labelOf, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { useSessionTitles } from '../sessionTitles';
 import { projectKey, useRowSessions, type RowSessions } from '../severalSessions';
+import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { scheduledOf } from '../scheduled/rowLook';
+import { superOf } from '../super/rowLook';
 
 interface SlotSources {
   labels: SessionLabels;
@@ -68,15 +70,16 @@ function drawRowSlot({ row, session, project, tip = true }: RowSlotProps, { labe
   const own = now ? namesOf(now) : {};
   const names = now && now !== session && !own.label && !own.title ? namesOf(session!) : own;
   // A routine's row (scheduled/rowLook.tsx): its name is the sender, where the project sits.
-  const scheduled = scheduledOf(row);
-  if (scheduled) {
+  // A super thread's row (super/rowLook.tsx), the same way: its name is the sender.
+  const sender = scheduledOf(row)?.name ?? superOf(row)?.name;
+  if (sender) {
     const name = (
-      <span className="ib-p" dir="auto" data-scheduled-sender="">
-        {scheduled.name}
+      <span className="ib-p" dir="auto" {...(superOf(row) ? { 'data-super-sender': '' } : { 'data-scheduled-sender': '' })}>
+        {sender}
       </span>
     );
     return tip ? (
-      <RowTip content={scheduled.name} cut>
+      <RowTip content={sender} cut>
         {name}
       </RowTip>
     ) : (
@@ -86,7 +89,7 @@ function drawRowSlot({ row, session, project, tip = true }: RowSlotProps, { labe
   const slot = rowSlot({ project, session: now, names, several: sessions.several.has(key), peers: agents.map((agent) => ({ session: agent.session, ...namesOf(agent.session) })) });
   const text = (
     <span className="ib-p" dir="auto" {...(slot.kind === 'name' ? { 'data-session-slot': '' } : {})}>
-      {slot.text}
+      {slot.kind === 'name' && !slot.path ? slot.text : <ProjectName name={slot.text} />}
     </span>
   );
   if (!tip) return text;

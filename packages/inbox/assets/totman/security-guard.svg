@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+<defs>
+<linearGradient id="tot_4_hat" x1=".22" x2=".54" y2="1">
+<stop offset="0" stop-color="#96dfff"/>
+<stop offset="0.5" stop-color="#449bfb"/>
+<stop offset="1" stop-color="#2355bd"/>
+</linearGradient>
+<linearGradient id="tot_4_rim" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#449bfb"/>
+<stop offset="0.5" stop-color="#2355bd"/>
+<stop offset="1" stop-color="#182e66"/>
+</linearGradient>
+<linearGradient id="tot_4_metal" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#c7e5f5"/>
+<stop offset="1" stop-color="#94b3d3"/>
+</linearGradient>
+<clipPath id="tot_4_cut">
+<path d="M8 63Q16 42 27 38H101Q112 42 120 63V128H8Z"/>
+</clipPath>
+<linearGradient id="tot_4_brass" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fff2a2"/>
+<stop offset="0.5" stop-color="#ffd45e"/>
+<stop offset="1" stop-color="#f69726"/>
+</linearGradient>
+<linearGradient id="tot_4_porcelain" x1=".1" x2=".9" y2="1">
+<stop offset="0" stop-color="#fffffd"/>
+<stop offset="0.5" stop-color="#f1f3ff"/>
+<stop offset="1" stop-color="#c5d4ef"/>
+</linearGradient>
+<linearGradient id="tot_4_service" x1=".3" x2=".55" y2="1">
+<stop offset="0" stop-color="#529bfd"/>
+<stop offset="0.5" stop-color="#2767ce"/>
+<stop offset="1" stop-color="#1f3e89"/>
+</linearGradient>
+</defs>
+<g clip-path="url(#tot_4_cut)">
+<path d="M64 5C72 1 80 4 85 10C94 8 101 13 103 20C112 21 117 29 116 38C122 42 123 51 119 57C126 65 124 74 119 80C123 89 117 99 111 102C110 111 102 117 93 116C86 123 78 124 70 122Q63 127 55 122C46 125 37 122 33 116C23 116 16 110 15 102C7 97 6 88 9 80Q1 69 9 57C4 51 6 42 13 37C11 29 17 21 25 20Q29 8 43 10Q51 0 64 5Z" fill="#fc9417" stroke="#d76b21" stroke-width="2"/>
+</g>
+<rect x="3" y="52" width="122" height="21" rx="6" fill="#2355bd"/>
+<path d="M12 62C12 54 15 52 24 51C44 47 84 47 104 51C113 52 116 55 116 63L116 73C115 85 108 89 87 89C73 89 74 78 64 78C54 78 55 89 41 89C21 89 13 84 12 73Z" fill="#d8efff" stroke="#2355bd" stroke-width="6"/>
+<path d="M16 65Q14 54 27 55Q29 55 17 67Z" fill="#fffdf3"/>
+<path d="M96 84 110 71Q111 84 96 84" fill="#96dfff"/>
+<g transform="translate(-11.1 15) scale(1.24 1.28)">
+<g transform="translate(44 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+<g transform="translate(77 43)">
+<g transform="translate(0 0)">
+<ellipse cx="0" cy="0" rx="5.6" ry="7.9" fill="#0c2656"/>
+<ellipse cx="-1.55" cy="-2.9" rx="1.58" ry="2.02" fill="white"/>
+</g>
+</g>
+</g>
+<g transform="translate(-11 23) scale(1.25 1.22)">
+<path d="M52 58Q60 62.5 68 58" fill="none" stroke="#1d1927" stroke-width="2.85"/>
+</g>
+<path d="M11 45L8 31Q7 26 12 23L34 10Q39 7 45 7H83Q89 7 94 10L116 23Q121 26 120 31L117 45Z" fill="url(#tot_4_service)" stroke="#182e66" stroke-width="4"/>
+<path d="M11 38Q64 30 117 38L117 49Q64 43 11 49Z" fill="#17316a" stroke="#182e66" stroke-width="4"/>
+<path d="M11 47C35 41 93 41 117 47L116 54Q64 47 12 54Z" fill="#2355bd" stroke="#182e66" stroke-width="4"/>
+<path d="M64 11Q70 16 79 16L78 28Q77 36 64 42Q51 36 50 28L49 16Q58 16 64 11Z" fill="url(#tot_4_brass)" stroke="#182e66" stroke-width="3"/>
+</svg>

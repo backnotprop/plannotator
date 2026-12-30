@@ -1,8 +1,11 @@
 import { describe, expect, test, spyOn } from "bun:test";
-import { fetchGhPR, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
+import { fetchGhPR, fetchGhPRStack, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
 import { fetchPRContextWithReviewers } from "./pr-provider";
 import { parseDiffGitHeader, parseDiffFilePathLines, parseDiffMetadataPathLines } from "./diff-paths";
-import type { PRRuntime } from "./pr-types";
+import type { PRMetadata, PRRuntime } from "./pr-types";
+import { createFakePRRuntime } from "../../tests/helpers/fake-pr-runtime";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const REF = { platform: "github" as const, host: "github.com", owner: "o", repo: "r", number: 123 };
 
@@ -368,5 +371,23 @@ describe("reconstructGhPatch", () => {
     expect(patch).toContain("copy from orig.ts");
     expect(patch).toContain("copy to copy.ts");
     expect(patch.split("\n")[0]).toBe("diff --git a/orig.ts b/copy.ts");
+  });
+});
+
+describe("fetchGhPRStack", () => {
+  test("a PR from the default branch (a back-merge) takes no PRs that target the default branch as its layers", async () => {
+    const node = (number: number, head: string, base: string) => ({ number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, baseRefName: base, headRefName: head, state: "OPEN" });
+    const { runtime } = createFakePRRuntime(({ cmd, args }) => {
+      if (cmd !== "gh") return undefined;
+      const nodes = args.includes("baseRefName=release") ? [node(21, "feat/x", "release")] : [];
+      return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes } } } }), stderr: "", exitCode: 0 };
+    });
+    const metadata: PRMetadata = {
+      platform: "github", host: "github.com", owner: "o", repo: "r", number: 20, title: "Back-merge",
+      author: "bot", baseBranch: "testing-env", headBranch: "release", defaultBranch: "release",
+      baseSha: "a", headSha: "b", url: "https://github.com/o/r/pull/20",
+    };
+    const tree = await fetchGhPRStack(runtime, { platform: "github", host: "github.com", owner: "o", repo: "r", number: 20 }, metadata);
+    expect(tree?.nodes.filter((n) => !n.isCurrent && n.number !== undefined)).toEqual([]);
   });
 });

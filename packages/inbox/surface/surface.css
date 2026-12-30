@@ -87,12 +87,12 @@
   zoom: 1.6;
   padding: 3px;
   border-radius: 999px;
-  background: color-mix(in oklch, var(--card) 82%, transparent);
+  background: color-mix(in oklab, var(--card) 82%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.6);
   backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     0 6px 24px rgb(0 0 0 / 0.14),
-    0 0 0 0.5px color-mix(in oklch, var(--border) 85%, transparent);
+    0 0 0 0.5px color-mix(in oklab, var(--border) 85%, transparent);
 }
 .sf-toolstrip > div {
   flex-wrap: nowrap;
@@ -122,12 +122,22 @@
   border: 0;
   border-radius: 999px;
   color: var(--foreground);
-  background: color-mix(in oklch, var(--card) 82%, transparent);
+  background: color-mix(in oklab, var(--card) 82%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.6);
   backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     0 6px 24px rgb(0 0 0 / 0.14),
-    0 0 0 0.5px color-mix(in oklch, var(--border) 85%, transparent);
+    0 0 0 0.5px color-mix(in oklab, var(--border) 85%, transparent);
+}
+/* The page's first lines wrap beside the button, never under it: a float
+   reaching 6 px past the button's edge, in the article's zoomed units, less
+   the room the scroller's 4 px and the article's 14 px side and 20 px top
+   padding already give (a negative size clamps to 0 at large text). */
+.sf-doc:has(> .sf-contents-open) .sf-docscroll [data-print-region="article"]::before {
+  content: "";
+  float: right;
+  width: calc(56px / var(--sf-zoom) - 14px);
+  height: calc(58px / var(--sf-zoom) - 20px);
 }
 .sf-contents-scrim {
   position: fixed;
@@ -222,7 +232,7 @@
   margin: 0 0 14px;
   font-size: 1em;
   line-height: 1.45;
-  color: color-mix(in oklch, var(--foreground) 88%, transparent);
+  color: color-mix(in oklab, var(--foreground) 88%, transparent);
 }
 .sf-gcounts {
   margin: 0 0 24px;
@@ -313,7 +323,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 2px solid color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+  border: 2px solid color-mix(in oklab, var(--muted-foreground) 70%, transparent);
   transition: background-color 160ms ease, border-color 160ms ease;
 }
 .sf-tick.sf-on {
@@ -350,7 +360,7 @@
   font-weight: 600;
   color: var(--primary-foreground);
   background: var(--primary);
-  box-shadow: 0 8px 24px color-mix(in oklch, var(--primary) 35%, transparent);
+  box-shadow: 0 8px 24px color-mix(in oklab, var(--primary) 35%, transparent);
 }
 .sf-gcontinue svg {
   width: 18px;
@@ -434,12 +444,12 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
-  background: color-mix(in oklch, var(--card) 82%, transparent);
+  background: color-mix(in oklab, var(--card) 82%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.6);
   backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     0 6px 20px rgb(0 0 0 / 0.12),
-    0 0 0 0.5px color-mix(in oklch, var(--border) 85%, transparent);
+    0 0 0 0.5px color-mix(in oklab, var(--border) 85%, transparent);
 }
 .sf-gnavbtn svg {
   width: 16px;

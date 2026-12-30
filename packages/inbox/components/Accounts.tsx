@@ -7,10 +7,11 @@ import { CodeBox } from './ConnectPicker';
 import { clockTime, monthDay, weekdayName } from '../format';
 
 export const FAILURE_TEXT: Record<AccountsFailure, string> = {
-  timed_out: 'claude-swap timed out.',
-  run_failed: 'claude-swap failed.',
-  bad_output: 'claude-swap gave an unreadable answer.',
-  unknown_schema: 'Update Plannotator and claude-swap.',
+  // A whole read fails only on a linked machine (an answer too big to read); the rest came from an older Plannotator.
+  timed_out: 'Update Plannotator on that machine.',
+  run_failed: 'Update Plannotator on that machine.',
+  bad_output: "That machine's answer couldn't be read.",
+  unknown_schema: 'Update Plannotator on that machine.',
   unreachable: 'The Inbox did not answer.',
 };
 
@@ -21,15 +22,13 @@ export const FAILURE_TEXT: Record<AccountsFailure, string> = {
 interface AccountsTool {
   host: string;
   name: string;
-  /** The program that reads and switches its logins, as the page names it. */
-  swap: string;
-  /** The first way its README installs it. */
+  /** The first way its docs install it. */
   install: string;
-  /** Saves the login signed in now. */
+  /** Signs in. */
   add: string;
 }
 
-const CLAUDE_CODE: AccountsTool = { host: 'claude-code', name: 'Claude Code', swap: 'claude-swap', install: 'uv tool install claude-swap', add: 'cswap add' };
+const CLAUDE_CODE: AccountsTool = { host: 'claude-code', name: 'Claude Code', install: 'curl -fsSL https://claude.ai/install.sh | bash', add: 'claude' };
 
 /** What an account is called: its alias, else the start of its address, else it has neither and is an API key. */
 function accountLabel(account: InboxAccount): string {
@@ -47,7 +46,7 @@ interface RowName {
   label: string;
   /** Only when another row has the same label: one address can be saved under two organizations. */
   organization: string | null;
-  /** `cswap`'s number, only when rows would still read alike. One machine's list, so it is the number `cswap` prints there. */
+  /** The row's number, only when rows would still read alike. One machine's list, so it is the number that machine gave it. */
   number: number | null;
 }
 
@@ -62,7 +61,7 @@ export function rowName(accounts: InboxAccount[], account: InboxAccount): RowNam
 /** A name as a sentence says it: the number too, so it names one login. */
 const spokenName = ({ label, number }: RowName) => (number === null ? label : `${label} #${number}`);
 
-/** Past this, `cswap` could not refresh the reading: its normal serve age is 3 minutes. */
+/** Past this, the reading could not be refreshed. */
 const STALE_AFTER_SECONDS = 600;
 export const isStale = (account: InboxAccount) => (account.usageAgeSeconds ?? 0) > STALE_AFTER_SECONDS;
 
@@ -114,7 +113,7 @@ function usageErrorText(kind: string | null): string {
   return 'Usage check failed';
 }
 
-/** Why an account has no reading, in plain words (`cswap`'s statuses, json_output.py). */
+/** Why an account has no reading, in plain words (the read's statuses; an older linked machine's claude-swap ones too). */
 function noReadingReason(account: InboxAccount): string {
   switch (account.usageStatus) {
     case 'ok':
@@ -129,6 +128,8 @@ function noReadingReason(account: InboxAccount): string {
       return 'Signed in to another account';
     case 'no_credentials':
       return 'No saved login';
+    case 'no_plan':
+      return 'No plan limits';
   }
   const reason = usageErrorText(account.usageError);
   const retry = account.usageRetryAt ? new Date(account.usageRetryAt) : null;
@@ -148,8 +149,8 @@ function resetText(window: InboxUsageWindow): string | null {
   return window.clock ?? (window.countdown ? `in ${window.countdown}` : null);
 }
 
-/** One login across machines: its address and organization. An API key has no address, so it is no login another machine shares. */
-const loginOf = (account: InboxAccount) => (account.email ? `${account.email.toLowerCase()}\n${account.organizationName ?? ''}` : null);
+/** One login across machines: its stand-in, or an older machine's address and organization. An API key has neither, so it is no login another machine shares. */
+const loginOf = (account: InboxAccount) => account.login ?? (account.email ? `${account.email.toLowerCase()}\n${account.organizationName ?? ''}` : null);
 
 /** "Mac mini", "Mac mini and Studio", "A, B and C". */
 const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
@@ -172,7 +173,7 @@ function usedElsewhere(machines: PageMachine[], key: string, account: InboxAccou
 /**
  * A machine's logins as its list shows them: the one in use first, then the
  * others, most room first, those with no reading after them and API keys
- * last (billed per token). A tie keeps `cswap`'s order.
+ * last (billed per token). A tie keeps the read's order.
  */
 export function ladder(accounts: InboxAccount[]): { inUse: InboxAccount | null; others: InboxAccount[] } {
   const inUse = accounts.find((account) => account.active) ?? null;
@@ -211,7 +212,7 @@ function rowDetail(account: InboxAccount, best: boolean): string {
   const meter = tightest(account);
   const resets = meter ? resetText(meter.window) : null;
   return [
-    meters.map(({ label, window }) => `${label} ${shownPct(window)}%`).join(' · '),
+    meters.map(({ label, window }) => `${label} ${shownPct(window)}% used`).join(' · '),
     resets ? `${meter!.label} resets ${resets}` : null,
     isStale(account) ? `Last read ${ageText(account.usageAgeSeconds!)} ago` : null,
     best ? 'Most room' : null,
@@ -230,7 +231,7 @@ function UsageCluster({ account, inUse }: { account: InboxAccount; inUse: boolea
     <span className="ib-acct-use" data-account-use="bars" data-l={hot ? 'hot' : undefined} data-quiet={inUse ? undefined : ''} data-stale={isStale(account) ? '' : undefined}>
       <i aria-hidden="true" style={{ '--ib-acct-w': `${Math.min(Math.max(shown, 0), 100)}%` } as CSSProperties} />
       <b data-usage={meter.label} aria-label={`${meter.label} ${shown}% used`}>
-        {shown}%
+        {shown}% used
       </b>
     </span>
   );
@@ -241,36 +242,30 @@ function switchLineText(line: SwitchLine, label: string): string {
   if (line === 'still_switching') return `Still switching to ${label}. Refresh in a moment.`;
   if (line === 'unconfirmed') return `Switched to ${label}. Refresh to see it.`;
   const why: Record<Exclude<SwitchLine, 'still_switching' | 'unconfirmed'>, string> = {
-    run_failed: 'claude-swap failed.',
-    timed_out: 'claude-swap timed out.',
-    bad_output: 'claude-swap gave an unreadable answer.',
-    unknown_schema: 'Update Plannotator and claude-swap.',
+    run_failed: 'Claude Code failed.',
+    timed_out: 'Claude Code timed out.',
+    bad_output: 'Claude Code gave an unreadable answer.',
+    unknown_schema: 'Update Plannotator on that machine.',
     changed: 'The accounts changed. Pick again.',
     renumbered: 'The accounts changed during the switch. The list shows the one in use.',
     busy: 'Another switch is going.',
-    not_installed: 'claude-swap is not installed.',
+    not_installed: 'Claude Code is not installed.',
     unreachable: 'The Inbox did not answer.',
   };
   return `Couldn't switch to ${label}. ${why[line]}`;
-}
-
-/** A tool's name kept on one line, as the mock sets it: a wrap never breaks "claude-swap" at its hyphen. */
-function noBreak(text: string, word: string): ReactNode {
-  const parts = text.split(word);
-  return parts.flatMap((part, index) => (index === 0 ? [part] : [<span key={index} className="ib-acct-nw">{word}</span>, part]));
 }
 
 /** `still_switching` and `unconfirmed` are no failure: the switch may have worked. */
 const isFailure = (line: SwitchLine | null) => line !== null && line !== 'still_switching' && line !== 'unconfirmed';
 
 /** What a switch leaves under its row, or above the list when that row is gone. Only a failure offers Try again. */
-function SwitchNote({ change, tool, onRetry }: { change: AccountSwitch; tool: AccountsTool; onRetry: (() => void) | null }) {
+function SwitchNote({ change, onRetry }: { change: AccountSwitch; onRetry: (() => void) | null }) {
   const line = change.line!;
   const failed = isFailure(line);
   return (
     <div className="ib-acct-fail" role="alert" data-accounts-switch-failed={line} data-note={failed ? undefined : ''}>
       {failed && <Icon name="excl" size={15} />}
-      <span>{noBreak(switchLineText(line, change.label), tool.swap)}</span>
+      <span>{switchLineText(line, change.label)}</span>
       {failed && onRetry && (
         <button type="button" className="ib-btn ib-ghost ib-sm" onClick={onRetry} data-accounts-retry="">
           Try again
@@ -310,7 +305,7 @@ function SwitchConfirm({ title, label, billed, onCancel, onSwitch }: { title: st
 
 /**
  * The login whose confirm is open: one at a time on the page. Held by the
- * login, not the row's number, so a read after a `cswap swap` in a terminal
+ * login, not the row's number, so a read after the list was renumbered
  * never moves it to another login; when the login is gone, it closes.
  */
 interface Confirming {
@@ -318,7 +313,7 @@ interface Confirming {
   login: Login;
 }
 
-/** A login apart from `cswap`'s number for it: the address, organization and alias the row showed. */
+/** A login apart from the read's number for it: the address, organization and alias the row showed. */
 interface Login {
   email: string | null;
   organizationName: string | null;
@@ -431,7 +426,7 @@ function ToolList({
     body = (
       <div className="ib-acct-miss" data-accounts-missing="">
         <div>
-          <b>{tool.swap}</b> isn't installed on {sayMachine(machine)}.
+          <b>{tool.name}</b> isn't installed on {sayMachine(machine)}.
         </div>
         <CodeBox text={tool.install} />
         {/* The Inbox looks only on the PATH it started with, so a Refresh can't find what was installed after that. */}
@@ -456,7 +451,7 @@ function ToolList({
   } else if (read.state === 'accounts' && read.accounts.length === 0) {
     body = (
       <div className="ib-acct-miss" data-accounts-none="">
-        <div>Sign in to {tool.name}, then save the account</div>
+        <div>Sign in to {tool.name}</div>
         <CodeBox text={tool.add} />
       </div>
     );
@@ -495,7 +490,7 @@ function ToolList({
             {FAILURE_TEXT[self.refreshFailed]}
           </p>
         )}
-        {noteHere && !noteUnderRow && <SwitchNote change={noteHere} tool={tool} onRetry={null} />}
+        {noteHere && !noteUnderRow && <SwitchNote change={noteHere} onRetry={null} />}
         <div className="ib-acct-rows" role="group" aria-label={`${tool.name} on ${machine.name}`} aria-busy={self?.reading || going} ref={rowsRef} tabIndex={-1}>
           {[...(inUse ? [inUse] : []), ...others].map((account) => {
             const active = account === inUse;
@@ -536,7 +531,7 @@ function ToolList({
                         Restart open sessions to use it
                       </small>
                     )}
-                    {note &&<SwitchNote change={note} tool={tool} onRetry={() => onConfirm({ machine: machine.key, login: loginOfRow(account) })} />}
+                    {note &&<SwitchNote change={note} onRetry={() => onConfirm({ machine: machine.key, login: loginOfRow(account) })} />}
                   </>
                 }
               />
@@ -680,9 +675,9 @@ export function AccountsRefresh() {
 /**
  * Settings → Accounts (approval "accounts-page", the by-machine list): one
  * block per machine, this one first, and in each one list per tool. A read
- * goes through `cswap` to the Keychain and to Anthropic, so it takes seconds.
+ * runs Claude Code once per account, which asks Anthropic, so it takes seconds.
  * This page reads when it opens and on Refresh, through the window's one read
- * (useAccounts).
+ * (useAccounts). A linked machine on an older Plannotator whose Claude read is off has no block.
  */
 export function AccountsSection({ machine }: { /** This machine's name, when this Inbox knows it. */ machine?: string }) {
   const { view, refreshFailed, reading, machines: linked, read } = useAccounts();
@@ -692,27 +687,39 @@ export function AccountsSection({ machine }: { /** This machine's name, when thi
     void read();
   }, [read]);
 
-  const machines: PageMachine[] = [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }, ...linked.map(({ id, name, read: answer }) => ({ key: id, name, read: answer }))];
+  const machines: PageMachine[] = [
+    { key: SELF, name: machine ?? THIS_MACHINE, read: view },
+    ...linked.filter(({ read: answer }) => answer?.state !== 'off').map(({ id, name, read: answer }) => ({ key: id, name, read: answer })),
+  ];
+  // Up while this computer's first read is out, so a list that lands under it moves nothing.
+  const listed = machines.some(({ key, read: answer }) => (answer === null ? key === SELF : answer.state === 'accounts' && answer.accounts.length > 0));
   return (
-    <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
-      {machines.map((each, index) => (
-        <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
-          <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
-            <Icon name="system" size={15} />
-            {each.name}
-          </h2>
-          <ToolList
-            tool={CLAUDE_CODE}
-            machine={each}
-            machines={machines}
-            self={each.key === SELF ? { reading, refreshFailed } : null}
-            phone={phone}
-            confirming={confirming}
-            onConfirm={setConfirming}
-          />
-        </section>
-      ))}
-    </div>
+    <>
+      {listed && (
+        <p className="ib-accts-usage" data-settings-usage-link="">
+          Each account’s usage is on the <a href="#accounts">Usage page</a>, where you can also add accounts.
+        </p>
+      )}
+      <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
+        {machines.map((each, index) => (
+          <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
+            <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
+              <Icon name="system" size={15} />
+              {each.name}
+            </h2>
+            <ToolList
+              tool={CLAUDE_CODE}
+              machine={each}
+              machines={machines}
+              self={each.key === SELF ? { reading, refreshFailed } : null}
+              phone={phone}
+              confirming={confirming}
+              onConfirm={setConfirming}
+            />
+          </section>
+        ))}
+      </div>
+    </>
   );
 }
 

@@ -18,6 +18,7 @@
  * aria-expanded / aria-controls.
  */
 
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import type { RestartNote } from '../deliveryLine';
@@ -260,9 +261,9 @@ export function Fold({ question, children }: { question: string; children: React
   const id = useId();
   return (
     <div className="ib-rl-fold">
-      <button type="button" className="ib-rw-lnk" aria-expanded={open} aria-controls={id} data-restart-toggle="" onClick={() => setOpen((was) => !was)}>
+      <button type="button" className="ib-rw-lnk" aria-expanded={open} aria-controls={id} data-fold-row="" data-restart-toggle="" onClick={() => setOpen((was) => !was)}>
         <span>{question}</span>
-        <Icon name="chevD" className="ib-rw-chev" />
+        <FoldChev open={open} />
       </button>
       <div className="ib-rw-steps" id={id} hidden={!open} data-restart-steps="">
         {children}

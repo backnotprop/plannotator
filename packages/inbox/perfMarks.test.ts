@@ -21,6 +21,9 @@ if (hasDom) {
     debugLogOn: () => debugOn,
     debugNote: () => {},
     debugMemory: () => ({}),
+    openRoute: () => ({}),
+    watchDebugRequests: () => () => {},
+    whenDebugLogStarts: () => {},
     whenDebugLogStops: (listener: () => void) => {
       stops.add(listener);
       return () => void stops.delete(listener);

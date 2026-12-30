@@ -19,6 +19,7 @@
  */
 
 import { expect, test, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -190,16 +191,9 @@ test('the feedback in a sent reply reads at text size; an agent message keeps it
       const page = await context.newPage();
       pages.push(page);
       await page.goto(`${url}/#thread=${notes.thread_id}`);
-      // Read messages fold to lines: open them all (on a phone the button may sit in a menu, so open each line).
+      // Read messages fold to lines: open them all.
       await expect(page.locator(`[data-message-article="${second.reply.id}"]`)).toBeVisible();
-      const expand = page.getByRole('button', { name: 'Expand all messages' });
-      if (await expand.isVisible()) await expand.click();
-      else {
-        for (const id of [notes.message_id, first.reply.id, ask.message_id]) {
-          const fold = page.locator(`[data-message-article="${id}"] [data-fold-head]`);
-          if (await fold.isVisible()) await fold.click();
-        }
-      }
+      await openEveryMessage(page.locator('section.ib-pane'));
       await expect(page.locator(`.ib-body[data-message-id="${first.reply.id}"] h1`, { hasText: 'Feedback on the attached files' })).toBeVisible();
       await page.locator(`[data-message-article="${first.reply.id}"]`).evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await page.mouse.move(0, 0);

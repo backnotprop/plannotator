@@ -37,7 +37,8 @@
  * .local/proof/thread-header/.
  */
 
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { chooseSideBySide } from './file-toolbar';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -54,6 +55,7 @@ const ASK = ['The invoice list needs a call before I build it.', '', ':::questio
 
 interface World {
   url: string;
+  src: string;
   context: BrowserContext;
   page: Page;
   claude: SimAgent;
@@ -85,6 +87,8 @@ async function headerOrder(pane: Locator): Promise<string[]> {
       .map((b) =>
         b.hasAttribute('data-artifacts-button')
             ? 'artifacts'
+          : b.hasAttribute('data-questions-only-switch')
+            ? 'questions'
           : b.hasAttribute('data-thread-pane-button')
             ? 'pane'
           : b.hasAttribute('data-archive')
@@ -141,6 +145,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   world = {
     url,
+    src: join(root, 'src'),
     context,
     page,
     claude,
@@ -169,8 +174,9 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-listcol')).toBeVisible();
   await shot(page, '1-desktop', ['light', 'dark']);
-  // Work and decisions (threadPane/; its question waits, so the thread offers it) sits left of Artifacts.
-  expect(await headerOrder(pane)).toEqual(['pane', 'artifacts', 'expand', 'more', 'close']);
+  // Work and decisions (threadPane/; its question waits, so the thread offers it), then the questions view's switch
+  // (its question waits; thread/QuestionsOnly.tsx), left of Artifacts.
+  await expect.poll(() => headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
   // The title leads the bar, up to Artifacts. A named thread shows its name (the list's rule, the owner's 2026-11-02
   // call) with its subject after it, the thread's only heading (2026-11-15: none in the body); the meta line has no
   // pill repeating the name.
@@ -201,9 +207,14 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.mouse.move(0, 0);
   await subject.evaluate((el) => (el.style.maxWidth = ''));
   await expect(words).not.toHaveAttribute('aria-expanded');
-  const [headBox, subjectBox, artifactsBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox()]);
-  expect(subjectBox!.x - headBox!.x).toBeLessThan(24);
-  expect(subjectBox!.x + subjectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
+  const project = pane.locator('.ib-phead > [data-header-project]');
+  await expect(project).toHaveText('billing');
+  const [headBox, subjectBox, artifactsBox, projectBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), project.boundingBox()]);
+  // The subject leads where the messages' marks start (30 px), its project right after it.
+  expect(Math.round(subjectBox!.x - headBox!.x)).toBe(30);
+  expect(projectBox!.x).toBeGreaterThanOrEqual(subjectBox!.x + subjectBox!.width);
+  expect(projectBox!.x - (subjectBox!.x + subjectBox!.width)).toBeLessThanOrEqual(8);
+  expect(projectBox!.x + projectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
   // No full-screen button: the list column's edge hides the list (click it, drag to resize).
   await expect(pane.locator('[data-full-in]')).toHaveCount(0);
   // ⋯ More (design record "inbox-copy-message", option B) holds Archive (the owner, 2026-11-01), then only the hairline
@@ -222,6 +233,8 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(menu).toHaveCount(0);
   // The keyboard walks the header left to right.
   await pane.locator('[data-thread-pane-button]').focus();
+  await page.keyboard.press('Tab');
+  await expect(pane.locator('[data-questions-only-switch]')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(pane.locator('[data-artifacts-button]')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -256,7 +269,7 @@ test('Archive is in the ⋯ menu, not the header: it archives (the thread closes
   await page.goto(`${world.url}#thread=${threads.invoices}`);
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-pfoot')).not.toContainText('Archived. The next message from');
-  expect(await headerOrder(pane)).toEqual(['pane', 'artifacts', 'expand', 'more', 'close']);
+  await expect.poll(() => headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
 
   const { defaultBrowserType: _ignored, ...options } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const context = await browser.newContext({ ...options, colorScheme: 'light' });
@@ -306,7 +319,7 @@ test('the thread in full screen: the sidebar and the list hide; ‹ Inbox, Escap
   await expect(sidebar).toBeHidden();
   await expect(leave).toBeFocused();
   await expect(leave).toHaveAccessibleName('Back to Inbox');
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'artifacts', 'expand', 'more']);
+  await expect.poll(() => headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   const measure = await pane.locator('.ib-pbody').evaluate((b) => {
     const s = getComputedStyle(b);
@@ -383,7 +396,7 @@ test('the thread in full screen with a file: the file opens beside it; closing t
   await expect(pane).not.toHaveAttribute('data-full', '');
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await expect(pane.locator('[data-full-back]')).toHaveCount(0);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'artifacts', 'expand', 'more']);
+  await expect.poll(() => headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await shot(page, '1c-thread-full-screen-with-file', ['light', 'dark']);
   // The file's ×: back to the thread in full screen, not to the list.
   await view.getByRole('button', { name: 'Close invoice-plan.md' }).click();
@@ -537,7 +550,7 @@ test('a stacked window: ‹ Inbox, then Mark read and Snooze; ⋯ More ends the 
     const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
     await expect(pane.locator('[data-stack-back]')).toBeVisible();
     await shot(page, '2-stacked-1000');
-    expect(await headerOrder(pane)).toEqual(['back', 'pane', 'artifacts', 'expand', 'more']);
+    await expect.poll(() => headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
     await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   } finally {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -552,13 +565,13 @@ test('a file beside the thread: ‹ Inbox, then Mark read and Snooze; ⋯ More e
   await expect(view).toBeVisible();
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await shot(page, '3-file-beside', ['light', 'dark']);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'artifacts', 'expand', 'more']);
+  await expect.poll(() => headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await view.getByRole('button', { name: 'Full screen' }).click();
   await expect(view).toHaveClass(/ib-full/);
   await shot(page, '4-file-full-screen');
-  await view.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(view).not.toHaveClass(/ib-full/);
-  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'artifacts', 'expand', 'more']);
+  await expect.poll(() => headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
 });
 
 test('a thread that came back from the archive, and an archived one: the same order, Unarchive in the foot', async () => {
@@ -568,7 +581,7 @@ test('a thread that came back from the archive, and an archived one: the same or
   await expect(backPane.locator('[data-came-back]')).toBeVisible();
   await shot(page, '5-came-back');
   // A thread that came back is not resolved for the window, so Mark read is offered: it leads the ⋯ menu.
-  expect(await headerOrder(backPane)).toEqual(['pane', 'expand', 'more', 'close']);
+  await expect.poll(() => headerOrder(backPane)).toEqual(['pane', 'questions', 'expand', 'more', 'close']);
   await backPane.locator('[data-thread-more]').click();
   await expect(page.locator('[data-thread-menu] [role="menuitem"]').first()).toHaveAttribute('data-thread-read-item', '');
   await page.keyboard.press('Escape');
@@ -600,10 +613,12 @@ for (const phone of [
       await expect(pane.locator('[data-phone-back]')).toBeVisible();
       await shot(page, `7-phone-${phone.name.replace(/\W+/g, '-').toLowerCase()}`, ['light', 'dark']);
       // Work and decisions left of Artifacts; short of room (320 px) the bar gives it to the ⋯ sheet, before "Inbox"
-      // (headFit.ts `pane`), and the sheet leads with it.
-      const given = ((await pane.locator('.ib-phead').getAttribute('data-fit')) ?? '').split(' ').includes('pane');
+      // (headFit.ts `pane`), and the sheet leads with it; then the questions switch (`questions`), after it in the sheet.
+      const fit = ((await pane.locator('.ib-phead').getAttribute('data-fit')) ?? '').split(' ');
+      const given = fit.includes('pane');
+      const questionsGiven = fit.includes('questions');
       if (phone.name === '320 px') expect(given, 'at 320 px the bar gives Work and decisions to the ⋯ sheet').toBe(true);
-      expect(await headerOrder(pane)).toEqual(given ? ['back', 'artifacts', 'expand', 'more'] : ['back', 'pane', 'artifacts', 'expand', 'more']);
+      await expect.poll(() => headerOrder(pane)).toEqual(['back', ...(given ? [] : ['pane']), ...(questionsGiven ? [] : ['questions']), 'artifacts', 'expand', 'more']);
       // The title (this named thread's name, its subject after it) is drawn with room to read (approval "inbox-thread-header").
       const title = pane.locator('.ib-phead [data-header-subject]');
       await expect(title.locator('[data-header-name-words]')).toHaveText('invoices');
@@ -615,6 +630,8 @@ for (const phone of [
       const sheet = page.locator('[data-thread-menu]');
       const lead = [...(given ? ['Work and decisions'] : []), 'Mark read', 'Mark unread', 'Snooze'];
       for (const [i, words] of lead.entries()) await expect(sheet.getByRole('menuitem').nth(i)).toHaveText(words);
+      // The questions switch's item is a checkbox item (role menuitemcheckbox, not in the menuitem list above).
+      await expect(sheet.locator('[data-questions-only-menu-item]')).toHaveCount(questionsGiven ? 1 : 0);
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       // The pin lives in ⋯ More's menu (a phone's way to pin), not the header.
@@ -641,3 +658,44 @@ for (const phone of [
     }
   });
 }
+
+// So wide that the pane leaves the thread its full width: narrowed, its reader would no longer be at the end.
+for (const turn of ['opened', 'closed'] as const) test(`WebKit, the pane ${turn} at the end of a thread and nothing touched since: a new message comes into view`, async () => {
+  test.setTimeout(90_000);
+  const { url, claude } = world;
+  const browser = await webkit.launch({ args: [] });
+  const page = await (await browser.newContext({ viewport: { width: 2600, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' })).newPage();
+  try {
+    const project = scratchProject(world.src, `pane-${turn}`);
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `Step ${i + 1}: the worker reads the event, checks the key and writes the row.`).join('\n\n');
+    const root = await claude.send({ project_path: project, subject: 'Rollout', body: words(40) });
+    await claude.send({ project_path: project, reply_to: String(root.message_id), body: ASK });
+    await page.goto(`${url}#thread=${root.thread_id}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${root.thread_id}"]`);
+    const body = pane.locator('.ib-pbody');
+    const press = pane.locator('[data-thread-pane-button]');
+    await expect(press).toBeVisible();
+    if (turn === 'closed') {
+      await press.click();
+      await expect(page.locator('.ib-tpane')).toBeVisible();
+    }
+    await body.evaluate((b) => (b.scrollTop = b.scrollHeight));
+    await page.waitForTimeout(500);
+    if (turn === 'opened') await press.click();
+    else await page.keyboard.press('Escape');
+    await expect(page.locator('.ib-tpane')).toHaveCount(turn === 'opened' ? 1 : 0);
+    await page.waitForTimeout(1500);
+    const sent = await claude.send({ project_path: project, reply_to: String(root.message_id), body: words(6) });
+    const article = pane.locator(`[data-message-article="${sent.message_id}"]`);
+    await expect(article).toBeAttached({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    const seen = await article.evaluate((el) => {
+      const view = el.closest('.ib-pbody')!.getBoundingClientRect();
+      return { below: el.getBoundingClientRect().top - view.top, height: view.height };
+    });
+    expect(seen.below).toBeGreaterThanOrEqual(0);
+    expect(seen.height - seen.below).toBeGreaterThan(100);
+  } finally {
+    await browser.close();
+  }
+});

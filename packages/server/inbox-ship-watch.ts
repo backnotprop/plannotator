@@ -51,6 +51,7 @@ import {
 } from "@plannotator/core/inbox-pull-handoff";
 import type { InboxShipReadResult } from "./inbox-ship-read";
 import type { InboxShipStore } from "./inbox-ship-store";
+import { syncSection } from "./inbox-perf";
 
 export const INBOX_SHIP_WATCH_MS = 2 * 60_000;
 
@@ -144,7 +145,7 @@ export function createInboxShipWatch(options: InboxShipWatchOptions) {
   const arm = () => {
     const any = ships.all().some(shipActive);
     if (any && !timer) {
-      timer = setInterval(() => void tick(), options.everyMs ?? INBOX_SHIP_WATCH_MS);
+      timer = setInterval(() => syncSection("timer:ship-watch", () => void tick()), options.everyMs ?? INBOX_SHIP_WATCH_MS);
       (timer as { unref?: () => void }).unref?.();
     } else if (!any && timer) {
       clearInterval(timer);

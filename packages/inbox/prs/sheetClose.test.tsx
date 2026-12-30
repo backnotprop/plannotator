@@ -215,7 +215,7 @@ test('Undo reopens exactly what that Close closed, picks them again, and reports
   ]);
   // Done leaves select mode: Undo still works and brings it back.
   click($('[data-pr-select="done"]')!);
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   expect(sent.slice(3).map((s) => `${s.route} ${s.key}`)).toEqual([`reopen ${key(7)}`]);
   expect($('[data-pr-running="reopen"]')!.textContent).toBe('Reopening 1 of 2…');
   await answerAll([
@@ -231,7 +231,7 @@ test('Undo reopens exactly what that Close closed, picks them again, and reports
   expect(toasts.at(-1)!.toast.onUndo).toBeUndefined();
   // The one the forge refused for now stays on the line, for the rest of the window; either Undo tries that one only.
   expect(line()).toEqual(['Closed #20 Change 20.Undo']);
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   expect(sent.slice(5).map((s) => `${s.route} ${s.key}`)).toEqual([`reopen ${WEB20}`]);
   await answerAll([[200, { ok: true, key: WEB20, url: '' }]]);
   expect(line()).toEqual([]);
@@ -265,7 +265,7 @@ test('Undo puts back the docket places and Reviewed marks the Close took, for wh
       docket.takeDocket({});
       marks.takeReviewedMarks({});
     });
-    act(() => toasts[0]!.toast.onUndo!());
+    act(() => void toasts[0]!.toast.onUndo!());
     await answerAll([
       [200, { ok: true, key: key(7), url: '' }],
       [502, { error: 'state cannot be changed. The head branch was deleted.', code: 'pull_close_failed' }],
@@ -295,7 +295,7 @@ test("a linked machine's PR is closed there and its Undo reopens it there; an as
   ]);
   expect(sent.map((s) => s.url)).toEqual([`/api/inbox/m/${MINI}/pulls/close`, `/api/inbox/m/${MINI}/pulls/close`, '/api/inbox/pulls/close']);
   expect(rows('refused')).toEqual(['#8 Mini cannot be reached now.']);
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   await answerAll([
     [200, { ok: true, key: key(7), url: '' }],
     [200, { ok: true, key: WEB20, url: '' }],
@@ -348,7 +348,7 @@ test('Close is the last action, in the warning look, after the field and outside
   expect(field.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(close.nextElementSibling).toBeNull();
   expect($('.ib-prs-acts')!.nextElementSibling).toBe($('[data-pr-select="done"]'));
-  expect($$('[data-danger]')).toEqual([close]);
+  expect($$('[data-danger]').map((el) => el === close)).toEqual([true]);
   // #8 alone can't (failing checks): no Merge, Close still last; the why is on its own line under the bar.
   click(tile(key(7))!);
   click(tile(key(8))!);
@@ -367,7 +367,7 @@ test('one PR closed: the toast names its number and title, and the line keeps Un
   click(tile(key(7))!);
   click($('[data-pr-close]')!);
   await answerAll([[200, { ok: true, key: key(7), url: '' }]]);
-  expect(toasts[0]!.toast).toMatchObject({ lead: 'Closed #7', detail: 'Change 7' });
+  expect(toasts[0]!.toast).toMatchObject({ lead: 'Closed #7', name: 'Change 7' });
   expect(line()).toEqual(['Closed #7 Change 7.Undo']);
   // Said once, by the toast: the line is no live region, and its Undo is described by its words.
   expect($('[data-pr-closed-lines]')!.getAttribute('aria-live')).toBeNull();
@@ -392,7 +392,7 @@ test('one PR closed: the toast names its number and title, and the line keeps Un
   expect(sent.filter((s) => s.route === 'reopen').map((s) => s.key)).toEqual([key(7)]);
   await answerAll([[200, { ok: true, key: key(7), url: '' }]]);
   expect(line()).toEqual([]);
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   await settle();
   expect(sent.filter((s) => s.route === 'reopen')).toHaveLength(1);
 });

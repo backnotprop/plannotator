@@ -164,6 +164,9 @@ function mount(state: State, onTry?: (target: string | null, close: () => void) 
  * (`early`: not), then leaves it for the list. `state` applies one blocker.
  */
 async function leave(state: Partial<State> = {}, options: { early?: boolean; young?: boolean } = {}) {
+  // Too young or read too briefly by far: a busy lane's late timers never carry the page or the visit past the limit.
+  if (options.young) intro.SNOOZE_INTRO_TIMES.pageAgeMs = 30_000;
+  if (options.early) intro.SNOOZE_INTRO_TIMES.readMs = 30_000;
   const set = mount({ ...BASE, ...state, thread: null });
   if (!options.young) await wait(TIMES.pageAgeMs + 20);
   set({ thread: 'msg_a' });

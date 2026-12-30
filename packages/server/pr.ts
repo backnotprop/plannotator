@@ -27,13 +27,6 @@ import {
   parsePRUrl as parsePRUrlCore,
   parseFileLevelComments as parseFileLevelCommentsCore,
   parsePRReviewAction as parsePRReviewActionCore,
-  prRefFromMetadata,
-  getPlatformLabel,
-  getMRLabel,
-  getMRNumberLabel,
-  getDisplayRepo,
-  getCliName,
-  getCliInstallUrl,
 } from "@plannotator/shared/pr-types";
 import {
   checkAuth as checkAuthCore,

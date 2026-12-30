@@ -1,6 +1,9 @@
 /* Reviews' "On this computer" + (pulls/OpenLocalPicker.tsx; approval "reviews-open-any-branch-a", pictures A1-A9): a
    small + at the right end of the group's heading, and the Inbox's own picker under it (New message's folder menu,
    `.ib-cp-picker`), floating over the pane beside the list; on a phone the picker's full-screen sheet. */
+/* A fold's heading (ReviewGroup.tsx, Hidden, Not ranked) starts where the other headings and the rows do: its chevron
+   is after its count (FoldChev), never before its label. */
+.pn-inbox .ib-pr-foldbtn, .ib-pr-hid { padding-left: var(--ib-rvr-pad, 12px); }
 .ib-pr-foldhead { position: relative; display: flex; align-items: center; }
 .ib-pr-foldhead > .ib-pr-foldbtn { flex: 1 1 auto; min-width: 0; padding-right: 36px; }
 /* Over the fold button, which a phone's list makes sticky with its own z-index (inbox.css). */
@@ -16,12 +19,12 @@
 .ib-lp-opt > svg.ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-lp-op { min-width: 0; overflow: hidden; color: var(--foreground); text-overflow: ellipsis; white-space: nowrap; }
 .ib-lp-op b { font-weight: 650; }
-.ib-cp-other .ib-lp-op { color: color-mix(in oklch, var(--foreground) 55%, var(--muted-foreground)); }
+.ib-cp-other .ib-lp-op { color: color-mix(in var(--pn-mix, oklab), var(--foreground) 55%, var(--muted-foreground)); }
 .ib-lp-of { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); text-overflow: ellipsis; white-space: nowrap; }
 .ib-lp-r { flex: none; display: flex; align-items: center; gap: 10px; margin-left: auto; padding-left: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-lp-age { min-width: 26px; text-align: right; }
 /* "same as main": dimmed, still picked as any row. */
-.ib-lp-dim { color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
+.ib-lp-dim { color: color-mix(in oklab, var(--muted-foreground) 70%, transparent); }
 .ib-lp-picker .ib-cp-cap .ib-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* A project's step: the project to go back to, before the field. */
 .pn-inbox .ib-lp-back { flex: none; display: inline-flex; align-items: center; gap: 2px; max-width: 45%; height: 24px; padding: 0 7px 0 3px; border: 0; border-radius: 6px; background: var(--muted); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; cursor: pointer; }

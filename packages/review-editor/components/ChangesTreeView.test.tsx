@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { FileTree as PierreFileTree } from '@pierre/trees';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FileTree } from './FileTree';
@@ -101,6 +102,33 @@ afterEach(async () => {
 });
 
 describe.skipIf(!hasDom)('The Changes tree on Pierre trees', () => {
+  test.each([undefined, 'not a function'])('renders rows when refreshRows is %p', async (value) => {
+    const prototype = PierreFileTree.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'refreshRows')!;
+    if (value === undefined) {
+      Reflect.deleteProperty(prototype, 'refreshRows');
+    } else {
+      Object.defineProperty(prototype, 'refreshRows', { ...original, value });
+    }
+    try {
+      const el = await mount(<Tree />);
+      expect(rows(el)).toContain('bun.lock');
+    } finally {
+      Object.defineProperty(prototype, 'refreshRows', original);
+    }
+  });
+
+  test('refreshes rows on mount when the tree model supports it', async () => {
+    const refreshRows = spyOn(PierreFileTree.prototype, 'refreshRows');
+    try {
+      const el = await mount(<Tree />);
+      expect(rows(el)).toContain('bun.lock');
+      expect(refreshRows).toHaveBeenCalledTimes(1);
+    } finally {
+      refreshRows.mockRestore();
+    }
+  });
+
   test('group by kind: Code, Docs, Tests, Generated in that order, Generated folded, folder sums beside folders', async () => {
     const el = await mount(<Tree groupByKind />);
     expect(rows(el)).toEqual([

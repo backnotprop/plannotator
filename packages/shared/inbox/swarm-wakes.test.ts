@@ -136,3 +136,19 @@ test("a ghost message's deliveries never touch the main thread's row: no unread,
   // The main thread's own messages carry no delivery for it.
   expect(store.thread(thread)!.messages.some((m) => m.delivery || m.tags?.some((t) => t.delivery))).toBe(false);
 });
+
+test("one look for what waits reads the switch once, however many ghost messages wait, and the next look reads it again", () => {
+  const { store, thread } = world();
+  for (let i = 0; i < 20; i++) saySwarm(store, thread, MEMBERS[0]!, `Step ${i} is in.`);
+  let reads = 0;
+  let on = true;
+  store.setSwarmSwitch(() => (reads++, on));
+  const sessions = new Set(MEMBERS.map((m) => m.session));
+  const waiting = MEMBERS[1]!.session;
+  expect(store.pendingRepliesFor(sessions, { tags: true }).get(waiting)).toHaveLength(20);
+  expect(reads).toBe(1);
+  expect(store.pendingReplies(waiting)).toHaveLength(20);
+  expect(reads).toBe(2);
+  on = false;
+  expect(store.pendingReplies(waiting)).toEqual([]);
+});

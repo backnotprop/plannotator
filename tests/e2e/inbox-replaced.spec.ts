@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -147,7 +148,7 @@ test('the person picks on question 1 and starts a reply', async () => {
   const pane = page.locator('section.ib-pane');
   await expect(pane.getByRole('heading', { name: 'Which way should the worker go on a Stripe 409?' })).toBeVisible();
   await pane.getByText(PICK, { exact: true }).click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Picked\s*\d{1,2}:\d{2} [AP]M/ })).toBeVisible();
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
   await page.getByRole('textbox', { name: 'Reply to Claude Code' }).fill(WORDS);
   await expect(page.locator('[data-picks-chip]')).toHaveText('1 pick');
@@ -157,7 +158,9 @@ test('the person picks on question 1 and starts a reply', async () => {
 test('the agent replaces question 1 while the person types: the notice, the struck chip, the Quiet card, the subject', async () => {
   const { page, first, claude } = world;
   const [q1] = first.questions;
-  const sent = await claude.send({ project_path: world.billing, body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1!.key}`] });
+  // On purpose: question 1 carries the person's pick, so the agent names the revision the pick is at.
+  const supersedes = await replaceOnPurpose(world.url, first.thread_id, first.message_id, [q1!.key]);
+  const sent = await claude.send({ project_path: world.billing, body: QUEUE, reply_to: first.message_id, supersedes });
   expect(sent.superseded).toEqual([`${first.message_id}/${q1!.key}`]);
   const notice = page.locator('[data-replaced-notice]');
   await expect(notice).toContainText(/^Claude Code replaced question 1 at \d{1,2}:\d{2} [AP]M\. Your pick on it won't be sent\. See the new question$/);
@@ -166,7 +169,7 @@ test('the agent replaces question 1 while the person types: the notice, the stru
   await expect(page.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue(WORDS);
   const old = card(page, first.message_id, q1!.key);
   await expect(old).toHaveAttribute('data-question-state', 'superseded');
-  await expect(old.locator('[data-replaced-tag]')).toHaveText('Replaced');
+  await expect(old.locator('[data-question-status-word]')).toHaveText('Replaced');
   await expect(old.locator('[data-unsent-pick]')).toHaveText(`Your pick: ${PICK}Not sent`);
   await expect(old.locator('input:not([disabled])')).toHaveCount(0);
   await expect(old.getByRole('button', { name: 'Skip' })).toHaveCount(0);
@@ -189,7 +192,7 @@ test('the links between the old and new cards land on the card, focused and ring
   await expect(focused).toHaveClass(/ib-q-target/);
   await focused.locator('.ib-q-link').click();
   await expect(page.locator(':focus')).toHaveAttribute('data-question-key', q1!.key);
-  await old.getByRole('button', { name: 'Show the old options' }).click();
+  // It closed while it was on screen, so it stands open.
   await expect(old.locator('[data-old-options]')).toBeVisible();
   await expect(old.getByText('Not sent').first()).toBeVisible();
   await shot('3-quiet-card-old-options');
@@ -260,13 +263,40 @@ test('a whole message withdrawn: the held list says "1 new"; shown, the row leav
   const asking = pane.locator(`[data-message-article="${second.message_id}"]`);
   await expect(asking).toHaveAttribute('data-folded', '');
   await asking.locator('[data-fold-head]').click();
-  const tags = pane.locator('[data-replaced-tag]');
+  const tags = pane.locator('[data-replaced-tag] [data-question-status-word]');
   await expect(tags).toHaveText(['No longer applies', 'No longer applies']);
-  await expect(pane.locator('[data-replaced-row]').first()).toContainText(/Claude Code said at \d{1,2}:\d{2} [AP]M that this no longer applies\. Read why/);
+  await expect(pane.locator('[data-replaced-tag] [data-question-status-time]').first()).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
+  await expect(pane.locator('[data-replaced-row]').first().getByText('Read why')).toBeVisible();
   // The subject never followed a withdrawal (the bar shows the thread's name, the subject after it; its label carries both).
   await expect(pane.locator('h2.ib-subject')).toHaveAccessibleName('refund-webhooks: Which way should the worker go on a Stripe 409?');
   await expect(pane.locator('h2.ib-subject [data-header-after]')).toHaveText('Which way should the worker go on a Stripe 409?');
   await pane.locator('[data-replaced-row]').first().scrollIntoViewIfNeeded();
   await shot('7-no-longer-applies');
   expect(world.errors).toEqual([]);
+});
+
+test('an own answer typed on a question the agent replaces before it is saved stands in the reply box', async () => {
+  const { claude } = world;
+  const asked = await claude.send({ project_path: world.billing, body: WORKER, thread: 'typed-answer' });
+  const [q1] = asked.questions as { key: string }[];
+  const page = await world.context.newPage();
+  await page.goto(`${world.url}#thread=${asked.thread_id}`);
+  // The save waits here until the question is replaced.
+  let replaced = () => {};
+  const wait = new Promise<void>((done) => (replaced = done));
+  let saving = false;
+  await page.route(`**/messages/${asked.message_id}/picks`, async (route) => {
+    saving = true;
+    await wait;
+    await route.continue();
+  });
+  await card(page, asked.message_id, q1!.key).locator('[data-question-other]').fill('Retry twice, then ask me');
+  await expect.poll(() => saving).toBe(true);
+  await claude.send({ project_path: world.billing, body: QUEUE, reply_to: asked.message_id, supersedes: [`${asked.message_id}/${q1!.key}`] });
+  replaced();
+  const draft = async () => ((await (await fetch(new URL(`/api/inbox/threads/${asked.thread_id}/draft`, world.url))).json()) as { draft: { body: string } | null }).draft?.body;
+  await expect.poll(draft).toBe('Retry twice, then ask me');
+  await page.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
+  await expect(page.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue('Retry twice, then ask me');
+  await page.close();
 });

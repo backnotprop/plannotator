@@ -26,6 +26,10 @@ const { useTaggable, useTagConnections } = (hasDom ? await import('./components/
 const { useEndedSessions } = (hasDom ? await import('./components/ReplyRoute') : {}) as typeof import('./components/ReplyRoute');
 const { useThreadSteps } = (hasDom ? await import('./steps/useThreadSteps') : {}) as typeof import('./steps/useThreadSteps');
 
+const { noteMachine, resetHeardForTests } = (hasDom ? await import('./data/heard') : {}) as typeof import('./data/heard');
+const { noteMachineBack } = (hasDom ? await import('./data/machineBack') : {}) as typeof import('./data/machineBack');
+const { rememberMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
+
 const THREAD = 'msg_T1';
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -182,6 +186,49 @@ describe.skipIf(!hasDom)('the pane polls', () => {
     });
   }
 
+  test('a thread of a computer that is away: nothing is read, what is shown stays, one read once it is back; never two at once', async () => {
+    const MACHINE = 'ibx_01JZZZZZZZZZZZZZZZZZZZZZZZ';
+    const FAR = 'msg_FAR';
+    rememberMachine([FAR], MACHINE);
+    noteMachine({ id: MACHINE, state: 'online' });
+    restore.push(resetHeardForTests);
+    taggableAnswer = { serverSession: 's', owner: null, sessions: [] };
+    const reads = stubReads();
+    const seen: unknown[] = [];
+    render(<Hook use={() => seen.push(useTaggable(FAR, true))} />);
+    await settle();
+    expect(reads.count()).toBe(1);
+    const held = seen.at(-1);
+
+    // The computer stopped answering and nobody knows yet: the read stays open, and no second one joins it.
+    let answer = () => {};
+    const silent = spyOn(inboxApi, 'taggable').mockImplementation(() => {
+      silentReads++;
+      return new Promise((_, fail) => (answer = () => fail(new Error('away'))));
+    });
+    let silentReads = 0;
+    await wait(10_000);
+    await wait(10_000);
+    expect(silentReads).toBe(1);
+
+    noteMachine({ id: MACHINE, state: 'offline' });
+    answer();
+    await settle();
+    await wait(30_000);
+    await wait(30_000);
+    expect(silentReads).toBe(1);
+    expect(seen.at(-1)).toBe(held);
+
+    silent.mockRestore();
+    const back = stubReads();
+    noteMachine({ id: MACHINE, state: 'online' });
+    noteMachineBack(MACHINE);
+    await settle();
+    expect(back.count()).toBe(1);
+    await wait(10_000);
+    expect(back.count()).toBe(2);
+  });
+
   test('a parked pane keeps what it last read: nothing goes blank while it is off the page', async () => {
     sessionsAnswer = LIVE(true);
     stubReads();
@@ -193,6 +240,35 @@ describe.skipIf(!hasDom)('the pane polls', () => {
     render(<Hook use={() => seen.push(useLiveSessions(THREAD, 'ses_a', true, 3_000, true).model)} />);
     await settle();
     expect(seen.at(-1)).toBe(held);
+  });
+
+  test('the steps lists: an event that brings the presence sets it with no read; a read then on its way is made again', async () => {
+    let presence = 'working';
+    let reads = 0;
+    const read = async () => {
+      reads++;
+      return { on: true, steps: [{ id: 'stp_1', thread_id: THREAD, agent: { host: 'claude-code', session: 'ses_a', name: null }, steps: [{ id: 's1', text: 'Write the retry', status: 'doing' }], presence }] as unknown as InboxStepsWire[] };
+    };
+    let emit: (change: StepsChange) => void = () => {};
+    const subscribe = (listener: (change: StepsChange) => void) => {
+      emit = (change) => act(() => listener(change));
+      return () => {};
+    };
+    const seen: InboxStepsWire[][] = [];
+    render(<Hook use={() => seen.push(useThreadSteps(THREAD, true, subscribe, read))} />);
+    await settle();
+    expect(seen.at(-1)![0]!.presence).toBe('working');
+    emit({ runs: new Set(), steps: { [THREAD]: { stp_1: 'idle' } } });
+    expect(seen.at(-1)![0]!.presence).toBe('idle');
+    emit({ runs: new Set(), steps: { msg_other: { stp_1: 'ended' } } });
+    expect(seen.at(-1)![0]!.presence).toBe('idle');
+    expect(reads).toBe(1);
+    emit(THREAD);
+    presence = 'ended';
+    emit({ runs: new Set(), steps: { [THREAD]: { stp_1: 'ended' } } });
+    await settle();
+    expect(reads).toBe(3);
+    expect(seen.at(-1)![0]!.presence).toBe('ended');
   });
 
   test('the steps lists: presence moving with the same lists draws nothing; hidden, it reads once when shown', async () => {

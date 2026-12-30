@@ -17,6 +17,15 @@ async function readOf(host: Host, path: string): Promise<string | null | undefin
   return host.readFile(path).catch(() => null)
 }
 
+/**
+ * A running session's later look (register.ts `linkLateInbox`): one read of the mark, and only a mark that says on
+ * counts. No mark stays as `session.start` decided: an Inbox turned on since writes one.
+ */
+export async function inboxMarkOnNow(host: Host, dataDir: string): Promise<boolean> {
+  const mark = await host.readFile(`${dataDir}/inbox/${INBOX_TURNED_ON_FILE}`).catch(() => null)
+  return mark !== null && inboxMarkSaysOn(mark)
+}
+
 /** `testOn`: a test run's own variable says a data dir with no mark counts as on (turned-on.ts testRunCountsOn). */
 export async function inboxTurnedOnHere(host: Host, dataDir: string, testOn: boolean): Promise<boolean> {
   const markPath = `${dataDir}/inbox/${INBOX_TURNED_ON_FILE}`

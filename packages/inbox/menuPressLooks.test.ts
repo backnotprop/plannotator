@@ -1,5 +1,5 @@
 /**
- * Menus open at once on a desktop, and every phone sheet rises at one speed (inbox.css, plans.css, prs.css).
+ * Menus open at once on a desktop, and every phone sheet rises at one speed (inbox.css, prs.css).
  *
  * What this catches: the Inbox's dropdown menu getting an open animation back on a desktop, so its rows come a few
  * frames after the press; one phone sheet rising slower than the others (each had its own 200 ms), or any of them
@@ -11,7 +11,6 @@ import { join } from 'node:path';
 
 const read = (file: string) => readFileSync(join(import.meta.dir, file), 'utf8');
 const inbox = read('inbox.css');
-const plans = read('plans/plans.css');
 const prs = read('prs/prs.css');
 
 /** The declarations of the last rule whose selector list is exactly `selector`, on one line. */
@@ -36,7 +35,6 @@ describe('menus open at once; phone sheets rise at one speed', () => {
       [inbox, '.ib-tidy-pos[data-phone] .ib-tidy', '120ms'],
       [inbox, '.ib-fsheet', '120ms'],
       [inbox, '.ib-oq-pos[data-phone] .ib-oq', '120ms'],
-      [plans, '.ib-shr[data-phone]', '120ms'],
       [prs, '.ib-prpop[data-phone]', '120ms'],
     ];
     for (const [css, selector, speed] of sheets) expect(animation(body(css, selector))).toContain(speed);
@@ -45,7 +43,6 @@ describe('menus open at once; phone sheets rise at one speed', () => {
       [inbox, '.ib-tidy-pos[data-phone] .ib-tidy'],
       [inbox, '.ib-fsheet'],
       [inbox, '.ib-oq-pos[data-phone] .ib-oq'],
-      [plans, '.ib-shr[data-phone]'],
       [prs, '.ib-prpop[data-phone]'],
     ] as const) {
       expect(css).toContain(`@media (prefers-reduced-motion: reduce) { ${selector} { animation: none; } }`);

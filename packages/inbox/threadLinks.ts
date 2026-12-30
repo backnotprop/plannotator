@@ -169,7 +169,7 @@ function readInline(text: string, repo: RefRepo, out: WrittenLink[], fallbackHos
       const bare = BARE.exec(text.slice(i));
       if (bare) {
         // The renderer reads `**url**` from inside the bold: its marks are never the url's.
-        const url = trimUrlTail(bare[0].replace(/[*_~]+$/, ''));
+        const url = trimUrlTail(bare[0].replace(/(?<![*_~])[*_~]+$/, ''));
         if (url) {
           out.push({ href: url, words: null, fromRef: false });
           i += url.length;
@@ -276,6 +276,7 @@ const NOT_OWNERS: Record<ForgePlatform, ReadonlySet<string>> = {
   github: new Set(['about', 'apps', 'codespaces', 'collections', 'contact', 'customer-stories', 'enterprise', 'explore', 'features', 'issues', 'join', 'login', 'marketplace', 'new', 'notifications', 'orgs', 'pricing', 'pulls', 'readme', 'search', 'security', 'settings', 'sponsors', 'stars', 'topics', 'trending', 'users', 'watching']),
   gitlab: new Set(['admin', 'dashboard', 'explore', 'groups', 'help', 'projects', 'search', 'users']),
   bitbucket: new Set(['account', 'blog', 'dashboard', 'product', 'repo', 'site', 'snippets', 'socialauth', 'support', 'workspace']),
+  forgejo: new Set(['admin', 'api', 'explore', 'issues', 'milestones', 'notifications', 'org', 'pulls', 'repo', 'user']),
 };
 
 /** Readable, and never a way to turn text around (a bidi override written into a url). */
@@ -363,7 +364,7 @@ function titleOf(words: string | null, says: readonly (string | null)[]): string
       .toLowerCase()
       .replace(/^https?:\/\//, '')
       .replace(/^(pr|pull request|mr|merge request|issue)\s*/, '')
-      .replace(/[/\s]+$/, '');
+      .replace(/(?<![/\s])[/\s]+$/, '');
   return says.some((s) => s !== null && plain(s) === plain(title)) ? null : title;
 }
 

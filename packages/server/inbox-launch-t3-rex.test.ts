@@ -8,6 +8,8 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

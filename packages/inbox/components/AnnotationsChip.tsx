@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { annotationOf, recordQuote, recordTag } from '../attachments';
+import { annotationOf, pictureMarks, recordQuote, recordTag } from '../attachments';
 import { plural } from '../format';
+import { saveAgain, saveAsNew, waitingWords, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
+import { isEditableTarget } from '../shortcuts/guards';
 import { useConfigValue } from '@plannotator/ui/config';
 import { isCommentSubmitKey, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -22,7 +24,9 @@ export interface CommentEdit {
 }
 
 export interface AnnotationsListProps {
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
+  /** All of the thread's waiting comments, where `records` are some of them (attachments.ts `pictureMarks`). */
+  all?: readonly InboxAnnotationRecord[];
   attachments: readonly InboxAttachmentState[];
   onEdit: (record: InboxAnnotationRecord, text: string) => Promise<void>;
   onRemove: (record: InboxAnnotationRecord) => Promise<void>;
@@ -38,6 +42,12 @@ export interface AnnotationsListProps {
 
 /** What opens the list, and marks a press on it as not a click outside: a press there toggles the list itself. */
 const OPENS_THE_LIST = '[data-comments-link], .ib-body [data-bind-id], .ib-body [data-highlight-id]';
+
+/** The person types in a field outside the reply: a Send that stops may open the list meanwhile, and their focus stays. */
+const typesElsewhere = () => {
+  const field = document.activeElement;
+  return isEditableTarget(field) && !field!.closest('[data-comments-list], .ib-pfoot:not([data-next-reply]), [data-fcomp]');
+};
 
 const focusNoScroll = (element: HTMLElement | null | undefined) => element?.focus({ preventScroll: true });
 
@@ -56,6 +66,7 @@ const focusNoScroll = (element: HTMLElement | null | undefined) => element?.focu
  */
 export function AnnotationsList({
   records,
+  all = records,
   attachments,
   onEdit,
   onRemove,
@@ -84,9 +95,19 @@ export function AnnotationsList({
   closeRef.current = onClose;
 
   // A dialog takes focus as it opens, without scrolling anything behind it (back at an edit, the edit has it already).
+  const opening = useRef(true);
+  const leaveFocus = opening.current && at !== null && typesElsewhere();
+  // Where focus last was. Not `document.activeElement`: when what held it goes, in the list or out, it falls to the body.
+  const focusHere = useRef(true);
   useEffect(() => {
-    if (!popRef.current?.contains(document.activeElement)) focusNoScroll(popRef.current);
+    opening.current = false;
+    if (leaveFocus) focusHere.current = false;
+    else if (!popRef.current?.contains(document.activeElement)) focusNoScroll(popRef.current);
   }, []);
+  // A button that held it went (Try again, Remove, an edit's Cancel): the list keeps it, so Tab, Escape and Mod+Enter carry on from here.
+  useEffect(() => {
+    if (focusHere.current && (!document.activeElement || document.activeElement === document.body)) focusNoScroll(popRef.current);
+  });
 
   // Opened from a highlight, or back at an edit: that comment, in the list's own scroll (scrollIntoView would move
   // what is behind it too). Under the header, which stays.
@@ -94,15 +115,15 @@ export function AnnotationsList({
   useLayoutEffect(() => {
     const pop = popRef.current;
     const row = showRow ? pop?.querySelector<HTMLElement>(`[data-annotation-row="${CSS.escape(showRow)}"]`) : null;
-    if (pop && row) pop.scrollTop = row.offsetTop - Math.max(0, (pop.clientHeight - row.offsetHeight) / 2);
+    // One taller than the list shows its top: its name, why it is not saved, and its buttons.
+    const header = pop?.querySelector<HTMLElement>('.ib-aph')?.offsetHeight ?? 0;
+    if (pop && row) pop.scrollTop = row.offsetTop - Math.max(header, (pop.clientHeight - row.offsetHeight) / 2);
   }, [at, press]);
 
   // Read at the key press, not from the render that bound the listener: an Escape that lands right after a
   // Save (before the effect re-binds) must close the list, not "close" an edit that already ended.
   const editingRef = useRef(editing);
   editingRef.current = editing;
-  // Where focus last was. Not `document.activeElement`: when what held it goes, in the list or out, it falls to the body.
-  const focusHere = useRef(true);
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       const target = event.target as Element;
@@ -121,7 +142,7 @@ export function AnnotationsList({
       if (editingRef.current) {
         editingRef.current = null;
         onEditing(null);
-      } else closeRef.current(true);
+      } else closeRef.current(!typesElsewhere());
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('blur', onBlur);
@@ -179,21 +200,36 @@ export function AnnotationsList({
             : record.path
         : (attachments.find((a) => a.id === record.attachment_id) ?? attachments.find((a) => a.path === record.path))?.name ?? record.path;
 
+  const marks = useMemo(() => pictureMarks(all), [all]);
+
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     try {
       await work();
     } finally {
       setBusy(false);
-      // Remove took the button that held focus: the list keeps it, so Tab and Escape carry on from here.
-      if (!document.activeElement || document.activeElement === document.body) focusNoScroll(popRef.current);
     }
+  };
+
+  const saveEdit = () => {
+    const record = records.find((one) => one.id === editing?.id);
+    if (!editing || !record) return;
+    void run(async () => {
+      await onEdit(record, editing.text);
+      onEditing(null);
+    });
   };
 
   return (
     <div
       ref={popRef}
       className="ib-annpop"
+      // With an edit open, the key that saves it does so from its buttons too: it never sends the words from before.
+      onKeyDown={(event) => {
+        if (!editing || event.defaultPrevented || !isCommentSubmitKey(event, false)) return;
+        event.preventDefault();
+        if (!busy) saveEdit();
+      }}
       role="dialog"
       tabIndex={-1}
       aria-label={plural(records.length, 'comment')}
@@ -210,7 +246,10 @@ export function AnnotationsList({
       {records.map((record) => {
         const annotation = annotationOf(record);
         const tag = recordTag(record);
-        const quote = recordQuote(record);
+        const mark = marks.get(record.id);
+        const words = recordQuote(record);
+        // A comment on a whole picture quotes the picture's name, which the row already says.
+        const quote = words === name(record) ? '' : words;
         const isEditing = editing?.id === record.id;
         return (
           <div className={`ib-arow${isEditing ? ' ib-ed' : ''}${at === record.id ? ' ib-at' : ''}`} key={record.id} data-annotation-row={record.id} aria-current={at === record.id || undefined}>
@@ -232,9 +271,21 @@ export function AnnotationsList({
                   Unanchored
                 </span>
               )}
+              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="">{record.closed ? 'Already sent' : 'Not saved'}</span>}
+              {record.unsaved === 'held' && <span className="ib-mini">{waitingWords(record)}</span>}
               {!isEditing && (
                 <>
                   <span className="ib-sp" />
+                  {record.unsaved === 'failed' && !record.closed && (
+                    <button type="button" className="ib-aa" data-comment-try-again="" onClick={() => saveAgain(record.id)}>
+                      Try again
+                    </button>
+                  )}
+                  {record.unsaved === 'failed' && record.closed && (
+                    <button type="button" className="ib-aa" data-comment-save-as-new="" onClick={() => saveAsNew(record.id)}>
+                      Save as new
+                    </button>
+                  )}
                   <button type="button" className="ib-aa" onClick={() => onEditing({ id: record.id, text: annotation.text ?? '' })}>
                     Edit
                   </button>
@@ -244,23 +295,21 @@ export function AnnotationsList({
                 </>
               )}
             </div>
-            {quote && <p className="ib-aq">"{quote}"</p>}
+            {record.unsaved === 'failed' && record.why && <p className="ib-awhy">{record.why}</p>}
+            {mark ? <p className="ib-aq" data-picture-mark="">{mark}</p> : quote && <p className="ib-aq">"{quote}"</p>}
             {isEditing ? (
               <>
                 <textarea
                   className="ib-aed"
                   aria-label="Edit the comment"
                   value={editing.text}
-                  autoFocus
+                  autoFocus={!leaveFocus}
                   rows={2}
                   onChange={(event) => onEditing({ id: record.id, text: event.target.value })}
                   onKeyDown={(event) => {
                     if (isCommentSubmitKey(event, enterSavesComment)) {
                       event.preventDefault();
-                      void run(async () => {
-                        await onEdit(record, editing.text);
-                        onEditing(null);
-                      });
+                      saveEdit();
                     }
                   }}
                 />
@@ -276,12 +325,7 @@ export function AnnotationsList({
                     type="button"
                     className="ib-btn ib-sm ib-pri"
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await onEdit(record, editing.text);
-                        onEditing(null);
-                      })
-                    }
+                    onClick={saveEdit}
                   >
                     Save
                   </button>

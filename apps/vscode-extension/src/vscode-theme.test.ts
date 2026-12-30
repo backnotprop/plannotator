@@ -141,13 +141,23 @@ describe.skipIf(!hasDom)("theme bridge precedence", () => {
     const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=dark");
     bridge.post(IDE_DARK);
     expect(bridge.override("--background")).toBe("#1e1e1e");
+    // The IDE's hex greys keep their hue only in oklab.
+    expect(bridge.override("--pn-mix")).toBe("oklab");
 
     // What ThemeProvider.applyThemeClasses does when Light is chosen.
     bridge.root.className = `${DEFAULT_THEME_CLASS} light`;
     await settle();
 
     expect(bridge.override("--background")).toBe("");
-    expect(bridge.override("--muted")).toBe("");
+    // Nothing of the bridge's is left on <html>.
+    expect(bridge.root.style.length).toBe(0);
+  });
+
+  it("drops a color the next IDE theme does not set", () => {
+    const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=dark");
+    bridge.post({ ...IDE_DARK, tokens: { ...IDE_DARK.tokens, "--vscode-panel-border": "#ff0000" } });
+    bridge.post(IDE_DARK);
+    expect(bridge.override("--border")).toBe("");
   });
 
   it("maps System onto the IDE's theme kind", () => {
@@ -189,8 +199,8 @@ describe.skipIf(!hasDom)("theme bridge precedence", () => {
   });
 
   // The IDE's theme changing swaps classes and tokens outside ThemeProvider.
-  // Without the hold, every element runs theme.css's 150 ms colour transition
-  // and the panel freezes, then fades; a hold that stays stops hover fades.
+  // Without the hold, every part with its own colour transition fades; a hold
+  // that stays stops menus and dialogs from moving.
   it("lands an IDE theme change in one frame, then lets transitions back", async () => {
     const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=system");
 

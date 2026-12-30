@@ -25,6 +25,8 @@ export type DiffType =
   | "all"
   | `commit:${string}`
   | `jj-commit:${string}`
+  | `commits:${string}`
+  | `jj-commits:${string}`
   | `worktree:${string}`
   | `gitbutler:${string}`
   | "static-patch"
@@ -124,6 +126,51 @@ export function parseJjCommitDiffType(diffType: string): { commitId: string } | 
   return BARE_HEX_SHA_RE.test(commitId) ? { commitId } : null;
 }
 
+/** A contiguous run of commits on the Commits panel's first-parent list, both
+ * ends included: `oldest` is the bottom row picked, `newest` the top one. */
+export interface CommitRange {
+  oldest: string;
+  newest: string;
+}
+
+function parseHexRange(value: string): CommitRange | null {
+  const sep = value.indexOf("..");
+  if (sep === -1) return null;
+  const oldest = value.slice(0, sep);
+  const newest = value.slice(sep + 2);
+  return BARE_HEX_SHA_RE.test(oldest) && BARE_HEX_SHA_RE.test(newest) ? { oldest, newest } : null;
+}
+
+/**
+ * Parse a `commits:<oldest>..<newest>` diff type: a run of commits picked in
+ * the Commits panel, reviewed as ONE diff from the oldest commit's first
+ * parent to the newest commit (`<oldest>^..<newest>`; the empty tree when the
+ * oldest is a root commit). Both ends are inclusive, unlike git's own `a..b`.
+ * Same bare-hex rule as `commit:<sha>`, so no revspec operator reaches git.
+ */
+export function parseCommitRangeDiffType(diffType: string): CommitRange | null {
+  if (!diffType.startsWith("commits:")) return null;
+  return parseHexRange(diffType.slice("commits:".length));
+}
+
+/**
+ * Parse a `jj-commits:<oldest>..<newest>` diff type: the jj counterpart of
+ * `commits:`, from the oldest revision's first parent to the newest revision.
+ */
+export function parseJjCommitRangeDiffType(diffType: string): CommitRange | null {
+  if (!diffType.startsWith("jj-commits:")) return null;
+  return parseHexRange(diffType.slice("jj-commits:".length));
+}
+
+/**
+ * The commit range a range-family diff type (`commits:` or `jj-commits:`,
+ * optionally worktree-composed) shows, else null.
+ */
+export function commitRangeFamily(diffType: string): CommitRange | null {
+  const effective = parseWorktreeDiffType(diffType)?.subType ?? diffType;
+  return parseCommitRangeDiffType(effective) ?? parseJjCommitRangeDiffType(effective);
+}
+
 /** The revset naming exactly one jj revision by commit id (see parseJjCommitDiffType). */
 export function jjCommitRevset(commitId: string): string {
   return `commit_id(${commitId})`;
@@ -161,6 +208,14 @@ export function parseWorktreeDiffType(
     const maybeCommit = rest.slice(commitIdx + 1);
     if (parseCommitDiffType(maybeCommit)) {
       return finalize(rest.slice(0, commitIdx), maybeCommit);
+    }
+  }
+  // `worktree:<path>:commits:<oldest>..<newest>`, split the same way.
+  const rangeIdx = rest.lastIndexOf(":commits:");
+  if (rangeIdx !== -1) {
+    const maybeRange = rest.slice(rangeIdx + 1);
+    if (parseCommitRangeDiffType(maybeRange)) {
+      return finalize(rest.slice(0, rangeIdx), maybeRange);
     }
   }
   const lastColon = rest.lastIndexOf(":");

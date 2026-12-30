@@ -111,4 +111,67 @@ describe.if(hasDom)('useResizablePanel resizeTo', () => {
     expect(panel.current.width).toBe(300);
     expect(memory.size).toBe(0);
   });
+
+  test('captures the pointer on drag start and releases it on pointerup and pointercancel', () => {
+    memoryBackend();
+    const applied: number[] = [];
+    const panel = mountPanel((width) => applied.push(width));
+    const handle = document.createElement('div');
+    const captured = new Set<number>();
+    const calls: string[] = [];
+    Object.assign(handle, {
+      setPointerCapture(id: number) {
+        captured.add(id);
+        calls.push(`set:${id}`);
+      },
+      hasPointerCapture(id: number) {
+        return captured.has(id);
+      },
+      releasePointerCapture(id: number) {
+        captured.delete(id);
+        calls.push(`release:${id}`);
+      },
+    });
+
+    const frames: FrameRequestCallback[] = [];
+    const realFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+    try {
+      act(() => panel.current.handleProps.onPointerDown({
+        button: 0,
+        pointerId: 7,
+        currentTarget: handle,
+        clientX: 100,
+        clientY: 0,
+        preventDefault() {},
+      } as unknown as PointerEvent));
+      expect(calls).toEqual(['set:7']);
+      act(() => {
+        window.dispatchEvent(new MouseEvent('pointermove', { clientX: 150, clientY: 0 }));
+      });
+      act(() => frames.shift()!(0));
+      expect(applied.at(-1)).toBe(350);
+      act(() => {
+        window.dispatchEvent(new MouseEvent('pointerup', { clientX: 150, clientY: 0 }));
+      });
+      expect(calls).toEqual(['set:7', 'release:7']);
+
+      calls.length = 0;
+      act(() => panel.current.handleProps.onPointerDown({
+        button: 0,
+        pointerId: 9,
+        currentTarget: handle,
+        clientX: 100,
+        clientY: 0,
+        preventDefault() {},
+      } as unknown as PointerEvent));
+      expect(calls).toEqual(['set:9']);
+      act(() => {
+        window.dispatchEvent(new MouseEvent('pointercancel', { clientX: 100, clientY: 0 }));
+      });
+      expect(calls).toEqual(['set:9', 'release:9']);
+    } finally {
+      globalThis.requestAnimationFrame = realFrame;
+    }
+  });
 });

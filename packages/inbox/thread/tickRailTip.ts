@@ -1,52 +1,48 @@
 /**
- * The message rail tip (the owner, 2026-11-30: "users for the very first time should get a little like popover
- * tooltip ... that says, Hey, you can use the content rail to navigate. If you want to remove it, click this button or
- * keep it, etc. That way we don't piss off users"): one card beside the thread's rail (parts/TickRailTipCard.tsx), the
- * Sidebar and Search tips' card (`.ib-tour-coach.ib-ctip`) with two buttons, Hide it and Keep it. The "seen once" is
- * the Inbox's, kept where the other tips keep theirs (packages/shared/inbox/ticks-tip.ts, settings `reveal.ticks_tip`,
- * the claim `POST /api/inbox/reveal` `id: "ticks_tip"`). The rules the window keeps:
+ * The message rail pointer (the owner, 2026-12-13: "Once somebody has a message like longer than five or so, we can add
+ * a driver.js thing for one time and just say, hey, if you want to use the content rail it's there. For all users they
+ * should see that."): one small card at the thread's ⋯ button (parts/TickRailTipCard.tsx), the Sidebar and Search
+ * tips' card (`.ib-tour-coach.ib-ctip`) with one button, Got it. No new library: the Inbox's own coach card. The "seen
+ * once" is the Inbox's, kept where the other tips keep theirs (packages/shared/inbox/ticks-tip.ts, settings
+ * `reveal.rail_tip`, the claim `POST /api/inbox/reveal` `id: "rail_tip"`). The rules the window keeps:
  *
- *  - The first thread that draws a rail (a computer: the rail is not on a phone, beside a file or in Artifacts), once
- *    the rail has been on screen `settleMs` in a visible, focused page. Never in the tour, on the first-run screen,
- *    while the page is older than the Inbox (an update waits for its reload), or while another one-time dialog or tip
- *    is claimed or up (App's `revealBlocked`, `lineBusy`), never within the gap of one shown on this load
- *    (`oneTimeDialogShownThisLoad`), and never while a dialog, menu or popover is open (`PAGE_OVERLAYS`): it waits.
+ *  - The first thread of more than five messages (`RAIL_TIP_MESSAGES`, as the thread's head counts them) whose ⋯ menu
+ *    offers Show message rail: the rail is off and would draw ticks there (a computer: no rail on a phone, beside a
+ *    file or in Artifacts, so no pointer either), once the thread has been on screen `settleMs` in a visible, focused
+ *    page. Never in the tour, on the first-run screen, while the page is older than the Inbox, or while another
+ *    one-time dialog or tip is claimed or up (App's `revealBlocked`, `lineBusy`), never within the gap of one shown on
+ *    this load (`oneTimeDialogShownThisLoad`), and never while a dialog, menu or popover is open (`PAGE_OVERLAYS`).
  *  - It shows only on the Inbox's yes (`step: "hold"`: held for this tab's key, kept in sessionStorage so a reload of
  *    the tab keeps it), and from then on the other one-time things hold back for the gap (`noteOneTimeDialogShown`,
  *    on the load's first drawing only).
- *  - Shown means seen (seenTip.ts; the owner's tip was spent as the window reloaded for an update, never on screen): it
- *    counts once the card has been on screen `seenMs` in a visible, focused page, or the person closed it (Keep it,
- *    Hide it, Escape, a right-click on the rail). Then the page says so (`step: "seen"`) and it never comes again. Until
- *    then it is owed: leaving the thread, the rail going, or a reload takes it away unseen, and a later rail asks again
- *    and draws it again, but calmly: on one load never twice on one thread, and never within `againMs` of the last
- *    card going; the Inbox makes the third drawing ever the last (packages/shared/inbox/seen-tip.ts). App's own holds
- *    (the tour, a stale page, another dialog or tip) still hold an owed tip back. A refused claim asks again at the next
- *    rail too.
- *  - Never once the rail was hidden on this load (thread/tickRailPref.ts): the person knows it.
- *  - Keep it, Escape (with nothing else open) and a right-click on the rail close it and the rail stays; Hide it hides
- *    the rail (thread/tickRailPref.ts, which says so in a toast with Undo). No timer closes it.
- *  - Focus never moves to it; the window's polite region says it once a load.
+ *  - Shown means seen (seenTip.ts): it counts once the card has been on screen `seenMs` in a visible, focused page, or
+ *    the person closed it (Got it, Escape, a click or tap anywhere, opening the ⋯ menu). Then the page says so
+ *    (`step: "seen"`) and it never comes again. Until then it is owed: leaving the thread, the rail turned on, or a
+ *    reload takes it away unseen, and a later long thread asks again, calmly: on one load never twice on one thread,
+ *    and never within `againMs` of the last card going; the Inbox makes the third drawing ever the last.
+ *  - Never blocks: no scrim, no timer closes it, focus never moves to it; the window's polite region says it once a load.
  */
 import { useEffect, useRef, useState } from 'react';
 import { PAGE_OVERLAYS } from '../idleClock';
 import { claimRevealOnce, noteOneTimeDialogShown, oneTimeDialogShownThisLoad } from '../reveal';
 import { pageLooked, sayTipSeen, seenTipTabKey, useSeenTipTimer } from '../seenTip';
-import { sayTickRail, setTickRailShown, setTickRailTipOwed, tickRailTipOffered, tickRailTipOwed, useTickRailTipOffered } from './tickRailPref';
+import { sayTickRail, setTickRailTipOwed, tickRailTipOffered, tickRailTipOwed, useTickRailTipOffered } from './tickRailPref';
 
 export const TICK_RAIL_TIP_WORDS = {
-  eyebrow: 'New',
-  title: 'Jump between messages',
-  line: 'Click a tick on the right to go to that message.',
-  hide: 'Hide it',
-  keep: 'Keep it',
+  title: 'Message rail',
+  line: 'Jump between messages in a long thread. Turn it on from this menu.',
+  ok: 'Got it',
 } as const;
 
-/** What a screen reader hears once, through the window's polite region. */
-export const TICK_RAIL_TIP_SAID = `${TICK_RAIL_TIP_WORDS.eyebrow}: ${TICK_RAIL_TIP_WORDS.title}. ${TICK_RAIL_TIP_WORDS.line}`;
+/** What a screen reader hears once, through the window's polite region ("this menu" is the ⋯ button, named More). */
+export const TICK_RAIL_TIP_SAID = `${TICK_RAIL_TIP_WORDS.title}. Jump between messages in a long thread. Turn it on from the thread’s More menu.`;
+
+/** The pointer comes on a thread of more than this many messages. */
+export const RAIL_TIP_MESSAGES = 5;
 
 /** ms. A test shrinks them (and puts them back). */
 export const TICK_RAIL_TIP_TIMES = {
-  /** The rail on screen this long first, so the tip never pops up as the thread opens. */
+  /** The thread on screen this long first, so the pointer never pops up as the thread opens. */
   settleMs: 1500,
   /** Something open over the page, or the page not looked at: it looks again this often. */
   recheckMs: 500,
@@ -61,17 +57,19 @@ export const TICK_RAIL_TIP_TIMES = {
 /** This tab's key for the claim: a reload of the tab keeps it, so the hold it took is still its own. */
 export const TICK_RAIL_TIP_KEY = 'plannotator-inbox-rail-tip-key';
 
-/** A claim in flight, or the tip seen on this load. */
+/** A claim in flight, or the pointer seen on this load. */
 let spentThisLoad = false;
 let pageKey: string | null = null;
 const key = () => (pageKey ??= seenTipTabKey(TICK_RAIL_TIP_KEY, 'rt'));
 /** This load drew it already: later drawings neither start the others' gap again nor say it again. */
 let drawnThisLoad = false;
-/** The Inbox said yes but no rail was left to draw it on: the next claim renews that hold (`keep`), not a new one. */
+/** The Inbox said yes but no thread was left to draw it on: the next claim renews that hold (`keep`), not a new one. */
 let heldUndrawn = false;
 /** When this load's last card went unseen, and the threads it was drawn on. */
 let leftAt: number | null = null;
 const drawnOn = new Set<string>();
+/** The card up now, closed by the ⋯ menu as it opens (`closeTickRailTip`). */
+let closeUp: (() => void) | null = null;
 /** A test starts each case as a fresh load. */
 export function resetTickRailTipForTests(): void {
   spentThisLoad = false;
@@ -80,11 +78,17 @@ export function resetTickRailTipForTests(): void {
   heldUndrawn = false;
   leftAt = null;
   drawnOn.clear();
+  closeUp = null;
+}
+
+/** The thread's ⋯ menu opened (by any means): the pointer at it has done its work. */
+export function closeTickRailTip(): void {
+  closeUp?.();
 }
 
 export type TickRailTipStage = 'none' | 'open' | 'leaving';
 
-/** `ready`: this rail (of `threadId`) is drawn and shown with its ticks. */
+/** `ready`: this thread (`threadId`) is long and its ⋯ menu offers Show message rail. */
 export function useTickRailTip(threadId: string | undefined, ready: boolean) {
   const offered = useTickRailTipOffered();
   const [stage, setStage] = useState<TickRailTipStage>('none');
@@ -96,7 +100,7 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
   /** The card is up and not seen yet (a ref for the timers, state for the seen timer). */
   const unseen = useRef(false);
   const [unseenUp, setUnseenUp] = useState(false);
-  /** Away unseen: still owed, so a later rail asks again. */
+  /** Away unseen: still owed, so a later long thread asks again. */
   const leftUnseen = () => {
     if (!unseen.current) return;
     unseen.current = false;
@@ -109,7 +113,7 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
     unseen.current = false;
     setUnseenUp(false);
     setTickRailTipOwed(false);
-    sayTipSeen('ticks_tip', key());
+    sayTipSeen('rail_tip', key());
   };
   useEffect(() => {
     live.current = true;
@@ -135,10 +139,10 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
         return;
       }
       spentThisLoad = true;
-      void claimRevealOnce('ticks_tip', key(), heldUndrawn ? 'keep' : 'hold').then(
+      void claimRevealOnce('rail_tip', key(), heldUndrawn ? 'keep' : 'hold').then(
         (answer) => {
-          // Refused (the gap, another window holds it), or a yes with no rail to draw it on: not shown, so asked
-          // again by the next rail; the same key is answered yes again while this tab holds it.
+          // Refused (the gap, another window holds it), or a yes with no long thread to draw it on: not shown, so
+          // asked again by the next one; the same key is answered yes again while this tab holds it.
           if (!answer.show || !live.current || !readyRef.current) {
             heldUndrawn = answer.show;
             spentThisLoad = false;
@@ -166,7 +170,7 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
   }, [ready, offered, threadId]);
 
   useSeenTipTimer({
-    id: 'ticks_tip',
+    id: 'rail_tip',
     key,
     up: stage === 'open' && unseenUp,
     seenMs: TICK_RAIL_TIP_TIMES.seenMs,
@@ -178,7 +182,8 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
     },
   });
 
-  // The rail went (hidden, a file opened beside the thread, another thread): so does the tip, owed if it was not seen.
+  // The thread no longer offers Show (the rail turned on, a file opened beside it, another thread): the card goes,
+  // owed if it was not seen.
   const drawnFor = useRef(threadId);
   useEffect(() => {
     if (stage === 'none') drawnFor.current = threadId;
@@ -199,14 +204,15 @@ export function useTickRailTip(threadId: string | undefined, ready: boolean) {
     markSeen();
     setStage((now) => (now === 'open' ? 'leaving' : now));
   };
-  return {
-    stage,
-    /** Keep it, Escape, a right-click on the rail: the rail stays. */
-    keep: close,
-    /** Hide it: the rail goes, in every window (the toast says how to bring it back). */
-    hide: () => {
-      close();
-      setTickRailShown(false);
-    },
-  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (stage !== 'open') return;
+    const mine = () => closeRef.current();
+    closeUp = mine;
+    return () => {
+      if (closeUp === mine) closeUp = null;
+    };
+  }, [stage]);
+  return { stage, close };
 }

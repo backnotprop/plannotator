@@ -14,10 +14,10 @@
  * - One Send, in the foot, on screen and on top at its own centre with the keyboard up or down, the row's 8 px from the
  *   buttons on its left; a tap on it with the keyboard up sends.
  * - To is on screen in every state, in the foot's row, clear of the buttons on both its sides; the top bar keeps its
- *   title between Cancel and Save draft with the keyboard up.
+ *   title between Cancel and the saved check with the keyboard up.
  * - No gap: the message field runs to the foot, and the card to 8 px over the keyboard (or the sheet's bottom).
  * - The notes and tiles step aside for the words, but a refused file does not; the Thread row always stays.
- * - Save draft is at the top right only while nothing can be sent. Delete draft is off the sheet and on the Drafts page.
+ * - The top right says the draft is saved, whether or not it can be sent. Delete draft is off the sheet and on the Drafts page.
  * - A draft to an ended session keeps To's chevron in To and says "ended" whole.
  * - Under the keyboard's threshold Send still stays on screen: a strip of 78 px, and a browser that resizes the layout.
  * - While dictating the row stays one row with the clip and mic where they were.
@@ -274,7 +274,6 @@ async function read(page: Page): Promise<Layout> {
       mic: rect('[data-voice-mic]'),
       count: rect('[data-compose-file-count]'),
       saved: rect('[data-compose-saved]'),
-      save: rect('[data-compose-save]'),
       send: send!,
     };
   }) as Promise<Layout>;
@@ -290,7 +289,7 @@ function sendInReach(l: Layout, name: string): void {
   // 36 px to the eye; its `::after` makes it 44 px to the touch (phoneComposer.css).
   expect(l.send.bottom - l.send.top, `${name}: Send is 36 px tall`).toBeGreaterThanOrEqual(35.5);
   expect(l.foot.bottom - l.foot.top, `${name}: the foot is one row`).toBeLessThanOrEqual(56);
-  const left = Math.max(...[l.clip, l.skills, l.to, l.count, l.mic, l.saved].map((part) => part?.right ?? 0));
+  const left = Math.max(...[l.clip, l.skills, l.to, l.count, l.mic].map((part) => part?.right ?? 0));
   expect(l.send.left - left, `${name}: Send's gap from the left-hand buttons`).toBeGreaterThanOrEqual(7.5);
 }
 
@@ -304,14 +303,14 @@ function toOnScreen(l: Layout, name: string): void {
   expect(l.to!.bottom, `${name}: To ends above the keyboard`).toBeLessThanOrEqual(l.seen + 0.5);
   const before = Math.max(...[l.clip, l.count, l.skills].map((part) => part?.right ?? 0));
   expect(l.to!.left, `${name}: To clears the buttons on its left`).toBeGreaterThanOrEqual(before - 0.5);
-  const after = Math.min(...[l.saved, l.mic, l.send].map((part) => part?.left ?? Infinity));
+  const after = Math.min(...[l.mic, l.send].map((part) => part?.left ?? Infinity));
   expect(l.to!.right, `${name}: To clears what is on its right`).toBeLessThanOrEqual(after + 0.5);
   // The button's box can stay clear while what it holds runs out of it: the chevron is what would land on its neighbour.
   if (l.chevron) expect(l.chevron.right, `${name}: the chevron stays in To`).toBeLessThanOrEqual(l.to!.right + 0.5);
 }
 
 /**
- * The keyboard is up and the head does not fold: the top bar keeps its title, between Cancel and Save draft, and To
+ * The keyboard is up and the head does not fold: the top bar keeps its title, between Cancel and the saved check, and To
  * stays in the foot's row.
  */
 function headWhole(l: Layout, name: string): void {
@@ -320,8 +319,11 @@ function headWhole(l: Layout, name: string): void {
   expect(l.title!.top, `${name}: the title is on the top bar's line`).toBeGreaterThanOrEqual(l.bar.top - 0.5);
   expect(l.title!.bottom, `${name}: the title is on the top bar's line`).toBeLessThanOrEqual(l.bar.bottom + 0.5);
   expect(l.title!.left, `${name}: the title clears Cancel`).toBeGreaterThanOrEqual(l.cancel!.right - 0.5);
-  if (l.save) expect(l.title!.right, `${name}: the title clears Save draft`).toBeLessThanOrEqual(l.save.left + 0.5);
-  if (l.save) expect(l.save.bottom, `${name}: Save draft is on the top bar's line`).toBeLessThanOrEqual(l.bar.bottom + 0.5);
+  if (l.saved) {
+    expect(l.saved.left, `${name}: the saved check clears the title`).toBeGreaterThanOrEqual(l.title!.right);
+    expect(l.saved.right, `${name}: saved fits the bar`).toBeLessThanOrEqual(l.bar.right);
+    expect(l.saved.bottom, `${name}: saved is on the bar`).toBeLessThanOrEqual(l.bar.bottom);
+  }
   expect(l.bar.bottom, `${name}: the top bar is over the card`).toBeLessThanOrEqual(l.card.top + 0.5);
 }
 
@@ -396,9 +398,13 @@ for (const engine of ENGINES) {
         const sheet = sheetOf(page);
         const field = sheet.locator('[data-compose-text] textarea');
         await field.focus();
+        const beforeSave = await read(page);
         await field.fill(MESSAGE);
+        await expect(sheet.locator('[data-compose-saved]')).toBeVisible();
 
         const closed = await read(page);
+        expect(closed.to!.right - closed.to!.left, 'autosave leaves To its width').toBeCloseTo(beforeSave.to!.right - beforeSave.to!.left, 0);
+        headWhole(closed, 'saved, keyboard closed');
         sendInReach(closed, 'keyboard closed');
         noGap(closed, 'keyboard closed');
         toOnScreen(closed, 'keyboard closed');
@@ -469,7 +475,7 @@ for (const engine of ENGINES) {
         await page.context().close();
       });
 
-      test(`${at}: nothing can be sent: Save draft at the top right, To in the row, and the status for a screen reader only`, async () => {
+      test(`${at}: nothing can be sent: the draft is saved all the same, To in the row, and the status for a screen reader only`, async () => {
         const page = await phone(size);
         await openCompose(page, false);
         const sheet = sheetOf(page);
@@ -478,22 +484,21 @@ for (const engine of ENGINES) {
         await expect(status).toHaveText('Choose an agent to send it.');
         await expect(field).toHaveAttribute('aria-describedby', (await status.getAttribute('id'))!);
         expect((await status.boundingBox())!.width, 'the status line is not on screen').toBeLessThanOrEqual(1);
-        // Nothing written: nothing to save, and Send says it cannot go.
-        await expect(sheet.locator('[data-compose-save]')).toHaveCount(0);
+        // Nothing written: nothing is saved, and Send says it cannot go.
+        await expect(sheet.locator('[data-compose-saved]')).toHaveCount(0);
         await expect(sheet.locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
 
         await field.focus();
         await field.fill(MESSAGE);
-        await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveText('Save draft');
+        await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible();
         await keyboardUp(page, engine.up, size.keyboard);
         const open = await read(page);
         sendInReach(open, 'nobody in To');
         headWhole(open, 'nobody in To');
 
-        // A pick: Save draft goes, Send can.
+        // A pick: Send can.
         await sheet.locator('[data-compose-to]').tap();
         await sheet.locator(`[data-compose-to-sheet] [data-compose-session="${SESSION}"]`).tap();
-        await expect(sheet.locator('[data-compose-save]')).toHaveCount(0);
         await expect(sheet.locator('[data-compose-send]')).not.toHaveAttribute('aria-disabled', /.*/);
         await page.context().close();
       });
@@ -520,7 +525,7 @@ for (const engine of ENGINES) {
         await page.context().close();
       });
 
-      test(`${at}: a draft to an ended session, Save draft in the top bar: To keeps its chevron and says "ended" whole`, async () => {
+      test(`${at}: a draft to an ended session: To keeps its chevron and says "ended" whole`, async () => {
         const page = await phone(size);
         const words = `To an ended session, ${engine.name} ${size.width}`;
         await openCompose(page);
@@ -539,7 +544,7 @@ for (const engine of ENGINES) {
         await expect(sheet.locator('[data-compose-note="ended"]')).toBeVisible();
         await field.focus();
         await field.fill(`${words}, and one more thought`);
-        await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toBeVisible();
+        await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible();
         await shot(page, `${engine.name}-${size.width}-ended-keyboard-closed`, false);
 
         await keyboardUp(page, engine.up, size.keyboard);
@@ -654,9 +659,10 @@ for (const engine of ENGINES) {
         const made = await world.agent.card({ op: 'create', project_path: world.project, title: `The promo field, ${engine.name}` });
         const id = (made.card as { id: string }).id;
         const page = await phone(size);
-        await page.goto(`${world.url}#board`);
-        await page.locator(`[data-card-id="${id}"] [data-card-open]`).filter({ visible: true }).first().tap();
-        await page.locator('[data-card-create-thread]').filter({ visible: true }).first().tap();
+        const draft = `drf_${id.slice(4)}`;
+        expect((await post(`drafts/${draft}`, { body: 'Which field?', base: null, card: { id, title: 'The promo field' } })).ok).toBe(true);
+        await page.goto(`${world.url}#drafts`);
+        await page.locator(`[data-draft-id="${draft}"] .ib-draft-open`).tap();
         const sheet = sheetOf(page);
         const line = sheet.locator(`[data-compose-card="${id}"]`);
         await expect(line).toBeVisible();
@@ -752,7 +758,7 @@ for (const engine of ENGINES) {
 }
 
 test.describe('Chromium at 1440 x 900 (the desktop)', () => {
-  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps Delete draft', async ({ page }) => {
+  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader) and the status line; a draft keeps its trash', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(world.url);
@@ -763,7 +769,6 @@ test.describe('Chromium at 1440 x 900 (the desktop)', () => {
     await expect(sheet.locator('[data-compose-status]')).toBeVisible();
     await expect(sheet.locator('[data-compose-status]')).toHaveClass('ib-cp-status');
     await sheet.locator('[data-compose-text] textarea').fill(MESSAGE);
-    await expect(sheet.locator('.ib-cp-foot [data-compose-save]')).toBeVisible();
 
     await sheet.locator('.ib-cp-tobtn').click();
     await sheet.locator(`[data-compose-session="${SESSION}"]`).click();

@@ -16,11 +16,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { inboxMachineTags, type InboxInitiative, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxMachineTags, type InboxInitiative, type InboxListRow, type InboxListSection, type InboxRowsOption } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type MachineView, type OutboxView } from './api';
 import { machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { canTagThread, filterTagRows, rowTagsHere, tagWaitingCounts, tagWrite, ThreadTagsContext, type ListTag, type ThreadTagsHost } from './threadTags';
 import { errorToast } from './toastError';
+import type { PriorityInfo } from './priorityView/model';
 import type { SidebarProps } from './components/Sidebar';
 
 const hasDom = typeof document !== 'undefined';
@@ -29,6 +30,7 @@ const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as type
 const { MachinesSection } = (hasDom ? await import('./components/Machines') : {}) as typeof import('./components/Machines');
 const { ThreadWait } = (hasDom ? await import('./components/ThreadWait') : {}) as typeof import('./components/ThreadWait');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { adoptSavedRows, resetListLookForTests } = await import('./listLook');
 const { machinesModel, machineProjectNames } = await import('./machines');
 const { setInboxAgents } = await import('./agentsList');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -188,19 +190,55 @@ test.skipIf(!hasDom)('never linked: no machine label, no away line, no greyed ro
   act(() => root?.unmount());
   host?.remove();
   host = null;
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [PROJECTS[0]] as never, machines: machinesModel([machine(SELF, 'Studio', 'online')]) })} />);
   expect(document.querySelector('[data-sidebar-section="agents"]')).toBeNull();
   expect(document.querySelector('[data-machine]')).toBeNull();
   expect(document.querySelector('[data-sidebar-section="projects"]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)("another machine's row says its machine once, on every shape and in every look; not in its own project's list", () => {
+  const clear = () => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = host = null;
+  };
+  const looks: InboxRowsOption[][] = [[], ['smallNames'], ['compact'], ['titleFirst'], ['titleFirst', 'hidePreview'], ['titleFirst', 'projectPicture'], ['titleFirst', 'hidePreview', 'projectPicture'], ['titleFirst', 'compact'], ['timeBelow'], ['titleFirst', 'timeBelow']];
+  const said = (id: string) => (document.querySelector(`[data-thread-id="${id}"]`)!.textContent!.match(/MacBook/g) ?? []).length;
+  const wrong: string[] = [];
+  for (const rows of looks)
+    for (const [shape, props] of [['wide', {}], ['narrow', { narrow: true }], ['phone', { phone: true }]] as const) {
+      act(() => adoptSavedRows(rows, 1));
+      list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [OWN, FAR], props);
+      if (said('msg_far') !== 1 || said('msg_own') !== 0) wrong.push(`${shape} ${rows.join('+')}: ${said('msg_far')}`);
+      clear();
+      list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [FAR], { ...props, filtered: true });
+      if (said('msg_far') !== 0) wrong.push(`${shape} ${rows.join('+')}, its project's list: ${said('msg_far')}`);
+      clear();
+    }
+  act(() => resetListLookForTests());
+  expect(wrong).toEqual([]);
+});
+
 test.skipIf(!hasDom)("another machine's row reads its machine beside its project; this machine's row with the same folder does not", () => {
   list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [OWN, FAR]);
   expect(label('msg_own')).toBe('billing-svc');
-  expect(label('msg_far')).toBe('billing-svc · MacBook');
+  expect(label('msg_far')).toBe('billing-svc');
+  const place = (id: string) => document.querySelector(`[data-thread-id="${id}"] .ib-place-name`)?.textContent;
+  expect([place('msg_own'), place('msg_far')]).toEqual([undefined, 'MacBook']);
   // Online: nothing greyed, no line.
   expect(document.querySelector('[data-away]')).toBeNull();
   expect(document.querySelector('[data-machine-away]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a Priority row says its machine beside its project, and not again in that project's own list", () => {
+  const info: PriorityInfo = { place: 1, tone: 'rest', lead: 'You added it', since: '2026-10-30T10:00:00.000Z', rest: null, why: null, added: true, blocks: [], blockedBy: [], above: null };
+  const sort = { epoch: 1, keep: null, by: () => '1', priority: new Map([['msg_far', info]]) };
+  const said = () => [document.querySelectorAll('[data-priority-place]').length, document.querySelector('[data-thread-id="msg_far"]')!.textContent!.includes('MacBook')];
+  const machines = [machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')];
+  list(machines, [FAR], { sort });
+  expect(said()).toEqual([1, true]);
+  list(machines, [FAR], { sort, filtered: true });
+  expect(said()).toEqual([1, false]);
 });
 
 test.skipIf(!hasDom)("Star is offered on another machine's row only when that machine takes stars from here; an older one's row has none", async () => {
@@ -224,13 +262,11 @@ test.skipIf(!hasDom)("Star is offered on another machine's row only when that ma
   expect(await offered('msg_old')).toEqual([]);
 });
 
-test.skipIf(!hasDom)("Add to Priority is offered on another machine's row only when that machine takes it from here; Remove on one in that machine's Priority", async () => {
+test.skipIf(!hasDom)("another machine's row offers Add to Priority only when that machine keeps the person's adds, and Remove from Priority when it takes one out", async () => {
   const OLD = `ibx_01K${'0'.repeat(22)}O`;
-  const inPriority = { ...row('msg_far', 'prj_far', MAC), priority: { person: true, at: '2026-11-12T10:00:00Z', ask: null } } as InboxListRow;
-  const plain = { ...row('msg_far2', 'prj_far', MAC), priority: null } as InboxListRow;
-  const old = { ...row('msg_old', 'prj_far', OLD), priority: null } as InboxListRow;
-  const own = { ...OWN, priority: null } as InboxListRow;
-  list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { marks: ['star', 'priority'] }), machine(OLD, 'Mini', 'online', { marks: ['star'] })], [own, inPriority, plain, old], { onRowAction: () => {} });
+  const [ranked, old] = [['msg_far', MAC], ['msg_old', OLD]].map(([id, on]) => ({ ...row(id!, 'prj_far', on), priority: null, ranked: true }) as InboxListRow);
+  const [plain, oldPlain] = [['msg_far2', MAC], ['msg_old2', OLD]].map(([id, on]) => ({ ...row(id!, 'prj_far', on), priority: null }) as InboxListRow);
+  list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { marks: ['star', 'priority', 'priority-add'] }), machine(OLD, 'Mini', 'online', { marks: ['star', 'priority'] })], [OWN, ranked!, plain!, old!, oldPlain!], { onRowAction: () => {} });
   const offered = async (id: string) => {
     await act(async () => {
       document.querySelector(`.ib-lbody [data-thread-id="${id}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 200 }));
@@ -238,15 +274,16 @@ test.skipIf(!hasDom)("Add to Priority is offered on another machine's row only w
     await settle();
     const menu = document.querySelector(`[data-row-menu="${id}"]`);
     expect(menu).not.toBeNull();
-    const found = ['priority-add', 'priority-remove'].filter((action) => menu!.querySelector(`[data-row-action="${action}"]`) !== null);
+    const found = [...menu!.querySelectorAll('[data-row-action^="priority-"]')].map((item) => item.textContent);
     act(() => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await settle();
     return found;
   };
-  expect(await offered('msg_own')).toEqual(['priority-add']);
-  expect(await offered('msg_far')).toEqual(['priority-remove']);
-  expect(await offered('msg_far2')).toEqual(['priority-add']);
-  expect(await offered('msg_old')).toEqual([]);
+  expect(await offered('msg_own')).toEqual([]);
+  expect(await offered('msg_far')).toEqual(['Remove from Priority']);
+  expect(await offered('msg_far2')).toEqual(['Add to Priority']);
+  expect(await offered('msg_old')).toEqual(['Remove from Priority']);
+  expect(await offered('msg_old2')).toEqual([]);
 });
 
 test.skipIf(!hasDom)("an asleep machine's rows are greyed under one line saying since when; the menu offers Hide offline machines", async () => {
@@ -331,7 +368,7 @@ test.skipIf(!hasDom)("the sidebar's Agents names the machines before Projects, t
   const picked: string[] = [];
   const model = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'offline')]);
   agentsOnBoth();
-  mount(<Sidebar {...sidebarProps({ machines: model, machineCounts: new Map([[SELF, 1], [MAC, 2]]), onMachine: (id) => picked.push(id) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [PROJECTS[0]] as never, machines: model, machineCounts: new Map([[SELF, 1], [MAC, 2]]), onMachine: (id) => picked.push(id) })} />);
   const headers = [...document.querySelectorAll('[data-sidebar-section]')].map((h) => h.getAttribute('data-sidebar-section'));
   expect(headers.indexOf('agents')).toBeGreaterThanOrEqual(0);
   expect(headers.indexOf('agents')).toBeLessThan(headers.indexOf('projects'));
@@ -809,11 +846,12 @@ async function boardTagsDialog(tags: ListTag[], machines: MachineView[]) {
     const id = url.split('/').at(-1)!;
     return Response.json({ initiative: id === 'initiatives' ? tagRecord('ini_s_new', String(body.name)) : { ...tagRecord(id, 'x'), deleted_at: body.op === 'delete' ? SINCE : null } });
   }) as typeof fetch;
-  mount(<InitiativesDialog initiatives={tags} across={tagsAcross(tags, machinesModel(machines))} start="edit" phone={false} onClose={noop} onChanged={noop} />);
+  const toast = (await import('./toastWindow.fixtures')).toastWindow();
+  mount(<InitiativesDialog initiatives={tags} across={tagsAcross(tags, machinesModel(machines))} start="edit" phone={false} onClose={noop} onChanged={noop} onToast={toast.onToast} />);
   await settle();
   return {
     writes,
-    restore: () => void (globalThis.fetch = before),
+    restore: () => (toast.stop(), void (globalThis.fetch = before)),
     dialog: () => document.querySelector<HTMLElement>('[data-dialog="initiatives"]')!,
   };
 }
@@ -832,7 +870,7 @@ test.skipIf(!hasDom)("the Board's Tags dialog: a tag only the other machine hold
     await settle();
     expect(drawn.writes).toEqual(['/api/inbox/initiatives/ini_s_rel delete', `/api/inbox/m/${MAC}/initiatives/ini_m_rel delete`]);
     drawn.writes.length = 0;
-    await act(async () => dialog.querySelector<HTMLElement>('.ib-toast [data-toast-undo]')!.click());
+    await act(async () => dialog.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!.click());
     await settle();
     expect(drawn.writes).toEqual(['/api/inbox/initiatives/ini_s_rel restore', `/api/inbox/m/${MAC}/initiatives/ini_m_rel restore`]);
 

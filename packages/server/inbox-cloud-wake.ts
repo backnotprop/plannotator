@@ -1,4 +1,5 @@
 
+import { inboxLateLine } from "@plannotator/shared/inbox/late-words";
 import {
   INBOX_CLOUD_WAKE_GAP_MS,
   inboxCloudAnswer,
@@ -9,11 +10,12 @@ import {
   type InboxCloudWake,
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
-import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
-import { coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
+import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { agentCommandNotice, assistantRelayBody, assistantRelayNotice, coordinatorAnswerNotice, coordinatorMadeByNotice, coordinatorPlanNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
+import { doneNoticeOf } from "./inbox-done-route";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
 
 const RETRY_FIRST_MS = 30_000;
@@ -21,13 +23,20 @@ const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
 
 /**
- * A coordinator's start, send or tell (experimental `coordinator`): the notice a local agent's wake leads with
+ * A coordinator's start, send, tell, answer or plan (experimental `coordinator`): the notice a local agent's wake leads with
  * (coordinator-words.ts, its agent named from its host as there), so the words never read as the person's. Null: not one.
  */
 function coordinatorNoticeOf(item: InboxMessage): string | null {
   const note = item.coordinator_note;
-  if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell") return null;
+  // The person's assistant passing their words on (inbox-assistant-relay.ts): its own notice, by the pairing's name.
+  if (note?.kind === "assistant") return assistantRelayNotice(note.name || "an assistant");
+  if (note?.kind === "made") return coordinatorMadeByNotice(note.name || "an agent");
+  if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell" && note?.kind !== "answer" && note?.kind !== "plan") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
+  // Another agent's start or words by command (inbox-agent-command.ts): its own notice, never a coordinator's.
+  if (note.agent && (note.kind === "start" || note.kind === "send" || note.kind === "tell")) return agentCommandNotice(host);
+  if (note.kind === "answer") return coordinatorAnswerNotice(host);
+  if (note.kind === "plan") return coordinatorPlanNotice(host);
   // A new thread to an agent already running (`send`) is not a session the coordinator started: the tell notice.
   return note.kind === "start" ? coordinatorStartNotice(host) : coordinatorTellNotice(host);
 }
@@ -42,7 +51,8 @@ export interface InboxCloudWaker {
 export function createInboxCloudWake(options: {
   store: InboxStore;
   agents: InboxCloudAgents;
-  pin: (session: string, root: string | null, name: string, host?: string) => void;
+  /** `unlisted`: an own start's agent (`InboxCloudAgent.started`), live for its one thread, never offered to pick. */
+  pin: (session: string, root: string | null, name: string, host?: string, unlisted?: boolean) => void;
   threadUrl: (threadId: string) => string;
   now?: () => number;
   fetch?: typeof fetch;
@@ -50,6 +60,8 @@ export function createInboxCloudWake(options: {
   gapMs?: number;
   retryMs?: number;
   log?: (line: string) => void;
+  /** The person's rules after their lead for a cloud session, or "": on every wake, as each run starts fresh (inbox-rules-told.ts). */
+  rules?: (session: string) => string;
 }): InboxCloudWaker {
   const { store, agents } = options;
   const now = options.now ?? Date.now;
@@ -58,6 +70,8 @@ export function createInboxCloudWake(options: {
   let stopped = false;
   let first = true;
   const pinned = new Map<string, string>();
+  /** The pinned agents an own start made: when one goes, its thread's run line says so, never "Not sent: … was removed." */
+  const started = new Set<string>();
   const lastWake = new Map<string, number>();
   const backoff = new Map<string, number>();
   const limitedUntil = new Map<string, number>();
@@ -70,13 +84,15 @@ export function createInboxCloudWake(options: {
     const seen = new Set<string>();
     for (const agent of list) {
       seen.add(agent.session);
-      options.pin(agent.session, agents.homeRoot(agent), agent.name, inboxCloudHostOf(agent.preset));
+      options.pin(agent.session, agents.homeRoot(agent), agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
       pinned.set(agent.session, agent.name);
+      if (agent.started) started.add(agent.session);
     }
     for (const session of [...pinned.keys()]) {
       if (seen.has(session)) continue;
       options.pin(session, null, "");
       pinned.delete(session);
+      started.delete(session);
     }
   };
 
@@ -120,13 +136,17 @@ export function createInboxCloudWake(options: {
   };
 
   // Where the person wrote it, when away from this computer (inbox-sent-from.ts): the one line under their words.
-  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them.
-  const wakeItem = (item: InboxMessage): InboxCloudWakeItem => {
+  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them. Done's note too.
+  const wakeItem = (item: InboxMessage, session: string): InboxCloudWakeItem => {
     const from = inboxSentFromLine(item);
-    const notice = swarmNoticeOf(store, item);
-    const body = from ? `${item.body}\n\n${from}` : item.body;
+    const notice = swarmNoticeOf(store, item) ?? doneNoticeOf(store, item);
+    const relayed = item.coordinator_note?.kind === "assistant";
+    // The assistant's words between their fence lines (coordinator-words.ts), as every connection hands them.
+    const words = relayed ? assistantRelayBody(item.body, item.id) : item.body;
+    const body = from ? `${words}\n\n${from}` : words;
     const coordinator = coordinatorNoticeOf(item);
-    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}) };
+    const late = item.ack_of || item.tidy || item.sent_again_to === session ? null : inboxLateLine(item.created_at, now());
+    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(late ? { late } : {}), ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
   };
 
   const wakeThread = async (agent: InboxCloudWakeAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
@@ -139,11 +159,16 @@ export function createInboxCloudWake(options: {
     lastWake.set(slot, at);
     for (const item of items) setWake(item, agent.session, { state: "sending", name: agent.name, preset: agent.preset, at: iso(at) });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
+    const rules = options.rules?.(agent.session) ?? "";
     const body = inboxCloudWakeBody(agent.preset, {
       name: agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
-      items: items.map(wakeItem),
+      items: items.map((item, i) => {
+        const one = wakeItem(item, agent.session);
+        return i === items.length - 1 ? { ...one, body: store.withStepNotice(item, agent.session, one.body) } : one;
+      }),
       open: { questions: context.open_questions, actions: context.open_actions },
+      ...(rules ? { rules } : {}),
     });
     const sent = await postCloudWebhook(agent, body, { fetch: options.fetch, timeoutMs: options.timeoutMs });
     const done = now();
@@ -220,7 +245,7 @@ export function createInboxCloudWake(options: {
       // The note that a session's questions moved never starts a run: it is for a session that comes on its own. Nor do
       // Ship's stop and closed lines (`ship_note` `stop`): a run started only to be told to stop would act on the PR.
       // Ship's update note (`watch`) wakes a shipping cloud agent as any reply would.
-      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && !inboxCloudWakeSettled(wakeNow(item)));
+      const open = all.filter((item) => !item.moved_note && item.ship_note?.kind !== "stop" && item.ship_note?.kind !== "done" && !inboxCloudWakeSettled(wakeNow(item)));
       const byThread = new Map<string, InboxMessage[]>();
       for (const item of open) (byThread.get(item.thread_id) ?? byThread.set(item.thread_id, []).get(item.thread_id)!).push(item);
       for (const [threadId, items] of byThread) {
@@ -278,7 +303,7 @@ export function createInboxCloudWake(options: {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
     // An agent's words in a ghost thread (Swarm) wake the members they tag, as a person's do.
-    if (message.author.kind !== "person" && !store.isGhostSay(message)) return;
+    if (!isPersonAuthor(message.author) && !store.isGhostSay(message)) return;
     if (queued) return;
     queued = true;
     setTimeout(() => {
@@ -294,7 +319,7 @@ export function createInboxCloudWake(options: {
     status: (session) => (!isInboxCloudSession(session) ? null : agents.agent(session) ? "alive" : "dead"),
     agentsChanged: (list) => {
       const paired = new Set(list.map((agent) => agent.session));
-      const gone = new Set([...pinned.keys()].filter((session) => !paired.has(session)));
+      const gone = new Set([...pinned.keys()].filter((session) => !paired.has(session) && !started.has(session)));
       if (gone.size > 0) {
         for (const [session, items] of store.pendingRepliesFor(gone, { tags: true })) {
           for (const item of items) {

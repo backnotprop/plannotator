@@ -27,8 +27,9 @@ import { constants, lstatSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
-import { INBOX_UPLOAD_MAX_BYTES, isInboxTextKind, type InboxAttachment, type InboxInlineImage, type InboxMessageWire } from "@plannotator/core/inbox-types";
+import { INBOX_UPLOAD_MAX_BYTES, isInboxTextKind, type InboxAttachment, type InboxInlineImage, type InboxMessageWire, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing";
+import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { openInboxAttachmentVersion } from "@plannotator/shared/inbox/attachments";
 import { inboxMarkupsDir, isInboxMarkupName } from "@plannotator/shared/inbox/markups";
 import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
@@ -71,7 +72,7 @@ const refuse = (code: string, message: string) => new InboxError(code, message);
 
 /** The drawings a person's message names in its words (`<markups>/<sha256>.png`), by file name, in order, once each. */
 export function inboxDrawingsNamed(inboxDirPath: string, message: Pick<InboxMessageWire, "author" | "body">): string[] {
-  if (message.author.kind !== "person" || typeof message.body !== "string") return [];
+  if (!isPersonAuthor(message.author) || typeof message.body !== "string") return [];
   const prefix = `${inboxMarkupsDir(inboxDirPath)}${sep}`;
   const names: string[] = [];
   for (let at = message.body.indexOf(prefix); at >= 0; at = message.body.indexOf(prefix, at + prefix.length)) {
@@ -87,12 +88,12 @@ export function inboxDrawingsNamed(inboxDirPath: string, message: Pick<InboxMess
  * attachments, and their drawings are named by the markups folder, so neither is one of these.
  */
 export function inboxPersonDiskPicture(inboxDirPath: string, message: Pick<InboxMessageWire, "author">, image: InboxInlineImage): boolean {
-  return message.author.kind === "person" && !inboxPictureFromUpload(inboxDirPath, image);
+  return isPersonAuthor(message.author) && !inboxPictureFromUpload(inboxDirPath, image);
 }
 
 /** A message as a paired cloud agent reads it: without its person's pictures read from disk (`inboxPersonDiskPicture`). */
 export function inboxCloudReadMessage<M extends Pick<InboxMessageWire, "author" | "inline_images">>(inboxDirPath: string, message: M): M {
-  if (message.author.kind !== "person" || !message.inline_images?.length) return message;
+  if (!isPersonAuthor(message.author) || !message.inline_images?.length) return message;
   return { ...message, inline_images: message.inline_images.filter((image) => !inboxPersonDiskPicture(inboxDirPath, message, image)) };
 }
 
@@ -182,6 +183,9 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
   if (isDotenvFileName(hit.name)) throw refuse("attachment_refused", `${hit.name}: the Inbox does not hand out a .env file.`);
   const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
   if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
+  const trash = "record" in hit.source ? inboxFileTrashState(store, message.thread_id, hit.file) : null;
+  if (trash === "removed") throw refuse("attachment_removed", `${hit.name} was removed from the trash.`);
+  if (trash === "trashed") throw refuse("attachment_in_trash", `${hit.name} is in the trash: the person put it there.`);
   const opened = await openSource(store.dir, hit.source);
   if (opened.size > INBOX_UPLOAD_MAX_BYTES) {
     await opened.handle.close().catch(() => {});

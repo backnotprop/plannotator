@@ -265,6 +265,20 @@ describe("Bun port range binding", () => {
 });
 
 describe("Bun non-range port compatibility", () => {
+  test("a busy preferred port falls back to a random local port", async () => {
+    clearEnv();
+    const { start, servers } = await occupyConsecutivePorts(1);
+    let server: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      server = await startBunServerOnAvailablePort(startTestBunServer, start);
+      expect(server.port).toBeGreaterThan(0);
+      expect(server.port).not.toBe(start);
+    } finally {
+      server?.stop(true);
+      await closeServer(servers[0]);
+    }
+  });
+
   test("an occupied fixed port preserves the existing retry error", async () => {
     clearEnv();
     const { start, servers } = await occupyConsecutivePorts(1);

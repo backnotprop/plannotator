@@ -160,12 +160,12 @@ function useCloneTarget(at: string | null, url: string | null, machineId: string
 }
 
 /** A row's words, for its label and for VoiceOver (G1: the full name, then its place). */
-function rowAria(row: FolderRow): string {
+function rowAria(row: FolderRow, adds: boolean): string {
   switch (row.kind) {
     case 'start':
-      return `Start in ${row.name}, ${row.path}`;
+      return `${adds ? 'Add' : 'Start in'} ${row.name}, ${row.path}`;
     case 'create':
-      return `Create ${row.name} and start, a new folder at ${row.path}`;
+      return `Create ${row.name} and ${adds ? 'add it' : 'start'}, a new folder at ${row.path}`;
     case 'fix':
       return `Go to ${row.path.replace(/\/$/, '')}, the path with ${row.name} in place of ${row.from}`;
     case 'noaccess':
@@ -190,7 +190,10 @@ export function HomeFolderBrowser({
   onTyped,
   clone = null,
   onGitUrl,
+  adds = false,
 }: {
+  /** The folder is added to what is ticked (FolderMenu `ticks`), not started in: the rows say Add. */
+  adds?: boolean;
   machine: HomeFolderMachine;
   /**
    * The folder picked, as the server takes it (`~/code/billing-api`), its own name, and what the Send does there:
@@ -473,13 +476,13 @@ export function HomeFolderBrowser({
       case 'start':
         return (
           <>
-            Start in <b>{row.name}</b>
+            {adds ? 'Add' : 'Start in'} <b>{row.name}</b>
           </>
         );
       case 'create':
         return (
           <>
-            Create <b>{row.name}</b> and start
+            Create <b>{row.name}</b> and {adds ? 'add it' : 'start'}
           </>
         );
       case 'fix':
@@ -593,7 +596,7 @@ export function HomeFolderBrowser({
               role="option"
               aria-selected={i === at}
               aria-disabled={row.kind === 'noaccess' ? 'true' : undefined}
-              aria-label={rowAria(row)}
+              aria-label={rowAria(row, adds)}
               className={`ib-cp-opt ib-cp-fopt${lead(row) ? ' ib-hfb-start' : ''}${(row.kind === 'create' || row.kind === 'cloneInto') && row.quiet ? ' ib-hfb-quiet' : ''}${row.kind === 'noaccess' ? ' ib-hfb-noaccess' : ''}${twoLine(row) ? ' ib-hfb-two' : ''}${i === at ? ' ib-hl' : ''}`}
               data-home-folder-row={row.kind}
               data-home-folder-start={row.kind === 'start' ? row.path : undefined}

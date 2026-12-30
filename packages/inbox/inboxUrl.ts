@@ -29,6 +29,17 @@ const local = new Set<string>();
  */
 const contested = new Set<string>();
 
+/**
+ * List rows whose ids were learned already. Learning only adds, so a row the next list brings unchanged (the same
+ * object) has nothing to say again, until this Inbox has another id: that decides which rows are its own.
+ */
+let learned = new WeakSet<object>();
+
+/** The rows not learned yet, taken as learned from here on. */
+export function rowsToLearn<R extends object>(rows: readonly R[]): R[] {
+  return rows.filter((row) => !learned.has(row) && learned.add(row));
+}
+
 const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** What the merged list last said of each linked machine: its name, the marks it takes, and whether it can reach this Inbox. */
@@ -126,7 +137,10 @@ export function linkedMachinesWith(mark: string): string[] {
 
 /** This Inbox's id, as the merged list names it, and (when the list carries them) every linked machine's facts. */
 export function setSelfMachine(id: string | null | undefined, machines?: Parameters<typeof setLinkedMachines>[0]): void {
-  if (typeof id === 'string' && MACHINE_ID.test(id)) selfMachine = id;
+  if (typeof id === 'string' && MACHINE_ID.test(id) && id !== selfMachine) {
+    selfMachine = id;
+    learned = new WeakSet();
+  }
   setLinkedMachines(machines);
 }
 
@@ -204,6 +218,11 @@ export function rememberLocal(ids: Iterable<string>): void {
   }
 }
 
+/** Side chat belongs only to a confirmed local thread. An unseen id may still be on a linked machine. */
+export function isKnownLocal(id: string): boolean {
+  return local.has(id);
+}
+
 /** The machine that owns `id`, or null for this Inbox (and for a contested id, which `isContested` tells). */
 export function machineOf(id: string | null | undefined): string | null {
   return (id && owners.get(id)) ?? null;
@@ -228,6 +247,7 @@ export function resetMachineRoutes(): void {
   owners.clear();
   local.clear();
   contested.clear();
+  learned = new WeakSet();
 }
 
 /**
@@ -243,6 +263,11 @@ export function inboxUrl(path: string, query?: string, machine?: string | null):
 
 /** `/threads/<id><rest>` on the machine that owns the thread. */
 export const threadUrl = (threadId: string, rest = '', query?: string) => inboxUrl(`/threads/${encodeURIComponent(threadId)}${rest}`, query, machineOf(threadId));
+/** A link opened before the list named its owner: resolve and read in one request. */
+export function threadReadUrl(id: string): string {
+  return threadUrl(id, '', !isKnownLocal(id) && !machineOf(id) ? 'machines=1' : undefined);
+}
+
 /** `/messages/<id><rest>` on the machine that owns the message. */
 export const messageUrl = (messageId: string, rest = '', query?: string) => inboxUrl(`/messages/${encodeURIComponent(messageId)}${rest}`, query, machineOf(messageId));
 /** `/attachments/<id><rest>` on the machine that owns the file. */

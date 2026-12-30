@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, YELLOW_FAVICON_PNG_BYTES } from "../core/favicon";
+import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "../core/favicon";
 import { saveConfig } from "./config";
 import { packApp } from "../shared/packed-app";
 // Use a distinct module key so unrelated mock.module() tests cannot replace
@@ -221,8 +221,7 @@ async function startOnRandomLocalPort(
 describe("API route 404 guards", () => {
   beforeAll(() => {
     archivePath = mkdtempSync(join(tmpdir(), "plannotator-api-404-"));
-    // /favicon.png now answers from the persisted favicon style, so this suite
-    // reads config.json. Point it at a temp dir: it must never depend on (or
+    // Point config.json at a temp dir: this suite must never depend on (or
     // touch) the real ~/.plannotator of whoever runs the tests.
     dataDirPath = mkdtempSync(join(tmpdir(), "plannotator-api-404-data-"));
     savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
@@ -268,40 +267,24 @@ describe("API route 404 guards", () => {
         const faviconResponse = await fetch(`${server.url}/favicon.png`);
         expect(faviconResponse.status).toBe(200);
         expect(faviconResponse.headers.get("content-type")).toBe("image/png");
-        // Was `public, max-age=86400`. One URL has three possible bodies
-        // (the style is a live preference), so a day-long cache would re-paint
-        // the previous icon on the next session after a switch.
+        // Not cached, so a browser holding an older release's icon picks up
+        // this one at the next load.
         expect(faviconResponse.headers.get("cache-control")).toBe("no-cache");
         expect(new Uint8Array(await faviconResponse.arrayBuffer())).toEqual(
           FAVICON_PNG_BYTES,
         );
 
-        // /favicon.ico, what the entry HTML links: Glass's multi-size .ico on Bun and Pi alike.
+        // /favicon.ico, what the entry HTML links: the multi-size .ico on Bun and Pi alike.
         const icoResponse = await fetch(`${server.url}/favicon.ico`);
         expect(icoResponse.status).toBe(200);
         expect(icoResponse.headers.get("content-type")).toBe("image/x-icon");
         expect(icoResponse.headers.get("cache-control")).toBe("no-cache");
         expect(new Uint8Array(await icoResponse.arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
 
-        // Cross-runtime parity for the other styles: Bun and Pi must agree on
-        // both the bytes and the content type, since the entry HTML's
-        // <link rel="icon"> declares no type of its own.
-        // Face has no .ico: /favicon.ico answers its PNG. A 'classic' left by
-        // 0.28.57 (the removed P) answers the default, Glass, on both URLs.
-        for (const [style, png, ico, icoType] of [
-          ["yellow", YELLOW_FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, "image/x-icon"],
-          ["totman", FACE_FAVICON_PNG_BYTES, FACE_FAVICON_PNG_BYTES, "image/png"],
-          ["classic", FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, "image/x-icon"],
-        ] as const) {
-          saveConfig({ favicon: style as never });
-          const styleResponse = await fetch(`${server.url}/favicon.png`);
-          expect(styleResponse.status).toBe(200);
-          expect(styleResponse.headers.get("content-type")).toBe("image/png");
-          expect(new Uint8Array(await styleResponse.arrayBuffer())).toEqual(png);
-          const styleIco = await fetch(`${server.url}/favicon.ico`);
-          expect(styleIco.headers.get("content-type")).toBe(icoType);
-          expect(new Uint8Array(await styleIco.arrayBuffer())).toEqual(ico);
-        }
+        // A style an older release saved changes nothing, in Bun and Pi alike.
+        saveConfig({ favicon: "totman" as never });
+        expect(new Uint8Array(await (await fetch(`${server.url}/favicon.png`)).arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+        expect(new Uint8Array(await (await fetch(`${server.url}/favicon.ico`)).arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
 
         const spaResponse = await fetch(`${server.url}/some/random/path`);
         expect(spaResponse.status).toBe(200);

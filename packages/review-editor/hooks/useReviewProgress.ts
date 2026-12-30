@@ -14,6 +14,13 @@ type ProgressStatus = 'loading' | 'ready' | 'unsupported' | 'error';
 const PROGRESS_TIMEOUT_MS = 5000;
 /** The server refuses more than 5000 changes per POST; stay well under it. */
 const MAX_CHANGES_PER_REQUEST = 1000;
+/** keepalive lets a save already sent survive the tab closing, but browsers
+ * cap the bodies of all keepalive requests a page has in flight at 64 KiB
+ * together, and Chromium refuses a larger one before sending it (#4863). Only
+ * a body this small goes with keepalive; this hook sends one request at a
+ * time, and half the cap leaves room for the page's other keepalive users. */
+const KEEPALIVE_MAX_BYTES = 32 * 1024;
+const encoder = new TextEncoder();
 
 /** Persist explicit mutations, never hydrated state. Requests are serialized so
  * a quick check/uncheck cannot arrive in reverse order. Each captures its own
@@ -63,6 +70,8 @@ export function useReviewProgress({
     for (let start = 0; start < changes.length; start += MAX_CHANGES_PER_REQUEST) {
       const chunk = changes.slice(start, start + MAX_CHANGES_PER_REQUEST);
       const body = JSON.stringify({ key: data.key, changes: chunk });
+      // UTF-8 bytes, which the cap counts: paths can be non-ASCII.
+      const keepalive = encoder.encode(body).byteLength <= KEEPALIVE_MAX_BYTES;
       const settle = () => {
         for (const { path } of chunk) {
           if (target.pending.get(path) === edits.get(path)) target.pending.delete(path);
@@ -70,7 +79,7 @@ export function useReviewProgress({
       };
       writes.current = writes.current.then(async () => {
         const response = await fetch(url, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true,
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive,
           signal: AbortSignal.timeout(PROGRESS_TIMEOUT_MS),
         });
         if (response.status === 400) {

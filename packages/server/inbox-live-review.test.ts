@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -149,6 +149,21 @@ test("the living review opens again from its thread: the review starts in its fo
   expect(await response.json()).toEqual({ url: "http://localhost:51234" });
   const seen = JSON.parse(readFileSync(join(stubDir, "seen.json"), "utf8"));
   expect(seen).toEqual({ args: ["review"], cwd: w.project, thread: sent.thread!.id, key: "branch:fix/charge", skip: "1" });
+});
+
+test("a patch review's thread does not open again from the Inbox: it says how to reopen it and starts nothing", async () => {
+  const stubDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-live-review-stub-")));
+  roots.push(stubDir);
+  const stub = join(stubDir, "review-stub.ts");
+  writeFileSync(stub, `require("node:fs").writeFileSync(${JSON.stringify(join(stubDir, "started"))}, "1");`);
+  const w = await world({ liveReviewCommand: [process.execPath, stub] });
+  const sent = await w.send({ review: { key: "patch:users/me/fix", title: "fix" }, to: { host: "pi", session: "ses-pi" }, comments: [{ anchor: anchor(4, "x"), words: "Rename." }], idempotency_key: "k1" });
+  const response = await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/review-threads/${sent.thread!.id}/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: w.server.serverSession }) });
+  expect(response.ok).toBe(false);
+  const body = (await response.json()) as { code?: string; error?: string };
+  expect(body.code).toBe("review_unavailable");
+  expect(body.error).toContain("--patch-file");
+  expect(existsSync(join(stubDir, "started"))).toBe(false);
 });
 
 test("Take back: a comment not yet with its agent comes back, a review sent all at once comes back whole, a delivered one stays", async () => {

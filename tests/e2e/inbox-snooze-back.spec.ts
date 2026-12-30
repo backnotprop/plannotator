@@ -24,7 +24,7 @@
 
 import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -132,16 +132,15 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-async function quietBand(page: Page): Promise<void> {
-  const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-  if ((await quiet.count()) && (await quiet.getAttribute('aria-expanded')) === 'false') await quiet.click();
-}
-
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   mkdirSync(shots, { recursive: true });
   const root = inboxScratch('plannotator-inbox-snooze-back-e2e-');
   const dataDir = join(root, 'data');
+  // A release build shows the one-time list and voice dialogs once the list has five threads: over the rows this file clicks.
+  const shownAt = '2026-10-01T10:00:00.000Z';
+  const config = join(dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxListIntro: { shownAt, version: 2 }, inboxVoiceIntro: { shownAt } }));
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
     HOME: root,
@@ -198,7 +197,6 @@ test('closed at the return, with news: the divider says it, above the first new 
   await shot(page, 'closed-news');
   // Gone on leaving: the next visit is an ordinary one.
   await close(page);
-  await quietBand(page);
   await open(page, t.id);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
   await expect(line(page)).toHaveCount(0);
@@ -293,7 +291,6 @@ test('open at the return, in front: it appears at once, the row settles, and the
   await expect(line(page)).toHaveText(WORDS);
   await shot(page, 'open-front');
   await close(page);
-  await quietBand(page);
   await open(page, t.id);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
   await expect(line(page)).toHaveCount(0);
@@ -495,7 +492,16 @@ test('a held message with room for the back line below it: the whole message and
   await pickUnsent(t);
   await openBack(page, t);
   await expect(line(page)).toBeInViewport();
-  await expect(page.locator(`[data-message-article="${t.root}"]`)).toBeInViewport({ ratio: 1 });
+  // The whole message: no more than a fraction of a pixel past the thread's view at either end (a layout position
+  // can be fractional, a scroll offset is whole; a clipped line of text is several pixels).
+  const past = await page.evaluate((id) => {
+    const article = document.querySelector<HTMLElement>(`[data-message-article="${id}"]`)!;
+    const view = article.closest<HTMLElement>('.ib-pbody')!.getBoundingClientRect();
+    const box = article.getBoundingClientRect();
+    return { top: view.top - box.top, bottom: box.bottom - view.bottom };
+  }, t.root);
+  expect(past.top, `the message's top is ${past.top} px above the view`).toBeLessThan(1);
+  expect(past.bottom, `the message's foot is ${past.bottom} px below the view`).toBeLessThan(1);
   await shot(page, 'held-pick-with-room');
   await close(page);
 });
@@ -509,19 +515,23 @@ test('no snooze: "New since you looked" still opens at the top of the message ab
     await page.goto(`${world.url}/#thread=${t.id}`);
     const divider = page.locator('[data-new-divider]');
     await expect(divider).toHaveText('New since you looked');
-    const { scrollTop, wanted } = await divider.evaluate((el) => ({ scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: (el.previousElementSibling as HTMLElement).offsetTop - 6 }));
+    // Just past the top line of the message above (threadPlace.ts landingTop): that line stays out of view under the bar.
+    const { scrollTop, wanted } = await divider.evaluate((el) => {
+      const above = el.previousElementSibling as HTMLElement;
+      return { scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: above.offsetTop + above.clientTop };
+    });
     expect(Math.abs(scrollTop - wanted)).toBeLessThanOrEqual(1);
     await close(page);
   }
 });
 
-test('New message open over the thread at the return: the look waits until it closes', async () => {
+test('New thread open over the thread at the return: the look waits until it closes', async () => {
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await page.goto(`${world.url}/#thread=${t.id}`);
   await expect(page.locator('section.ib-pane')).toBeVisible();
   await snooze(t.id, 3000);
-  await page.getByRole('button', { name: 'New message' }).click();
+  await page.getByRole('button', { name: 'New thread' }).click();
   await expect(page.locator('[data-snooze-line]')).toBeVisible();
   await expect.poll(async () => Boolean((await storeRow(t.id)).snooze_back), { timeout: 20_000 }).toBe(true);
   await expect(line(page)).toHaveCount(1, { timeout: 20_000 });
@@ -593,10 +603,10 @@ test('a phone in WebKit: on screen when the thread opens, with news, the agent l
   }
 });
 
-test('open at the return on a phone in WebKit, reading further down: the words under the eye do not move', async () => {
+for (const wide of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, reading further down: the words under the eye do not move`, async () => {
   test.setTimeout(120_000);
   const browser = await webkit.launch({ args: [] });
-  const context = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
+  const context = await browser.newContext({ ...(wide ? { viewport: { width: 1440, height: 700 } } : devices['iPhone 15']), colorScheme: 'light' });
   const phone = await context.newPage();
   try {
     const t = await thread(['The rollout plan is ready.', LONG]);
@@ -620,7 +630,7 @@ test('an agent archives a snoozed thread and the time passes: no stale "Snoozed 
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   await page.goto(`${world.url}/#thread=${t.id}`);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
@@ -637,7 +647,7 @@ test('an agent archives a snoozed thread, the time passes, the person unarchives
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: false })).status).toBe(200);
   expect((await storeRow(t.id)).snooze_back).toBeFalsy();
@@ -645,4 +655,40 @@ test('an agent archives a snoozed thread, the time passes, the person unarchives
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
   await expect(line(page)).toHaveCount(0);
   await close(page);
+});
+
+for (const wide of [false, true]) for (const alone of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, scrolled by hand to the middle of ${alone ? 'the only message' : 'a message'}: its words do not move`, async () => {
+  test.setTimeout(120_000);
+  const browser = await webkit.launch({ args: [] });
+  const context = await browser.newContext({ ...(wide ? { viewport: { width: 1440, height: 700 } } : devices['iPhone 15']), colorScheme: 'light' });
+  const page = await context.newPage();
+  try {
+    const t = await thread(alone ? [LONG] : ['The rollout plan is ready.', LONG]);
+    await page.goto(`${world.url}/#thread=${t.id}`);
+    await expect(page.locator('section.ib-pane')).toBeVisible();
+    await snooze(t.id, 6000);
+    await expect(page.locator('[data-snooze-line]')).toBeVisible();
+    const body = page.locator('section.ib-pane .ib-pbody');
+    const goal = await body.evaluate((b) => Math.round((b.scrollHeight - b.clientHeight) / 2));
+    if (wide) {
+      await body.hover();
+      for (let left = goal; left > 0; left -= 120) await page.mouse.wheel(0, Math.min(120, left));
+    } else
+      await body.evaluate(async (b, to) => {
+        b.dispatchEvent(new Event('touchstart', { bubbles: true }));
+        while (b.scrollTop < to - 1) {
+          b.scrollTop += Math.min(30, to - b.scrollTop);
+          await new Promise((done) => requestAnimationFrame(done));
+        }
+      }, goal);
+    await page.waitForTimeout(600);
+    const bottom = () => page.locator(`[data-message-article="${t.last}"]`).evaluate((m) => m.getBoundingClientRect().bottom);
+    const before = await bottom();
+    await expect(page.locator('[data-snooze-line]'), 'still snoozed when measured').toHaveCount(1);
+    await expect(line(page)).toHaveText(WORDS, { timeout: 20_000 });
+    await page.waitForTimeout(500);
+    expect(Math.abs((await bottom()) - before)).toBeLessThanOrEqual(2);
+  } finally {
+    await browser.close();
+  }
 });

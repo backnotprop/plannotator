@@ -20,6 +20,8 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { DEAD_RELAY } from "../../tests/helpers/relay-pin-scan";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

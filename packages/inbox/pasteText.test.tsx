@@ -27,11 +27,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxMessage } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -39,7 +40,6 @@ const { ComposeFileTiles } = (hasDom ? await import('./compose/ComposeFiles') : 
 /** The update control's restart guard: what a restart would lose (null: nothing). */
 const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof import('./unsent');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const PASTED = /^pasted-text-\d{4}-\d\d-\d\d-\d{4}(-\d+)?\.txt$/;
 /** A 40 KB log: over the 32 KB line, so it becomes a tile. */
 const LOG = Array.from({ length: 800 }, (_, i) => `2026-11-01T21:10:${String(i % 60).padStart(2, '0')}Z worker retry ${i} charged`).join('\n') + '\n';
@@ -536,15 +536,13 @@ test.skipIf(!hasDom)('a reply too long for a draft says so above the box and is 
 }, 30_000);
 
 test.skipIf(!hasDom)("New message: a draft too long to keep says so plainly, never the Inbox's field words", async () => {
-  // No agent is live in this world's project, so the dialog offers Save draft.
   const el = await renderApp();
   act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
   await until(() => !!dialog()?.querySelector('[data-compose-to]:not([data-loading])'), 'the sessions read');
   const text = dialog().querySelector('textarea') as HTMLTextAreaElement;
   type(text, 'd'.repeat(1_000_001));
-  await until(() => !!dialog().querySelector('[data-compose-save]'), 'Save draft');
-  act(() => (dialog().querySelector('[data-compose-save]') as HTMLButtonElement).click());
+  act(() => void dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await until(() => !!dialog().querySelector('[data-compose-error]'), 'the error');
   const said = dialog().querySelector('[data-compose-error]')!.textContent!;
   expect(said).toContain('1,000,000');

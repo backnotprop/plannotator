@@ -107,12 +107,25 @@ export interface InboxAttachment {
   sent_mtime: string;
   /** The sniffed content type of the sent bytes (images: `image/png`, ...; PDF: `application/pdf`; video: `video/mp4`, `video/quicktime`, `video/webm`; audio: `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/aac`, `audio/webm`). Added with the image and pdf kinds. */
   media_type?: string;
-  /** An image's size in pixels, from its header, when it parses; a video's first video track (MP4/MOV only). */
+  /** An image's size in pixels, from its header, when it parses; a video's first video track, as it is drawn. */
   width?: number;
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */
   duration_ms?: number;
+  /**
+   * The agent asked the person to approve this file (send_message's `approval`): Approve and Send Feedback in its
+   * header, and the thread waits on the person until a verdict, a Mark read, the archive or a newer version. One per
+   * message. Absent on every other attachment. Additive.
+   */
+  needs_approval?: true;
 }
+
+/**
+ * Where a file the agent asked to approve stands (`InboxAttachment.needs_approval`), as the window reads it:
+ * `waiting` (no verdict yet), `approved` (the person approved these bytes), `approved_earlier` (the person approved
+ * an earlier version: the file changed since, or the agent sent a newer one). Absent: not asked, or no longer asked.
+ */
+export type InboxAttachmentApproval = "waiting" | "approved" | "approved_earlier";
 
 /**
  * An image a message's body shows (`![alt](design/b.png)` or `<img src>`),
@@ -160,6 +173,13 @@ export interface InboxAttachmentState extends InboxAttachment {
   /** The current bytes differ from the sent ones. */
   changed_since_sent: boolean;
   unavailable: InboxAttachmentUnavailable | null;
+  /** A file the agent asked to approve: where it stands (absent on every other file, and from an older Inbox). */
+  approval?: InboxAttachmentApproval;
+  /**
+   * A `waiting` file the person set aside with Mark read: the thread no longer waits on it and its tile reads as any
+   * file's, but its header still offers Approve and Send Feedback. Absent otherwise, and from an older Inbox.
+   */
+  approval_set_aside?: true;
 }
 
 /** "current", or the sent blob's sha256. */
@@ -227,6 +247,8 @@ export interface InboxLiveCommentTarget {
   url: string;
   /** The page it was made on (path and query, the bridge's report), or null for a comment on the whole site. */
   page_url: string | null;
+  /** A site the person opened in Plannotator Desktop's browser panel; absent for a prototype an agent named. */
+  opened_by?: "person";
 }
 
 /** At most this many running-app prototypes (distinct addresses) in one message. */
@@ -239,7 +261,7 @@ export const INBOX_LIVE_URL_MAX = 2048;
 export const INBOX_LIVE_QUOTE_MAX = 10_000;
 /** A live comment's `elementContext` and `htmlAnchor`, each, as JSON (the bridge's own are a few KB at most). */
 export const INBOX_LIVE_ELEMENT_MAX = 32 * 1024;
-/** A live comment's whole annotation object, as JSON. */
+/** A live comment's annotation object, as JSON, without the person's words (`text`). */
 export const INBOX_LIVE_ANNOTATION_MAX = 128 * 1024;
 
 /**
@@ -275,17 +297,19 @@ export interface InboxAnnotationRecord {
   created_at: string;
   updated_at: string;
   removed_at: string | null;
+  /**
+   * On a sent comment whose `version` is "current" (additive): the file's sha256 when the Send took it. Absent when the
+   * file could not be read then, and on one sent before this field.
+   */
+  current_sha256?: string;
   /** The person's reply that carried it, or null while it waits for a Send. */
   sent_reply_id: string | null;
 }
 
 export const INBOX_ANNOTATION_CURRENT = "current";
 
-/** The most of an agent's message one comment can quote (the words selected), in characters. */
+/** The most words a reply can quote, and the longest name a live html block's page can give an element, in characters. */
 export const INBOX_MESSAGE_COMMENT_QUOTE_MAX = 20_000;
-
-/** The longest comment on a message's text, in characters. */
-export const INBOX_MESSAGE_COMMENT_TEXT_MAX = 10_000;
 
 const COMMENT_PICTURE_PATH_RE = /^(upl_[0-9A-HJKMNP-TV-Z]{26})\/([^/\\]{1,255})$/;
 
@@ -466,7 +490,8 @@ export function formatInboxVideoTime(seconds: number): string {
  * A comment on a video (contract: `adr/implementation/inbox-mobile.md`):
  * Plannotator's `Annotation` with this `blockId` and `inboxVideo: { time }`,
  * the moment in seconds from the start (millisecond precision). The frame the
- * window grabbed, when there is one, rides `images[0]`. A comment on a
+ * window grabbed, when there is one, rides `images[0]`. On a stretch,
+ * `inboxVideo.end` is where it ends and `images[1]` its last frame. A comment on a
  * recording (`audio`) is the same shape, with no frame: one contract for every
  * comment at a moment, so a reader that knows videos reads recordings too.
  */
@@ -479,6 +504,75 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where the stretch a comment is on ends (`inboxVideo.end`, seconds, after its `time`), or null: it is on a moment.
+ * Optional and additive: a reader that does not know it reads the comment at its start.
+ */
+export function readInboxVideoEnd(annotation: unknown): number | null {
+  const time = readInboxVideoTime(annotation);
+  if (time === null) return null;
+  const end = (annotation as { inboxVideo: { end?: unknown } }).inboxVideo.end;
+  return typeof end === "number" && Number.isFinite(end) && end > time ? end : null;
+}
+
+/** "0:42", or a stretch, "0:42 to 0:51"; within one second, to the tenth: "0:42.3 to 0:42.9". */
+export function formatInboxVideoStretch(time: number, end: number | null | undefined): string {
+  const from = formatInboxVideoTime(time);
+  if (end == null) return from;
+  const to = formatInboxVideoTime(end);
+  if (from !== to) return `${from} to ${to}`;
+  const tenth = (seconds: number) => Math.floor((Math.round(seconds * 1000) % 1000) / 100);
+  return `${from}.${tenth(time)} to ${to}.${tenth(end)}`;
+}
+
+/** When a stored comment is on the film, in words; null when it is not at a moment. */
+export function inboxVideoWhen(annotation: unknown): string | null {
+  const time = readInboxVideoTime(annotation);
+  return time === null ? null : formatInboxVideoStretch(time, readInboxVideoEnd(annotation));
+}
+
+/**
+ * Where on a video's frame a comment points (handbook decision 0046), stored as `inboxVideo.mark` beside the
+ * moment: a pin (a click) or a freehand line (a drag), every number a fraction 0 to 1 of the frame, so it holds at
+ * any size. The same shape as Spaces' `Mark` (`@plannotator/contract/frame`).
+ */
+export type InboxVideoMark = { shape: "pin"; x: number; y: number } | { shape: "path"; points: number[] };
+
+/** A line has 2 to 256 points, as x, y pairs. */
+export const INBOX_VIDEO_MARK_MAX_NUMBERS = 512;
+
+const isFraction = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 1;
+
+/** A mark as stored, or null when it is not one. */
+export function readInboxVideoMark(value: unknown): InboxVideoMark | null {
+  if (!value || typeof value !== "object") return null;
+  const mark = value as { shape?: unknown; x?: unknown; y?: unknown; points?: unknown };
+  if (mark.shape === "pin") return isFraction(mark.x) && isFraction(mark.y) ? { shape: "pin", x: mark.x, y: mark.y } : null;
+  const points = mark.points;
+  if (mark.shape !== "path" || !Array.isArray(points) || points.length < 4 || points.length > INBOX_VIDEO_MARK_MAX_NUMBERS || points.length % 2 !== 0 || !points.every(isFraction)) return null;
+  return { shape: "path", points: [...points] };
+}
+
+/** The mark a stored comment carries, or null. */
+export function inboxVideoMarkOf(annotation: unknown): InboxVideoMark | null {
+  return readInboxVideoTime(annotation) === null ? null : readInboxVideoMark((annotation as { inboxVideo: { mark?: unknown } }).inboxVideo.mark);
+}
+
+/** Where a mark points, in the words an agent reads: it cannot see the film. */
+export function inboxVideoMarkWords(mark: InboxVideoMark): string {
+  const percent = (n: number) => `${Math.round(n * 100)}%`;
+  if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
+  const xs = mark.points.filter((_, i) => i % 2 === 0);
+  const ys = mark.points.filter((_, i) => i % 2 === 1);
+  return `${isInboxVideoArea(mark) ? "an area marked" : "a line drawn"} ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
+}
+
+/** A path that is the closed outline of an upright rectangle: the area a drag marks in the large viewer. */
+function isInboxVideoArea(mark: { points: number[] }): boolean {
+  const p = mark.points;
+  return p.length === 10 && p[0] === p[8] && p[1] === p[9] && p[1] === p[3] && p[2] === p[4] && p[5] === p[7] && p[6] === p[0];
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

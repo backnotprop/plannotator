@@ -10,7 +10,7 @@
  * no computer to name.
  *
  * Only the switches a person sees there (core `INBOX_CAPABILITY_AGENT_SWITCHES`: a hidden one, as System is, is not
- * offered). A turn posts one line for the person, as the agent, on this computer only: in the thread it names, else in
+ * offered). Swarm is one: it turns as its row does, `experimental: { swarm }`. A turn posts one line for the person, as the agent, on this computer only: in the thread it names, else in
  * a new thread in its project, with no sound.
  */
 
@@ -33,6 +33,8 @@ export interface InboxCapabilityContext {
   resolveProject?: (path: string) => Promise<{ id: string }>;
   /** This computer's switches, each one it offers now. */
   here: () => InboxCapabilitySwitches;
+  /** The cloud accounts linked while agents on boat and in Conductor are on; null while they are off, and then they are not named. */
+  cloud?: () => readonly ("boat" | "conductor")[] | null;
   /** Turns one here, as Settings does (so every linked computer takes it); answers the switches after. */
   set: (key: InboxCapabilitySwitchKey, on: boolean) => Promise<InboxCapabilitySwitches>;
   /**
@@ -67,6 +69,10 @@ const switchOf = (id: string) => INBOX_CAPABILITY_SWITCHES.find((s) => s.agent =
  */
 const shown = (switches: InboxCapabilitySwitches): Record<string, { on: boolean }> =>
   Object.fromEntries(INBOX_CAPABILITY_AGENT_SWITCHES.flatMap((s) => (switches[s.key] ? [[s.agent, switches[s.key]!]] : [])));
+
+/** Not a switch an agent turns: what a coordinator can use, or what the person would have to do first. */
+const cloudLine = (linked: readonly ("boat" | "conductor")[] | null | undefined) =>
+  !linked ? "" : ` Agents in the cloud (boat, Conductor) on: ${linked.length ? `${linked.map((one) => (one === "boat" ? "boat" : "Conductor")).join(" and ")} linked` : "no account linked yet; the person links one in Settings → Cloud agents"}.`;
 
 const listLine = (where: string, switches: InboxCapabilitySwitches) => {
   const parts = INBOX_CAPABILITY_AGENT_SWITCHES.flatMap((s) => (switches[s.key] ? [`${s.agent} ${switches[s.key]!.on ? "on" : "off"}`] : []));
@@ -126,7 +132,8 @@ export async function capabilityAnswer(caps: InboxCapabilityContext, input: Inbo
   const done = (words: string, structured: Record<string, unknown>): InboxCapabilityAnswer => ({ text: words, structured });
   if (input.on === undefined) {
     if (input.capability) throw new InboxError("validation_error", "on: true or false, to turn it; leave capability out to list them.", { field: "on" });
-    return done(listLine("On this computer", caps.here()), { capabilities: shown(caps.here()) });
+    const cloud = caps.cloud?.();
+    return done(`${listLine("On this computer", caps.here())}${cloudLine(cloud)}`, { capabilities: shown(caps.here()), ...(cloud ? { cloud_agents: { on: true, linked: cloud } } : {}) });
   }
   if (!input.capability) throw new InboxError("validation_error", `capability: one of ${INBOX_CAPABILITY_AGENT_IDS.join(", ")}.`, { field: "capability" });
   const { key, name } = switchOf(input.capability);

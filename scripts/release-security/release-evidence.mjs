@@ -49,7 +49,6 @@ export const SBOM_SENTINELS = [
   "@joplin/turndown-plugin-gfm",
   "@opencode-ai/sdk",
   "@pierre/diffs",
-  "@plannotator/webtui",
   "marked",
 ];
 

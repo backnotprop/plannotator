@@ -62,7 +62,7 @@ describe("the one resolver", () => {
       const { reveal: _r, action: _a, ...modData } = mod;
       const { reveal: _r2, action: _a2, ...sharedData } = shared;
       expect(modData).toEqual(sharedData);
-      for (const id of ["board", "steps", "routines", "snooze", "priority", "personal_agents", "bro", "code_review", "review_welcome", "tab_icon"]) expect(mod.reveal(id)).toBe(shared.reveal(id));
+      for (const id of ["board", "steps", "routines", "snooze", "priority", "personal_agents", "bro", "code_review", "review_welcome", "theme_chooser"]) expect(mod.reveal(id)).toBe(shared.reveal(id));
       for (const name of ["card", "steps", "send_message", "submit_guide", "routine"]) expect(mod.action(name)).toBe(shared.action(name));
       expect(modAgentTool(withBoard, { words: mod })).toEqual(inboxAgentTool(withBoard, { words: shared }));
     }
@@ -72,7 +72,7 @@ describe("the one resolver", () => {
 
   test("while code review only, no dialog offers a full-Inbox feature; the welcome and the rest still may", () => {
     for (const id of ["board", "routines", "snooze", "priority", "personal_agents", "bro"]) expect([id, ONLY.reveal(id), FULL.reveal(id)]).toEqual([id, false, true]);
-    for (const id of ["review_welcome", "tab_icon", "theme_chooser", "star"]) expect([id, ONLY.reveal(id)]).toEqual([id, true]);
+    for (const id of ["review_welcome", "theme_chooser", "star"]) expect([id, ONLY.reveal(id)]).toEqual([id, true]);
   });
 });
 

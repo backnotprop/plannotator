@@ -24,6 +24,8 @@ import { claudeGlobalConfigPath, createAgentEnvironmentFor } from "./inbox-agent
 import { claudeTrustsFolder, createClaudeLaunchHost } from "./inbox-launch-claude";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading } from "./inbox-launch-claude-trust";
 import type { LaunchHostContext } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const claudeTrustWarning = (folders: readonly string[]) => claudeTrustReading(folders).warning;
 

@@ -59,6 +59,12 @@ const draftBody = (generation: number, ids: string[]) => ({
 });
 
 const idsOf = (body: { annotations?: { id: string }[] }) => (body.annotations ?? []).map((a) => a.id);
+/** A document's copy on GET: `found` on a 200, else the status. No copy is a
+ *  normal `200 { found: false }`, never a 404 the browser logs as a failure. */
+const copyFound = async (baseUrl: string, path: string) => {
+  const res = await fetch(`${baseUrl}/api/draft/document?path=${encodeURIComponent(path)}`);
+  return res.status === 200 ? ((await res.json()) as { found?: boolean }).found : res.status;
+};
 
 export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftScenarioServer): void {
   describe(`${runtime} annotate drafts follow the file`, () => {
@@ -139,6 +145,16 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       expect(draft).not.toHaveProperty("patchKey");
       expect(draft).not.toHaveProperty("patchKeys");
       expect(draft).not.toHaveProperty("patchChanged");
+    });
+
+    test("a page left open from another file's review on the same address neither overwrites nor clears this one's draft", async () => {
+      const mine = await openFile("mine.md", "# Mine\n");
+      expect((await post(mine, "/api/draft", draftBody(1, ["mine"]))).ok).toBe(true);
+      const key = (await fetch(`${mine.url}/api/draft`)).headers.get("Plannotator-Draft-Key")!.split("/")[0]!;
+      expect((await post(mine, "/api/draft?key=another", draftBody(9, ["another file's"]))).status).toBe(409);
+      expect((await fetch(`${mine.url}/api/draft?key=another&generation=9`, { method: "DELETE" })).status).toBe(409);
+      expect(JSON.stringify(await (await fetch(`${mine.url}/api/draft`)).json())).toContain("mine");
+      expect((await post(mine, `/api/draft?key=${key}`, draftBody(2, ["mine", "more"]))).ok).toBe(true);
     });
 
     test("different files with identical text save, restore and clear their own drafts", async () => {
@@ -391,7 +407,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       close(folder);
 
       const next = await openFolder();
-      expect((await fetch(`${next.url}/api/draft/document?path=${encodeURIComponent(covered)}`)).status).toBe(404);
+      expect(await copyFound(next.url, covered)).toBe(false);
       const kept = await fetch(`${next.url}/api/draft/document?path=${encodeURIComponent(untouched)}`);
       expect(idsOf(await kept.json())).toEqual(["keep"]);
     });
@@ -404,7 +420,9 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       fetch(`${server.url}/api/draft/document?path=${encodeURIComponent(path)}&client=${page}`);
     const copyIds = async (server: DraftScenarioServer, path: string) => {
       const res = await fetch(`${server.url}/api/draft/document?path=${encodeURIComponent(path)}`);
-      return res.status === 200 ? idsOf(await res.json()) : res.status;
+      if (res.status !== 200) return res.status;
+      const body = await res.json();
+      return body.found === false ? "none" : idsOf(body);
     };
     const offeredPaths = async (server: DraftScenarioServer) => {
       const res = await fetch(`${server.url}/api/draft`);
@@ -446,7 +464,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       // Gamma was sent and is gone; alpha and beta were never sent: their
       // copies stay, and the next session offers them again.
       const next = await openFolder();
-      expect(await copyIds(next, gamma)).toBe(404);
+      expect(await copyIds(next, gamma)).toBe("none");
       expect(await copyIds(next, alpha)).toEqual(["on-alpha"]);
       expect(await copyIds(next, beta)).toEqual(["on-beta"]);
       expect(await offeredPaths(next)).toEqual([
@@ -467,7 +485,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       const next = await openFolder();
       expect((await fetch(`${next.url}/api/draft`)).status).toBe(204);
       for (const path of files) {
-        expect((await fetch(`${next.url}/api/draft/document?path=${encodeURIComponent(path)}`)).status).toBe(404);
+        expect(await copyFound(next.url, path)).toBe(false);
       }
     });
 
@@ -480,7 +498,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       close(folder);
 
       const next = await openFolder();
-      expect(await copyIds(next, beta)).toBe(404);
+      expect(await copyIds(next, beta)).toBe("none");
       expect(await copyIds(next, alpha)).toEqual(["from-a"]);
     });
 
@@ -493,7 +511,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       close(folder);
 
       const next = await openFolder();
-      expect(await copyIds(next, beta)).toBe(404);
+      expect(await copyIds(next, beta)).toBe("none");
       expect(await copyIds(next, alpha)).toEqual(["kept"]);
     });
 
@@ -518,7 +536,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       const folder = await openFolder();
       await saveDocuments(folder, [{ path: filePath, annotations: [comment("gone")] }]);
       await saveDocuments(folder, [{ path: filePath, annotations: [] }]);
-      expect((await fetch(`${folder.url}/api/draft/document?path=${encodeURIComponent(filePath)}`)).status).toBe(404);
+      expect(await copyFound(folder.url, filePath)).toBe(false);
     });
 
     test("paths outside the session, and a single-file session's own file, are refused", async () => {

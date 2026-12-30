@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { inboxCallerOf, inboxShellAgentOf, runInboxCallCommand } from "./inbox-call-command";
-import { fillInboxToolArguments } from "./inbox-mcp-shim";
+import { fillInboxToolArguments, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 
 const caller = (flag: string | null, env: Record<string, string>) => {
   const answer = inboxCallerOf(flag, env);
@@ -27,6 +27,19 @@ test("anything else is as before: another id is refused, a shell that names no s
   expect(caller("ses-ops", { CLAUDECODE: "1" })).toEqual({ session: "ses-ops" });
   expect(caller(null, { PLANNOTATOR_SESSION_TAG: "claude-code:ses-ops" })).toEqual({ host: "claude-code", session: "ses-ops", name: "Claude Code" });
   expect(caller(null, {})).toBeNull();
+});
+
+test("a shell Antigravity's agent runs is its conversation; another agent started from it is not", () => {
+  const conversation = "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b";
+  const agy = { ANTIGRAVITY_CONVERSATION_ID: conversation };
+  const antigravity = { host: "antigravity", session: conversation, name: "Antigravity" };
+  expect(caller(null, agy)).toEqual(antigravity);
+  expect(caller(conversation, agy)).toEqual(antigravity);
+  expect(caller(null, { ...agy, PLANNOTATOR_ANTIGRAVITY_SESSION: "ses-started" })).toMatchObject({ session: "ses-started" });
+  expect(caller(null, { ...agy, PLANNOTATOR_SESSION_TAG: "claude-code:ses-ops" })).toMatchObject({ host: "claude-code", session: "ses-ops" });
+  for (const marker of ["CLAUDECODE", "GEMINI_CLI", "VIBE_SESSION"]) expect(caller(null, { ...agy, [marker]: "1" })).toBeNull();
+  // The MCP server of an agent started there inherits the id too, with no marker beside it.
+  expect(inboxHostSessionFromEnv(agy)).toBeNull();
 });
 
 /**
@@ -77,11 +90,10 @@ test("send_message from a Gemini CLI shell carries its name; from a plain shell,
 
 /**
  * resolve_message's `moved_to` needs the caller's session (the store checks the thread it names holds the caller's
- * question). The stdio shim and `inbox call` fill `agent_session` on a call with `moved_to`, as on send_message,
- * and nothing else: its schema is strict, so no `project_path` and no author. A plain archive is sent untouched:
- * an older Inbox still running has a strict schema without `agent_session`, and would refuse it.
+ * question). The stdio shim and `inbox call` fill `agent_session`, as on send_message (a plain call too: it says
+ * whose Done it is), and nothing else: its schema is strict, so no `project_path` and no author.
  */
-test("the stdio shim fills resolve_message's session only with moved_to (no project, no author); a plain archive goes untouched", () => {
+test("the stdio shim fills resolve_message's session, with no project and no author", () => {
   const fill = (args: Record<string, unknown>, hostSession: { host: string; session: string; name: string } | null, own: string | null = "ses_OWN") =>
     fillInboxToolArguments({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "resolve_message", arguments: args } }, "/work", own, hostSession).params!.arguments;
   const claude = { host: "claude-code", session: "ses-claude", name: "Claude Code" };
@@ -90,9 +102,8 @@ test("the stdio shim fills resolve_message's session only with moved_to (no proj
   expect(fill({ message_id: "msg_old", moved_to: "msg_brief" }, null)).toEqual({ message_id: "msg_old", moved_to: "msg_brief", agent_session: "ses_OWN" });
   // The agent's own session stands.
   expect(fill({ message_id: "msg_old", moved_to: "msg_brief", agent_session: "mine" }, claude)).toEqual({ message_id: "msg_old", moved_to: "msg_brief", agent_session: "mine" });
-  // A plain archive (or reopen) is sent as the agent wrote it: an older Inbox's strict schema refuses agent_session.
-  expect(fill({ message_id: "msg_old" }, claude)).toEqual({ message_id: "msg_old" });
-  expect(fill({ message_id: "msg_old", resolved: false }, null)).toEqual({ message_id: "msg_old", resolved: false });
+  expect(fill({ message_id: "msg_old" }, claude)).toEqual({ message_id: "msg_old", agent_session: "ses-claude" });
+  expect(fill({ message_id: "msg_old", resolved: false }, null)).toEqual({ message_id: "msg_old", resolved: false, agent_session: "ses_OWN" });
   // A Codex call is its thread's, as its send_message is.
   const codex = fillInboxToolArguments(
     { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "resolve_message", arguments: { message_id: "msg_old", moved_to: "msg_brief" }, _meta: { threadId: "019a7d3e-5c1b-7f20-9b8e-2d4c6a8e0f13" } } },
@@ -126,7 +137,7 @@ test("the stdio shim fills rename_thread's session, with no project and no autho
   });
 });
 
-test("inbox call resolve_message with moved_to sends --session's session, with no project and no author; with no session, none; a plain one, none", async () => {
+test("inbox call resolve_message with moved_to sends --session's session, with no project and no author; with no session, none; a plain one too", async () => {
   const bodies: { name: string; arguments: Record<string, unknown> }[] = [];
   const stub = Bun.serve({
     port: 0,
@@ -152,8 +163,7 @@ test("inbox call resolve_message with moved_to sends --session's session, with n
       ["resolve_message", { ...want, agent_session: "ses-ops" }],
       // A shell with no session sends none: the Inbox refuses moved_to with "needs your session".
       ["resolve_message", want],
-      // A plain archive goes as before (an older Inbox's strict schema has no agent_session).
-      ["resolve_message", { message_id: "msg_01M4H6G73M9H3Z32T859E72DPY" }],
+      ["resolve_message", { message_id: "msg_01M4H6G73M9H3Z32T859E72DPY", agent_session: "ses-ops" }],
     ]);
   } finally {
     stub.stop(true);

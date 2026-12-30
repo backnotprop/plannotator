@@ -135,20 +135,13 @@ const type = async (input: HTMLInputElement, value: string) => {
 describe.skipIf(!hasDom)('the row mark', () => {
   const summary = (count: number, state: InboxThreadPullState): InboxThreadPullsSummary => ({ count, headline: { key: 'github.com/northwind/billing-svc#431', state } });
 
-  test('one PR: its state icon and no count; several: the count over the corner, "9+" past nine', () => {
-    render(<RowPullsMark threadId={THREAD} summary={summary(1, 'merged')} />);
-    const mark = host!.querySelector('[data-pr-mark]')!;
-    expect(mark.getAttribute('data-pr-mark')).toBe('merged');
-    expect(mark.querySelector('.ib-cnt')).toBeNull();
-    render(<RowPullsMark threadId={THREAD} summary={summary(3, 'open')} />);
-    expect(host!.querySelector('.ib-cnt')!.textContent).toBe('3');
-    expect(host!.querySelector('.ib-cnt')!.hasAttribute('data-wide')).toBe(false);
-    render(<RowPullsMark threadId={THREAD} summary={summary(14, 'draft')} />);
-    // Two characters take the badge's fixed wide width (whole pixels), not their text's.
-    expect(host!.querySelector('.ib-cnt')!.textContent).toBe('9+');
-    expect(host!.querySelector('.ib-cnt')!.hasAttribute('data-wide')).toBe(true);
-    // The count sits in the shared badge's host, so the icon is cut under it.
-    expect(host!.querySelector('.ib-cnt')!.parentElement!.classList.contains('ib-cnt-host')).toBe(true);
+  test('one PR or many: its state icon alone, never a number', () => {
+    for (const [count, state] of [[1, 'merged'], [14, 'draft']] as const) {
+      render(<RowPullsMark threadId={THREAD} summary={summary(count, state)} />);
+      const mark = host!.querySelector('[data-pr-mark]')!;
+      expect(mark.getAttribute('data-pr-mark')).toBe(state);
+      expect(mark.querySelector('[aria-hidden="true"]')!.textContent).toBe('');
+    }
   });
 
   test('a screen reader hears the PRs in the row: the count and the one in play', () => {
@@ -237,7 +230,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(done).toBe(1);
   });
 
-  test('the button shows the PR in play with the count; its card lists the stack base first, then the others with no heading, with states', async () => {
+  test('the button shows the PR in play with the count on its icon and in its name; its card lists the stack base first, then the others with no heading, with states', async () => {
     const base = pull('northwind/billing-svc#430', 'merged', 'main', 'model');
     const related = pull('northwind/web-app#1309', 'closed', 'main', 'flag');
     const top = pull('northwind/billing-svc#431', 'open', 'model', 'schedule', { checks: 'failing', review: 'review_required' });
@@ -247,7 +240,9 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(reads).toEqual([`/api/inbox/threads/${THREAD}/pulls`]);
     const button = host!.querySelector('[data-pr-button]')!;
     expect(button.getAttribute('data-pr-button')).toBe('open');
-    expect(button.querySelector('.ib-cnt')!.textContent).toBe('3');
+    // Several PRs: the count rides the icon as a number after it; its name has it too. No CountBadge cut into the glyph in the bar.
+    expect(button.querySelector('.ib-artbtn-n')!.textContent).toBe('3');
+    expect(button.querySelector('.ib-cnt, .ib-cnt-host')).toBeNull();
     expect(button.getAttribute('aria-label')).toBe('3 pull requests, #431 open');
     await click(button);
     const card = popover()!;
@@ -343,12 +338,11 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await click(popover()!.querySelector('[data-pr-remove="o/web#2"]'));
     expect(posts).toEqual([{ path: `/api/inbox/threads/${THREAD}/pulls`, body: { remove: ['https://github.com/o/web/pull/2'] } }]);
     expect(popover()!.querySelector('[data-pr-removed]')!.textContent).toContain('Removed o/web#2');
-    // One PR left: the button's count goes.
-    expect(host!.querySelector('[data-pr-button] .ib-cnt')).toBeNull();
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('1');
     await click(popover()!.querySelector('[data-pr-undo]'));
     expect(posts.at(-1)!.body).toEqual({ add: ['https://github.com/o/web/pull/2'] });
     expect(popover()!.querySelector('[data-pr-removed]')).toBeNull();
-    expect(host!.querySelector('[data-pr-button] .ib-cnt')!.textContent).toBe('2');
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('2');
   });
 
   test("the person adds a PR by its ref; a refused one says why and keeps what they typed", async () => {
@@ -460,7 +454,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await settle();
     expect(reads).toHaveLength(2);
     expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-button')).toBe('open');
-    expect(host!.querySelector('[data-pr-button] .ib-cnt')!.textContent).toBe('2');
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('2');
   });
 
   test('PRs added while the thread is open, with the read after the change failing: the button shows from the row and reads again', async () => {
@@ -483,7 +477,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const button = host!.querySelector('[data-pr-button]')!;
     expect(button).not.toBeNull();
     expect(button.getAttribute('data-pr-n')).toBe('20');
-    expect(button.querySelector('.ib-cnt')!.textContent).toBe('9+');
     expect(reads).toHaveLength(3);
     answer = answerOf(twenty);
     readAnswer = async () => Response.json(answer);
@@ -546,7 +539,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
       await act(async () => threadPullsBus.emit(THREAD));
       await settle();
       const untrusted = popover()!.querySelector('[data-problem="tool.unsupported"]')!;
-      expect([untrusted.querySelector('[data-problem-command]'), untrusted.textContent!.includes('auth login'), !!untrusted.querySelector('[data-problem-retry]')]).toEqual([null, false, true]);
+      expect([!!untrusted.querySelector('[data-problem-command]'), untrusted.textContent!.includes('auth login'), !!untrusted.querySelector('[data-problem-retry]')]).toEqual([false, false, true]);
     } finally {
       if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
       else delete (navigator as { clipboard?: unknown }).clipboard;
@@ -721,14 +714,14 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);
   });
 
-  test("several PRs with decisions to post: each row keeps its own line (Tab as drawn: title, the × at its end, line), Post decisions is the card's one row under the list", async () => {
+  test("several PRs with decisions to post: each row keeps its own line (Tab as drawn: title, Copy link and the × at its end, line), Post decisions is the card's one row under the list", async () => {
     answer = answerOf([withThread, merged]);
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={() => undefined} review={{ linkOf: reviewsList().linkOf, onOpen: () => undefined }} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     const row = popover()!.querySelector<HTMLElement>(`[data-pr-row="${withThread.ref}"]`)!;
     const focusable = [...row.querySelectorAll<HTMLElement>('a[href], button')];
-    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-remove') ? 'remove' : '?'))).toEqual(['title', 'remove', 'line']);
+    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-remove') ? 'remove' : el.hasAttribute('data-copy-link') ? 'copy' : '?'))).toEqual(['title', 'copy', 'remove', 'line']);
     expect(popover()!.querySelector(`[data-pr-row="${merged.ref}"] [data-pr-review]`)).toBeNull();
     // The bottom row, in Tab order after the list: Post decisions ›, then Add a PR.
     const actions = [...popover()!.querySelectorAll<HTMLElement>('[data-pr-actions="several"] button')];

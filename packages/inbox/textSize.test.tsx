@@ -26,14 +26,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { loadCascade } from './cssCascade.testing';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { resetInboxTextSizeForTests, TEXT_SIZE_PROPERTY } = (hasDom ? await import('./textSize') : {}) as typeof import('./textSize');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const CSS = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;

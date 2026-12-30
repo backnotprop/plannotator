@@ -1,6 +1,6 @@
 /**
  * A line comment in the all-files diff (Pierre's CodeView) is drawn at its line: the one already there when the
- * view opens, and one added afterwards.
+ * view opens, one added afterwards, and one that arrives while the view still waits for its workers.
  *
  * Rendered with the REAL @pierre/diffs, because the defect it covers lives in the call between CodeView and
  * AllFilesCodeView's `renderAnnotation`. @pierre/diffs 1.6 moved the owning item from the second argument to the
@@ -23,8 +23,9 @@ const realResolveSyntaxTheme = (await import('@plannotator/ui/utils/syntaxTheme'
 
 // workerPool imports a Vite-only `?worker&inline` module bun cannot load. Without a pool, CodeView uses the shared
 // highlighter on the main thread.
+let poolReady = true;
 mock.module('../workerPool', () => ({
-  useIsWorkerPoolReadyOrDisabled: () => true,
+  useIsWorkerPoolReadyOrDisabled: () => poolReady,
   useWorkerPoolThemeSync: () => {},
 }));
 
@@ -44,6 +45,7 @@ let host: HTMLElement | null = null;
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = null;
+  poolReady = true;
   host?.remove();
   host = null;
   if (realRect) HTMLElement.prototype.getBoundingClientRect = realRect;
@@ -67,6 +69,9 @@ const file: DiffFile = {
   status: 'modified',
 };
 
+// One array for every render, as the app keeps it: a new one rebuilds the view with the current comments in it.
+const files = [file];
+
 const comment = (id: string, line: number, side: 'old' | 'new', text: string): CodeAnnotation => ({
   id,
   type: 'comment',
@@ -82,7 +87,7 @@ const comment = (id: string, line: number, side: 'old' | 'new', text: string): C
 function view(annotations: CodeAnnotation[]) {
   return (
     <AllFilesCodeView
-      files={[file]}
+      files={files}
       diffStyle="unified"
       annotations={annotations}
       selectedAnnotationId={null}
@@ -108,7 +113,7 @@ async function render(annotations: CodeAnnotation[]) {
 const slotText = (side: 'additions' | 'deletions', line: number) =>
   host!.querySelector(`[slot="annotation-${side}-${line}"]`)?.textContent ?? null;
 
-test.skipIf(!hasDom)('a line comment is drawn at its line, the one there at open and one added after', async () => {
+async function open() {
   // Loaded up front: without a pool, CodeView waits for the shared highlighter before it draws.
   await preloadHighlighter({ themes: ['pierre-dark', 'pierre-light'], langs: [], preferredHighlighter: 'shiki-js' });
   HTMLElement.prototype.getBoundingClientRect = () =>
@@ -116,6 +121,10 @@ test.skipIf(!hasDom)('a line comment is drawn at its line, the one there at open
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+}
+
+test.skipIf(!hasDom)('a line comment is drawn at its line, the one there at open and one added after', async () => {
+  await open();
 
   const first = comment('c1', 2, 'new', 'Throw a typed error the caller can catch.');
   await render([first]);
@@ -125,4 +134,16 @@ test.skipIf(!hasDom)('a line comment is drawn at its line, the one there at open
   await render([first, comment('c2', 2, 'old', 'The old check let an empty string through.')]);
   expect(slotText('deletions', 2)).toContain('The old check let an empty string through.');
   expect(slotText('additions', 2)).toContain('Throw a typed error the caller can catch.');
+});
+
+test.skipIf(!hasDom)('a line comment that arrives while the view waits for its workers is drawn once they are ready', async () => {
+  await open();
+  poolReady = false;
+  await render([]);
+  const arrived = [comment('c1', 2, 'new', 'Posted while the review was loading.')];
+  await render(arrived);
+
+  poolReady = true;
+  await render(arrived);
+  expect(slotText('additions', 2)).toContain('Posted while the review was loading.');
 });

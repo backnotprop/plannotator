@@ -9,7 +9,7 @@
  *    record's pid AND serverSession. Only that Inbox knows its serverSession.
  *  - process (POSIX only, read from `ps`): the pid runs an Inbox server
  *    command line (`plannotator inbox`, `… index.ts inbox`, with only
- *    `--no-open` / `--tailscale` after it; never `inbox mcp`), AND it started
+ *    `--no-open` / `--no-connect` / `--tailscale` after it; never `inbox mcp`), AND it started
  *    no later than the record's `startedAt`. The Inbox writes `startedAt`
  *    once it listens, so the process that wrote the record was already
  *    running then; a process that reused the pid started after the Inbox
@@ -32,13 +32,14 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import type { InboxRegistryEntry } from "./registry";
 
 /** `ps` rounds the elapsed time down to the second; the record's time is to the millisecond. */
 const START_SLACK_MS = 2_000;
 
-/** The flags an Inbox server runs with (a detached start runs `inbox --no-open [--tailscale]`). */
-const SERVER_TAIL = /\sinbox((?:\s+(?:--no-open|--tailscale))*)\s*$/;
+/** The flags an Inbox server runs with (a detached start runs `inbox --no-open [--tailscale]`; Desktop's adds `--no-connect`). */
+const SERVER_TAIL = /\sinbox((?:\s+(?:--no-open|--no-connect|--tailscale))*)\s*$/;
 /**
  * What runs the Inbox: the `plannotator` binary itself (bare, or a path to
  * it), or a script after its interpreter (`bun …/index.ts inbox`). Not
@@ -90,6 +91,32 @@ export function readProcessInfo(pid: number, now: number = Date.now()): ProcessI
   const elapsed = parseElapsed(match[1]!);
   if (elapsed === null) return null;
   return { startedAtMs: now - elapsed, command: match[2]!.trim() };
+}
+
+export interface ProcessBirth {
+  /** When it started, as the system keeps it: compared for equality only, so no clock that is set moves it. */
+  born: string;
+  command: string;
+  /** It ended, and only its parent has not taken note yet. */
+  zombie: boolean;
+}
+
+/** The process that has this pid now; null where it cannot be read (Windows, a gone pid). */
+export function readProcessBirth(pid: number): ProcessBirth | null {
+  if (process.platform === "win32" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    if (process.platform === "linux") {
+      // Its name, in parentheses, may hold anything; the state comes after it, and the start 19 fields on.
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return /^\d+$/.test(fields[19] ?? "") ? { born: fields[19]!, command: readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim(), zombie: fields[0] === "Z" } : null;
+    }
+    const { status, stdout } = spawnSync("ps", ["-ww", "-o", "stat=", "-o", "lstart=", "-o", "args=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, timeout: 5_000, windowsHide: true });
+    const match = status === 0 ? /^\s*(\S+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)/.exec(stdout) : null;
+    return match && { born: match[2]!, command: match[3]!.trim(), zombie: match[1]!.startsWith("Z") };
+  } catch {
+    return null;
+  }
 }
 
 /** The process proof alone: an Inbox command line that started no later than the record. */

@@ -20,6 +20,8 @@ import { useEffect, useRef } from 'react';
 import { registerThreadDropTarget, sayThreadDrag, THREAD_DROP_LAYER } from '../threadDrag';
 import { announce, registerDropTarget, type DragPayload, type DropHit } from './paneDrag';
 import { mainWidthOf } from '../stack';
+import { listRowTitle } from '../listRows';
+import { listBody } from '../settle';
 import * as L from './layoutModel';
 import { hiddenForRoom, steppedAside, type PaneRect, type Room } from './layoutRoom';
 import { outerEdgeAt, outerPlace, outerRect, outerWords, type AreaBox } from './outerEdge';
@@ -105,10 +107,9 @@ function sideRect(box: DOMRect, place: Place) {
   return { left: box.left, top: box.top, width: box.width, height: box.height };
 }
 
-/** A list row's title, for what the live region says (the row's subject line, as the list draws it). */
+/** A list row's title, for what the live region says. */
 function rowTitle(threadId: string): string {
-  const row = document.querySelector(`.ib-lbody [data-thread-id="${CSS.escape(threadId)}"]`);
-  const label = row?.querySelector('.ib-subj')?.textContent?.trim() || 'Thread';
+  const label = listRowTitle(listBody(document), threadId)?.trim() || 'Thread';
   return label.length > 60 ? `${label.slice(0, 57)}…` : label;
 }
 
@@ -146,7 +147,7 @@ export function usePaneDrop(options: PaneDropOptions): void {
       // (Reply, Looks good) is the pane's bottom edge like the rest of it.
       const over = box ? document.elementFromPoint(x, y) : null;
       const foot = over && box!.el.contains(over) ? over.closest('.ib-pfoot') : null;
-      if (carried.kind === 'thread' && over && box!.el.contains(over) && (over.closest('.ib-rbox') || foot?.querySelector('.ib-rbox'))) return null;
+      if (carried.kind === 'thread' && over && box!.el.contains(over) && (over.closest('.ib-rbox') || foot?.querySelector('.ib-rbox:not([hidden])'))) return null;
       // The whole area's rim next: there it is the whole side, never one pane's edge.
       const area = areaOf(boxes);
       const rim = area ? outerEdgeAt(x, y, area) : null;

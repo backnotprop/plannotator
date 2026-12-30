@@ -17,6 +17,8 @@ import { INBOX_TIDY_HOW, INBOX_TIDY_INSTRUCTION, parseInboxSessionRef } from "@p
 import { T3_THREAD_ID_FORMS } from "../../tests/helpers/fake-t3";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const HOUR = 60 * 60_000;
 const roots: string[] = [];
@@ -74,7 +76,8 @@ const send = async (client: Client, project: string, session: string, args: Reco
   (await call(client, "send_message", { project_path: project, agent_session: session, agent_host: host, ...args })).structuredContent as { message_id: string; thread_id: string };
 
 const post = (server: InboxServer, path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
-  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  // The person's press in the window: its Origin and the page's session (a bare call is an agent's).
+  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base(server), ...headers }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
 const bridge = (server: InboxServer, path: string, body: unknown) =>
   fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) });
 
@@ -517,6 +520,8 @@ describe("Tidy: asking", () => {
     server.stop();
     servers.splice(servers.indexOf(server), 1);
     const store = InboxStore.open(dataDir);
+    expect(store.pendingTidyWake("ses-a")?.tidy?.wake).toBe(true);
+    expect(store.pendingTidyWake("ses-b")).toBeUndefined();
     const run = inboxTidyRun(store, { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
     expect(run.agents.map((x) => x.state)).toEqual(["ended"]);
     expect(run.done).toBe(1);
@@ -535,7 +540,9 @@ describe("Tidy: asking", () => {
     // Closed mid-turn (or the Inbox restarted, its idle times gone): no connection, no idle time, no write.
     server.stop();
     servers.splice(servers.indexOf(server), 1);
-    const run = inboxTidyRun(InboxStore.open(dataDir), { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
+    const store = InboxStore.open(dataDir);
+    expect(store.pendingTidyWake("ses-a")).toBeUndefined();
+    const run = inboxTidyRun(store, { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
     expect(run.agents.map((x) => x.state)).toEqual(["ended"]);
     expect(run.done).toBe(1);
   });
@@ -553,6 +560,18 @@ describe("Tidy: asking", () => {
     const first = await read();
     expect(first).toContain(INBOX_TIDY_INSTRUCTION);
     expect(await read()).not.toContain(INBOX_TIDY_INSTRUCTION);
+  });
+
+  test("a Tidy at the end of a tool result leaves the person's reply the agent has not read waiting for it", async () => {
+    const { server, client, billing, clock } = await setup();
+    clock.behind = 3 * HOUR;
+    const asked = await send(client, billing, "ses-cursor", { subject: "Keys", thread: "Keys", body: block("Rebind keys?") }, "cursor");
+    await post(server, `/api/inbox/messages/${asked.message_id}/reply`, { idempotency_key: "r1", words: "Not yet, wait for the audit." });
+    clock.behind = 0;
+    expect((await tidy(server, { sessions: ["ses-cursor"], idempotency_key: "t1" })).status).toBe(200);
+    const other = await call(client, "send_message", { project_path: billing, agent_session: "ses-cursor", agent_host: "cursor", thread: "Audit", body: "The audit began." });
+    expect(other.content.map((c) => c.text).join("\n")).toContain(INBOX_TIDY_INSTRUCTION);
+    expect(server.store.pendingReplies("ses-cursor").map((m) => m.own_words)).toEqual(["Not yet, wait for the audit."]);
   });
 
   test("a read from the shell of a session its connection wakes leaves the wake to the connection", async () => {

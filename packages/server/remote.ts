@@ -126,18 +126,24 @@ export function getServerPort(): number {
  */
 export async function startBunServerOnAvailablePort<TServer>(
   startServer: (port: number) => TServer,
+  preferredPort?: number,
 ): Promise<TServer> {
   const { ports: configuredPorts, isRange } = getServerPortConfiguration();
   const fromEnv = Boolean(process.env.PLANNOTATOR_PORT && parsePortSelection(process.env.PLANNOTATOR_PORT));
   const portsToTry = isRange
     ? configuredPorts
     : Array(MAX_FIXED_PORT_RETRIES).fill(configuredPorts[0]);
+  // Try a denied plan's former port once, then fall back immediately to a fresh port.
+  const localPort = configuredPorts[0] === 0 ? preferredPort : undefined;
+  if (localPort) portsToTry.unshift(localPort);
 
   for (const [index, port] of portsToTry.entries()) {
     try {
       return startServer(port);
     } catch (error: unknown) {
-      if (!isAddressInUseError(error)) {
+      const isAddressInUse = isAddressInUseError(error);
+      if (port === localPort && (isAddressInUse || (error as NodeJS.ErrnoException)?.code === "EACCES")) continue;
+      if (!isAddressInUse) {
         throw error;
       }
 

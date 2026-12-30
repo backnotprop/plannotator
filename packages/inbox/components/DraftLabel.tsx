@@ -53,9 +53,6 @@ export function DraftLabel({ unsent, short = false }: { unsent: InboxRowUnsent; 
 /** Above the reply box when its words are longer than a draft holds (the Inbox refuses such a draft). */
 export const DRAFT_NOT_SAVED_TOO_LONG = `Not saved: a draft holds at most ${INBOX_DRAFT_BODY_MAX.toLocaleString('en-US')} characters.`;
 
-/** Above the reply box when the last save did not land (refused, or no answer): said in place of "Saved …". */
-export const DRAFT_NOT_SAVED_FAILED = 'Not saved. It tries again when you type.';
-
 /** The conflict line's words: both windows hold words for this reply. */
 export function conflictText(sentElsewhere: boolean): string {
   return sentElsewhere ? 'Not saved: this reply was sent or discarded in another window.' : 'Not saved: this reply changed in another window.';
@@ -118,9 +115,8 @@ export function DraftOffer({ onRestore }: { onRestore: () => void }) {
 
 /**
  * Above the open reply box, at the right, on a phone (the owner, 2026-11-03): "Draft  Saved 4:51 PM  Discard",
- * nothing until the first save. "Not saved …" in place of the time when the words are longer than a draft holds
- * or the last save did not land. A computer saves without a word (approval "inbox-reply-box", T6): only "Not
- * saved …" shows, on its own line over the box's row, and the bin at the row's far right is Discard.
+ * nothing until the first save. Words longer than a draft holds say so in place of the time, on a computer beside the
+ * bin. A save that did not land says nothing (the owner, 2026-12-28): its words are kept and saved again by themselves.
  */
 export function DraftStamp({
   savedAt,
@@ -130,22 +126,22 @@ export function DraftStamp({
   disabled = false,
 }: {
   savedAt: string | null;
-  onDiscard: () => void;
+  onDiscard?: () => void;
   /** A Send is out: Discard does nothing, so it cannot be pressed (as a floater's bin, FloaterBox.tsx). */
   disabled?: boolean;
   /** The box's words are longer than a draft holds: not saved, said in place of "Saved …". */
   tooLong?: boolean;
-  /** The last save of the box's words did not land: "Not saved", in place of "Saved …" (an older save's time). */
+  /** The last save of the box's words did not land: no "Saved …" with an older save's time. */
   failed?: boolean;
 }) {
-  if (!tooLong && !failed && savedAt === null) return null;
+  if (!tooLong && savedAt === null) return null;
   return (
     <span className="ib-draft-stamp" data-draft-head="" data-draft-stamp="" data-draft-too-long={tooLong ? '' : undefined} data-draft-failed={failed && !tooLong ? '' : undefined}>
       <span className="ib-draft-pill">Draft</span>
       <span className="ib-draft-saved" role="status">
-        {tooLong ? DRAFT_NOT_SAVED_TOO_LONG : failed ? DRAFT_NOT_SAVED_FAILED : `Saved ${shortTime(savedAt!)}`}
+        {tooLong ? DRAFT_NOT_SAVED_TOO_LONG : failed ? '' : `Saved ${shortTime(savedAt!)}`}
       </span>
-      {!tooLong && savedAt !== null && (
+      {onDiscard && !tooLong && savedAt !== null && (
         <button type="button" className="ib-draft-discard" data-draft-discard="" onClick={onDiscard} disabled={disabled}>
           Discard
         </button>

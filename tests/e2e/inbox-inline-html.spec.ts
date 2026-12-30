@@ -210,7 +210,11 @@ test('an html fence draws as a live, sandboxed page that loads from the web and 
     const embed = message.locator('[data-html-embed]');
     const opened = context.waitForEvent('page');
     await frame.locator('#docs').click();
-    expect((await opened).url()).toBe(`${CDN}/docs`);
+    const docs = await opened;
+    expect(docs.url()).toBe(`${CDN}/docs`);
+    // Back to the Inbox's tab, as a person would: in WebKit the new one keeps the focus, and a dialog opened without it can close at once.
+    await docs.close();
+    await page.bringToFront();
 
     // Code shows the source; again, the page.
     await embed.locator('[data-html-embed-code]').click();
@@ -427,9 +431,8 @@ test('an element of an html block is commented in place: same boundary, the pers
     expect(body).toContain('- **selector** `#pro-3`');
     expect(body).toContain('> Label this dip with the date the pricing page changed');
     expect(body).not.toContain('FORGED');
-    // The person's own reply in the thread: the block and the words, never the element's outline drawn as a page.
-    const reply = page.locator('[data-reply-feedback]');
-    await expect(reply).toContainText('HTML block 1 in the message');
+    // The person's own reply in the thread: the comment as a row of the quiet list (from its record), never the element's outline drawn as a page.
+    const reply = page.locator('[data-sent-feedback]');
     await expect(reply).toContainText('Label this dip with the date the pricing page changed');
     await expect(reply.locator('iframe')).toHaveCount(0);
     await expect(reply).not.toContainText('selector');

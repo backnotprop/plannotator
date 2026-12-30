@@ -8,9 +8,9 @@
  *
  *   GET  /api/inbox/ask                    `{ chats }`: every thread with a conversation, for the
  *                                          window's chat list
- *   GET  /api/inbox/threads/:id/ask        `{ subject, project, conversation, damaged?, running, can_ask, agent }`:
+ *   GET  /api/inbox/threads/:id/ask        `{ subject, project, conversation, damaged?, running, can_ask, ask_reason?, agent }`:
  *                                          null when none, the turn id being answered, whether the
- *                                          icons show, and who answers
+ *                                          icons show, why not, and who answers
  *   POST /api/inbox/threads/:id/ask        `{ turn_id, question, passage?, source? }`: claim the owner's
  *                                          slot, save the question, wait for its client
  *   POST /api/inbox/threads/:id/ask/seen   `{ seen_at }`: the person saw the answers up to then
@@ -25,7 +25,8 @@
  * answers only the person's own window: anything but the window's page (an agent's curl, another site) gets
  * `403 window_only`, reads included. The client's routes sit behind the
  * connection routes' gate. `Sec-Fetch-Site: same-origin` is the browser's own mark,
- * which page script cannot set. Nothing here is on the phone's door. A change
+ * which page script cannot set. Nothing here is on the phone's door; a linked machine's window reaches them through
+ * its door (`linkedWindow`, inbox-machine-ask.ts), the gate the same. A change
  * tells the window (`event: ask`), which reads the conversation again.
  *
  * A file that can't be read answers `503 ask_unreadable`, and one that doesn't
@@ -37,9 +38,10 @@
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { inboxAgentName, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxAskReason, type InboxThread } from "@plannotator/core/inbox-types";
 import { isAIEndpointPath } from "@plannotator/ai/endpoints";
 import { addInboxAskTurn, checkInboxAskInput, findInboxAskTurn, inboxAskFiles, inboxAskSummary, markInboxAskSeen, readInboxAsk, removeInboxAsk, updateInboxAskTurn, type InboxAskConversation, type InboxAskSummary } from "@plannotator/shared/inbox/ask";
+import { INBOX_ASK_HOSTS } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxAskLive, type InboxAskClaim, type InboxAskContext, type InboxAskTimes } from "./inbox-ask-live";
@@ -58,12 +60,19 @@ export function inboxAskSurface(subject: string | null, threadId: string): strin
 }
 
 /** Who answers in a thread: its owner's name as the thread shows it. */
-function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string } {
+function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string; session?: string } {
   const agents = thread.messages.filter((message) => message.author.kind === "agent");
   const wrote = (owner ? agents.filter((message) => message.author.kind === "agent" && message.author.session === owner.session) : agents).at(-1);
   const author = wrote?.author ?? { kind: "agent", host: owner?.host ?? null, name: null };
-  return { host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
+  return { session: owner?.session ?? (wrote?.author.kind === "agent" ? wrote.author.session ?? undefined : undefined), host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
 }
+
+/** The linked windows' far-read threads kept for `recheck`: the most recent ones. */
+const FAR_READ_KEPT = 256;
+/** The same for this computer's windows: each is looked at whenever a session moves, so only the threads just opened. */
+export const OWN_READ_KEPT = 64;
+/** A thread told as it left those, and read again within this, is open in a window. */
+const OPEN_AGAIN_MS = 10_000;
 
 export function createInboxAsk(options: {
   store: InboxStore;
@@ -74,16 +83,24 @@ export function createInboxAsk(options: {
   onChange: (threadId: string) => void;
   /** The person asked a question in the thread (saved): their doing there ("Recent activity", shared's acted.ts). */
   onAsked?: (threadId: string) => void;
-  /** The Inbox's token, and the host of a session that can answer live: inbox-ask-live.ts. */
+  /** The Inbox's token, and the live session that answers for an owner: inbox-ask-live.ts. */
   token: string;
-  hostOf: (session: string) => string | null;
+  askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
+  /** A session known to have ended (its connection wakes it, and it is not there): `ask_reason` `session_ended`. */
+  ended?: (session: string) => boolean;
+  /** A session the Inbox has a live connection to now, here or on a linked computer: `ask_reason` `agent_cannot_answer`. */
+  connected?: (session: string) => boolean;
+  /** A press in a linked machine's window, through this Inbox's door (inbox-machine-ask.ts): answered as this Inbox's window is. */
+  linkedWindow?: (req: Request) => boolean;
+  /** Sessions a copy answers for: inbox-antigravity-side.ts. */
+  side?: Parameters<typeof createInboxAskLive>[0]["side"];
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
-  const live = createInboxAskLive({ token: options.token, dir: store.dir, hostOf: options.hostOf, onChange: options.onChange, times: options.times });
+  const live = createInboxAskLive({ token: options.token, dir: store.dir, askerOf: options.askerOf, onChange: options.onChange, side: options.side, times: options.times });
   const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
 
-  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
+  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin" || options.linkedWindow?.(req) === true;
 
   /** Whether this request may ask or read: the owner's own window. */
   const allowed = (req: Request, _via?: "local" | "tailnet"): boolean => fromWindow(req);
@@ -98,6 +115,54 @@ export function createInboxAsk(options: {
   };
   /** Who a question goes to: an archived thread takes none. The icons keep the same rule. */
   const ownerOf = (thread: InboxThread) => (isOpen(thread) ? store.threadOwner(thread.thread_id) : null);
+
+  /** Whether the thread's owner can take a question now, and why not (Side's dimmed words). */
+  const askability = (thread: InboxThread) => {
+    const owner = ownerOf(thread);
+    const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
+    // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
+    const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+    return { owner, canAsk, reason, key: `${canAsk}|${reason ?? ""}|${owner?.session ?? ""}` };
+  };
+  /**
+   * The threads a linked computer's window read the chat of (mark `side-chat`), with what it was told of their
+   * askability. That window reads a far chat only on its `ask` event, never on this Inbox's every-second deliveries, so
+   * a change here (the owner's agent connecting, leaving, ending) is told as the thread's `ask` (`recheck`).
+   * This computer's windows are told the same way (`ownRead`), so none reads a chat again because some session moved.
+   */
+  const farRead = new Map<string, string>();
+  const ownRead = new Map<string, string>();
+  /**
+   * One past `OWN_READ_KEPT` is told as it leaves: a window that has it open reads it again, and it stays here from
+   * then on, so an open thread is never forgotten, however many are.
+   */
+  const openRead = new Map<string, string>();
+  const left = new Map<string, number>();
+  /**
+   * Another window's read may be older than this one's, so what was told is not replaced by it: when the two differ,
+   * this one matches nothing (`""`) and the next look tells the thread again.
+   */
+  const toldWith = (told: string | undefined, key: string): string => (told === undefined || told === key ? key : "");
+  const noteRead = (read: Map<string, string>, limit: number, threadId: string, key: string): string | null => {
+    const told = toldWith(read.get(threadId), key);
+    read.delete(threadId);
+    read.set(threadId, told);
+    if (read.size <= limit) return null;
+    const oldest = read.keys().next().value!;
+    read.delete(oldest);
+    return oldest;
+  };
+  const noteOwnRead = (threadId: string, key: string) => {
+    if (openRead.has(threadId)) return void openRead.set(threadId, toldWith(openRead.get(threadId), key));
+    const at = left.get(threadId);
+    left.delete(threadId);
+    if (at !== undefined && performance.now() - at <= OPEN_AGAIN_MS) return void openRead.set(threadId, key);
+    const gone = noteRead(ownRead, OWN_READ_KEPT, threadId, key);
+    if (gone === null) return;
+    for (const [id, when] of left) if (performance.now() - when > OPEN_AGAIN_MS) left.delete(id);
+    left.set(gone, performance.now());
+    options.onChange(gone);
+  };
 
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
@@ -118,7 +183,7 @@ export function createInboxAsk(options: {
       }
       const thread = store.thread(file.threadId);
       if (!thread) return [];
-      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
+      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, session: summary.session, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
     });
     return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   };
@@ -136,7 +201,9 @@ export function createInboxAsk(options: {
     if (!action && req.method === "GET") {
       const thread = store.thread(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
-      const owner = ownerOf(thread);
+      const { owner, canAsk, reason, key } = askability(thread);
+      if (options.linkedWindow?.(req)) noteRead(farRead, FAR_READ_KEPT, threadId, key);
+      else noteOwnRead(threadId, key);
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
@@ -146,6 +213,8 @@ export function createInboxAsk(options: {
         if (!(error instanceof InboxError) || error.code !== "ask_damaged") throw error;
         damaged = true;
       }
+      // Whether the owner's kind of agent can answer Ask at all (Side's Debug: offered only where one could help).
+      const askPossible = INBOX_ASK_HOSTS.includes((owner ?? store.threadOwner(threadId))?.host ?? "");
       return json({
         serverSession,
         subject: thread.subject,
@@ -153,7 +222,9 @@ export function createInboxAsk(options: {
         conversation,
         ...(damaged ? { damaged: true } : {}),
         running: live.running(threadId),
-        can_ask: !!owner && live.canAnswer(owner.session),
+        can_ask: canAsk,
+        ...(reason ? { ask_reason: reason } : {}),
+        ask_possible: askPossible,
         agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
       });
     }
@@ -201,7 +272,7 @@ export function createInboxAsk(options: {
     // The slot first: a question the agent can't take now is refused with nothing saved.
     let claim: InboxAskClaim;
     try {
-      claim = live.claim({ threadId, turnId: input.id, session: owner.session });
+      claim = live.claim({ threadId, turnId: input.id, session: owner.session, host: owner.host });
     } catch (error) {
       if (known && error instanceof InboxError && error.code === "ask_no_live_path") return json({ ...known, provider_id: null, reason: "no_live_path" });
       throw error;
@@ -274,6 +345,24 @@ export function createInboxAsk(options: {
     aiRoute,
     /** On every poll answer, and what ends a held poll. */
     waits: (session: string) => live.waits(session),
+    /** The live sessions moved: each thread a linked computer's window reads whose askability changed says `ask`. */
+    recheck(): void {
+      const moved = new Set<string>();
+      for (const read of [farRead, ownRead, openRead]) {
+        for (const [threadId, said] of read) {
+          const thread = store.thread(threadId);
+          if (!thread) {
+            read.delete(threadId);
+            continue;
+          }
+          const { key } = askability(thread);
+          if (key === said) continue;
+          read.set(threadId, key);
+          moved.add(threadId);
+        }
+      }
+      for (const threadId of moved) options.onChange(threadId);
+    },
     onWaits: live.onWaits,
     hostRoute: live.hostRoute,
     stop() {

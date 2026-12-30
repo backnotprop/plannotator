@@ -15,14 +15,16 @@
  * failing with the guard's refusal (0.28.67 under Claude Code 2.1.326); a call passed on that nothing serves at
  * `tool.run`; the CLI run for real for a taken-over command; a call the person refused opened anyway; a refused
  * start leaving its launch folder behind; anything changing where no guard refuses (answered at `tool.call`, no
- * permission step, as before); a call opened twice where two hooks hear it at `tool.run`; and the mod's module
- * naming `tool.run`, which an engine before 2.1.326 refuses whole. From 2.1.329 only a hook registered by the name
- * `tool.run` hears it (#3915): that hook is the companion plugin `plannotator-run`'s (apps/hook-run), which opens
- * the call through the named action the mod adds in `engine.create`. On 2.1.326-2.1.328 the mod's `tool.*` hook
- * hears it too. Which engine loads which module is the engine harness's to hold (scripts/test-claude-code-mod.sh).
+ * permission step, as before); a call opened twice where it is handed over twice at `tool.run`; and the mod's
+ * module naming `tool.run`, which an engine before 2.1.326 refuses whole, or hooking a glob (#4752). Only the
+ * companion plugin `plannotator-run`'s hook (apps/hook-run), registered by the name `tool.run` (#3915), hears it;
+ * it opens the call through the named action the mod adds in `engine.create`. Which engine loads which module is the
+ * engine harness's to hold (scripts/test-claude-code-mod.sh).
  */
-import { describe, expect, test } from 'bun:test'
-import { HELD_AT_RUN_TEXT, isServedAtRun, RUN_MATCHER } from './early-run'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { PlannotatorMod } from './controller'
+import { GUARD_PROBE_TAG, HELD_AT_RUN_TEXT, isServedAtRun } from './early-run'
+import { inboxRegistryPathOf } from './inbox'
 import { register as registerCompanion } from '../../../hook-run/hooks/register'
 
 type Hook = ($: unknown, e: unknown, next: unknown) => unknown
@@ -46,6 +48,10 @@ const DATA = '/data'
 /** The mod's tool as the fake engine registers it (`$.tool.register` answers `mcp__plugin_plannotator__<name>`). */
 const MOD_TOOL = 'mcp__plugin_plannotator__plannotator'
 const TERMINAL_START = { isInteractive: true, surface: 'terminal', cwd: '/w' }
+/** The Inbox tool as the fake engine registers it. */
+const INBOX_TOOL = 'mcp__plugin_plannotator__plannotator_inbox'
+/** A running Inbox's registry (`engine(…, { inbox: true })` answers its health and /mcp). */
+const INBOX_REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' })
 
 /** The module's hooks as an engine registers them. */
 async function freshHooks(name: string) {
@@ -60,36 +66,40 @@ async function freshHooks(name: string) {
   return { hook: (event: string) => held.get(event)!, events: [...held.keys()], matchers }
 }
 
-/** Which plugins' hooks hear `tool.run`, and in what order. */
+/** Which plugins' hooks hear `tool.run`. */
 type RunChain = {
-  /** The mod's `tool.*` hook hears it (Claude Code 2.1.326-2.1.328); from 2.1.329 no glob does (#3915). */
-  glob?: boolean
-  /** The companion plugin is installed (its hook is `tool.run` by name). */
+  /** The companion plugin is installed (its hook is `tool.run` by name; the mod has none, nor a glob). */
   companion?: boolean
-  /** Where both hear it: whose hook the engine runs first. */
-  order?: 'mod first' | 'companion first'
   /** The main plugin's named action is missing (the main plugin not installed, or its module not loaded). */
   noAction?: boolean
 }
 
 /**
- * The plugins' part of the chain at tool.run. By default as on Claude Code 2.1.329+ with both plugins installed:
- * only the companion's by-name hook hears it, and it reaches the mod through `$.plannotatorRun`, which the engine
- * builds from the mod's `engine.create` hook. Each hook's `next` is the next one, then what is beneath: for the
- * mod's own tool, the plugin tools' "no hook answered this call" (#3915).
+ * The plugins' part of the chain at tool.run (Claude Code 2.1.326+). By default with both plugins installed: only
+ * the companion's by-name hook hears it, and it reaches the mod through `$.plannotatorRun`, which the engine builds
+ * from the mod's `engine.create` hook. Each hook's `next` is the next one, then what is beneath: for the mod's own
+ * tool, the plugin tools' "no hook answered this call" (#3915).
  */
 function atRun(setup: { hook: (event: string) => Hook }, chain: RunChain = {}): Hook {
-  const { glob = false, companion = true, order = 'mod first', noAction = false } = chain
+  const { companion = true, noAction = false } = chain
   return async ($, e, core) => {
-    const engine$ = noAction ? $ : await setup.hook('engine.create')($, {}, async () => $)
+    const engine$ = noAction ? $ : await built$(setup, $, { companion })
     const hearers: Hook[] = []
-    if (glob) hearers.push(setup.hook('tool.*'))
     if (companion) hearers.push(companionHooks().hook('tool.run')!)
-    if (order === 'companion first') hearers.reverse()
     const step = (index: number): ((e: unknown) => unknown) =>
       Object.assign((call: unknown) => (index < hearers.length ? hearers[index]!(engine$, call, step(index + 1)) : (core as (e: unknown) => unknown)(call)), { event: 'tool.run' })
     return step(0)(e)
   }
+}
+
+/**
+ * `$` as the engine builds it in `engine.create`: the mod's named action, and with the companion installed its own
+ * (`$.plannotatorRunCompanion`, which tells the mod what it serves at tool.run). Every hook of one load sees this `$`.
+ */
+async function built$(setup: { hook: (event: string) => Hook }, $: unknown, chain: { companion?: boolean } = {}): Promise<any> {
+  const withMod = await setup.hook('engine.create')($, {}, async () => $)
+  if (chain.companion === false) return withMod
+  return companionHooks().hook('engine.create')!(withMod, {}, async () => withMod)
 }
 
 async function settle() {
@@ -100,9 +110,14 @@ async function settle() {
  * The engine beneath the mod, with the guard's early-run rule on when `guarded`. One engine is one Claude Code
  * process: its environment is its own; `store` is `$.store`, which processes share (pass one Map to two engines).
  */
-function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string> } = {}) {
+function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string>; inbox?: boolean; asks?: boolean } = {}) {
   const files = new Map<string, string>([['/bin/sh', '']])
-  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, PLANNOTATOR_INBOX_TOOL: '0', ...options.env }))
+  if (options.inbox) {
+    files.set(inboxRegistryPathOf(DATA), INBOX_REGISTRY)
+    // The person turned the Inbox on here (inbox-turned-on.ts).
+    files.set(`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}')
+  }
+  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, ...(options.inbox ? {} : { PLANNOTATOR_INBOX_TOOL: '0' }), ...options.env }))
   const store = options.store ?? new Map<string, unknown>()
   const world = {
     /** The session the process is in now: `/clear` and an in-process `/resume` change it without a session.start. */
@@ -119,6 +134,10 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
     refused: 0,
     /** The CLI argv of every start that went ahead. */
     launched: [] as string[][],
+    /** Every Inbox tool the session's calls reached (`tools/call` on the Inbox's /mcp), with its arguments. */
+    inboxCalls: [] as { name: string; arguments: Record<string, unknown> }[],
+    /** Guard probes run (GUARD_PROBE_TAG), refused or not. */
+    probes: 0,
     $: {
       env: {
         get: async (name: string) => {
@@ -165,6 +184,10 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
       process: {
         run: async (argv: string[]) => {
           const [, , , tag, dir] = argv
+          if (tag === GUARD_PROBE_TAG) {
+            world.probes += 1
+            if (guarded && world.held.size > 0) throw new Error(REFUSAL)
+          }
           if (tag === 'plannotator-launch') {
             if (guarded && world.held.size > 0) {
               world.refused += 1
@@ -178,8 +201,24 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
           return { exitCode: 0, stdout: '', stderr: '' }
         },
       },
-      http: { fetch: async () => ({ status: 404, ok: false, headers: {}, text: '' }) },
-      tool: { register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }) },
+      http: {
+        // The Inbox (with `inbox`): its health, and its /mcp answering every tool.
+        fetch: async (url: string, init: { body?: string } = {}) => {
+          if (!options.inbox) return { status: 404, ok: false, headers: {}, text: '' }
+          if (url.endsWith('/api/inbox/health')) return { status: 200, ok: true, headers: {}, text: JSON.stringify({ serverSession: 'srv' }) }
+          const body = JSON.parse(init.body ?? '{}') as { method?: string; params?: { name: string; arguments: Record<string, unknown> } }
+          if (url.endsWith('/mcp') && body.method === 'tools/call' && body.params) {
+            world.inboxCalls.push(body.params)
+            return { status: 200, ok: true, headers: {}, text: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `${body.params.name}: done` }] } }) }
+          }
+          return { status: 200, ok: true, headers: {}, text: JSON.stringify({ commands: [] }) }
+        },
+      },
+      tool: {
+        register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }),
+        // The session's own rules (`asks`: none of them covers the call).
+        check: async () => ({ decision: options.asks ? 'ask' : 'allow' }),
+      },
       command: { list: async () => [], register: async () => undefined },
       ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
       prompt: { submit: async () => undefined, suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
@@ -222,7 +261,7 @@ async function modelCall(setup: Awaited<ReturnType<typeof started>>, call: Recor
     world.held.delete(String(e.tool_use_id))
     return atRun(setup, chain)(world.$, e, core)
   }
-  const answer = await hook('tool.call')(world.$, call, beneath)
+  const answer = await hook('tool.call')(chain.noAction ? world.$ : await built$(setup, world.$, chain), call, beneath)
   return { answer: answer as any, reached }
 }
 
@@ -298,7 +337,7 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
       { tool: 'Bash', tool_use_id: 'toolu_ls', command: 'ls -la' },
       { tool: 'Bash', tool_use_id: 'toolu_strict', command: 'plannotator annotate notes.md --require-approval' },
     ]) {
-      for (const chain of [{}, { glob: true }, { glob: true, order: 'companion first' as const }]) {
+      for (const chain of [{}, { companion: false }]) {
         expect(await atRun(setup, chain)(world.$, call, core)).toEqual({ ran: call })
       }
     }
@@ -306,19 +345,94 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
   })
 })
 
+// The Inbox tool behind the guard. The mod answered `plannotator_inbox` itself at tool.call, and the guard keeps a
+// call a hook answered until the person's next prompt, which an Inbox reply's turn is not. So after an Inbox call
+// every review whose start shared its words (the folder `project_path` names) was refused at tool.call and again at
+// tool.run, for as long as the person only answered in the Inbox. Behind the guard, with a companion that hears the
+// Inbox tool, an Inbox call the session's rules allow is answered at tool.run, where the guard has forgotten it. One
+// they would ask about is answered at tool.call: an Inbox call never costs the person a question.
+describe('the Inbox tool behind the guard', () => {
+  const READ = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_read', action: 'read_thread' }
+  const SEND = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_send', action: 'send_message', body: 'Found it.' }
+
+  test('an Inbox call is answered at tool.run after the session\'s check, so a review after it still opens', async () => {
+    const setup = await started('inbox-then-review', true, { inbox: true })
+    const inbox = await modelCall(setup, READ)
+
+    expect(inbox.answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([inbox.reached.permission, inbox.reached.core.length, setup.world.inboxCalls.length]).toEqual([1, 0, 1])
+
+    const review = await modelCall(setup, TOOL_CALL)
+    expect(review.answer.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('an Inbox call the session would ask about is answered at tool.call, so nobody is asked', async () => {
+    const setup = await started('inbox-would-ask', true, { inbox: true, asks: true })
+    const { answer, reached } = await modelCall(setup, SEND)
+
+    expect(answer).toEqual({ result: expect.stringContaining('send_message: done') })
+    expect([reached.permission, setup.world.inboxCalls.length]).toEqual([0, 1])
+  })
+
+  test('the guard is probed once per process, not on every Inbox call', async () => {
+    const setup = await started('inbox-probe-once', true, { inbox: true })
+    await modelCall(setup, READ)
+    await modelCall(setup, { ...READ, tool_use_id: 'toolu_inbox_read_2' })
+
+    expect(setup.world.probes).toBe(1)
+    expect(setup.world.inboxCalls).toHaveLength(2)
+  })
+
+  test('an Inbox call the person refuses reaches no Inbox tool, and the refusal is what Claude reads', async () => {
+    const setup = await started('inbox-refused', true, { inbox: true })
+    const { answer } = await modelCall(setup, SEND, 'deny')
+
+    expect(answer).toEqual({ deny: 'The user doesn\'t want to proceed with this tool use.' })
+    expect(setup.world.inboxCalls).toEqual([])
+  })
+
+  test('one Inbox send handed over twice at tool.run is sent once, and both get the same answer', async () => {
+    const setup = await started('inbox-sent-once', true, { inbox: true })
+    await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
+    const engine$ = await built$(setup, setup.world.$)
+    const companionRun = companionHooks().hook('tool.run')!
+    const beneath = Object.assign(async () => ({ deny: 'no hook answered this call' }), { event: 'tool.run' })
+
+    const [a, b] = await Promise.all([companionRun(engine$, SEND, beneath), companionRun(engine$, SEND, beneath)])
+
+    expect(setup.world.inboxCalls.map((call) => call.name)).toEqual(['send_message'])
+    expect(b).toEqual(a)
+    expect(a).toEqual({ result: expect.stringContaining('send_message: done') })
+  })
+
+  test('with no companion, or one that does not hear the Inbox tool, an Inbox call is answered at tool.call, never left to "no hook answered"', async () => {
+    const setup = await started('inbox-no-companion', true, { inbox: true })
+    const { answer, reached } = await modelCall(setup, READ, 'allow', { companion: false })
+
+    expect(answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([reached.permission, reached.core.length]).toEqual([0, 0])
+  })
+
+  test('where no guard refuses, an Inbox call is answered at tool.call as before: no permission step', async () => {
+    const setup = await started('inbox-unguarded', false, { inbox: true })
+    const { answer, reached } = await modelCall(setup, READ)
+
+    expect(answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([reached.permission, reached.core.length, setup.world.inboxCalls.length]).toEqual([0, 0, 1])
+  })
+})
+
 // Two plugins (Claude Code 2.1.287+ loads the mod; the companion hooks tool.run by name, 2.1.326+). A review opened
-// twice must never happen: where both the mod's `tool.*` hook and the companion's hook hear one call (2.1.326-2.1.328),
-// whichever hears it first opens it, and the other launches nothing and answers the same, in either order and when
-// both hold the call at once.
+// twice must never happen: one call handed to the mod's action more than once (two copies of the companion in the
+// chain, a repeat while the first open runs) launches once, and every hand-over gets the same answer.
 describe('two plugins at tool.run', () => {
   test.each([
-    ['mod first', 'the tool', TOOL_CALL],
-    ['mod first', 'a taken-over Bash command', BASH_CALL],
-    ['companion first', 'the tool', TOOL_CALL],
-    ['companion first', 'a taken-over Bash command', BASH_CALL],
-  ] as const)('both hear it (2.1.326-2.1.328), %s: %s held by the guard opens once', async (order, _name, call) => {
-    const setup = await started(`both-${order}-${call.tool_use_id}`, true)
-    const { answer, reached } = await modelCall(setup, call, 'allow', { glob: true, order })
+    ['the tool', TOOL_CALL],
+    ['a taken-over Bash command', BASH_CALL],
+  ] as const)('with the companion: %s held by the guard opens once', async (_name, call) => {
+    const setup = await started(`both-${call.tool_use_id}`, true)
+    const { answer, reached } = await modelCall(setup, call, 'allow')
 
     expect(JSON.stringify(answer.result)).toContain('Opened notes.md in Plannotator: http://localhost:4321')
     expect([setup.world.refused, reached.permission, reached.core.length]).toEqual([1, 1, 0])
@@ -327,25 +441,21 @@ describe('two plugins at tool.run', () => {
   })
 
   test.each([
-    ['mod first', 'the tool', TOOL_CALL],
-    ['companion first', 'the tool', TOOL_CALL],
-    ['mod first', 'a taken-over Bash command', BASH_CALL],
-    ['companion first', 'a taken-over Bash command', BASH_CALL],
-  ] as const)('both handed the same call at once, %s, %s: one launch, the same answer from both and from a late repeat', async (order, _name, call) => {
-    const setup = await started(`at-once-${order}-${call.tool_use_id}`, true)
+    ['the tool', TOOL_CALL],
+    ['a taken-over Bash command', BASH_CALL],
+  ] as const)('the same call handed over twice at once, %s: one launch, the same answer from both and from a late repeat', async (_name, call) => {
+    const setup = await started(`at-once-${call.tool_use_id}`, true)
     await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
     const engine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
-    const modRun = setup.hook('tool.*')
     const companionRun = companionHooks().hook('tool.run')!
     const reached: unknown[] = []
     const beneath = Object.assign(async (e: unknown) => {
       reached.push(e)
       return { deny: 'no hook answered this call' }
     }, { event: 'tool.run' })
-    const [first, second] = order === 'mod first' ? [modRun, companionRun] : [companionRun, modRun]
 
-    const [a, b] = await Promise.all([first(engine$, call, beneath), second(engine$, call, beneath)])
-    const late = await second(engine$, call, beneath)
+    const [a, b] = await Promise.all([companionRun(engine$, call, beneath), companionRun(engine$, call, beneath)])
+    const late = await companionRun(engine$, call, beneath)
 
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
     expect(b).toEqual(a)
@@ -354,29 +464,52 @@ describe('two plugins at tool.run', () => {
     expect(JSON.stringify(a)).toContain('Opened notes.md in Plannotator')
   })
 
-  test('another call (another tool_use_id) still opens, whichever hook hears it', async () => {
+  test('another call (another tool_use_id) still opens', async () => {
     const setup = await started('two-calls', true)
-    await modelCall(setup, TOOL_CALL, 'allow', { glob: true })
-    await modelCall(setup, { ...TOOL_CALL, tool_use_id: 'toolu_other', target: 'other.md' }, 'allow', { glob: true, order: 'companion first' })
+    await modelCall(setup, TOOL_CALL, 'allow')
+    await modelCall(setup, { ...TOOL_CALL, tool_use_id: 'toolu_other', target: 'other.md' }, 'allow')
 
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate'], ['plannotator', 'annotate', 'other.md', '--gate']])
   })
 
-  test('the mod alone on 2.1.329+ (no companion): nothing hears tool.run, so a held call reaches "no hook answered"', async () => {
+  // The cost the owner accepted on 2026-12-08 (#4752): the mod keeps no `tool.*` glob, so on Claude Code
+  // 2.1.326-2.1.328, as from 2.1.329, nothing of the main plugin hears tool.run without the companion.
+  test('the mod alone (no companion), any engine with tool.run: a held tool call reaches "no hook answered", a held Bash take-over runs as written', async () => {
     const setup = await started('mod-alone', true)
-    const { answer, reached } = await modelCall(setup, TOOL_CALL, 'allow', { companion: false })
+    const tool = await modelCall(setup, TOOL_CALL, 'allow', { companion: false })
+    const bash = await modelCall(setup, BASH_CALL, 'allow', { companion: false })
 
-    expect(answer).toEqual({ deny: `no hook answered ${MOD_TOOL}` })
+    expect(tool.answer).toEqual({ deny: `no hook answered ${MOD_TOOL}` })
+    expect(bash.answer).toEqual({ result: { stdout: 'the CLI ran', stderr: '', interrupted: false } })
     expect(setup.world.launched).toEqual([])
-    expect(reached.core).toHaveLength(1)
+    expect([tool.reached.core.length, bash.reached.core.length]).toEqual([1, 1])
   })
 
-  test('the mod alone on 2.1.326-2.1.328: its tool.* hook opens a held call once', async () => {
-    const setup = await started('mod-alone-glob', true)
-    const { answer } = await modelCall(setup, BASH_CALL, 'allow', { glob: true, companion: false })
+  // The Inbox's Agents list reads "waiting on a permission" for a Bash prompt only in a process that saw tool.run
+  // (terminal-prompts.ts). With the glob gone that signal arrives only through the companion's hand-over.
+  describe('the run of a call reaches the session (the Agents list signal)', () => {
+    const original = PlannotatorMod.prototype.onToolRan
+    afterEach(() => {
+      PlannotatorMod.prototype.onToolRan = original
+    })
 
-    expect(JSON.stringify(answer.result)).toContain('Opened notes.md in Plannotator')
-    expect(setup.world.launched).toHaveLength(1)
+    test('through the companion: every call it hands over is reported as run, served or not; without it, none', async () => {
+      const ran: string[] = []
+      PlannotatorMod.prototype.onToolRan = function (this: PlannotatorMod, callId: string) {
+        ran.push(callId)
+        return original.call(this, callId)
+      }
+      const setup = await started('ran-signal', false)
+      // The session's instance, as a call's tool.call makes it before its run.
+      await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
+      const core = Object.assign(async (e: unknown) => ({ ran: e }), { event: 'tool.run' })
+      const npm = { tool: 'Bash', tool_use_id: 'toolu_npm', command: 'npm test' }
+
+      await atRun(setup, { companion: false })(setup.world.$, npm, core)
+      expect(ran).toEqual([])
+      await atRun(setup)(setup.world.$, npm, core)
+      expect(ran).toEqual(['toolu_npm'])
+    })
   })
 
   test('the companion without the main plugin\'s action passes every call on untouched', async () => {
@@ -441,18 +574,15 @@ describe('a module reload (/reload-plugins, the auto reload after an update): th
     expect(setup.world.launched).toEqual([])
   })
 
-  test.each([
-    ['its own tool.* hook', 'glob'],
-    ['the companion', 'companion'],
-  ] as const)('a reload between a call being claimed and answered: the new module (%s) never opens it again; the first answer still comes back', async (_name, how) => {
-    const setup = await started(`reload-claimed-${how}`, true)
+  test('a reload between a call being claimed and answered: the new module never opens it again; the first answer still comes back', async () => {
+    const setup = await started('reload-claimed-companion', true)
     const oldEngine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
     const first = viaAction(oldEngine$, TOOL_CALL, core())
     await settle()
-    const live = await reloaded(setup, `reload-claimed-new-${how}`)
+    const live = await reloaded(setup, 'reload-claimed-new-companion')
     const liveEngine$ = await live.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
 
-    const again = how === 'glob' ? await live.hook('tool.*')(liveEngine$, TOOL_CALL, core()) : await viaAction(liveEngine$, TOOL_CALL, core())
+    const again = await viaAction(liveEngine$, TOOL_CALL, core())
 
     expect(again).toEqual({ ran: TOOL_CALL })
     expect(JSON.stringify(await first)).toContain('Opened notes.md in Plannotator')
@@ -573,23 +703,22 @@ describe('where no guard refuses: as before', () => {
 })
 
 describe('registration', () => {
-  test('the mod names no tool.run (2.1.287-2.1.325 load it) and hooks tool.* on RUN_MATCHER; the companion hooks tool.run by name on the same tools', async () => {
-    const { events, matchers: modMatchers } = await freshHooks('registration')
+  test('the mod names no tool.run (2.1.287-2.1.325 load it) and hooks no glob (#4752); the companion hooks tool.run by name on the tools the mod serves there', async () => {
+    const { events } = await freshHooks('registration')
 
     expect(events).not.toContain('tool.run')
     expect(events).toContain('engine.create')
-    expect(events.filter((event) => event.endsWith('*'))).toEqual(['tool.*'])
-    expect(modMatchers.get('tool.*')).toEqual(RUN_MATCHER)
+    expect(events.filter((event) => event.includes('*') || event.startsWith('!'))).toEqual([])
     const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
     expect(source).not.toMatch(/\bon\(\s*['"`]tool\.run['"`]/)
 
     const companion = companionHooks()
-    expect(companion.events).toEqual(['tool.run'])
+    expect(companion.events).toEqual(['engine.create', 'tool.run'])
     // Matched like the engine matches: a name, or a pattern, in the `tool` list.
     const list = (companion.matchers.get('tool.run') as { tool: (string | RegExp)[] }).tool
     const hears = (name: string) => list.some((entry) => (typeof entry === 'string' ? entry === name : entry.test(name)))
-    const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
-    expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator'])
+    const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', INBOX_TOOL, 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
+    expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', INBOX_TOOL, 'mcp__plannotator__plannotator_inbox'])
     // A call tool.call passes on is one this hook hears, or nothing would serve it.
     expect(names.map(isServedAtRun)).toEqual(names.map(hears))
   })

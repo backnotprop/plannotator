@@ -25,6 +25,7 @@ quint test --main onWhatsNewFix spec/update-lifecycle.qnt
 quint test --main onFixDraft  spec/update-lifecycle.qnt
 quint test --main onWindows   spec/update-lifecycle.qnt
 quint test --main onLocks     spec/update-lifecycle.qnt
+quint test --main onStaging   spec/update-lifecycle.qnt
 
 # Random simulation: every property on every instance (about 5 minutes)
 bash spec/simulate.sh
@@ -55,6 +56,7 @@ work did not download.
 | `onFixDraft` | #2337 plus its release.yml change: the draft is published with the written notes already in it |
 | `onWindows` | main, with install.ps1's replace (move aside, then move in) and the Windows lock (the wrapper's pid, no past-the-hour hold) |
 | `onLocks` | main (scripted lock traces only: F5 and F6 fixed) |
+| `onStaging` | background staging (`update-stage.ts`): the tick starts one stager; a stage is complete and checked or absent; an install of that version takes it, offline too; a start installs a stage nobody pressed for and restarts onto it. Staging runs in every instance but `onWindows` |
 
 The lock rules in every instance are those of PR #2342: `launchInstaller` names the wrapper in the lock at the spawn, a lock whose installer still runs holds past the hour up to a day (POSIX), a lock that no longer holds is released and recorded as failed, and a wrapper releases only its own lock.
 
@@ -78,6 +80,8 @@ precondition began, the outcome must hold.
 | `WhatsNewAfterBlip` | The same, after the network was down and came back. On `onWhatsNewFix` this holds after one outage of any length. A network that drops again before the quick retry runs (it returned, a release check answered, then it went down again) still waits 6 h, today's back-off: trace `flappingNetworkWaitsTest`. |
 | `WhatsNewAfterUpdate` | After an update, the link shows at least once, even when the Inbox restarts before the notes were readable. |
 | `NewReleaseOffered` | A newer release is offered within 10 minutes plus one tick. |
+| `UpdateAlwaysOffered` | While a newer release is known and no install runs, the button offers something (Update, Ready or Failed): staging never hides it. |
+| `StageIsKnownRelease` | A stage is only ever of a release this machine knows. |
 | `NewReleaseOfferedAfterAbandonedCheck` | The same, counted from a release check that a process abandoned mid-request. |
 | `FailedUpdateShown` | A failed install the person started shows as Failed, with the log and Try again. Excluded: an older install that ran past the lock's day beside the person's, and ended after it, overwrote `update-result.json` with its own version. |
 

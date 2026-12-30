@@ -435,3 +435,55 @@ describe('change lines: identity and older readers', () => {
     expect('change' in record.parsed).toBe(false);
   });
 });
+
+describe('change lines: a value written on the lines under a bare label', () => {
+  const pic = (alt: string, src: string, caption?: string) => ({ kind: 'image', alt, src, ...(caption ? { caption } : {}) });
+
+  test('a picture on the next line, blank lines before it, or words above it, is the label\'s value; nothing is left in the context', () => {
+    const q = read(['Widen the list?', '', 'Where: Settings', '', 'Before:', '', '![today](/a.png)', 'After:', 'Whole titles show.', '![new](/b.png)', '', '- [ ] Widen it', '- [ ] Keep it'].join('\n'));
+    expect(q.change).toEqual({ where: 'Settings', groups: [{ before: pic('today', '/a.png'), after: pic('new', '/b.png', 'Whole titles show.') }] });
+    expect(q.context).toBe('');
+    sameIdentity(q, plain(['Widen the list?', '', '- [ ] Widen it', '- [ ] Keep it'].join('\n')));
+  });
+
+  test('under a choice, and in several places, the same; a second picture stays as written', () => {
+    const q = read(['Which layout?', 'Where: List', 'Before:', '![today](/a.png)', '![dark](/d.png)', '', '- [ ] Wide', '    After:', '', '    ![wide](/w.png)', '- [ ] Narrow', '    After:', '    ![narrow](/n.png)'].join('\n'));
+    expect(q.change?.groups).toEqual([{ before: pic('today', '/a.png') }]);
+    expect(q.choices.map((c) => c.after)).toEqual([pic('wide', '/w.png'), pic('narrow', '/n.png')]);
+    expect(q.choices.map((c) => c.description)).toEqual([undefined, undefined]);
+    expect(q.context).toBe('![dark](/d.png)');
+
+    const two = read(['Tidy both?', 'Where: Settings', 'Before:', '![s1](/1.png)', 'After:', '![s2](/2.png)', '', 'Where: Sidebar', 'Before:', '![d1](/3.png)', 'After:', '![d2](/4.png)', '- [ ] Yes'].join('\n'));
+    expect(two.change?.groups.map((g) => g.where)).toEqual(['Settings', 'Sidebar']);
+  });
+
+  test('a bold title with Where on the prompt line reads as the title on its own and Where on its own line', () => {
+    const tail = ['Before: ![Before, header](/a.png)', 'After: ![After, header](/b.png)', '', '- [ ] Yes, like this', '- [ ] Change something'];
+    const oneLine = ['**The header gets shorter.** Where: the header at the top of every thread.', ...tail].join('\n');
+    const q = read(oneLine);
+    const own = read(['**The header gets shorter.**', 'Where: the header at the top of every thread.', ...tail].join('\n'));
+    expect(q.prompt).toBe('**The header gets shorter.**');
+    expect(q.change).toEqual(own.change);
+    expect(q.change?.where).toBe('the header at the top of every thread.');
+    expect(q.context).toBe(own.context);
+    // The key is the whole line's, as every reader without change lines (the stored record) has it.
+    expect(q.key).toBe(plain(oneLine).key);
+    expect(plain(oneLine).prompt).toBe('**The header gets shorter.** Where: the header at the top of every thread.');
+    // A card line of the contract on the title's line is read the same way; a bold title with plain words after it is all prompt.
+    const staked = read(['**The header gets shorter.** Stakes: every thread header.', '', '- [ ] Yes'].join('\n'));
+    expect([staked.prompt, staked.stakes]).toEqual(['**The header gets shorter.**', 'every thread header.']);
+    expect(read(['**Shorter header.** Should it ship?', '', '- [ ] Yes'].join('\n')).prompt).toBe('**Shorter header.** Should it ship?');
+  });
+
+  test('a bold title squeezed before the label stays as text and the label is read', () => {
+    const q = read(['Two changes?', '', '**Wider list.** Where: Settings', 'Before: ![today](/a.png)', 'After: ![new](/b.png)', '', '- [ ] Yes'].join('\n'));
+    expect(q.change).toEqual({ where: 'Settings', groups: [{ before: pic('today', '/a.png'), after: pic('new', '/b.png') }] });
+    expect(q.context).toBe('**Wider list.**');
+  });
+
+  test('words alone under a bare label, and a later paragraph, stay as written', () => {
+    const body = ['Ship it?', 'Before:', 'We did it by hand.', 'After:', 'A script does it.', '', 'More thoughts.', '- [ ] Ship'].join('\n');
+    expect(read(body).change).toBeUndefined();
+    expect(read(body).context).toBe(plain(body).context);
+  });
+});

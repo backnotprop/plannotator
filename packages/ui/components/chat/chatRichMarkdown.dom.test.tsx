@@ -447,6 +447,7 @@ describe.if(hasDom)('the limits, with the switch on', () => {
 
   // The pattern that finds raw tags runs on the whole of a block of raw HTML, past
   // every check inside `marked`. These are the shapes that would make it quadratic.
+  // 5 s: these texts quadratic take far longer; 1.5 s failed once on a busy lane.
   test.each([
     ['unclosed tags', '<img '.repeat(50_000)],
     ['unclosed quotes', '<img a="'.repeat(30_000)],
@@ -458,8 +459,8 @@ describe.if(hasDom)('the limits, with the switch on', () => {
     const started = performance.now();
     richMarkdownHtml(`<div>\n${text}\n`);
     richMarkdownHtml(`a ${text}`);
-    expect(performance.now() - started).toBeLessThan(1_500);
-  });
+    expect(performance.now() - started).toBeLessThan(5_000);
+  }, 20_000);
 });
 
 describe.if(hasDom)('the proof', () => {

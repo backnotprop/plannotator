@@ -119,3 +119,15 @@ describe('the draft', () => {
     expect(() => store.saveReplyDraft(first.thread_id, { body: 'x', base: null, quote: { of: 'nope' } })).toThrow(expect.objectContaining({ code: 'validation_error', details: expect.objectContaining({ field: 'quote' }) }));
   });
 });
+
+test('a goal follow-up tells the coordinator which request, without logging another request or changing the person’s words', () => {
+  const { store, first, later } = setup();
+  const source = store.sendReply(first.id, { words: 'Change the icons and the title.', idempotency_key: 'source' }).reply;
+  const input = { words: 'Still too big.', quote: { of: source.id }, goal_key: 'toolbar-size', idempotency_key: 'retry' };
+  const { reply } = store.sendReply(later.id, input);
+  expect(reply.goal_key).toBe('toolbar-size');
+  expect(reply.body.split('\n')[0]).toContain('toolbar-size');
+  expect(reply.own_words).toBe(input.words);
+  expect(store.sendReply(later.id, input).reply.id).toBe(reply.id);
+  expect(store.coordinatorPersonWords(first.thread_id, 0, Infinity)).toEqual([source.id]);
+});

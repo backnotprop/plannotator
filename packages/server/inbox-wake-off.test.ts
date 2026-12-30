@@ -8,6 +8,8 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CONVERSATION = "6640fa39-c263-49df-b314-312ed85b242f";
 const APP_TOKEN = "app-token-0123456789abcdef";

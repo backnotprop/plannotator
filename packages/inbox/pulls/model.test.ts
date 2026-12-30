@@ -176,6 +176,34 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(pullsNotices(noGlab).map((n) => n.line)).toEqual(["gh isn't signed in to gitlab.corp.example, so its pull requests aren't shown."]);
   });
 
+  test('bitbucket.org with no token is never put on gh or glab, and alone heads the empty list', () => {
+    const model = answer({ clis: { gh: 'signed_in', glab: 'missing' }, unsigned: ['bitbucket.org'], projects: { 'bitbucket.org/acme/harbor': ['prj_1'] } });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['unsigned:bitbucket']);
+    expect(notices[0]!.line).not.toMatch(/\bgh\b|\bglab\b/);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ kind: 'signed-out', head: notices[0]!.head, lines: [notices[0]!.line] });
+    // The heading is not said again in its line.
+    expect(notices[0]!.line).not.toContain(notices[0]!.head);
+  });
+
+  test('a refused Bitbucket token is its own notice, never "didn\'t answer"', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'refused' }], clis: { gh: 'signed_in' }, unsigned: [] });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['refused:bitbucket.org']);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ head: notices[0]!.head, lines: [notices[0]!.line] });
+    expect(notices[0]!.line).not.toMatch(/didn't answer/);
+  });
+
+  test('a Bitbucket token command that failed is said where no token is, not as a refused token, and the GitHub host keeps its own notice', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'token_command' }], clis: { gh: 'signed_out' }, unsigned: ['github.com'] });
+    const notices = pullsNotices(model);
+    const bitbucket = notices.find((n) => n.key === 'unsigned:bitbucket');
+    expect(bitbucket).toMatchObject({ head: 'Bitbucket token command failed', line: "The command that reads the Bitbucket token failed, so pull requests on bitbucket.org aren't shown." });
+    expect(notices.some((n) => n.key.startsWith('refused:'))).toBe(false);
+    expect(notices.some((n) => n.key !== 'unsigned:bitbucket' && n.line.includes('github.com'))).toBe(true);
+    expect(pullsEmptyWords(model, notices).kind).toBe('signed-out');
+  });
+
   test('more than one read takes: "Showing 100 of 133", with the forge\'s own list', () => {
     const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 100, total: 133 } }] });
     const [notice] = pullsNotices(model);

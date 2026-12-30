@@ -12,6 +12,7 @@
  * Kept per thread while the window is open, so leaving and coming back keeps it; after a reload (or from another
  * window) the thread itself says so: a message of the person's in it that is the request (`pullThreadGuideAsked`).
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useRef, useState } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
@@ -30,7 +31,7 @@ export function pullThreadGuideWords(stack: NonNullable<ReviewView['pullLine']>[
 export function pullThreadGuideAsked(thread: InboxThread, stack: NonNullable<ReviewView['pullLine']>['stack'], after: string | null = null): boolean {
   const words = pullThreadGuideWords(stack);
   const from = after ? thread.messages.findIndex((message) => message.id === after) + 1 : 0;
-  return thread.messages.slice(from).some((message) => message.author.kind === 'person' && message.body.trimStart().startsWith(words));
+  return thread.messages.slice(from).some((message) => isPersonAuthor(message.author) && message.body.trimStart().startsWith(words));
 }
 
 /** The request did not go. */

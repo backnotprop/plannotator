@@ -4,14 +4,16 @@ import {
   STRICT_GATE_ERROR_EXIT_CODE,
   writeAnnotateResultFile,
   type AnnotateOutcome,
+  type AnnotateTarget,
 } from "./strict-annotate-result";
 
 export interface CompleteAnnotateCommandOptions {
   waitForDecision: () => Promise<AnnotateOutcome>;
   settleAfterDecision: () => Promise<void>;
-  stopServer: () => void;
+  stopServer: () => void | Promise<void>;
   requireApproval: boolean;
   resultFile?: string;
+  target?: AnnotateTarget;
   writeResultFile?: (
     resultFile: string,
     serialized: string,
@@ -37,6 +39,7 @@ export async function completeAnnotateCommand({
   stopServer,
   requireApproval,
   resultFile,
+  target,
   writeResultFile = writeAnnotateResultFile,
   writeStdout: outputWriter = writeStdout,
   emitLegacyOutcome,
@@ -45,10 +48,13 @@ export async function completeAnnotateCommand({
 }: CompleteAnnotateCommandOptions): Promise<void> {
   const result = await waitForDecision();
   await settleAfterDecision();
-  stopServer();
+  // Awaited: the server's stop resolves once an external presentation
+  // (packages/shared/presenter.ts) is dismissed, and exit() would cut it off.
+  // It never rejects: a failed dismissal is reported as a value.
+  await stopServer();
 
   if (requireApproval || resultFile) {
-    const serialized = serializeStrictAnnotateResult(result);
+    const serialized = serializeStrictAnnotateResult(result, target);
     try {
       // stdout first: the reviewer's autosaved draft is already gone by the
       // time we get here, so their completed decision must reach at least one

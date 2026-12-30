@@ -81,7 +81,7 @@ const READ_SHAPES: RegExp[] = [
   /^show-ref --verify( --quiet)? refs\/(heads|remotes\/origin)\/[\w./-]+$/,
   /^for-each-ref --sort=-committerdate --format=%\(refname\)%00%\(committerdate:unix\)%00%\(objectname\)%00%\(upstream:track\) refs\/heads\/$/,
   /^rev-list --count --end-of-options \S+\.\.refs\/heads\/[\w./-]+$/,
-  /^worktree list --porcelain$/,
+  /^worktree list --porcelain( -z)?$/,
   /^config --get-regexp -- \^remote\\\.\.\*\\\.url\$$/,
   /^for-each-ref --count=1 --format=%\(refname\) --contains=[0-9a-f]+ refs\/remotes\/[\w.-]+\/$/,
   /^merge-base --is-ancestor --end-of-options [0-9a-f]+ [0-9a-f]+$/,

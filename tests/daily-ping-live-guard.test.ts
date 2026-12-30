@@ -168,7 +168,8 @@ describe("release CI marks every artifact that pings (else real users' pings are
   });
 
   test("no other workflow marks a build (a CI or e2e binary is never a release)", () => {
-    const marking = workflowFiles().filter((f) => !f.endsWith("/release.yml") && readFileSync(f, "utf-8").includes("__PLANNOTATOR_RELEASE__"));
+    // candidate.yml builds the pre-releases people install with `plannotator update --candidate`: real users, real pings.
+    const marking = workflowFiles().filter((f) => !f.endsWith("/release.yml") && !f.endsWith("/candidate.yml") && readFileSync(f, "utf-8").includes("__PLANNOTATOR_RELEASE__"));
     expect(marking).toEqual([]);
   });
 

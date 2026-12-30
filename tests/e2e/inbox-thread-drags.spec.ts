@@ -3,10 +3,10 @@
  * EmptyThreadPanel.tsx), in a real browser against the compiled binary, at 1440 by 900, with an agent writing through
  * `plannotator inbox mcp` (scripts/inbox-sim.ts). A real pointer: pressed on a row, moved in steps, let go.
  *
- * - The list's edges: nothing shows until a row is carried; then Priority docks over the list's top and Archive and
- *   Quiet over its bottom. A drop on Priority adds the row to Priority with the menu's toast, whose Undo takes it out;
- *   Archive takes it out of the list, and its Undo brings it back; Quiet marks it read. A place that takes the row is
- *   its name alone. A row already in Priority: Priority greyed, "Already in Priority", and a drop changes nothing. Two ⌘-picked rows go to the archive together, one toast.
+ * - The list's edges: nothing shows until a row is carried; then Archive and
+ *   Mark read dock over its bottom.
+ *   Archive takes it out of the list, and its Undo brings it back; Mark read marks it read. A place that takes the row is
+ *   its name alone. Two ⌘-picked rows go to the archive together, one toast.
  * - Combine: a row held on another for a moment opens the Combine dialog with both, Cancel focused; nothing combines.
  * - The empty thread panel (the ⋮'s Keep thread panel open), with the free layout's switch off and on: "Open here"
  *   while a row is carried, and the drop opens that thread.
@@ -76,8 +76,7 @@ test.afterAll(async () => {
 
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
-const group = (page: Page, id: string) => body(page).locator(`.ib-group[data-section-id="${id}"]`);
-const place = (page: Page, name: 'priority' | 'archive' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
+const place = (page: Page, name: 'done' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
 /** A box once it stops moving (rows slide into place after a list read): two reads a frame apart agree. */
@@ -109,6 +108,10 @@ async function carryTo(page: Page, to: { x: number; y: number }): Promise<void> 
   await page.mouse.move(to.x, to.y, { steps: 12 });
 }
 
+const markedDone = async (page: Page, inbox: Inbox, id: string): Promise<boolean> => {
+  const model = (await (await page.request.get(`${inbox.url}/api/inbox/threads?archived=exclude`)).json()) as { sections: { threads: { thread_id: string; done?: { marked_at?: string } }[] }[] };
+  return model.sections.some((s) => s.threads.some((r) => r.thread_id === id && r.done?.marked_at !== undefined));
+};
 async function onServer(page: Page, inbox: Inbox, id: string) {
   const model = (await (await page.request.get(`${inbox.url}/api/inbox/threads?archived=exclude&snoozed=exclude`)).json()) as { sections: { id: string; threads: { thread_id: string; priority?: { at: string } | null; read_at?: string | null }[] }[] };
   for (const section of model.sections) {
@@ -118,7 +121,7 @@ async function onServer(page: Page, inbox: Inbox, id: string) {
   return null;
 }
 
-test('the list edges: shown only while a row is carried; Priority, Archive and Quiet each run the menu action with its toast and Undo', async ({ browser }) => {
+test('the list edges: shown only while a row is carried; Archive and Mark read each run the menu action with its toast and Undo', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -131,71 +134,42 @@ test('the list edges: shown only while a row is carried; Priority, Archive and Q
   await expect(row(page, third)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
 
-  // Priority: the place shows once the row is carried, lights under the pointer, and the drop adds it.
   await pickUp(page, first);
   // Each place that takes the row is its name alone, no description line.
-  await expect(place(page, 'priority')).toHaveText('Priority');
-  await expect(place(page, 'archive')).toHaveText('Archive');
-  await expect(place(page, 'quiet')).toHaveText('Quiet');
-  await carryTo(page, centre(await settledBox(place(page, 'priority'))));
-  await expect(place(page, 'priority')).toHaveAttribute('data-hot', '');
-  await expect(page.locator('[data-thread-ghost] .ib-tdrag-w').last()).toHaveText('Priority');
+  await expect(place(page, 'done')).toHaveText('Done');
+  await expect(place(page, 'quiet')).toHaveText('Mark read');
+  await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
-  await expect(toast(page)).toContainText('Added to Priority');
-  await expect(group(page, 'priority').locator(`[data-thread-id="${first}"]`)).toBeVisible();
-  expect((await onServer(page, off, first))?.priority).not.toBeNull();
-  await toast(page).locator('[data-toast-undo]').click();
-  await expect(group(page, 'priority')).toHaveCount(0);
-  await expect.poll(async () => (await onServer(page, off, first))?.priority ?? null).toBeNull();
 
-  // A row already in Priority: greyed, says so, and a drop there changes nothing.
-  await row(page, second).click({ button: 'right' });
-  await page.locator('[data-row-menu] [data-row-action="priority-add"]').click();
-  await expect(group(page, 'priority').locator(`[data-thread-id="${second}"]`)).toBeVisible();
-  await expect(toast(page)).toContainText('Added to Priority');
-
-  // Archive while that toast is still up over the list's bottom (the places draw above it and a drop never lands on
-  // it): red only under the pointer; the row leaves the list, and Undo brings it back.
+  // Done lights only under the pointer; the row leaves All, and Undo brings it back.
   await pickUp(page, third);
-  await expect(toast(page)).toBeVisible();
-  await carryTo(page, centre(await settledBox(place(page, 'archive'))));
-  await expect(place(page, 'archive')).toHaveAttribute('data-hot', '');
+  await carryTo(page, centre(await settledBox(place(page, 'done'))));
+  await expect(place(page, 'done')).toHaveAttribute('data-hot', '');
   await expect(place(page, 'quiet')).not.toHaveAttribute('data-hot', '');
   await page.mouse.up();
-  await expect(toast(page)).toContainText('Archived');
-  await expect.poll(async () => await onServer(page, off, third)).toBeNull();
+  await expect(toast(page)).toContainText('Moved to Done');
+  await expect.poll(() => markedDone(page, off, third)).toBe(true);
+  await expect(row(page, third)).toHaveCount(0);
   await toast(page).locator('[data-toast-undo]').click();
-  await expect.poll(async () => (await onServer(page, off, third))?.section ?? null).not.toBeNull();
+  await expect.poll(() => markedDone(page, off, third)).toBe(false);
   await expect(row(page, third)).toBeVisible();
 
-  await pickUp(page, second);
-  await expect(place(page, 'priority')).toHaveAttribute('data-refused', '');
-  await expect(place(page, 'priority')).toContainText('Already in Priority');
-  await carryTo(page, centre(await settledBox(place(page, 'priority'))));
-  await expect(place(page, 'priority')).not.toHaveAttribute('data-hot', '');
-  await page.mouse.up();
-  // The drop says why it did nothing.
-  await expect(page.locator('[data-thread-drag-live]')).toHaveText('Already in Priority. Nothing changed.');
-  await expect(group(page, 'priority').locator(`[data-thread-id="${second}"]`)).toBeVisible();
-  expect((await onServer(page, off, second))?.priority).not.toBeNull();
-
-  // Quiet on a row with an open question takes it, its name alone (Mark read's own warning names what it sets aside;
+  // Mark read on a row with an open question takes it, its name alone (its own warning names what it sets aside;
   // no drop here).
   await pickUp(page, ask);
-  await expect(place(page, 'quiet')).toHaveText('Quiet');
+  await expect(place(page, 'quiet')).toHaveText('Mark read');
   await expect(place(page, 'quiet')).not.toHaveAttribute('data-refused');
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
   expect((await onServer(page, off, ask))?.read).toBe(false);
 
-  // Quiet: Mark read.
   await pickUp(page, first);
   await carryTo(page, centre(await settledBox(place(page, 'quiet'))));
   await expect(place(page, 'quiet')).toHaveAttribute('data-hot', '');
   await page.mouse.up();
-  await expect(toast(page)).toContainText(/Marked read|Moved to Quiet/);
+  await expect(toast(page)).toContainText('Marked read');
   await expect.poll(async () => (await onServer(page, off, first))?.read ?? false).toBe(true);
   await toast(page).locator('[data-toast-undo]').click();
   await expect.poll(async () => (await onServer(page, off, first))?.read ?? true).toBe(false);
@@ -203,10 +177,10 @@ test('the list edges: shown only while a row is carried; Priority, Archive and Q
   await context.close();
 });
 
-test('two ⌘-picked rows dropped on Archive go together, one toast; a row held on another opens the Combine dialog', async ({ browser }) => {
+test('two ⌘-picked rows dropped on Done go together, one toast; a row held on another opens the Combine dialog', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  const a = await off.send('Webhook signatures checked');
+  const a = await off.send('Webhook signatures checked for recurring and one-time payments before rolling out the new billing worker');
   const b = await off.send('Queue drain on shutdown');
   const c = await off.send('Retry worker wired');
   await page.goto(off.url);
@@ -217,7 +191,10 @@ test('two ⌘-picked rows dropped on Archive go together, one toast; a row held 
   await pickUp(page, c);
   await carryTo(page, centre(await settledBox(row(page, a))));
   await expect(row(page, a)).toHaveAttribute('data-thread-combine', 'on', { timeout: 3_000 });
-  await expect(page.locator('.ib-tcomb')).toHaveText('Combine with this thread');
+  const label = page.locator('.ib-tcomb');
+  await expect(label).toHaveText('Combine with this thread');
+  const titleRight = await row(page, a).locator('.ib-title').evaluate((el) => el.getBoundingClientRect().right);
+  expect(titleRight, 'the long subject clears the drop label').toBeLessThanOrEqual(await label.evaluate((el) => el.getBoundingClientRect().left));
   await page.mouse.up();
   const dialog = page.locator('[data-dialog="combine"]');
   await expect(dialog.locator('h2')).toHaveText('Combine 2 threads');
@@ -228,18 +205,18 @@ test('two ⌘-picked rows dropped on Archive go together, one toast; a row held 
   expect(await onServer(page, off, a)).not.toBeNull();
   expect(await onServer(page, off, c)).not.toBeNull();
 
-  // Two picked rows carried together onto Archive: one toast for both.
+  // Two picked rows carried together onto Done: one toast for both.
   await row(page, a).click({ modifiers: ['ControlOrMeta'] });
   await row(page, b).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.locator('[data-pick-bar]')).toBeVisible();
   await pickUp(page, b);
   await expect(page.locator('[data-thread-ghost]').last()).toHaveClass(/ib-tdrag-stack/);
-  await carryTo(page, centre(await settledBox(place(page, 'archive'))));
+  await carryTo(page, centre(await settledBox(place(page, 'done'))));
   await page.mouse.up();
-  await expect(toast(page)).toContainText('Archived 2 threads');
-  await expect.poll(async () => [await onServer(page, off, a), await onServer(page, off, b)]).toEqual([null, null]);
+  await expect(toast(page)).toContainText('Moved 2 threads to Done');
+  await expect.poll(async () => [await markedDone(page, off, a), await markedDone(page, off, b)]).toEqual([true, true]);
   await toast(page).locator('[data-toast-undo]').click();
-  await expect.poll(async () => (await onServer(page, off, a)) !== null && (await onServer(page, off, b)) !== null).toBe(true);
+  await expect.poll(async () => [await markedDone(page, off, a), await markedDone(page, off, b)]).toEqual([false, false]);
   await context.close();
 });
 

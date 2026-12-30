@@ -28,7 +28,7 @@ type Fixture = {
   set_aside: { questions: number; actions: number; threads: number }[];
 };
 
-const PLACES: MarkReadPlace[] = ['open', 'held', 'list'];
+const PLACES: MarkReadPlace[] = ['open', 'held'];
 
 export function actVectors(about: string): unknown {
   const fixture = JSON.parse(readRepoText(ACTS_FIXTURE)) as Fixture;

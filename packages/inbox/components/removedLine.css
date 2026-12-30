@@ -1,0 +1,10 @@
+/* A removed file: one line in its tile's place, its name struck through and when it went (FileAway.tsx, RemovedLine). */
+.ib-removed { display: grid; grid-template-columns: minmax(0, max-content) max-content; align-items: baseline; align-content: center; column-gap: 6px; min-width: 0; color: var(--muted-foreground); }
+.ib-removed-tile { min-height: 58px; padding: 0 13px; }
+.ib-removed-gallery { flex: 1 0 100%; padding: 2px; }
+.ib-removed .ib-nm { font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; text-decoration: line-through; }
+.ib-removed .ib-att-mark::before { content: "·"; }
+.ib-away-stage .ib-removed { max-width: min(560px, 100%); }
+.ib-away-stage .ib-removed :is(.ib-nm, .ib-att-mark) { font-size: var(--ib-fs-14, 14px); }
+.ib-away-stage .ib-removed .ib-att-mark { color: var(--foreground); }
+.ib-goal-media > .ib-away-stage { position: static; align-items: flex-start; padding: 12px 0; }

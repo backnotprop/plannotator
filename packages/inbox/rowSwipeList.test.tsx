@@ -56,7 +56,7 @@ const READ = { section: 'quiet', unread: false, waiting_on_person: false, questi
 function sections(): InboxListSection[] {
   return [
     // The last one opened (not bold): its question still waits (the owner, 2026-11-25: Mark unread there too).
-    // 20 rows, all drawn: a phone draws a group's first 24 at first (phoneRowMount.tsx), and happy-dom lays nothing out.
+    // 20 rows, all drawn: a list of about a screen is, and happy-dom lays nothing out.
     { id: 'waiting', label: 'Waiting on you', threads: [...Array.from({ length: 19 }, (_, i) => row(i)), row(102, { unread: false })] },
     // Read rows (Quiet starts folded, so they are drawn in New here, as the held list can).
     { id: 'new', label: 'New', threads: [row(100, READ), row(101, { ...READ, resolved_at: '2026-10-10T12:00:00.000Z' })] },
@@ -159,7 +159,7 @@ const offsetOf = (el: HTMLElement) => {
   return match ? Number(match[1]) : 0;
 };
 
-test.skipIf(!hasDom)('a short slow swipe left rests open on Archive, a real named button; a tap on it archives the row', async () => {
+test.skipIf(!hasDom)('a short slow swipe left rests open on Done, a real named button; a tap on it moves the row to Done', async () => {
   draw();
   const el = rowEl('msg_2');
   await swipe(el, -90);
@@ -169,11 +169,10 @@ test.skipIf(!hasDom)('a short slow swipe left rests open on Archive, a real name
   expect(actions).toEqual([]);
   const button = layer().querySelector<HTMLButtonElement>('[data-row-swipe="trail"]')!;
   expect(button.tagName).toBe('BUTTON');
-  expect(button.getAttribute('aria-label')).toBe('Archive: Thread 2');
-  expect(button.textContent).toBe('Archive');
+  expect(button.getAttribute('aria-label')).toBe('Done: Thread 2');
   await act(async () => button.click());
-  expect(actions).toEqual([['msg_2', 'archive']]);
-  // The row slides off, then comes back in place (the held list shows it Archived there).
+  expect(actions).toEqual([['msg_2', 'done']]);
+  // The row slides off, then comes back in place (the held list settles it there).
   await settled(el);
   await act(async () => {
     await sleep(300);
@@ -183,8 +182,8 @@ test.skipIf(!hasDom)('a short slow swipe left rests open on Archive, a real name
   expect(layer().dataset.side).toBeUndefined();
 });
 
-// A card or a row that comes above an open row moves the row down; its Archive stays under it, not where it was.
-test.skipIf(!hasDom)('a row open on Archive keeps its button under it when the list moves', async () => {
+// A card or a row that comes above an open row moves the row down; its Done stays under it, not where it was.
+test.skipIf(!hasDom)('a row open on Done keeps its button under it when the list moves', async () => {
   draw();
   const el = rowEl('msg_2');
   await swipe(el, -90);
@@ -205,7 +204,7 @@ test.skipIf(!hasDom)('a row open on Archive keeps its button under it when the l
 // Picking rows (#3405): a touch on a row picks it, so no swipe starts, from a row, its box or the bar.
 test.skipIf(!hasDom)('while rows are being picked, nothing swipes', async () => {
   const noop = async () => {};
-  draw({ archive: noop, snooze: noop, markRead: noop, markUnread: noop, star: noop, priority: noop } as unknown as BulkWrites);
+  draw({ moveDone: noop, archive: noop, snooze: noop, markRead: noop, markUnread: noop, star: noop, priority: noop } as unknown as BulkWrites);
   act(() => void rowEl('msg_2').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
   expect(host!.querySelector('[data-picking]')).not.toBeNull();
   const box = rowEl('msg_3').parentElement!.querySelector('[data-pick-box]') ?? rowEl('msg_3');
@@ -219,7 +218,7 @@ test.skipIf(!hasDom)('while rows are being picked, nothing swipes', async () => 
 });
 
 // The list took the open row away (archived elsewhere, a read moved it): its button goes with it.
-test.skipIf(!hasDom)('a row open on Archive that leaves the list lets go of the layer', async () => {
+test.skipIf(!hasDom)('a row open on Done that leaves the list lets go of the layer', async () => {
   draw();
   const el = rowEl('msg_2');
   await swipe(el, -90);
@@ -234,7 +233,7 @@ test.skipIf(!hasDom)('a row open on Archive that leaves the list lets go of the 
   await swipe(rowEl('msg_4'), -90);
   await settled(rowEl('msg_4'));
   expect(layer().dataset.side).toBe('trail');
-  expect(layer().querySelector('[data-row-swipe="trail"]')!.getAttribute('aria-label')).toBe('Archive: Thread 4');
+  expect(layer().querySelector('[data-row-swipe="trail"]')!.getAttribute('aria-label')).toBe('Done: Thread 4');
 });
 
 test.skipIf(!hasDom)('a short slow swipe right rests open on Quiet (Mark read); its tap marks the row read', async () => {
@@ -246,7 +245,7 @@ test.skipIf(!hasDom)('a short slow swipe right rests open on Quiet (Mark read); 
   expect(layer().dataset.side).toBe('lead');
   expect(layer().dataset.lead).toBe('read');
   const button = layer().querySelector<HTMLButtonElement>('[data-row-swipe="lead"]')!;
-  expect(button.getAttribute('aria-label')).toBe('Mark read, move to Quiet: Thread 3');
+  expect(button.getAttribute('aria-label')).toBe('Mark read: Thread 3');
   await act(async () => button.click());
   expect(actions).toEqual([['msg_3', 'read']]);
   expect(await settled(el)).toBe('');
@@ -255,10 +254,10 @@ test.skipIf(!hasDom)('a short slow swipe right rests open on Quiet (Mark read); 
 test.skipIf(!hasDom)('a long swipe runs the action at once, whatever the speed', async () => {
   draw();
   await swipe(rowEl('msg_4'), -220, 0, { moves: 12, gap: 20 });
-  expect(actions).toEqual([['msg_4', 'archive']]);
+  expect(actions).toEqual([['msg_4', 'done']]);
   await swipe(rowEl('msg_5'), 220, 0, { moves: 12, gap: 20 });
   expect(actions).toEqual([
-    ['msg_4', 'archive'],
+    ['msg_4', 'done'],
     ['msg_5', 'read'],
   ]);
   // Quiet leaves the row where it is: it springs back into place.
@@ -268,7 +267,7 @@ test.skipIf(!hasDom)('a long swipe runs the action at once, whatever the speed',
 test.skipIf(!hasDom)('a flick runs the action from a short distance', async () => {
   draw();
   await swipe(rowEl('msg_6'), -70, 0, { moves: 5, gap: 12, hold: 0 });
-  expect(actions).toEqual([['msg_6', 'archive']]);
+  expect(actions).toEqual([['msg_6', 'done']]);
 });
 
 test.skipIf(!hasDom)('a vertical drag, a start at the screen side and a hold that never moves do nothing', async () => {

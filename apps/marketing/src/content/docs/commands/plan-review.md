@@ -77,16 +77,18 @@ A comment saves with `Cmd/Ctrl+Enter`; plain Enter adds a new line. If `Cmd/Ctrl
 
 ## Comments on part of an image
 
-Click an image in the plan to open it in the image viewer. The viewer has a small **Move | Region** switch over the image (at the bottom on a phone):
+Click an image in the plan to open it in the image viewer, then turn on **Comment** (at the bottom on a phone):
 
-- **Move** (the default): drag moves the image, the wheel or a pinch zooms.
-- **Region**: drag draws a box over the part of the image you mean, at any zoom. The comment box opens beside it; **Save** adds the comment and Region stays on, so you can draw several boxes in a row. `Esc` goes back to Move. On a phone one finger draws and two fingers move and zoom the image.
+- **Click** a spot to pin a comment to it.
+- **Drag** to draw a box over the part you mean, at any zoom. On a phone one finger draws and two fingers move and zoom the image.
 
-With the keyboard, choose Region, frame the spot with **Actual size** and the arrow or page keys on the focused image, then press `Enter`: the comment is about the part of the image on screen.
+The comment box opens beside the pin or box. **Save** adds the comment and Comment stays on, so you can add several in a row. `Esc` turns it off. With it off, dragging moves the image, and the wheel or a pinch zooms.
 
-The count beside the switch opens the comments on that image; choosing one zooms to its box. The comments are also listed in the annotations panel like any other, and selecting one there opens the viewer on its box. To change a box, delete the comment and draw it again.
+With the keyboard, turn Comment on, frame the spot with **Actual size** and the arrow or page keys on the focused image, then press `Enter`: the comment is about the part of the image on screen.
 
-Your agent receives the image as written in the plan, its line, and the box in the image's own pixels, so it can crop the exact spot:
+The count beside Comment opens the comments on that image; choosing one zooms to its spot. The comments are also listed in the annotations panel like any other, and selecting one there opens the viewer on its spot. To move a pin or box, delete the comment and place it again.
+
+Your agent receives the image as written in the plan, its line, and the spot in the image's own pixels, so it can crop exactly there:
 
 ```
 ## 2. (line 63) Feedback on a region of the image figures/status-colors.png
@@ -95,7 +97,9 @@ Region: x=1820 y=380 w=420 h=160 (of 3664×1453)
 > the "paused" box should be grey, not orange
 ```
 
-This works for images written in markdown (`![alt](path)`), in plan review and in annotate. A share link keeps the comment but not its box.
+A pin reads `Point: x=812 y=344 (of 3664×1453)` instead.
+
+This works for images written in markdown (`![alt](path)`), in plan review and in annotate. A share link keeps the comment but not its spot.
 
 ## Image attachments
 

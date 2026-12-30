@@ -10,7 +10,7 @@
  * Each test works in its own temp folder (never the real data dir).
  */
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CUSTOM_THEME_LIMIT, type ThemeFile } from '@plannotator/core/theme-file';
@@ -153,6 +153,8 @@ describe('code colours', () => {
     expect(listCustomThemes(dir).themes[0]!.dark!.background).toBe('#0f1419');
     const path = join(customThemesDir(dir), 'harbor.json');
     writeFileSync(path, readFileSync(path, 'utf8').replace('#0f1419', '#0f141a'));
+    // The same size, and written within the clock tick of the save: a hand edit lands later.
+    utimesSync(path, new Date(), new Date(statSync(path).mtimeMs + 1000));
     expect(listCustomThemes(dir).themes[0]!.dark!.background).toBe('#0f141a');
   });
 });
@@ -182,6 +184,21 @@ describe('the page as served (themes written in, no request)', () => {
     // A theme added since is in the next page.
     saveCustomTheme(dir, theme('second'));
     expect(pageWithCustomThemes(PAGE, dir)).toContain('.theme-second {');
+  });
+
+  test("config.json's theme is written in, only the parts a page can draw, and nothing else reaches the script", () => {
+    const dir = scratch();
+    saveCustomTheme(dir, theme('harbor'));
+    const saved = (choice: unknown) => {
+      const win: Record<string, unknown> = {};
+      const inline = /<head><script>([^<]*)<\/script>/.exec(pageWithCustomThemes(PAGE, dir, choice as never))![1]!;
+      const doc = { createElement: () => ({}), head: { appendChild: () => {} } };
+      new Function('window', 'document', inline)(win, doc);
+      return win.__PLANNOTATOR_SAVED_THEME__;
+    };
+    expect(saved({ mode: 'system', light: 'nord', dark: 'harbor' })).toEqual({ mode: 'system', light: 'nord', dark: 'harbor' });
+    expect(saved({ mode: 'sepia', light: '</script><script>alert(1)</script>', dark: 'gone' })).toBeUndefined();
+    expect(pageWithCustomThemes(PAGE, scratch(), { mode: 'light' })).toContain('"mode":"light"');
   });
 
   test('a page without the tag is sent as it is', () => {

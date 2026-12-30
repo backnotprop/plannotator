@@ -39,6 +39,11 @@ describe.if(hasDom)('HtmlViewer resourcePolicy', () => {
     { src: '' }, { liveSession: { origin: 'http://localhost', token: 'test' } },
     { liveSandbox: '' }, { bridgeScriptUrl: '' }, { frameUrl: async () => null },
     { hostNavigates: true }, { sandbox: 'allow-scripts allow-same-origin' }, { sandbox: '' },
+    // Exactly two values pass: anything added to them, reordered or loosely typed is refused, never trimmed to fit.
+    { sandbox: 'allow-scripts allow-forms allow-same-origin' }, { sandbox: 'allow-same-origin' },
+    { sandbox: 'allow-scripts allow-popups' }, { sandbox: 'allow-scripts allow-top-navigation' },
+    { sandbox: 'allow-scripts allow-modals' }, { sandbox: 'allow-forms allow-scripts' }, { sandbox: ' allow-scripts' },
+    { sandbox: null as unknown as string },
   ];
   for (const conflict of conflicts) {
     test(`rejects ${Object.keys(conflict)[0]}=${String(Object.values(conflict)[0])} without mounting an iframe`, async () => {
@@ -55,6 +60,12 @@ describe.if(hasDom)('HtmlViewer resourcePolicy', () => {
     expect(frame.srcdoc.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${SELF_CONTAINED_CSP}"><script>`)).toBe(true);
     expect((await render({ resourcePolicy: 'self-contained', sandbox: 'allow-scripts', hostNavigates: false })))
       .toBe(frame);
+  });
+  test('a host whose pages send forms (hosted Spaces) gets the forms sandbox it asks for, never same-origin', async () => {
+    const { render } = mount();
+    const frame = await render({ resourcePolicy: 'self-contained', sandbox: 'allow-scripts allow-forms' });
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(frame.srcdoc).toContain("form-action 'none'");
   });
   test('policy changes replace the frame in both directions, while unchanged policies keep it', async () => {
     const { render } = mount();

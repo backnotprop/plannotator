@@ -3,7 +3,7 @@
  * the title, so the row you are on says where you are instead of repeating it.
  */
 import { useEffect, useRef, useState } from 'react';
-import { inboxPullLabel, type InboxPull } from '@plannotator/core/inbox-types';
+import { inboxPullLabel, inboxPullSizeKnown, type InboxPull } from '@plannotator/core/inbox-types';
 import { RefMarkIcon } from '../board/RefMark';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
@@ -67,7 +67,7 @@ export function RailStack({ layers, here, scope, wholeTip, wholeCounts, onLayer 
           <RefMarkIcon kind="pr" state={l.state} size={14} />
           <span className="ib-prp-num">{inboxPullLabel(l)}</span>
           {on ? <span className="ib-prp-rowtitle ib-prp-here">This layer</span> : <bdi className="ib-prp-rowtitle">{l.title}</bdi>}
-          {on && <Counts add={l.additions} del={l.deletions} />}
+          {on && inboxPullSizeKnown(l) && <Counts add={l.additions} del={l.deletions} />}
         </button>
       </Tip>
     );

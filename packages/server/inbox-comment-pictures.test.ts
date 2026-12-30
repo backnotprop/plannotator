@@ -120,6 +120,7 @@ test("a waiting comment keeps its picture past the upload sweep's day; a removed
   const again = await (async () => {
     const restarted = await startInboxServer({ dataDir });
     servers.push(restarted);
+    await restarted.uploadsSwept;
     return restarted;
   })();
   expect(existsSync(pendingFile(dataDir, upload.upload_id))).toBe(true);
@@ -129,6 +130,7 @@ test("a waiting comment keeps its picture past the upload sweep's day; a removed
   again.stop();
   const third = await startInboxServer({ dataDir });
   servers.push(third);
+  await third.uploadsSwept;
   expect(existsSync(pendingFile(dataDir, upload.upload_id))).toBe(false);
   expect((await fetch(`${base(third)}/api/inbox/uploads/${upload.upload_id}/image`)).status).toBe(404);
 });

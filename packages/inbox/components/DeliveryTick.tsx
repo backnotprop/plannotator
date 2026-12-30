@@ -10,8 +10,9 @@
 import type { ReactNode } from 'react';
 import type { InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { rowDeliveryLine, rowDeliverySpoken } from '../rowDelivery';
+import { rowDeliveryAt, rowDeliveryKnown, rowDeliveryLine, rowDeliverySpoken, rowWait } from '../rowDelivery';
 import { RowTip } from './RowTip';
+import { useMinuteClock } from './Undelivered';
 
 /** Two offset checks: delivered (messaging apps' double tick). */
 function DoubleCheck() {
@@ -42,10 +43,21 @@ function Glyph({ state }: { state: InboxRowDelivery['state'] }) {
   return <Icon name="clock" />;
 }
 
-export function DeliveryTick({ delivery }: { delivery: InboxRowDelivery }) {
+/** `words`: a reply to several agents says how many have it, in place of the first one's state. */
+export function DeliveryTick({ delivery, words }: { delivery: InboxRowDelivery; words?: string | null }) {
+  if (!rowDeliveryKnown(delivery)) return null;
+  // Sending on a clock: the tick turns with the badge, by the same minute clock (only such rows keep one).
+  return delivery.state === 'sending' && rowWait(delivery)?.sending ? <TimedTick delivery={delivery} words={words} /> : <DrawTick delivery={delivery} words={words} />;
+}
+
+function TimedTick({ delivery, words }: { delivery: InboxRowDelivery; words?: string | null }) {
+  return <DrawTick delivery={rowDeliveryAt(delivery, useMinuteClock(true))} words={words} />;
+}
+
+function DrawTick({ delivery, words }: { delivery: InboxRowDelivery; words?: string | null }) {
   return (
-    <RowTip content={rowDeliveryLine(delivery)}>
-      <span className="ib-tick" data-tick={delivery.state} role="img" aria-label={`${rowDeliverySpoken(delivery)},`}>
+    <RowTip content={words ?? rowDeliveryLine(delivery)}>
+      <span className="ib-tick" data-tick={delivery.state} role="img" aria-label={`${words ?? rowDeliverySpoken(delivery)},`}>
         <Glyph state={delivery.state} />
       </span>
     </RowTip>
@@ -53,11 +65,12 @@ export function DeliveryTick({ delivery }: { delivery: InboxRowDelivery }) {
 }
 
 /** The row's time cell: the glyph, then the time (the delivery time once delivered). */
-export function TimeWithTick({ delivery, time }: { delivery: InboxRowDelivery | null | undefined; time: ReactNode }) {
-  if (!delivery) return <>{time}</>;
+export function TimeWithTick({ delivery, time, words }: { delivery: InboxRowDelivery | null | undefined; time: ReactNode; words?: string | null }) {
+  // An older Inbox sends no delivery, so no glyph: its words are heard.
+  if (!rowDeliveryKnown(delivery)) return words ? <><span className="ib-sr">{words} </span>{time}</> : <>{time}</>;
   return (
     <span className="ib-tickt">
-      <DeliveryTick delivery={delivery} />
+      <DeliveryTick delivery={delivery} words={words} />
       <span>{time}</span>
     </span>
   );

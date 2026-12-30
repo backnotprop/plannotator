@@ -115,7 +115,7 @@ export interface AgentFolds {
 const unheard = () => () => {};
 const unread = () => '';
 
-/** The view's folds. `remember` false (the tour, the view choice's picture): every agent at its start, a click not kept, the person's folds never read. */
+/** The view's folds. `remember` false (the tour): every agent at its start, a click not kept, the person's folds never read. */
 export function useAgentFolds(remember = true): AgentFolds {
   const raw = useSyncExternalStore(remember ? subscribe : unheard, remember ? read : unread, unread);
   const [local, setLocal] = useState<Folds>(() => new Map());

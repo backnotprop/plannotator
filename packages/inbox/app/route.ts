@@ -13,23 +13,12 @@ import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
 import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
 import { routeIdWithoutLinkTail } from '@plannotator/core';
+import { spacesHashOfPath } from '../spaces/spacesPath';
 
 export interface Route {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
-  /**
-   * Plans (`#plans`, only while config.json `inboxPlans` is on; approval "inbox-plans"): the plan open (`#plans=pln_…`),
-   * the version read (`&v=3`; absent: the newest), the two versions compared (`&from=3&to=5`), and `#plans&new` for
-   * the get-started screen once there are plans. The file on screen: another of its documents (`&doc=doc_…`) or an
-   * artifact (`&file=<path>`); absent: the plan's main page. The Spaces home's scope: every plan by project
-   * (`#plans&all`), or one of the sidebar's projects (`#plans&project=<id>`, in `project`); absent: the home.
-   */
-  plan?: string | null;
-  planDoc?: string | null;
-  planFile?: string | null;
-  planVersion?: number | null;
-  planDiff?: { from: number; to: number } | null;
-  planNew?: boolean;
-  planAll?: boolean;
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  /** Spaces (`#spaces`, behind the hidden switch `spaces`): the local space open (`#spaces=pln_…`); absent: the list. */
+  space?: string | null;
   /** Routines (`#routines`): the one open beside the list (`#routine=sch_…`, `#routine=new` for a new one). */
   scheduled?: string | null;
   /** The open routine's Runs tab (`#routine=sch_…&runs`); absent: its Edit tab. */
@@ -46,6 +35,8 @@ export interface Route {
   prsFrom?: 'sheet' | 'stack' | 'reviews';
   /** The Artifacts wall on Pinned (`#artifacts=pinned`; approval "inbox-artifact-stars"); All is `#artifacts`. */
   pinned?: boolean;
+  /** The Artifacts wall's Archived or Trash (`#artifacts=archived`, `#artifacts=trash`), reached from its menu. */
+  shelf?: 'archived' | 'trash';
   /**
    * Reviews (`#reviews`, Code review on; `#pulls` is its permanent alias): the stack open beside the list (`&stack=`, its top layer's key),
    * and the layer under review (`&layer=`, with `&scope=stack` for the whole stack up to it).
@@ -124,7 +115,7 @@ export interface Route {
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
    * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true; full?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
@@ -140,7 +131,7 @@ export interface Route {
   /** The Artifacts view on its links (`#thread=…&artifacts&links`). Means nothing without `artifacts`. */
   links?: boolean;
   /**
-   * A message to land on (`#thread=…&msg=msg_…`, a search result): the thread
+   * A message to land on (`#thread=…&msg=msg_…`, or `#msg=msg_…` to look up the thread). The thread
    * opens there, the message unfolded, centred, focused and ringed. Dropped
    * from the hash once landed, so a reload does not jump again.
    */
@@ -149,6 +140,7 @@ export interface Route {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pair?: boolean;
+  agentDecisions?: boolean;
   /** `#settings/experimental` (an old link): Capabilities, landing on its Experimental group. Never written to the address. */
   experimental?: boolean;
 }
@@ -167,14 +159,14 @@ export function layerClosed(route: Route): Route {
 export { guideRoute, pictureRoute } from './madeRoutes';
 
 export function readRoute(): Route {
-  return routeOf(window.location.hash);
+  // `/spaces/<id>` (spaces/spacesPath.ts) reads as `#spaces=<id>`; a hash, when there is one, wins.
+  return routeOf(window.location.hash || spacesHashOfPath(window.location.pathname));
 }
 
 /**
- * The keys whose value is an id the window looks up: an Inbox or plan id, or a pull request's key. `file` is an
- * attachment id in a thread but an artifact's path in a plan (`#plans=…&file=<path>`), so a plan's is left alone.
+ * The keys whose value is an id the window looks up: an Inbox id, or a pull request's key.
  */
-const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'plans', 'doc', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'routine', 'stack', 'layer', 'back', 'system', 'local', 'spaces'];
 
 /**
  * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
@@ -182,7 +174,6 @@ const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'mac
  */
 function withoutLinkTails(params: URLSearchParams): URLSearchParams {
   for (const key of ROUTE_ID_KEYS) {
-    if (key === 'file' && params.has('plans')) continue;
     const value = params.get(key);
     if (value === null) continue;
     const id = routeIdWithoutLinkTail(value);
@@ -194,20 +185,22 @@ function withoutLinkTails(params: URLSearchParams): URLSearchParams {
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
-  if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
+  if (settingsAt) return { page: 'settings', project: null, thread: null, ...settingsAt };
   const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
+  if (params.has('accounts') && !params.get('thread')) return { page: 'accounts', project: null, thread: null };
   // Grid (approval "inbox-agent-grid"): `#grid`; with the switch off the page sends the address to the Inbox.
   if (params.has('grid') && !params.get('thread')) return { page: 'grid', project: null, thread: null };
+  // Spaces (spaces/SpacesRoute.tsx): `#spaces`, `#spaces=pln_…`; with the switch off the page sends the address to the Inbox.
+  if (params.has('spaces') && !params.get('thread')) return { page: 'spaces', project: null, thread: null, space: params.get('spaces') || null };
   // The Artifacts wall (the sidebar's Artifacts row). `#thread=…&artifacts` is a thread's own grid, below.
-  if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned' };
+  if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned', ...(params.get('artifacts') === 'trash' || params.get('artifacts') === 'archived' ? { shelf: params.get('artifacts') as 'archived' | 'trash' } : {}) };
   if (params.has('routine') || params.has('routines')) {
     const scheduled = params.get('routine') || null;
     return { page: 'scheduled', project: null, thread: null, scheduled, ...(scheduled && params.has('runs') ? { routineRuns: true } : {}) };
   }
-  if (params.has('plans')) return plansRouteOf(params);
   if (params.has('prs')) {
     const stack = params.get('stack') || null;
     const layer = stack ? params.get('layer') || null : null;
@@ -264,11 +257,11 @@ export function routeOf(fullHash: string): Route {
     agent: fromReviews ? null : params.get('agent'),
     tag: fromReviews ? null : params.get('tag'),
     thread,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}), ...(params.get('view') === 'full' ? { full: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,
-    msg: thread ? params.get('msg') : null,
+    msg: params.get('msg') || null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,
     card: thread ? params.get('card') : null,
@@ -276,25 +269,5 @@ export function routeOf(fullHash: string): Route {
     board: thread && params.get('card') ? boardViewOf(params.get('from')) : undefined,
     boardProject: thread && params.get('card') ? params.get('board-project') || null : null,
     boardInitiative: thread && params.get('card') ? boardInitiativeOf(params.get('board-initiative'), null) : null,
-  };
-}
-
-const versionOf = (raw: string | null): number | null => (raw && /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : null);
-
-function plansRouteOf(params: URLSearchParams): Route {
-  const plan = params.get('plans') || null;
-  const from = versionOf(params.get('from'));
-  const to = versionOf(params.get('to'));
-  return {
-    page: 'plans',
-    project: plan ? null : params.get('project') || null,
-    thread: null,
-    plan,
-    planVersion: plan ? versionOf(params.get('v')) : null,
-    planDoc: plan && !params.get('file') ? params.get('doc') || null : null,
-    planFile: plan ? params.get('file') || null : null,
-    planDiff: plan && from !== null && to !== null && from !== to ? { from, to } : null,
-    planNew: !plan && params.has('new'),
-    planAll: !plan && !params.get('project') && params.has('all'),
   };
 }

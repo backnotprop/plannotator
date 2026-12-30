@@ -164,7 +164,7 @@ test.skipIf(!hasDom)('the tile reads "MP3 audio · 1:23 · size" and offers Play
   await render(<AttachmentTiles attachments={[take]} annotationCounts={new Map([[take.path, 2]])} onOpen={() => {}} />);
   const tile = host!.querySelector<HTMLButtonElement>(`button[data-attachment-id="${take.id}"]`)!;
   expect(tile.getAttribute('data-attachment-kind')).toBe('audio');
-  expect(tile.querySelector('.ib-kd')!.textContent).toBe('MP3 audio · 1:23 · 2 comments · 1.3 MB');
+  expect(tile.querySelector('.ib-kd')!.textContent).toBe('MP3 audio · 1:23 · 1.3 MB · 2 comments');
   expect(tile.querySelector('.ib-open')!.textContent).toBe('Play');
   expect(tile.getAttribute('aria-label')).toBe(`Play ${take.name}`);
   expect(tile.querySelector('[data-icon="music"]')).not.toBeNull();
@@ -178,7 +178,8 @@ test.skipIf(!hasDom)('the pane plays it from its audio route in its own player; 
   // Its own controls, not the browser's.
   expect(audio.hasAttribute('controls')).toBe(false);
   expect(host!.querySelector('video')).toBeNull();
-  expect(host!.querySelector('.ib-vhead .ib-from')!.textContent).toBe('1:23');
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  expect(document.querySelector('[data-header-from]')!.textContent).toBe('1:23');
   expect(host!.querySelector('.ib-audmeta')!.textContent).toBe('MP3 audio · 1:23');
 
   const play = host!.querySelector<HTMLButtonElement>('[data-audio-play]')!;

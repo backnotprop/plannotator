@@ -11,6 +11,11 @@
  * - when the whole tree is one root folder holding only files, that folder is
  *   unwrapped and the files sit at the root;
  * - a folder's +/- counts are the sums of everything under it.
+ * - one row per path: when a path is a file in one change and a folder in
+ *   another (`docs` deleted while `docs/index.md` is added), the folder row
+ *   wins and the same-path file stays out of the tree. Callers draw it as a
+ *   row of its own (`reviewFiles`' `loose`), because a tree keyed by path,
+ *   Pierre's included, cannot hold two rows of the same path.
  */
 
 /** Change status a tree row can show. 'binary' is a host-facing extra; the
@@ -61,8 +66,15 @@ function buildTrie<F extends DiffFileTreeFile>(files: readonly F[]): TrieNode<F>
     }
 
     const fileName = segments[segments.length - 1];
-    const leaf: TrieNode<F> = { children: new Map(), file: { index: i, data: files[i] } };
-    current.children.set(fileName, leaf);
+    const existing = current.children.get(fileName);
+    if (existing) {
+      // One path can be a file in one change and a folder in another (a file
+      // replaced by a directory of the same name), so keep the folder it
+      // already has too.
+      existing.file = { index: i, data: files[i] };
+    } else {
+      current.children.set(fileName, { children: new Map(), file: { index: i, data: files[i] } });
+    }
   }
 
   return root;
@@ -79,7 +91,14 @@ function trieToNodes<F extends DiffFileTreeFile>(
   for (const [name, child] of trie.children) {
     const fullPath = parentPath ? `${parentPath}/${name}` : name;
 
-    if (child.file) {
+    // A node that is a file and a folder at once (a file replaced by a
+    // directory of the same name) gets the folder row only: a tree keyed by
+    // path cannot hold both, and the folder keeps every file beneath it
+    // reachable. The same-path file stays out of the tree, so the caller draws
+    // it after the tree as a row of its own.
+    const children = child.children.size > 0 ? trieToNodes(child, fullPath, depth + 1) : undefined;
+
+    if (child.file && !children) {
       fileNodes.push({
         type: 'file',
         name,
@@ -90,19 +109,18 @@ function trieToNodes<F extends DiffFileTreeFile>(
         additions: child.file.data.additions,
         deletions: child.file.data.deletions,
       });
-    } else {
-      const children = trieToNodes(child, fullPath, depth + 1);
-      const additions = children.reduce((s, c) => s + c.additions, 0);
-      const deletions = children.reduce((s, c) => s + c.deletions, 0);
+    }
 
+    if (!child.file || children) {
+      const descendants = children ?? [];
       folders.push({
         type: 'folder',
         name,
         path: fullPath,
         depth,
-        children,
-        additions,
-        deletions,
+        children: descendants,
+        additions: descendants.reduce((s, c) => s + c.additions, 0),
+        deletions: descendants.reduce((s, c) => s + c.deletions, 0),
       });
     }
   }

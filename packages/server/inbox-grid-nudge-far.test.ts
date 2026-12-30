@@ -18,6 +18,8 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { gridNudgeKey } from "@plannotator/shared/inbox/grid-nudge-key";
 import { startInboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

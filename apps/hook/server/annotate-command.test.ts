@@ -3,7 +3,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { completeAnnotateCommand } from "./annotate-command";
-import type { AnnotateOutcome } from "./strict-annotate-result";
+import { formatAnnotateOutcome } from "./annotate-output";
+import type { AnnotateOutcome, AnnotateTarget } from "./strict-annotate-result";
 
 interface RunResult {
   events: string[];
@@ -17,6 +18,7 @@ async function runCompletion(
   options: {
     requireApproval?: boolean;
     resultFile?: string;
+    target?: AnnotateTarget;
     resultWriter?: (path: string, serialized: string) => Promise<void>;
   } = {},
 ): Promise<RunResult> {
@@ -38,6 +40,7 @@ async function runCompletion(
     },
     requireApproval: options.requireApproval ?? false,
     resultFile: options.resultFile,
+    target: options.target,
     writeResultFile:
       options.resultWriter ??
       (async (_path, serialized) => {
@@ -117,6 +120,24 @@ describe("completeAnnotateCommand", () => {
     ]);
   });
 
+  test("stdout and the result file carry the --json record's target and annotationCount", async () => {
+    for (const target of ["/abs/spec.md", ["/abs/spec.md", "/abs/mock.html"]]) {
+      for (const outcome of [
+        { approved: true, feedback: "", annotations: [{}] },
+        { feedback: "revise", annotations: [{}, {}, {}] },
+      ] satisfies AnnotateOutcome[]) {
+        const result = await runCompletion(outcome, { requireApproval: true, resultFile: "/r.json", target });
+        const json = JSON.parse(formatAnnotateOutcome(outcome, { hook: false, json: true }, { target }) as string);
+        for (const bytes of [result.stdout[0], result.resultBytes[0]]) {
+          const record = JSON.parse(bytes);
+          expect(record.target).toEqual(target);
+          expect(record.annotationCount).toBe(outcome.annotations.length);
+          expect(record).toEqual(json);
+        }
+      }
+    }
+  });
+
   test("delegates legacy output unchanged and exits zero", async () => {
     const outcome = { exit: false, feedback: "legacy feedback" };
     const result = await runCompletion(outcome);
@@ -125,6 +146,28 @@ describe("completeAnnotateCommand", () => {
     expect(result.stdout).toEqual([]);
     expect(result.resultBytes).toEqual([]);
     expect(result.events.slice(-2)).toEqual(["legacy", "exit:0"]);
+  });
+
+  // An external presenter's dismissal runs inside the server's async stop: an
+  // exit before it resolves would leave the presented pane open.
+  test("waits for an async server stop before any output or exit", async () => {
+    const events: string[] = [];
+    await completeAnnotateCommand({
+      waitForDecision: async () => ({ exit: false, feedback: "x" }),
+      settleAfterDecision: async () => {},
+      stopServer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        events.push("dismissed");
+      },
+      requireApproval: false,
+      emitLegacyOutcome: () => {
+        events.push("legacy");
+      },
+      exit: (code) => {
+        events.push(`exit:${code}`);
+      },
+    });
+    expect(events).toEqual(["dismissed", "legacy", "exit:0"]);
   });
 
   test("supports each strict option independently", async () => {

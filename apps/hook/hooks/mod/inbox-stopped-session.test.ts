@@ -105,6 +105,8 @@ describe('a session whose plugin prompts Claude Code refuses until the person ty
     ['for any other reason', 'plugin input is held'],
   ])('%s: a reply waits, undelivered, until the person types; then it wakes the session once, and the next reply wakes it as usual', async (_when, reason) => {
     const { session, reply, delivery, claims, rowReason } = await world()
+    // Each wake's turn runs until it is ended here.
+    session.holdPluginTurns = true
     await session.startTurn('Refactor the handler.')
     session.stop(reason)
 
@@ -132,6 +134,7 @@ describe('a session whose plugin prompts Claude Code refuses until the person ty
     await until('the delivery', async () => (await delivery(first)) !== null)
     expect(await delivery(first)).toMatchObject({ session: SESSION })
     expect(await rowReason()).toBe('delivered')
+    session.endTurn()
 
     const second = await reply('k2', SECOND)
     await until('the next wake', () => wakes(session, SECOND).length > 0)

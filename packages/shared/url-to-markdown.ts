@@ -25,6 +25,15 @@ export const isConvertedSource = (source: UrlToMarkdownResult["source"]): boolea
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
+function mediaType(res: Response): string {
+  return (res.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+}
+
+function isHtmlResponse(res: Response): boolean {
+  const type = mediaType(res);
+  return type === "text/html" || type === "application/xhtml+xml";
+}
+
 /**
  * Skip Jina for local/private URLs — fetch them directly instead.
  *
@@ -131,6 +140,31 @@ export async function urlToMarkdown(
   return { markdown, source: "fetch+turndown" };
 }
 
+/**
+ * The body as text, in the charset its Content-Type declares; UTF-8 when it declares none or one the runtime does not
+ * know. A UTF-8 byte order mark wins, as in a browser, and so does text that is valid UTF-8 under a Latin-1 label:
+ * servers send that label by default, whatever the file holds.
+ */
+function decodeBody(bytes: Buffer, contentType: string | null): string {
+  const label = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(contentType ?? "")?.[1];
+  let declared = new TextDecoder();
+  try {
+    if (label) declared = new TextDecoder(label);
+  } catch {
+    // Unknown label: UTF-8.
+  }
+  const marked = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (marked) return new TextDecoder().decode(bytes);
+  if (declared.encoding === "windows-1252") {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      // Not UTF-8: as declared.
+    }
+  }
+  return declared.decode(bytes);
+}
+
 /** Read response body with a size limit. Throws if the body exceeds MAX_BODY_BYTES. */
 async function readBodyWithLimit(res: Response): Promise<string> {
   const contentLength = res.headers.get("content-length");
@@ -164,7 +198,7 @@ async function readBodyWithLimit(res: Response): Promise<string> {
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return decodeBody(Buffer.concat(chunks), res.headers.get("content-type"));
 }
 
 /**
@@ -204,8 +238,7 @@ async function fetchRawText(url: string): Promise<string | null> {
     }
     // If server returns HTML (e.g. GitHub's .md viewer), signal caller to
     // fall through to Jina/Turndown instead of using raw content
-    const ct = res.headers.get("content-type") || "";
-    if (ct.includes("text/html") || ct.includes("application/xhtml+xml")) {
+    if (isHtmlResponse(res)) {
       res.body?.cancel();
       return null;
     }
@@ -257,8 +290,7 @@ async function fetchViaContentNegotiation(url: string): Promise<string | null> {
       return null;
     }
 
-    const ct = res.headers.get("content-type") || "";
-    if (!ct.includes("text/markdown")) {
+    if (mediaType(res) !== "text/markdown") {
       res.body?.cancel();
       return null;
     }
@@ -343,11 +375,8 @@ async function fetchViaTurndown(url: string): Promise<string> {
       res.body?.cancel();
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
-    const contentType = res.headers.get("content-type") || "";
-    if (
-      !contentType.includes("text/html") &&
-      !contentType.includes("application/xhtml+xml")
-    ) {
+    if (!isHtmlResponse(res)) {
+      const contentType = res.headers.get("content-type") || "";
       res.body?.cancel();
       throw new Error(
         `Not an HTML page (content-type: ${contentType})`,

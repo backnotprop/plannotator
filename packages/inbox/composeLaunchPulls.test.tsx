@@ -130,7 +130,7 @@ test.skipIf(!hasDom)('a pull request with no project (a draft saved so): To says
   expect(inDialog('[data-compose-note="none"]')).not.toBeNull();
   send();
   await until(() => !!inDialog('[data-compose-error]')?.textContent, 'the error');
-  expect(inDialog('[data-compose-error]')!.textContent).toContain('Save it as a draft');
+  expect(inDialog('[data-compose-error]')!.textContent).toContain('It is kept as a draft');
   expect(starts).toEqual([]);
   expect((inDialog('textarea') as HTMLTextAreaElement).value).toBe('Review it.');
 });

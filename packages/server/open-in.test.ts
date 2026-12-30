@@ -340,3 +340,24 @@ describe("JetBrains Open in", () => {
   });
 });
 
+
+describe("Open in terminal on Linux", () => {
+  linuxTest("the installed terminal opens a new window in the file's folder", async () => {
+    const shimDir = makeDir();
+    const log = join(shimDir, "launch.log");
+    writeFileSync(join(shimDir, "ptyxis"), `#!/bin/sh\necho "$PWD" > "${log}"\nfor a in "$@"; do echo "$a" >> "${log}"; done\n`);
+    chmodSync(join(shimDir, "ptyxis"), 0o755);
+    const dir = makeDir();
+    const old = { PATH: process.env.PATH, DISPLAY: process.env.DISPLAY };
+    process.env.PATH = shimDir;
+    process.env.DISPLAY = ":9";
+    try {
+      expect(await openWithApp(getOpenInApp("terminal")!, join(dir, "my app.ts"))).toEqual({ ok: true });
+    } finally {
+      process.env.PATH = old.PATH;
+      if (old.DISPLAY === undefined) delete process.env.DISPLAY;
+      else process.env.DISPLAY = old.DISPLAY;
+    }
+    expect(readFileSync(log, "utf-8").trim().split("\n")).toEqual([dir, "--new-window", `--working-directory=${dir}`]);
+  });
+});

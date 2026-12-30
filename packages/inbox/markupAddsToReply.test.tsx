@@ -19,7 +19,6 @@ import type { InboxToastModel } from './components/Toast';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
-const { VideoAttachmentView } = (hasDom ? await import('./components/VideoAttachmentView') : {}) as typeof import('./components/VideoAttachmentView');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -287,26 +286,6 @@ test.skipIf(!hasDom)('Comment with no words makes the comment just the drawing: 
   expect(removed()).toEqual([id]);
 });
 
-test.skipIf(!hasDom)('a video frame: Comment is lit after the ✓ and with no words leaves the one comment at its moment', async () => {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  await render(<Harness attachment={film} />);
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(1);
-  const save = $<HTMLButtonElement>('[data-video-comment-save]')!;
-  expect(save.textContent).toBe('Comment');
-  expect(save.disabled).toBe(false);
-  await act(async () => save.click());
-  await settle();
-  expect(saved()).toHaveLength(1);
-  expect(document.querySelectorAll('[data-annotation-id]')).toHaveLength(1);
-  expect($('[data-markup-kept]') !== null).toBe(false);
-  expect($<HTMLButtonElement>('[data-video-comment-save]')!.disabled).toBe(true);
-});
-
 test.skipIf(!hasDom)('a note goes onto the same comment; the stand-in words give way to the note', async () => {
   await render(<Harness attachment={shot} />);
   await openAndDraw();
@@ -385,47 +364,6 @@ test.skipIf(!hasDom)('a drawing with no words shows its picture as its card; wit
   expect(words.textContent).toContain('Bigger total.');
 });
 
-test.skipIf(!hasDom)('a video frame takes the same flow: Enter adds the marked-up frame at the pinned moment; a note goes onto it', async () => {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLMediaElement.prototype, 'currentTime', {
-    get(this: { _t?: number }) {
-      return this._t ?? 0;
-    },
-    set(this: { _t?: number }, value: number) {
-      this._t = value;
-    },
-  });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  await render(<Harness attachment={film} />);
-  const video = $<HTMLVideoElement>('video[data-video-player]')!;
-  video.currentTime = 102.4;
-  await act(async () => video.dispatchEvent(new Event('timeupdate', { bubbles: true })));
-  await openAndDraw();
-  expect($('[data-pn-image-annotator-hint]')!.textContent).toBe('Enter or ✓ adds to your reply · Esc cancels');
-  await press('Enter');
-  await settle();
-  const [added] = saved();
-  expect(added).toMatchObject({ blockId: 'video', text: MARKUP_ONLY_TEXT, inboxVideo: { time: 102.4 } });
-  expect((added!.images as { name: string }[])[0]!.name).toBe('launch-cut-v3 at 1:42, marked up');
-  expect(toasts.map((t) => t.lead)).toEqual(['Markup added to your reply']);
-  expect($('[data-video-composer] [data-markup-kept] img')).not.toBeNull();
-  const card = $(`[data-annotation-id="${added!.id}"]`)!;
-  expect(card.querySelector('[data-markup-picture] img')).not.toBeNull();
-  expect(card.querySelector('[data-video-card-time]')!.textContent).toBe('1:42');
-
-  await typeInto($<HTMLTextAreaElement>('[data-video-composer] textarea')!, 'The logo is clipped here.');
-  await act(async () => $<HTMLButtonElement>('[data-video-comment-save]')!.click());
-  await settle();
-  expect(saved()[1]).toMatchObject({ id: added!.id, text: 'The logo is clipped here.', inboxVideo: { time: 102.4 } });
-  expect($('[data-markup-kept]')).toBeNull();
-
-  // Undo from the toast takes it out.
-  await act(async () => toasts[0]!.onUndo!());
-  await settle();
-  expect(removed()).toEqual([added!.id as string]);
-});
-
 test.skipIf(!hasDom)('a second ✓ or Enter while the drawing uploads adds it once', async () => {
   uploadMs = 40;
   await render(<Harness attachment={shot} />);
@@ -488,36 +426,6 @@ test.skipIf(!hasDom)('once its comment is gone (removed in the panel, or sent), 
   expect(saved()[1]).toMatchObject({ text: MARKUP_ONLY_TEXT });
 });
 
-test.skipIf(!hasDom)("a video's Undo lets go of the selection, as an image's does", async () => {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  const selections: (string | null)[] = [];
-  const notices: Omit<InboxToastModel, 'id'>[] = [];
-  await render(
-    <div className="pn-inbox">
-      <VideoAttachmentView
-        attachment={film}
-        version="current"
-        annotations={[]}
-        selectedId={null}
-        onSelect={(id) => selections.push(id)}
-        readOnly={false}
-        onSave={async () => true}
-        onError={() => {}}
-        onRemove={() => {}}
-        onNotice={(notice) => notices.push(notice)}
-      />
-    </div>,
-  );
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(notices).toHaveLength(1);
-  await act(async () => notices[0]!.onUndo!());
-  expect(selections.at(-1)).toBeNull();
-});
-
 test('on a phone the drawing’s × is a 44 px target', () => {
   const css = readFileSync(new URL('./inbox.css', import.meta.url), 'utf8');
   const size = Number(/\.pn-inbox \.ib-kept \.ib-kept-x \{[^}]*\bwidth: (\d+)px/.exec(css)![1]);
@@ -525,51 +433,6 @@ test('on a phone the drawing’s × is a 44 px target', () => {
   const inset = /\.pn-inbox \.ib-kept \.ib-kept-x::after \{ inset: -(\d+)px; \}/.exec(phone);
   expect(inset).not.toBeNull();
   expect(size + 2 * Number(inset![1])).toBeGreaterThanOrEqual(44);
-});
-
-/** A film in the pane, paused at 1:42 (happy-dom's media element keeps no time: a plain field stands in). */
-async function renderFilm() {
-  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
-  stub(HTMLMediaElement.prototype, 'currentTime', {
-    get(this: { _t?: number }) {
-      return this._t ?? 0;
-    },
-    set(this: { _t?: number }, value: number) {
-      this._t = value;
-    },
-  });
-  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
-  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
-  await render(<Harness attachment={film} />);
-  const video = $<HTMLVideoElement>('video[data-video-player]')!;
-  video.currentTime = 102.4;
-  await act(async () => video.dispatchEvent(new Event('timeupdate', { bubbles: true })));
-}
-
-test.skipIf(!hasDom)('on a video too, a second Enter while the frame uploads adds it once', async () => {
-  uploadMs = 40;
-  await renderFilm();
-  await openAndDraw();
-  await press('Enter');
-  await press('Enter');
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-  expect(saved()).toHaveLength(1);
-  expect(toasts).toHaveLength(1);
-});
-
-test.skipIf(!hasDom)("on a video too, a note keeps the panel's words and the moment", async () => {
-  await renderFilm();
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  const id = saved()[0]!.id as string;
-  await act(async () =>
-    setThreadRecords((now) => now.map((r) => (r.id === id ? { ...r, annotation: { ...r.annotation, text: 'Panel words' } } : r))),
-  );
-  await typeInto($<HTMLTextAreaElement>('[data-video-composer] textarea')!, 'Box note');
-  await act(async () => $<HTMLButtonElement>('[data-video-comment-save]')!.click());
-  await settle();
-  expect(saved()[1]).toMatchObject({ id, text: 'Panel words\n\nBox note', inboxVideo: { time: 102.4 } });
 });
 
 /** Two ✓ presses whose encodes finish far apart: the second lands after the first drawing is already in the reply. */
@@ -601,46 +464,3 @@ test.skipIf(!hasDom)('one drawing per opening: a ✓ whose encode lands after th
   expect(saved()).toHaveLength(2);
   expect(saved()[1]!.id).toBe(saved()[0]!.id);
 });
-
-test.skipIf(!hasDom)('on a video too, one drawing per opening, however late the second ✓', async () => {
-  await renderFilm();
-  await openAndDraw();
-  await twoLateChecks();
-  expect(saved()).toHaveLength(1);
-  expect(toasts).toHaveLength(1);
-});
-
-test.skipIf(!hasDom)('playing on never drops a redraw that is waiting to be saved', async () => {
-  await renderFilm();
-  await openAndDraw();
-  await press('Enter');
-  await settle();
-  expect(saved()).toHaveLength(1);
-  // A redraw the server refuses: it waits in the row, to go with the note.
-  failSaves = true;
-  await act(async () => $<HTMLButtonElement>('[data-video-composer] [data-markup-redraw]')!.click());
-  await settle();
-  await openAndDrawAgain();
-  await press('Enter');
-  await settle();
-  failSaves = false;
-  const video = $<HTMLVideoElement>('video[data-video-player]')!;
-  await act(async () => video.dispatchEvent(new Event('play')));
-  // (Booleans: bun cannot print a happy-dom element in a failure.)
-  expect($('[data-video-composer] [data-markup-kept]') !== null).toBe(true);
-  expect($<HTMLButtonElement>('[data-video-comment-save]')!.disabled).toBe(false);
-  await act(async () => $<HTMLButtonElement>('[data-video-comment-save]')!.click());
-  await settle();
-  const last = saved().at(-1)!;
-  expect(last.id).toBe(saved()[0]!.id);
-  expect((last.images as { name: string }[])[0]!.name).toMatch(/marked up$/);
-});
-
-/** Draw on the drawing screen already open (a redraw). */
-async function openAndDrawAgain() {
-  await act(async () => $('[data-pn-image-annotator-stage] img')!.dispatchEvent(new Event('load')));
-  const canvas = $('[data-pn-image-annotator-stage] canvas')!;
-  for (const [type, x] of [['pointerdown', 5], ['pointermove', 40], ['pointerup', 40]] as const) {
-    await act(async () => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: x, pointerId: 1 })));
-  }
-}

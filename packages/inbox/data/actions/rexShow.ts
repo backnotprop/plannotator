@@ -38,15 +38,16 @@ export function useRexShowNote(session: string): string | null {
 /**
  * Ask for it, on the person's click. When Rex did not go there, a line under the agent's row says so (and the
  * window's live region says it too), and the item leaves the agent's menu until Rex's app confirms a jump again.
+ * `there`: with no Rex app of the person's beside this window, the one on the agent's own computer goes.
  */
-export function showInRex(session: string, announce?: (text: string) => void, machine: string | null = null): void {
+export function showInRex(session: string, announce?: (text: string) => void, machine: string | null = null, there = false): void {
   setNote(null);
   const failed = (text: string) => {
     dropRexShow(session);
     setNote({ session, text });
     announce?.(text);
   };
-  void post<{ shown?: unknown; refused?: unknown }>(inboxUrl('/rex/show', undefined, machine), { session }).then(
+  void post<{ shown?: unknown; refused?: unknown }>(inboxUrl('/rex/show', undefined, machine), { session, ...(there ? { there } : {}) }).then(
     (answer) => {
       if (answer.shown !== true) failed(answer.refused === true ? REX_SHOW_REFUSED : REX_SHOW_FAILED);
     },

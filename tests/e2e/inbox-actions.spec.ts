@@ -18,8 +18,8 @@
  *    Stopped on you, a reload keeps it, and nothing reaches the agent until
  *    Send; then read_thread returns ONE reply whose first line joins the
  *    answers' ("Answered 1 question, did 1 action item."), with "Action items
- *    you asked for" and the note, and the sent message reads "You did 1
- *    action item";
+ *    you asked for" and the note, and the sent message lists the item as a
+ *    row ("Done · Note: …");
  *  - the tick takes a Done back out of the draft;
  *  - Can't do it asks for the reason, which goes with the Send word for word;
  *  - the agent marks its own action item done (`done`): the card reads "Claude
@@ -199,6 +199,10 @@ test.afterAll(async () => {
 
 test('the list: no new section; the action item sits in Stopped on you and its row counts it in the box pill', async () => {
   const { page, threads } = world;
+  // The row's grey line is drawn with the preview on.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   const stopped = page.locator('section[aria-label="Stopped on you"], .ib-group').filter({ hasText: 'Stopped on you' }).first();
   // The row's grey line is the message's first words (approval "inbox-row-latest-preview"); the action item is in its pill.
@@ -235,8 +239,8 @@ test('the thread draws the checklist in place of the block: the open row shows w
   await expect(card).not.toContainText('10 s');
   // The block's own lines are not drawn beside the card.
   await expect(page.locator('section.ib-pane')).not.toContainText('Where: [Vercel]');
-  // 👍 Looks good waits while the action item does.
-  await expect(page.locator('section.ib-pane [data-ack]')).toHaveCount(0);
+  // No plain 👍 on the message while the action item waits.
+  await expect(page.locator('section.ib-pane [data-react-face]')).toHaveCount(0);
   await shot(page, '02-thread-open');
   await page.goto(`${world.url}#thread=${threads.npm}`);
   const npm = page.locator('section.ib-pane [data-action-group]');
@@ -293,7 +297,7 @@ test('Done goes into the reply draft: struck, its note, "in your draft", no toas
   await expect(card).toHaveAttribute('data-action-state', 'pending');
   await expect(card.locator('[data-action-draft-line]')).toHaveText(/^Done \d{1,2}:\d{2}\s?[AP]M · in your draft$/);
   await expect(card.locator('[data-action-undo]')).toHaveCount(0);
-  await expect(page.locator('.ib-toast')).toHaveCount(0);
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
   await expect(pane.locator('[data-foot-status] [data-draft-foot]')).toContainText('1 done');
   await expect(pane.locator('[data-reply-actions="draft"]')).toHaveCount(0); // the box is closed: the foot counts it
   // The note, saved as it is typed.
@@ -316,7 +320,7 @@ test('Done goes into the reply draft: struck, its note, "in your draft", no toas
   expect(await personMessages(threads.npm)).toBe(0);
 });
 
-test('Send carries the Done and its note with the answer: one first line, the section last; the sent message reads "You did 1 action item"', async () => {
+test('Send carries the Done and its note with the answer: one first line, the section last; the sent message lists the item as an "Action items" row', async () => {
   const { page, threads, claude } = world;
   const pane = page.locator('section.ib-pane');
   await pane.locator('[data-question-option]').filter({ hasText: 'next first' }).first().click();
@@ -343,9 +347,12 @@ test('Send carries the Done and its note with the answer: one first line, the se
   await expect(card).toHaveAttribute('data-action-state', 'done', { timeout: 20_000 });
   await card.locator('[data-action-task]').click();
   await expect(card.locator('[data-action-settled]')).toContainText('Sent to Claude Code with your reply.');
-  const sent = pane.locator('[data-reply-actions="sent"]');
-  await expect(sent).toContainText('You did 1 action item');
-  await expect(sent).toContainText('Done · Note: Signed in with the YubiKey');
+  // The sent reply's quiet list (parts/SentFeedback): the action item's row, its outcome and note.
+  const sent = pane.locator('[data-sent-group="actions"]');
+  // One item: the heading alone, with no count of one.
+  await expect(sent.locator('.ib-sf-title')).toHaveText('Action items');
+  await expect(sent.locator('.ib-sf-count')).toHaveCount(0);
+  await expect(sent.locator('[data-sent-row]')).toContainText('Done · Note: Signed in with the YubiKey; the token is good for 30 days.');
   // The person's message shows their words and answers, not the agent-facing section.
   const mine = pane.locator('[data-message-id]').last();
   await expect(mine).not.toContainText('Action items you asked for');

@@ -14,7 +14,7 @@ import { newUuid } from '../uuid';
 declare module '../api' {
   interface SettingsModel {
     /** Settings → Capabilities → Routines. Absent where launch is not supported (Windows): no row. */
-    scheduled_threads?: { on: boolean; login?: 'added' | 'unavailable' };
+    scheduled_threads?: { on: boolean };
   }
 }
 
@@ -144,5 +144,5 @@ export const scheduledApi = {
   /** The schedule's words and next run, from the computer the routine runs on (`machine`; null: this one). */
   preview: (schedule: InboxScheduledSchedule, machine: string | null = null) => apiPost<InboxScheduledPreview>(`${base(machine)}/preview`, { schedule }),
   /** The capability switch (`POST /api/inbox/settings`). */
-  saveSwitch: (on: boolean) => apiPost<{ scheduled_threads: { on: boolean; login?: 'added' | 'unavailable' } }>(inboxUrl('/settings'), { scheduled_threads: { on } }),
+  saveSwitch: (on: boolean) => apiPost<{ scheduled_threads: { on: boolean } }>(inboxUrl('/settings'), { scheduled_threads: { on } }),
 };

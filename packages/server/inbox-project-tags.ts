@@ -13,6 +13,7 @@
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { isInboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 
@@ -32,7 +33,8 @@ export function createInboxProjectTagsRoute(options: {
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (typeof body.on !== "boolean") throw new InboxError("validation_error", "on: a boolean.", { field: "on" });
-    if (body.tag === undefined && body.name !== undefined) return json({ tags: tags.setNamed(match[1]!, body.name, body.on) });
+    const inbox = isInboxBoxId(body.inbox) ? body.inbox : undefined;
+    if (body.tag === undefined && body.name !== undefined) return json({ tags: tags.setNamed(match[1]!, body.name, body.on, inbox) });
     return json({ tags: tags.set(match[1]!, body.tag, body.on) });
   };
 }

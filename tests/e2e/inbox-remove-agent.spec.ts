@@ -192,11 +192,13 @@ test('the "to" list: Remove on the hovered row and on keyboard focus, and the ci
   expect(shown.x + shown.width).toBeLessThanOrEqual(after.x + 1);
   await shot(page, '1-remove-on-hover-desktop');
 
-  // Keyboard: Tab from the row's name reaches its ⋯ (Rename…), then Remove, which shows without a hover.
+  // Keyboard: Tab from the row's name reaches its ⋯ (Rename…), then Hand off, then Remove, which show without a hover.
   await page.mouse.move(2, 2);
   await row.locator('.ib-rpick-name').focus();
   await page.keyboard.press('Tab');
   await expect(row.locator(`[data-recipient-more="${HOOKS}"]`)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(row.locator(`[data-recipient-hand="${HOOKS}"]`)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(remove).toBeFocused();
   await expect.poll(async () => (await remove.boundingBox())?.width ?? 0).toBeGreaterThan(30);
@@ -210,6 +212,11 @@ test('one press: the toast and the line, no chip, the reply goes to billing-api,
   const handedBefore = world.connections[1]!.commands.length;
   await page.locator(`[data-recipient-remove="${HOOKS}"]`).click();
   await expect(page.locator('[data-inbox-toast]')).toContainText('Removed webhooks');
+  // The "to" list is still open: it does not cover Undo.
+  await expect.poll(() => page.evaluate(() => {
+    const box = document.querySelector('[data-inbox-toast] button.ib-tell-btn')!.getBoundingClientRect();
+    return !!document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)?.closest('[data-inbox-toast]');
+  })).toBe(true);
   const line = page.locator('[data-thread-move="removed"]');
   await expect(line).toHaveText(/^You removed webhooks from this thread · \S/);
   await expect(page.locator('[data-recipient-chip]')).toHaveCount(0);

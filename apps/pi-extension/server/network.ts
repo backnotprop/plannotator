@@ -183,9 +183,13 @@ const RETRY_DELAY_MS = 500;
 
 export async function listenOnPort(
 	server: Server,
+	preferredPort?: number,
 ): Promise<{ port: number; portSource: "env" | "remote-default" | "random" }> {
 	const { ports, portSource, isRange } = getServerPortConfiguration();
 	const portsToTry = isRange ? ports : Array(MAX_RETRIES).fill(ports[0]);
+	// Try a denied plan's former port once, then fall back immediately to a fresh port.
+	const localPort = portSource === "random" ? preferredPort : undefined;
+	if (localPort) portsToTry.unshift(localPort);
 
 	for (const [index, port] of portsToTry.entries()) {
 		try {
@@ -216,6 +220,7 @@ export async function listenOnPort(
 			return { port: addr.port, portSource };
 		} catch (err: unknown) {
 			const isAddressInUse = isAddressInUseError(err);
+			if (port === localPort && (isAddressInUse || (err as NodeJS.ErrnoException)?.code === "EACCES")) continue;
 			if (isAddressInUse && index < portsToTry.length - 1) {
 				if (!isRange) {
 					await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));

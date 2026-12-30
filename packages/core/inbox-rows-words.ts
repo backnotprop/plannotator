@@ -93,7 +93,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
     ],
     changes: "What the row starts with.",
     get: (on) => (on.has("titleFirst") ? "name" : "project"),
-    set: (value) => ({ titleFirst: value === "name" }),
+    set: (value) => ({ titleFirst: value === "name", projectPicture: value === "name" }),
   },
   {
     name: "time",
@@ -132,6 +132,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
   },
   showSetting("project-name", "hideProject", "Project name", "The project's name on each row."),
   showSetting("pull-requests", "hidePulls", "Pull requests", "A pull request's state at the end of the row."),
+  onSetting("agent-doing", "agentDoing", "What the agent is doing", "Working, or what the agent waits on, at the end of the row."),
   {
     name: "new-threads",
     label: "New threads",
@@ -191,9 +192,9 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
 /** The whole looks (`look=`): the page's "Start from". */
 export const INBOX_ROWS_LOOKS: readonly { value: string; label: string; rows: readonly InboxRowsOption[] }[] = [
   // The defaults (`INBOX_ROWS_DEFAULT`), written out for the reason above; rowsWords.test.ts holds them equal.
-  { value: "balanced", label: "Balanced", rows: ["smallNames"] },
+  { value: "balanced", label: "Balanced", rows: ["smallNames", "titleFirst", "projectPicture"] },
   { value: "dense", label: "Dense", rows: ["compact", "smallNames", "relativeTime", "dividers", "statusMark"] },
-  { value: "minimal", label: "Minimal", rows: ["smallNames", "hidePreview", "titleFirst"] },
+  { value: "minimal", label: "Minimal", rows: ["smallNames", "hidePreview", "titleFirst", "projectPicture"] },
   { value: "detailed", label: "Detailed", rows: ["roomy", "previewTwo", "marksThreads", "marksProjects", "repoLogo"] },
 ];
 export const INBOX_ROWS_LOOK_NAME = "look";
@@ -331,7 +332,7 @@ export const INBOX_ROWS_USAGE_LINE = "  plannotator inbox rows [set <name>=<valu
 export const INBOX_ROWS_HELP_SECTION = [
   "## When the person asks you to change how their Inbox list looks",
   "",
-  "Run `plannotator inbox rows`: it prints every row option, what it changes and its value now. Change what they asked with `plannotator inbox rows set <name>=<value> ...`; every open window shows it at once. `plannotator inbox rows undo` puts the last change back. Tell them what changed, in the words the command printed. An ask with no row option (a colour, a font, text size) stays as it is: say so.",
+  "Run `plannotator inbox rows`: it prints every row option, what it changes and its value now. Change what they asked with `plannotator inbox rows set <name>=<value> ...`; every open window shows it at once. `plannotator inbox rows undo` puts the last change back. Tell them what changed, in the words the command printed. Text size, theme and font are settings: `plannotator inbox settings set`. Another ask with no row option (a colour, a new column) stays as it is: say so.",
 ];
 
 /** Who made a rows save, when an agent's command did (the window's own saves carry none). */

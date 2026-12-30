@@ -1,12 +1,7 @@
 /**
- * The list's project column. With every project shown a wide row starts with
- * the project label and the agents' marks after it (approval
- * "list-rows-mail-icons", 2026-10-30), then the title cell; the words, the
- * badge, the count and the time follow in columns of their own. In one
- * project's list (a sidebar folder) the project label is not rendered and the
- * first cell holds the marks alone. The failure this catches is the label
- * coming back merely hidden (display: none, an empty span), or the marks
- * dropped with it. Pixel positions are proved in tests/e2e/inbox.spec.ts.
+ * A row's first cell: with every project shown, the project's picture and name; in one project's list neither, and
+ * the agents are still named for a screen reader. The failure this catches is the label coming back merely hidden, or
+ * the agents' names dropped with it. Pixel positions are proved in tests/e2e/inbox.spec.ts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -14,7 +9,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { WIDE_ROW_WAIT_WORDS } from './components/RowBadge';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -59,6 +54,7 @@ const SECTIONS: InboxListSection[] = [
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
+afterEach(resetListLookForTests);
 afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
@@ -98,58 +94,40 @@ function rowEl(el: HTMLElement, id: string): HTMLElement {
 }
 
 describe.if(hasDom)('the wide list', () => {
-  test('every project: the project and its marks, the title cell, then the badge, the count and the time in columns', () => {
+  const cellsOf = (el: HTMLElement, id: string) => [...rowEl(el, id).children].filter((c) => !c.classList.contains('ib-sr'));
+
+  test('every project: the project, the title and how it stands, the marks, the time', () => {
     const el = render(false);
     expect(el.querySelector('.ib-listcol')!.classList.contains('ib-noproj')).toBe(false);
     for (const id of ['msg_stop', 'msg_hold', 'msg_wait', 'msg_sent']) {
-      const r = rowEl(el, id);
-      const cells = [...r.children];
-      expect(cells.length).toBe(6);
-      expect(cells[0]!.className).toBe('ib-from');
+      const cells = cellsOf(el, id);
       expect(cells[0]!.querySelector('.ib-p')!.textContent).toBe('billing-svc');
-      expect(cells[0]!.querySelector('.ib-p + .ib-ags .ib-mk')).not.toBeNull();
-      expect(cells[1]!.className).toBe('ib-subj');
-      // The badge sits in its own column, never inside the title cell, and no mark is right of the project cell;
-      // every row has every cell, empty or not, so the columns line up down the list.
-      expect(cells[1]!.querySelector('.ib-badge, .ib-mk')).toBeNull();
-      expect(cells.slice(2).map((c) => c.className.split(' ')[0])).toEqual(['ib-cw', 'ib-bcol', 'ib-cq', 'ib-t']);
-      expect(cells.slice(1).some((c) => c.querySelector('.ib-mk'))).toBe(false);
+      expect(cells[0]!.querySelector('[data-row-agents]')!.getAttribute('aria-label')).toBeTruthy();
+      expect(cells[1]!.querySelector('.ib-title')).not.toBeNull();
+      expect(cells.at(-1)!.className).toBe('ib-t');
     }
-    // The badge's column holds the words of a blocked row in full-width mode (`WIDE_ROW_WAIT_WORDS`), or nothing.
-    expect(rowEl(el, 'msg_stop').children[3]!.querySelector('.ib-badge')).toBeNull();
-    expect(rowEl(el, 'msg_stop').children[3]!.textContent).toBe(WIDE_ROW_WAIT_WORDS ? 'Stopped' : '');
-    // The open count is ?N (from one question on), filled when the row is blocked, its words for a screen reader.
-    expect(rowEl(el, 'msg_stop').children[4]!.querySelector('.ib-sr')!.textContent!.trim()).toBe('Stopped on you: 1 question');
-    expect(rowEl(el, 'msg_wait').children[4]!.querySelector('.ib-sr')!.textContent!.trim()).toBe('1 question');
+    // How a blocked row stands is said once, after the title; its count ends the row, its words for a screen reader.
+    for (const [id, words, step] of [['msg_stop', 'Stopped', 'stop'], ['msg_hold', 'Holds up 2', 'hold']] as const) {
+      expect(cellsOf(el, id)[1]!.querySelector('[data-wait-words]')!.textContent).toBe(words);
+      expect(rowEl(el, id).querySelector<HTMLElement>('.ib-marks > .ib-qn')!.dataset.waitStep).toBe(step);
+    }
+    expect(rowEl(el, 'msg_wait').querySelector('[data-wait-words]')).toBeNull();
+    expect(rowEl(el, 'msg_stop').querySelector('.ib-qn .ib-sr')!.textContent!.trim()).toBe('Stopped on you: 1 question');
+    expect(rowEl(el, 'msg_wait').querySelector('.ib-qn .ib-sr')!.textContent!.trim()).toBe('1 question');
+    expect(rowEl(el, 'msg_wait').querySelector('.ib-marks > [data-guide-mark]')!.getAttribute('aria-label')).toBe('Guided review');
   });
 
-  test("one project: no project label; the first cell holds the agents' marks alone", () => {
+  test('one project: no project label nor picture; the agents are still named', () => {
     const el = render(true);
     expect(el.querySelector('.ib-listcol')!.classList.contains('ib-noproj')).toBe(true);
-    expect(el.querySelectorAll('.ib-row .ib-p').length).toBe(0);
-    for (const id of ['msg_stop', 'msg_hold', 'msg_wait', 'msg_sent']) {
-      const cells = [...rowEl(el, id).children];
-      expect(cells.map((c) => c.className.split(' ')[0])).toEqual(['ib-from', 'ib-subj', 'ib-cw', 'ib-bcol', 'ib-cq', 'ib-t']);
-      expect([...cells[0]!.children].map((c) => c.className)).toEqual(['ib-ags']);
-    }
-    // The title cell starts with the title: the thread's name, or the subject of an unnamed thread.
-    expect(rowEl(el, 'msg_wait').querySelector('.ib-subj > .ib-title')!.textContent).toBe('refund-webhooks');
-    expect(rowEl(el, 'msg_sent').querySelector('.ib-subj')!.firstElementChild!.className).toBe('ib-title');
-    // The badge's column keeps its place; a blocked row's mark is in the open counts' column, never in the title cell.
-    for (const [id, words, step] of [['msg_stop', 'Stopped', 'stop'], ['msg_hold', 'Holds up 2', 'hold']] as const) {
-      const r = rowEl(el, id);
-      expect(r.querySelector('.ib-subj :is(.ib-badge, .ib-qn)')).toBeNull();
-      expect(r.querySelector('.ib-bcol')!.textContent).toBe(WIDE_ROW_WAIT_WORDS ? words : '');
-      expect(r.querySelector<HTMLElement>('.ib-cq > .ib-qn')!.dataset.waitStep).toBe(step);
-    }
-    // The guided review mark stays in the title cell, after the preview.
-    const wait = rowEl(el, 'msg_wait').querySelector('.ib-subj')!;
-    expect([...wait.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-title', 'ib-pv', 'ib-att']);
-    const mark = wait.querySelector('[data-guide-mark]')!;
-    expect(mark.getAttribute('aria-label')).toBe('Guided review');
+    expect(el.querySelectorAll('.ib-row :is(.ib-p, .ib-rpic)').length).toBe(0);
+    expect(rowEl(el, 'msg_wait').querySelector('[data-row-agents]')!.getAttribute('aria-label')).toBe('Claude Code');
+    expect(rowEl(el, 'msg_sent').querySelector('[data-row-agents]')!.getAttribute('aria-label')).toBe('Pi');
+    expect(rowEl(el, 'msg_wait').querySelector('.ib-w-head > .ib-title')!.textContent).toBe('refund-webhooks');
   });
 
   test("beside an open thread: a narrow row's first line is the agents' tiles alone in one project, the tiles and the project in all", () => {
+    adoptSavedRows(['smallNames'], 1);
     let el = render(true, true);
     const l1 = (id: string) => el.querySelector<HTMLElement>(`.ib-nrow[data-thread-id="${id}"] .ib-l1 .ib-from`)!;
     expect(el.querySelectorAll('.ib-row').length).toBe(0);

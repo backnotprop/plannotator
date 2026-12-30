@@ -27,7 +27,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { E2E_GROUP_TIP_SEEN, E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { savedConfig } from '../helpers/saved-config';
 import { CODE_REVIEW_OFFER_SHOWN } from '../../packages/shared/inbox/reveals';
@@ -87,7 +87,6 @@ async function world(codeReview?: boolean): Promise<World> {
       inboxSound: { dialogShownFor: VERSION },
       inboxListIntro: { shownAt: past, version: 2 },
       inboxVoiceIntro: { shownAt: past },
-      favicon: 'glass',
       inboxSnoozeIntro: { shownAt: lastShown },
       inboxBoard: false,
       inboxSteps: false,
@@ -95,7 +94,7 @@ async function world(codeReview?: boolean): Promise<World> {
       inboxTool: { openclaw: true },
       inboxPriorityIntro: { usedAt: lastShown },
       // Every world's stamps but Code review's offer, which is what this spec is about.
-      inboxReveals: { band_tip: E2E_GROUP_TIP_SEEN.band_tip, lastShownAt: lastShown, view_choice: { shownAt: past }, star: { shownAt: past }, sidebar_tip: { shownAt: past } },
+      inboxReveals: { lastShownAt: lastShown, view_choice: { shownAt: past }, simple_intro: { shownAt: past }, smart_suggest: { shownAt: past }, star: { shownAt: past }, sidebar_tip: { shownAt: past } },
       ...(codeReview === undefined ? {} : { inboxCodeReview: codeReview }),
     }),
   );

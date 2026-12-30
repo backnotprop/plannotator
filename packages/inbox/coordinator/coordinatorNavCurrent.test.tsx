@@ -85,3 +85,30 @@ test.skipIf(!hasDom)('the switch off: a thread open leaves Inbox current, as bef
   expect(host.querySelector('[data-coordinator-nav]')).toBeNull();
   expect(currents(host)).toEqual(['inbox']);
 });
+
+test.skipIf(!hasDom)('one sidebar pass keeps the first pinned chat and resolves linked and missing names', async () => {
+  const { CoordinatorNavEntries } = await import('./CoordinatorParts');
+  const client = new QueryClient();
+  let scans = 0;
+  const sections = [
+    { id: 'pinned', get threads() { scans++; return [{ thread_id: CHAT, thread_name: 'Pinned' }]; } },
+    { id: 'new', threads: [{ thread_id: CHAT, thread_name: 'Duplicate' }, { thread_id: 'far', subject: 'Remote' }] },
+  ];
+  client.setQueryData(['inbox', 'list'], { sections });
+  const live = [
+    { ...coordinator, name: '' },
+    { ...coordinator, id: 'linked', machine: 'other', thread_id: 'far', name: '' },
+    { ...coordinator, id: 'named', thread_id: 'missing' },
+    { ...coordinator, id: 'hidden', thread_id: 'unknown', name: '' },
+  ];
+  const host = document.createElement('div');
+  root = createRoot(host);
+  scans = 0;
+  await act(async () => root!.render(
+    <QueryClientProvider client={client}>
+      <CoordinatorNavEntries live={live} current={null} wrap={(go) => go} />
+    </QueryClientProvider>,
+  ));
+  expect([...host.querySelectorAll('.ib-co-navname')].map(el => el.textContent)).toEqual(['Pinned', 'Remote', 'Coordinator']);
+  expect(scans).toBe(1);
+});

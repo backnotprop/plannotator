@@ -11,6 +11,8 @@ import { besideLayoutSeen } from './beside';
 type PaneId = L.PaneId;
 
 export interface WindowPanes {
+  /** The full-window chat, including while another route has its place. */
+  coordinator?: string;
   /** The panes the window reads (paneReads.ts): the layout's, or the one pane of a window without the switch. */
   panes: PaneSet;
   /** The free layout: where each pane sits and how big it is (empty without the switch). */

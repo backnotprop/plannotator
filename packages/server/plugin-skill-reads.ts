@@ -4,9 +4,10 @@
  */
 
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { access, open, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type DiscoveredSkill, type SkillRoot, sandboxAllows, skillsUnder } from "./skill-dirs";
+import { type DiscoveredSkill, type SkillRoot, sandboxAllows, sandboxAllowsAsync, skillsUnder, skillsUnderAsync } from "./skill-dirs";
 
 /** The most read of a plugin's or extension's manifest or install record; a larger one is skipped (its skills still list). */
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -202,4 +203,119 @@ export function baseName(dir: string): string {
 
 export function userHome(): string {
   return process.env.HOME?.trim() || homedir();
+}
+
+/** Async counterpart of `skillMdRefusal`. */
+export async function skillMdRefusalAsync(skillDir: string): Promise<string | undefined> {
+  let real: string;
+  try {
+    real = await realpath(join(skillDir, "SKILL.md"));
+  } catch {
+    return "its SKILL.md cannot be resolved";
+  }
+  if (!SKILL_MD_NAME.test(baseName(real))) return "its SKILL.md links to a file that is not a .md file";
+  try {
+    const stats = await stat(real);
+    if (!stats.isFile()) return "its SKILL.md is not a regular file";
+    if (stats.size > MAX_USER_FILE_BYTES) return `its SKILL.md is larger than ${MAX_USER_FILE_BYTES} bytes`;
+  } catch {
+    return "its SKILL.md cannot be read";
+  }
+  return undefined;
+}
+
+async function openRegularAsync(real: string) {
+  try {
+    return await open(real, OPEN_FLAGS);
+  } catch (err) {
+    if (LINK_REFUSED.has((err as NodeJS.ErrnoException)?.code ?? "")) throw err;
+    return await open(real, constants.O_RDONLY);
+  }
+}
+
+/** Async counterpart of `readText`. */
+export async function readTextAsync(path: string, owner: FileOwner): Promise<string | undefined> {
+  if (!(await sandboxAllowsAsync(path))) return undefined;
+  try {
+    await access(path);
+  } catch {
+    return undefined;
+  }
+  const maxBytes = MAX_BYTES[owner];
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const real = await realpath(path);
+    const seen = await stat(real);
+    if (!seen.isFile()) {
+      console.error(`[plannotator] Skipped ${path}: not a regular file`);
+      return undefined;
+    }
+    handle = await openRegularAsync(real);
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== seen.dev || opened.ino !== seen.ino) {
+      console.error(`[plannotator] Skipped ${path}: it changed while being read`);
+      return undefined;
+    }
+    if (opened.size > maxBytes) {
+      console.error(`[plannotator] Skipped ${path}: larger than ${maxBytes} bytes`);
+      return undefined;
+    }
+    const buffer = Buffer.alloc(opened.size + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+      if (bytesRead <= 0) break;
+      size += bytesRead;
+    }
+    if (size > opened.size) {
+      console.error(`[plannotator] Skipped ${path}: it changed while being read`);
+      return undefined;
+    }
+    return buffer.subarray(0, size).toString("utf-8");
+  } catch (err) {
+    console.error(`[plannotator] Could not read ${path}: ${errorText(err)}`);
+    return undefined;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/** Async counterpart of `readJson`. */
+export async function readJsonAsync(
+  path: string,
+  owner: FileOwner,
+  transform: (text: string) => string = (t) => t,
+): Promise<unknown> {
+  const text = await readTextAsync(path, owner);
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(transform(text));
+  } catch (err) {
+    console.error(`[plannotator] Ignoring malformed ${path}: ${errorText(err)}`);
+    return undefined;
+  }
+}
+
+/** Async counterpart of `skillsAt`. */
+export async function skillsAtAsync(
+  paths: string[],
+  root: SkillRoot,
+  nameOf: (skillDir: string) => string,
+  owner: FileOwner,
+): Promise<DiscoveredSkill[]> {
+  const seen = new Set<string>();
+  const out: DiscoveredSkill[] = [];
+  for (const path of paths) {
+    for (const dir of await skillsUnderAsync(path)) {
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      const refusal = owner === "plugin" ? await skillMdRefusalAsync(dir) : undefined;
+      if (refusal) {
+        console.error(`[plannotator] Skipped plugin skill ${dir}: ${refusal}`);
+        continue;
+      }
+      out.push({ name: nameOf(dir), sourcePath: dir, skillMdPath: join(dir, "SKILL.md"), root });
+    }
+  }
+  return out;
 }

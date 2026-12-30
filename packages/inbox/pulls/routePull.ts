@@ -9,6 +9,7 @@
  * word stands otherwise (GitHub's search lags a merge made here, never the other way). Checks are not shown for a PR
  * the list no longer reads: an old answer would read as current.
  */
+import { useOnMachineBack } from '../data/machineBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inboxPullIsOpen, type InboxPull, type InboxPullDiffAnswer, type InboxPullItem, type InboxPullsAnswer, type InboxPullStack } from '@plannotator/core/inbox-types';
 import type { InboxShipView } from '@plannotator/core/inbox-pull-handoff';
@@ -138,6 +139,9 @@ export function useRoutePull(key: string, model: Pick<InboxPullsAnswer, 'pulls'>
       window.removeEventListener('online', askAgain);
     };
   }, [unanswered]);
+  useOnMachineBack(key ? pullMachine(key) : null, () => {
+    if (unanswered) again();
+  });
   const fetched = got?.key === key ? got.pull : null;
   const pull = wanted ? (fetched ?? raw) : null;
   // The forge's read is newer than the raw list's for a PR no stack holds (its state, its head). Every answer comes

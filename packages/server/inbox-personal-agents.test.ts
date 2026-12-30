@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cloudAgentsPath } from "./inbox-cloud-agents";
 import { personalAgentConnectedHere } from "./inbox-personal-agents";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 let dataDir = "";
 beforeEach(() => {
@@ -17,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
-const noThreads = { threadIds: () => [], message: () => undefined };
+const noThreads = { rootAgentHosts: () => [] };
 const writeCloud = (presets: string[]) => {
   const path = cloudAgentsPath(dataDir);
   mkdirSync(dirname(path), { recursive: true });
@@ -39,7 +40,21 @@ test("the Inbox tool turned on for OpenClaw closes it; turned off does not", () 
 });
 
 test("a thread a personal agent started closes it; a coding agent's does not", () => {
-  const store = (host: string) => ({ threadIds: () => ["t1"], message: () => ({ author: { kind: "agent", host, session: "s" } }) as never });
+  const store = (host: string) => ({ rootAgentHosts: () => [host] });
   expect(personalAgentConnectedHere({ dataDir, config: {}, store: store("claude-code") })).toBe(false);
   expect(personalAgentConnectedHere({ dataDir, config: {}, store: store("openclaw") })).toBe(true);
+});
+
+test("a personal agent's thread is found with no thread read: the same as reading every thread's first message", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = personalAgentConnectedHere({ dataDir, config: {}, store: unindexed(w.store) });
+    expect(before).toBe(true);
+    expect(personalAgentConnectedHere({ dataDir, config: {}, store: w.store })).toBe(before);
+    const evicted = w.evicted();
+    expect(withReads(evicted, () => personalAgentConnectedHere({ dataDir, config: {}, store: evicted }))).toEqual({ value: before, reads: 0 });
+    expect(new Set(evicted.rootAgentHosts())).toEqual(new Set(unindexed(w.store).rootAgentHosts()));
+  } finally {
+    w.remove();
+  }
 });

@@ -4,8 +4,8 @@
  */
 
 import { join, resolve } from "node:path";
-import { type DiscoveredSkill, type SkillRoot, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
-import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
+import { type DiscoveredSkill, type SkillRoot, isDir, isDirAsync, listSubdirs, listSubdirsAsync, sandboxAllows, sandboxAllowsAsync } from "./skill-dirs";
+import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, readJsonAsync, skillsAt, skillsAtAsync, stringList, userHome } from "./plugin-skill-reads";
 
 const slashed = (path: string) => {
   let out = path.replace(/\\/g, "/");
@@ -84,6 +84,67 @@ export function qwenExtensionSkills(home: string = userHome()): DiscoveredSkill[
     "qwen",
     (installDir, content) => {
       const manifest = readJson(join(content, "qwen-extension.json"), "plugin");
+      const declared = isRecord(manifest) ? stringList(manifest.skills) : [];
+      const name = manifestName(manifest, baseName(installDir));
+      return {
+        name,
+        skillPaths: declared.length > 0 ? manifestSkillPaths(content, declared) : [join(content, "skills")],
+      };
+    },
+    (extension, skillDir) => `${extension}:${baseName(skillDir)}`,
+  );
+}
+
+async function contentDirAsync(installDir: string, installFile: string): Promise<string> {
+  const metadata = await readJsonAsync(join(installDir, installFile), "plugin");
+  if (isRecord(metadata) && metadata.type === "link" && typeof metadata.source === "string" && metadata.source) {
+    return resolve(installDir, metadata.source);
+  }
+  return installDir;
+}
+
+async function extensionSkillsAsync(
+  extensionsDir: string,
+  installFile: string,
+  home: string,
+  root: SkillRoot,
+  describe: (installDir: string, content: string) => Promise<{ name: string; skillPaths: string[] }>,
+  nameOf: (extension: string, skillDir: string) => string,
+): Promise<DiscoveredSkill[]> {
+  if (!(await sandboxAllowsAsync(extensionsDir)) || !(await isDirAsync(extensionsDir))) return [];
+  const rules = await readJsonAsync(join(extensionsDir, "extension-enablement.json"), "user");
+  const out: DiscoveredSkill[] = [];
+  for (const entry of await listSubdirsAsync(extensionsDir)) {
+    const installDir = join(extensionsDir, entry);
+    const { name, skillPaths } = await describe(installDir, await contentDirAsync(installDir, installFile));
+    if (!extensionEnabledAt(rules, name, home)) continue;
+    out.push(...(await skillsAtAsync(skillPaths, root, (skillDir) => nameOf(name, skillDir), "plugin")));
+  }
+  return out;
+}
+
+/** Async counterpart of `geminiExtensionSkills`. */
+export function geminiExtensionSkillsAsync(home: string = userHome()): Promise<DiscoveredSkill[]> {
+  return extensionSkillsAsync(
+    join(home, ".gemini", "extensions"),
+    ".gemini-extension-install.json",
+    home,
+    "gemini",
+    async (installDir, content) => ({ name: baseName(installDir), skillPaths: [join(content, "skills")] }),
+    (_extension, skillDir) => baseName(skillDir),
+  );
+}
+
+/** Async counterpart of `qwenExtensionSkills`. */
+export function qwenExtensionSkillsAsync(home: string = userHome()): Promise<DiscoveredSkill[]> {
+  const qwenHome = process.env.QWEN_HOME?.trim() || join(home, ".qwen");
+  return extensionSkillsAsync(
+    join(qwenHome, "extensions"),
+    ".qwen-extension-install.json",
+    home,
+    "qwen",
+    async (installDir, content) => {
+      const manifest = await readJsonAsync(join(content, "qwen-extension.json"), "plugin");
       const declared = isRecord(manifest) ? stringList(manifest.skills) : [];
       const name = manifestName(manifest, baseName(installDir));
       return {

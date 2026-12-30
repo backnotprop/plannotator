@@ -148,6 +148,7 @@ export const FloatingSelectionActionsPicker: React.FC<{
   return createPortal(
     <div
       ref={ref}
+      data-pn-portal=""
       role="listbox"
       aria-label="Actions"
       data-selection-actions-picker

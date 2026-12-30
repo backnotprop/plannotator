@@ -152,7 +152,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation (openReply's goto reloads the window) as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
   world = { url, tags, context, page, errors };
 });
 
@@ -251,7 +254,7 @@ test('Hand off, then Undo inside the window: nobody is handed it while held, and
   const move = page.locator('[data-thread-move="handoff"]');
   await expect(move).toContainText('You handed this thread to Pi');
   await expect(move.locator('[data-handoff-undo]')).toBeVisible();
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Handed to Pi');
+  await expect(page.locator('[data-inbox-toast]', { hasText: 'Handed' })).toHaveCount(0);
   await expect(page.locator('[data-thread-owner]')).toContainText('Now with Pi');
   await shot(page, '4-after-send-undo-desktop');
   const sent = await lastPersonMessage(world.tags.ids.t1);
@@ -333,7 +336,9 @@ test('on a phone: the same line, links at 44 px inside 390 px, and a hand-off wi
   const context = await browser.newContext({ ...PHONE, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
   try {
     const box = await openReply(page, world.tags.ids.t2);
     await box.pressSequentially('Take the alert. ');

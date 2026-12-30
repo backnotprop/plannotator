@@ -44,6 +44,7 @@ const rows: Row[] = [
   }],
   ['a subject the server works out is read', message(15, msg(T, { subject: 'Other' }), false), 'reread'],
   ['the note carrying a 👍 is read (the read hides it)', message(16, msg('msg_A', { author: person, ack_of: T } as never)), 'reread'],
+  ['the report of a command the person ran never lands in the thread (its card shows it)', message(24, msg('msg_RUN', { author: person, run_note: true, body: 'Command you asked the person to run: "./scripts/sync.sh" (from your action item A1, "Set up"), in ~/harbor.\nIt exited with code 0 after 0.4 s.' } as never)), 'none'],
   ['a 👍 given on a message is read (its delivery is in no record)', message(17, msg(T, { ack: { at, reaction: 'thumbs_up' } } as never), false), 'reread'],
   ['an answer saved elsewhere shows on its card', q(18, question('q1', 2, { state: 'picked' })), (after) => {
     expect(after.thread.messages[0]!.questions?.[0]).toMatchObject({ revision: 2, state: 'picked' });
@@ -132,6 +133,20 @@ describe('a read landing after records', () => {
     const kept = reconcileRead(after.model, read(10, base));
     expect(kept.thread.messages.map((m) => m.id)).toEqual([T, 'msg_R', 'msg_N']);
   });
+  test('a late read does not redraw a plain message already updated by the stream', () => {
+    const before = [...base, msg('msg_N', { seq: 9 })];
+    const after = applyRecord(model(before), message(11, msg('msg_N', { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const kept = reconcileRead(after.model, read(10, before));
+    expect(kept.thread.messages[2]).toBe(after.model.thread.messages[2]!);
+  });
+  test('a late read still supplies the questions alongside a newer message edit', () => {
+    const after = applyRecord(model(base), message(12, msg(T, { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const updated = question('q1', 2, { state: 'sent' });
+    const kept = reconcileRead(after.model, read(11, [msg(T, { seq: 1, questions: [updated] }), base[1]!]));
+    expect(kept.thread.messages[0]).toMatchObject({ body: 'edited', questions: [updated] });
+  });
   test('a read newer than every record applied is taken whole', () => {
     const after = applyRecord(model(base), message(11, msg('msg_N')));
     if (after.kind !== 'applied') throw new Error('not applied');
@@ -145,6 +160,13 @@ describe('a read landing after records', () => {
     const later = reconcileRead(kept, read(20, [msg(T, { seq: 1, questions: [question('q1', 3, { state: 'sent' })] }), base[1]!]));
     expect(later.thread.messages[0]!.questions?.[0]).toMatchObject({ revision: 3, state: 'sent' });
     expect(later.saved).toBeUndefined();
+  });
+  test('a read that left before a newer version of a file never brings back the older one as waiting', () => {
+    const before = [msg(T, { seq: 1, approval_waits: true }), base[1]!];
+    const after = applyRecord(model(before), { ...message(11, msg('msg_N')), approval_waits: ['msg_N'] } as InboxEvent);
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const kept = reconcileRead(after.model, read(10, before));
+    expect(kept.thread.messages.filter((m) => m.approval_waits).map((m) => m.id)).toEqual(['msg_N']);
   });
   test('an older read never brings back a reply taken back after it left', () => {
     const after = applyRecord(model(base), message(12, msg('msg_R', { author: person, taken_back_at: at }), false));

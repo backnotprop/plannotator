@@ -9,6 +9,7 @@ export type {
   ComposerCommand,
   DraftAnswer,
   DraftConflict,
+  FieldMentionReader,
   FieldMentionsHost,
   FieldParts,
   FieldTags,
@@ -28,6 +29,7 @@ export type {
   MentionRefs,
   PastedText,
   RecipientControlProps,
+  RecipientHandOff,
   RecipientPicks,
   RecipientRename,
   RecipientRenameFieldProps,
@@ -105,6 +107,7 @@ export { renameOffers, useRowRename, type RowRename } from './recipients/useRowR
 
 // The controller and its engines. Its hook (useReplyComposer.tsx) resolves by its own path.
 export { ANSWERED_IN_REPLY_LINE, InboxApiError, readJson } from './apiError';
+export { refusalWords } from './refusalWords';
 export { codeOf } from './codeOf';
 export { NO_DRAFTS, NO_FILES } from './engines';
 export { pastedSignature } from './fileSignature';

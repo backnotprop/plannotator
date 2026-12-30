@@ -65,6 +65,8 @@ export interface InboxAskTurn {
   stopped?: boolean;
   /** Why `answer` is only part of one: the session went away, another message took the turn, or it failed. */
   failure?: "gone" | "taken_over" | "failed";
+  /** Why no answer came: the error the window was sent (`SESSION_BRIDGE_ERROR`). Gone once the question is answered. */
+  unanswered?: { code?: string; error: string };
   /**
    * A Show me, written only by an older Inbox (Show me is gone): kept and read back as stored, so the Ask window
    * shows the turn as the person asked it. Nothing writes these any more. Absent: a plain Ask, words only.
@@ -164,6 +166,7 @@ const threadOfFile = (name: string): string => name.split(".", 1)[0]!;
 
 /** What the chat list needs of a conversation: the agent of its last turn, when anything last happened, a new answer. */
 export interface InboxAskSummary {
+  session: string;
   host: string | null;
   at: string;
   unread: boolean;
@@ -178,6 +181,7 @@ export function inboxAskSummary(conversation: InboxAskConversation | null): Inbo
   const seen = Date.parse(conversation.seen_at ?? "");
   return {
     host: last.host,
+    session: last.session,
     at: new Date(newest(conversation.turns.flatMap(times))).toISOString(),
     unread: Number.isFinite(answered) && (!Number.isFinite(seen) || answered > seen),
   };

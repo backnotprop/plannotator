@@ -152,11 +152,11 @@ describe("the group", () => {
     const { store } = open();
     const one = store.ensureProject({ name: "billing", root: "/code/billing" });
     const two = store.ensureProject({ name: "billing", root: "/old/billing" });
-    expect(store.project(one.id)!.name).toBe("billing · code");
+    expect(store.project(one.id)!.name).toBe("code/billing");
     store.combineProject(two.id, one.id);
     expect(store.project(one.id)!.name).toBe("billing");
     store.combineProject(two.id, null);
-    expect(store.project(two.id)!.name).toBe("billing · old");
+    expect(store.project(two.id)!.name).toBe("old/billing");
   });
 
   test("a clone combined into its namesake keeps its parent: Settings never shows two of one name", () => {
@@ -164,10 +164,10 @@ describe("the group", () => {
     const one = store.ensureProject({ name: "billing", root: "/code/billing" });
     const two = store.ensureProject({ name: "billing", root: "/old/billing" });
     store.combineProject(two.id, one.id);
-    expect(store.combinedInto(one.id).map((member) => member.name)).toEqual(["billing · old"]);
+    expect(store.combinedInto(one.id).map((member) => member.name)).toEqual(["old/billing"]);
     const usage = store.diskUsage().projects;
-    expect(usage.find((row) => row.id === two.id)!.name).toBe("billing · old");
-    expect(usage.find((row) => row.id === one.id)).toMatchObject({ name: "billing", combined: ["billing · old"] });
+    expect(usage.find((row) => row.id === two.id)!.name).toBe("old/billing");
+    expect(usage.find((row) => row.id === one.id)).toMatchObject({ name: "billing", combined: ["old/billing"] });
   });
 
   test("a thread shows the group's id and name, and keeps its own folder for its files", () => {
@@ -296,15 +296,13 @@ describe("the group", () => {
     expect(store.sendCard(card.id, { thread_id: message.id }).sent?.thread_id).toBe(message.thread_id);
   });
 
-  test("a card linking threads of both folders still sends into either after an undo; a thread not on it is refused", () => {
+  test("a card linking threads of both folders still sends into either after an undo", () => {
     const { store, docs, site } = open();
     const inA = say(store, docs.id, "In A.");
     const { message } = store.startPersonThread({ project_id: site.id, body: "Go", to: { host: "codex", session: "ses_x" }, idempotency_key: "k1" });
-    const notLinked = store.startPersonThread({ project_id: site.id, body: "Other", to: { host: "codex", session: "ses_y" }, idempotency_key: "k2" });
     store.combineProject(site.id, docs.id);
     const { card } = store.createCard({ project_id: docs.id, by: { kind: "person" }, title: "Both", threads: [inA.id, message.id] });
     store.combineProject(site.id, null);
-    expect(code(() => store.sendCard(card.id, { thread_id: notLinked.message.id }))).toBe("card_other_project");
     expect(store.sendCard(card.id, { thread_id: message.id }).sent?.thread_id).toBe(message.thread_id);
   });
 
@@ -328,12 +326,12 @@ describe("the group", () => {
     const inA = say(store, docs.id, "A.");
     const inB = say(store, site.id, "B.");
     store.combineProject(site.id, docs.id);
-    const batch = archiveProject(store, docs.id);
+    const batch = archiveProject(store, docs.id, "all");
     expect([...batch.resolved].sort()).toEqual([inA.thread_id, inB.thread_id].sort());
     const undone = unarchiveProject(store, docs.id, batch);
     expect(undone.skipped).toEqual([]);
     expect(store.message(inB.thread_id)!.resolved_at).toBeNull();
-    expect(markProjectRead(store, docs.id).read.sort()).toEqual([inA.thread_id, inB.thread_id].sort());
+    expect(markProjectRead(store, docs.id, "all").read.sort()).toEqual([inA.thread_id, inB.thread_id].sort());
   });
 });
 

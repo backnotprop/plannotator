@@ -220,6 +220,26 @@ describe("the code an ask carries comes from the guide's diff, on the side selec
     expect(patchExcerpt(patch, "src/gone.ts", "old", 1, 2)).toBe("one\ntwo");
   });
 
+  it("a bare blank context row counts, so the excerpt after it is the line the diff draws", () => {
+    // Git with diff.suppressBlankEmpty, or a saved patch whose trailing spaces
+    // an editor trimmed, drops the space on a blank context row.
+    for (const eol of ["\n", "\r\n"]) {
+      const bare = [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "@@ -10,4 +10,4 @@",
+        " const a = 1;",
+        "",
+        "-const b = 2;",
+        "+const b = 3;",
+        " return a;",
+        "",
+      ].join(eol);
+      expect(patchExcerpt(bare, "src/a.ts", "new", 11, 13)).toBe("\nconst b = 3;\nreturn a;");
+    }
+  });
+
   it("nothing when the diff does not show every selected line, or the file is not in it", () => {
     expect(patchExcerpt(patch, "src/a.ts", "new", 12, 20)).toBeNull();
     expect(patchExcerpt(patch, "src/gone.ts", "new", 1, 1)).toBeNull();

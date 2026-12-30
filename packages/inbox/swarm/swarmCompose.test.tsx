@@ -18,6 +18,7 @@ const { ComposeDialog } = (hasDom ? await import('../compose/ComposeDialog') : {
 const { adoptSwarmOn } = (hasDom ? await import('./swarmOn') : {}) as typeof import('./swarmOn');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-24T10:00:00.000Z' };
+const OPEN_THREAD = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMT';
 const live = (session: string, host: string) => ({ session, host, started_at: '2026-11-24T14:00:00.000Z', last_seen_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, last_thread: null });
 
 let root: Root | null = null;
@@ -29,6 +30,10 @@ let revealShows = false;
 /** The sessions running now (a test ends one), and whether To can start a new Claude Code session. */
 let running = ['ses_claude', 'ses_codex', 'ses_pi'];
 let canStart = false;
+/** Pi in another project, its id (null: a folder that is no project of the Inbox's); undefined: none. */
+let elsewhere: string | null | undefined;
+/** The Send is refused: an open thread has the typed name. */
+let nameTaken = false;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -36,22 +41,29 @@ beforeEach(() => {
   revealShows = false;
   running = ['ses_claude', 'ses_codex', 'ses_pi'];
   canStart = false;
+  elsewhere = undefined;
+  nameTaken = false;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
       const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
       posts.push({ path, body });
+      if (path === '/api/inbox/messages' && nameTaken) return Response.json({ code: 'thread_name_taken', error: 'Taken.', field: 'thread_name', thread_id: OPEN_THREAD }, { status: 409 });
       if (path === '/api/inbox/messages') return Response.json({ thread_id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMZ' });
       if (path.includes('/reveal')) return Response.json({ show: revealShows && body.id === 'swarm_tip', reveal: { next: null }, board: { on: false }, steps: { on: false } });
       return Response.json({});
+    }
+    if (path.startsWith(`/api/inbox/threads/${OPEN_THREAD}`)) {
+      const message = { id: OPEN_THREAD, project_id: PROJECT.id, thread_id: OPEN_THREAD, reply_to: null, author: { kind: 'agent', host: 'codex', session: 'ses_codex', name: null }, subject: 'Export', subject_question: null, body: 'Done.', created_at: '2026-11-24T15:04:00.000Z', resolved_at: null, idempotency_key: 'k' };
+      return Response.json({ thread: { thread_id: OPEN_THREAD, project: PROJECT, subject: 'Export', thread_name: 'Export', resolved_at: null, messages: [message] }, row: null });
     }
     if (path.startsWith('/api/inbox/sessions')) {
       return Response.json({
         serverSession: 's',
         home: '/home/charlie',
-        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }],
-        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }] } } : {}),
+        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }, ...(elsewhere === undefined ? [] : [{ project: { id: elsewhere, name: 'billing', root: '/work/billing' }, sessions: [live('ses_far', 'pi')] }])],
+        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }, { id: 'prj_2', name: 'billing', root: '/work/billing', exists: true }] } } : {}),
       });
     }
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
@@ -95,11 +107,11 @@ const click = (el: Element | null) => {
   act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 };
 
-async function open(options: { phone?: boolean; onClose?: () => void; session?: string | null } = {}) {
+async function open(options: { phone?: boolean; onClose?: () => void; session?: string | null; coordinator?: boolean } = {}) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
-  const request = options.session === null ? {} : { session: options.session ?? 'ses_claude' };
+  const request = { ...(options.session === null ? {} : { session: options.session ?? 'ses_claude' }), ...(options.coordinator ? { coordinator: true } : {}) };
   act(() => {
     root = createRoot(host!);
     root.render(<ComposeDialog request={request} phone={options.phone ?? false} current={null} lastSent={null} home="/home/charlie" onSent={() => {}} onJoined={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={options.onClose ?? (() => {})} />);
@@ -233,7 +245,7 @@ test.skipIf(!hasDom)('a phone, two agents: the button shows both marks and "2 ag
   expect(starts()[0]!.body.tags).toEqual([{ host: 'pi', session: 'ses_pi' }]);
 });
 
-test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and the badge; a second makes To one button, its marks stacked and \"2 agents\", with no chips and no +", async () => {
+test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and the badge; a second makes To one button, its marks stacked and \"2 agents\", with no chips, and the + stays", async () => {
   adoptSwarmOn(true);
   await open();
   const row = inDialog('.ib-cp-to')!;
@@ -244,16 +256,81 @@ test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and 
   click(document.querySelector('[data-compose-session="ses_codex"]'));
   const stack = row.querySelector('[data-compose-to-several]')!;
   expect(stack).not.toBeNull();
-  // To's one button: the row has no other To, no chip and no `+`; the badge stays.
+  // To's one button: the row has no other To and no chip; the badge stays.
   expect(row.querySelectorAll('[data-compose-to]').length).toBe(1);
   expect(stack.querySelectorAll('.ib-atile').length).toBe(2);
   expect(stack.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
-  expect(row.querySelector('[data-compose-add-agent]')).toBeNull();
   // No chip per agent: the row's only marks are the stack's.
   expect(row.querySelectorAll('.ib-mk').length).toBe(stack.querySelectorAll('.ib-mk').length);
   expect(row.querySelector('[data-swarm-badge]')).not.toBeNull();
   // It opens To's list, and says so as To's own button does.
   expect(stack.getAttribute('aria-haspopup')).toBe('listbox');
+  // The + stays (the owner, 2026-12-08: "Especially when I start swarming, the plus button goes away"), and adds a third.
+  const add = () => row.querySelector<HTMLButtonElement>('[data-compose-add-agent]');
+  expect(add()?.getAttribute('aria-disabled')).toBeNull();
+  click(add());
+  expect(document.querySelector('[data-compose-session="ses_codex"] .ib-cp-check svg')).not.toBeNull();
+  click(document.querySelector('[data-compose-session="ses_pi"]'));
+  expect(stack.querySelector('[data-swarm-to-count]')?.textContent).toBe('3 agents');
+  // Every agent running is in To now: the + stays, disabled, and says why.
+  expect(add()?.getAttribute('aria-disabled')).toBe('true');
+  expect(add()?.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+});
+
+test.skipIf(!hasDom)('a computer, no other agent to add: the + stays focusable and says why, and a click, Enter or Space opens nothing', async () => {
+  running = ['ses_claude'];
+  adoptSwarmOn(true);
+  await open();
+  const add = inDialog<HTMLButtonElement>('[data-compose-add-agent]')!;
+  // Not native `disabled`: a keyboard and a screen reader still reach it and hear why.
+  expect(add.disabled).toBe(false);
+  expect(add.getAttribute('aria-disabled')).toBe('true');
+  expect(add.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+  act(() => add.focus());
+  expectFocusOn(add, 'the +');
+  click(add);
+  for (const key of ['Enter', ' ']) act(() => add.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  // A button's Enter and Space press it: the press is the click above, which opened nothing.
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expect(add.getAttribute('aria-expanded')).toBe('false');
+});
+
+test.skipIf(!hasDom)('a computer, one agent: Escape from the list the + opened puts focus back on the +', async () => {
+  adoptSwarmOn(true);
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  const filter = document.querySelector<HTMLElement>('[data-compose-picker] input')!;
+  act(() => filter.focus());
+  act(() => filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expectFocusOn(inDialog('[data-compose-add-agent]'), 'the +');
+});
+
+test.skipIf(!hasDom)('a computer, two agents: Escape from the list the + opened puts focus back on the +, not the stack', async () => {
+  adoptSwarmOn(true);
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  click(inDialog('[data-compose-add-agent]'));
+  const filter = document.querySelector<HTMLElement>('[data-compose-picker] input')!;
+  act(() => filter.focus());
+  act(() => filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expectFocusOn(inDialog('[data-compose-add-agent]'), 'the +');
+});
+
+test.skipIf(!hasDom)('a computer: Swarm turned on by typing /swarm keeps Add an agent in To\'s row, and it still adds', async () => {
+  adoptSwarmOn(true);
+  await open();
+  type(words(), 'Find the rounding bug together. /swarm ');
+  const row = inDialog('.ib-cp-to')!;
+  expect(row.querySelector('[data-swarm-badge]')?.getAttribute('aria-pressed')).toBe('true');
+  const add = row.querySelector<HTMLButtonElement>('[data-compose-add-agent]');
+  expect(add?.getAttribute('aria-disabled')).toBeNull();
+  click(add);
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  expect(row.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(row.querySelector<HTMLButtonElement>('[data-compose-add-agent]')?.getAttribute('aria-disabled')).toBeNull();
 });
 
 test.skipIf(!hasDom)("a computer: Escape from the stack's list puts focus back on the stack", async () => {
@@ -291,6 +368,78 @@ test.skipIf(!hasDom)("a computer, a new session in To and other agents: the name
   expect(field()).not.toBeNull();
   expect(field()!.compareDocumentPosition(stack!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(stack!.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+});
+
+test.skipIf(!hasDom)('a name an open thread has: "Send to that thread" is offered to one agent in To, never while To holds more, as it would leave them out', async () => {
+  adoptSwarmOn(true);
+  canStart = true;
+  nameTaken = true;
+  await open();
+  type(words(), 'Find the rounding bug.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer');
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(inDialog('[data-compose-thread-name-join]')).toBeNull();
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 2, 'the second Send');
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  expect(inDialog('[data-compose-thread-name-join]')).toBeNull();
+  expect(document.body.textContent).toContain('Another open thread in this project has this name.');
+});
+
+/** A new Claude Code in To and a second beside it, then To changed to the Pi in billing. */
+async function newOnesThenElsewhere() {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open({ session: null });
+  click(inDialog('[data-compose-to]'));
+  await until(() => document.querySelector('[data-compose-start="claude-code"]') !== null, 'the start row');
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  await until(() => inDialog('[data-compose-add-agent]') !== null, 'Add an agent');
+  click(inDialog('[data-compose-add-agent]'));
+  click([...document.querySelectorAll('[data-compose-start="claude-code"]')].at(-1)!);
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('.ib-cp-tobtn'));
+  await until(() => document.querySelector('[data-compose-session="ses_far"]') !== null, 'the Pi in billing');
+  click(document.querySelector('[data-compose-session="ses_far"]'));
+  await until(() => inDialog('[data-compose-to="ses_far"]') !== null, 'To changed');
+}
+
+test.skipIf(!hasDom)('To changed to another project: a new agent picked before stays, and starts there', async () => {
+  elsewhere = 'prj_2';
+  await newOnesThenElsewhere();
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  type(words(), 'Split the refunds work between you.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body).toMatchObject({ to: { session: 'ses_far' }, starts: [{ label: 'New Claude Code', launch: { agent: 'claude-code', project_id: 'prj_2' } }] });
+});
+
+test.skipIf(!hasDom)('To changed to where nothing can start: the new agent picked before leaves To, and the window says so', async () => {
+  elsewhere = null;
+  await newOnesThenElsewhere();
+  await until(() => inDialog('[role="alert"]') !== null, 'the line');
+  expect(inDialog('[role="alert"]')?.textContent).toBe("New Claude Code 2 can't start there, so it was taken out of To.");
+  expect(inDialog('[data-swarm-to-count]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("To's first taken out beside a new agent: the new one is To, and Send starts it once", async () => {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('[data-compose-to-several]'));
+  click(document.querySelector('[data-compose-session="ses_claude"]'));
+  await until(() => inDialog('[data-swarm-to-count]') === null, 'one agent in To');
+  type(words(), 'Find the rounding bug.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ launch: { agent: 'claude-code', project_id: PROJECT.id } });
+  expect(starts()[0]!.body.starts).toBeUndefined();
 });
 
 test.skipIf(!hasDom)("a computer's one button for several opens their list checked; taking out To's first makes the next one To, and one left is To's own button again", async () => {
@@ -405,6 +554,46 @@ test.skipIf(!hasDom)('an agent picked on another computer than the thread\'s is 
     { host: 'codex', session: 'ses_codex', machine: 'ibx_self' },
     { host: 'pi', session: 'ses_far' },
   ]);
+});
+
+test.skipIf(!hasDom)('Swarm on, Coordinator ticked: no Add an agent, no badge, no tags; unticked, they and the agents added before come back', async () => {
+  adoptSwarmOn(true);
+  await open({ coordinator: true });
+  const coordinator = () => inDialog('[data-compose-coordinator]');
+  expect(coordinator()?.getAttribute('aria-pressed')).toBe('true');
+  expect(inDialog('[data-compose-add-agent]')).toBeNull();
+  expect(inDialog('[data-swarm-badge]')).toBeNull();
+  // Unticked: Swarm is New message's again; an agent added.
+  click(coordinator());
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  // Ticked again: To is its first alone, nothing of Swarm's drawn.
+  click(coordinator());
+  expect(inDialog('[data-compose-add-agent]')).toBeNull();
+  expect(inDialog('[data-swarm-badge]')).toBeNull();
+  expect(inDialog('[data-compose-to-several]')).toBeNull();
+  expect(inDialog('[data-compose-to]')?.getAttribute('data-compose-to')).toBe('ses_claude');
+  // Unticked: the agent added before is back.
+  click(coordinator());
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(inDialog('[data-swarm-badge]')).not.toBeNull();
+  // Ticked, Send goes to To alone.
+  click(coordinator());
+  type(words(), 'Run the refunds work.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ session: 'ses_claude' });
+  expect('tags' in starts()[0]!.body).toBe(false);
+});
+
+test.skipIf(!hasDom)("a phone, Swarm on, Coordinator ticked: To's list has no badge and no + on its rows", async () => {
+  adoptSwarmOn(true);
+  await open({ phone: true, coordinator: true });
+  click(inDialog('[data-compose-to]'));
+  await until(() => document.querySelector('[data-compose-to-sheet] [data-compose-session="ses_codex"]') !== null, 'the To list');
+  expect(document.querySelector('[data-compose-to-sheet] [data-swarm-badge]')).toBeNull();
+  expect(document.querySelector('[data-compose-to-sheet] [data-compose-add-agent]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Swarm off: New message has no Add an agent and no badge, and Send carries no tags', async () => {

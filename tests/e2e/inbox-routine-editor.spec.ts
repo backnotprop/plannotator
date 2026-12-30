@@ -18,8 +18,8 @@
  * The Inbox gets a PATH of the system's own tools and the test sandbox: a
  * create checks the routine's agent, which looks `claude` up on PATH (the
  * runner's PATH holds the agent CLI stubs, whose teardown fails a run that
- * calls one), and with Routines on the Inbox writes its start-at-login item,
- * under its own data dir while sandboxed. Build the binary first (see
+ * calls one); the sandbox keeps the Inbox off the machine's launchd and its
+ * login items. Build the binary first (see
  * inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
@@ -95,7 +95,7 @@ test.beforeAll(async () => {
   const env: Record<string, string> = {
     // The system's own tools only: never the agents installed on the machine running the spec, nor the runner's stubs.
     PATH: '/usr/bin:/bin',
-    // The test sandbox: no agent CLI is looked up, and the start-at-login item is written under the data dir, run by nothing.
+    // The test sandbox: no agent CLI is looked up, and launchd and login items are never touched.
     PLANNOTATOR_TEST_SANDBOX: root,
     HOME: home,
     NO_ANON_PING: '1',

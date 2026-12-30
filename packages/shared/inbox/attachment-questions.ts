@@ -12,6 +12,11 @@
  * Asynchronous: nothing blocks the event loop on a large file. A file over
  * `INBOX_VIEW_MAX_BYTES` (which the window will not show) or whose blob
  * cannot be read asks nothing. Never throws.
+ *
+ * An attached file is something to read: its blocks ask only when the sender
+ * says so, by a `questions: ask` line in the file's frontmatter, or by naming
+ * the file as the one to approve. Otherwise example blocks in a document (an
+ * agent's instructions, a guide) would be put to the person as their own.
  */
 
 import { readFile } from "node:fs/promises";
@@ -20,12 +25,24 @@ import { INBOX_VIEW_MAX_BYTES, readInboxAttachmentKind, type InboxAttachment } f
 import { parseInboxQuestionBlocks, type ParsedInboxQuestion } from "@plannotator/core/inbox-questions";
 import { inboxBlobPath } from "./attachments";
 
-/** Each attached Markdown file's question blocks, by attachment id, in attachment order (files with none are left out). */
+type FileQuestions = { attachment_id: string; questions: ParsedInboxQuestion[] };
+
+/** `questions: ask` in the frontmatter the file opens with. */
+function saysAsk(text: string): boolean {
+  const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(text)?.[1];
+  return frontmatter !== undefined && /^questions:[ \t]*ask[ \t]*\r?$/m.test(frontmatter);
+}
+
+/**
+ * The question blocks of the attached Markdown files, in attachment order (files with none are left out):
+ * `asked` are the message's questions; `unasked` sit in files that are only there to be read.
+ */
 export async function readInboxAttachmentQuestions(
   inboxDirPath: string,
   attachments: readonly InboxAttachment[],
-): Promise<{ attachment_id: string; questions: ParsedInboxQuestion[] }[]> {
-  const out: { attachment_id: string; questions: ParsedInboxQuestion[] }[] = [];
+): Promise<{ asked: FileQuestions[]; unasked: (FileQuestions & { name: string })[] }> {
+  const asked: FileQuestions[] = [];
+  const unasked: (FileQuestions & { name: string })[] = [];
   for (const attachment of attachments) {
     if (readInboxAttachmentKind(attachment.kind) !== "markdown" || attachment.size > INBOX_VIEW_MAX_BYTES) continue;
     let text: string;
@@ -41,7 +58,9 @@ export async function readInboxAttachmentQuestions(
     } catch {
       continue;
     }
-    if (questions.length > 0) out.push({ attachment_id: attachment.id, questions });
+    if (questions.length === 0) continue;
+    if (attachment.needs_approval || saysAsk(text)) asked.push({ attachment_id: attachment.id, questions });
+    else unasked.push({ attachment_id: attachment.id, questions, name: attachment.name });
   }
-  return out;
+  return { asked, unasked };
 }

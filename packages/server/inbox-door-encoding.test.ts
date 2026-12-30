@@ -20,6 +20,8 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -131,5 +133,40 @@ describe("the device door's answers compressed, read through a linked machine's 
     if (length !== null) expect(Number(length)).toBe(Buffer.byteLength(text));
     expect((JSON.parse(text) as Json).thread).toEqual(plain.thread);
     await waitFor("B's thread in A's list", async () => JSON.stringify(await (await fetch(`${at(a)}/api/inbox/threads?machines=1`)).json()).includes(thread));
+  }, 30_000);
+
+  test("both ways, a cold linked open forwards the newest read and the owner still supplies all history", async () => {
+    for (const [owner, viewer] of [[a, b], [b, a]] as const) {
+      const project = owner.store.ensureProject({ name: "desk", root: scratch("plannotator-linked-window-") });
+      const author = { kind: "agent", host: "codex", session: "ses_desk", name: null } as const;
+      const send = (reply_to: string | null, i: number) => owner.store.sendMessage({ project_id: project.id, author, reply_to, body: "Report " + i + " " + "words ".repeat(200) }).message;
+      const id = send(null, 0).id;
+      for (let i = 1; i < 50; i++) send(id, i);
+      owner.store.markSeen(id);
+      await waitFor("the thread on the linked list", async () => JSON.stringify(await (await fetch(`${at(viewer)}/api/inbox/threads?machines=1`)).json()).includes(id));
+      const cold = await fetch(`${at(viewer)}/api/inbox/threads/${id}?machines=1&newest=24`);
+      const machine = cold.headers.get("X-Plannotator-Thread-Owner");
+      expect(machine).toBeTruthy();
+      const part = (await cold.json()) as Json;
+      expect(part.thread.message_window).toMatchObject({ start: 26, total: 50 });
+      expect(part.message_stamp).toBeUndefined();
+      const path = `${at(viewer)}/api/inbox/m/${machine}/threads/${id}`;
+      const refresh = path + "?known_gap=" + part.thread.message_window.gap;
+      const same = (await (await fetch(refresh)).json()) as Json;
+      expect(same.thread.message_window).toEqual(part.thread.message_window);
+      expect(same.thread.messages).toHaveLength(25);
+      const full = (await (await fetch(path)).json()) as Json;
+      expect(full.thread.messages).toHaveLength(50);
+      expect(full.thread.message_window).toBeUndefined();
+      expect(part.thread.messages).toEqual([full.thread.messages[0], ...full.thread.messages.slice(-24)]);
+      const latest = send(id, 50);
+      const unread = (await (await fetch(path + "?newest=24")).json()) as Json;
+      expect(unread.thread.messages).toHaveLength(51);
+      expect(unread.thread.messages.at(-1).id).toBe(latest.id);
+      owner.store.markSeen(id);
+      const shifted = (await (await fetch(refresh)).json()) as Json;
+      expect(shifted.thread.messages).toHaveLength(51);
+      expect(shifted.thread.message_window).toBeUndefined();
+    }
   }, 30_000);
 });

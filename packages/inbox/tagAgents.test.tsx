@@ -21,14 +21,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type Tags = { ids: { t1: string; t1msg: string; t2: string; r2: string; t3: string }; sessions: Record<string, string> };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -183,7 +182,6 @@ async function press(el: HTMLElement, key: string, init: KeyboardEventInit = {})
 const replyBox = (el: HTMLElement) => el.querySelector('section.ib-pane .ib-rbox textarea[aria-label^="Reply to"]') as HTMLTextAreaElement | null;
 const picker = () => document.querySelector('[data-tag-picker]');
 const optionIds = () => [...document.querySelectorAll('[data-tag-option]')].map((o) => o.getAttribute('data-tag-option'));
-const groups = () => [...document.querySelectorAll('[data-tag-picker] [role="group"]')].map((g) => g.getAttribute('data-tag-group'));
 
 async function openReply(el: HTMLElement): Promise<HTMLTextAreaElement> {
   await until(() => el.querySelector('section.ib-pane .ib-pfoot') !== null, 'the thread');
@@ -195,29 +193,23 @@ async function openReply(el: HTMLElement): Promise<HTMLTextAreaElement> {
   return replyBox(el)!;
 }
 
-test.skipIf(!hasDom)('@ opens the agents grouped by agent, the owner first and the MCP agents last; nothing is active until arrowed onto; a pick inserts @Pi and says what it means', async () => {
+test.skipIf(!hasDom)('@ opens the agents a tag wakes, the thread’s own first; the first row is active once a letter is typed; a pick inserts @Pi and says what it means', async () => {
   const el = await renderApp(`#thread=${tags.ids.t1}`);
   const box = await openReply(el);
   await type(box, 'Queue it, and cap retries at 5. @');
-  await until(() => picker() !== null && optionIds().length >= 7, 'the picker');
+  await until(() => picker() !== null && optionIds().length >= 6, 'the picker');
   const S = tags.sessions;
-  expect(groups()).toEqual(['Claude Code', 'Pi', 'OpenCode', 'Reads the Inbox, not woken']);
   expect(optionIds()[0]).toBe(S.owner);
-  // The agents that read the Inbox only come last, after every live session (the DOM server's own seed adds more of them).
-  const readers = [...document.querySelectorAll('[data-tag-group="Reads the Inbox, not woken"] [data-tag-option]')].map((o) => o.getAttribute('data-tag-option'));
-  expect(readers).toContain(S.codex);
-  expect(optionIds().slice(-readers.length)).toEqual(readers);
-  // Listbox semantics: the field controls it, nothing selected yet, and each group is named by its heading.
+  // One that only reads the Inbox is there when its name is typed, not before; one that can't be picked comes last.
+  expect(optionIds()).not.toContain(S.codex);
+  expect(optionIds().at(-1)).toBe(S.oldPi);
+  // Listbox semantics: the field controls it, nothing selected yet.
   expect(box.getAttribute('aria-controls')).toBe(picker()!.id);
   expect(box.getAttribute('aria-autocomplete')).toBe('list');
   expect(box.getAttribute('aria-activedescendant')).toBeNull();
   expect(document.querySelector('[data-tag-option][aria-selected="true"]')).toBeNull();
-  for (const g of document.querySelectorAll('[data-tag-picker] [role="group"]')) {
-    expect(document.getElementById(g.getAttribute('aria-labelledby')!)?.textContent).toBe(g.getAttribute('data-tag-group') ?? undefined);
-  }
   const owner = document.querySelector(`[data-tag-option="${S.owner}"]`)!;
-  expect(owner.textContent).toContain('Owns this thread');
-  expect(document.querySelector(`[data-tag-option="${S.codex}"]`)!.textContent).toContain('Not woken');
+  expect(owner.textContent).toContain('In this thread');
   // The Pi on an older Plannotator: listed, never picked, and says to update.
   const old = document.querySelector(`[data-tag-option="${S.oldPi}"]`)!;
   expect(old.getAttribute('aria-disabled')).toBe('true');
@@ -228,7 +220,6 @@ test.skipIf(!hasDom)('@ opens the agents grouped by agent, the owner first and t
 
   await type(box, 'Queue it, and cap retries at 5. @pi');
   expect(optionIds()).toEqual([S.pi, S.oldPi]);
-  await press(box, 'ArrowDown');
   expect(box.getAttribute('aria-activedescendant')).toBe(document.querySelector('[data-tag-option][aria-selected="true"]')!.id);
   await press(box, 'Enter');
   await settle(30);
@@ -265,12 +256,11 @@ test.skipIf(!hasDom)('an MCP agent gets the other heads-up; Send carries the tag
   const el = await renderApp(`#thread=${tags.ids.t1}`);
   const box = await openReply(el);
   await type(box, 'Queue it. @pi');
-  await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await type(box, `${box.value}raise the timeout. @codex`);
-  // The DOM server's own seed has a Codex in another project too: this one reads "Codex (docs-site)".
-  const codexLabel = document.querySelector(`[data-tag-option="${S.codex}"] .ib-tg-on`)!.textContent!;
-  expect(codexLabel).toBe('Codex (docs-site)');
+  // The DOM server's own seed has a Codex in another project too: this one's row says docs-site, its tag "Codex (docs-site)".
+  const codexLabel = 'Codex (docs-site)';
+  expect(document.querySelector(`[data-tag-option="${S.codex}"]`)!.textContent).toBe('Codexdocs-siteNot woken');
   while (document.querySelector('[data-tag-option][aria-selected="true"]')?.getAttribute('data-tag-option') !== S.codex) await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await type(box, `${box.value}the runbook needs the alert.`);
@@ -302,9 +292,11 @@ test.skipIf(!hasDom)('an MCP agent gets the other heads-up; Send carries the tag
     [S.codex, 'saved'],
   ]);
   expect(el.querySelector(`[data-tag-line="${S.pi}"]`)!.textContent).toContain('Undelivered · Pi is working · goes in by itself in 5 min');
-  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain(`Saved for ${codexLabel}. It sees it the next time it reads this thread.`);
-  // The message head names who it was tagged to.
-  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(` · tagged Pi, ${codexLabel}`);
+  // Sent, the thread names each session as its "to" list does: the thread's only Codex is "Codex" (the picker's
+  // "(docs-site)" tells it from the Codex in another project).
+  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain('Saved for Codex. It sees it the next time it reads this thread.');
+  // The message head names who it was tagged to, as the lines do.
+  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(' · tagged Pi, Codex');
   // Pi's own Send now posts for Pi alone.
   act(() => (el.querySelector(`[data-tag-line="${S.pi}"] [data-send-now]`) as HTMLButtonElement).click());
   await until(() => posted.some((p) => p.path.endsWith('/send-now')), 'Send now');
@@ -334,6 +326,10 @@ test.skipIf(!hasDom)('the thread head shows the agents in the thread overlapping
   expect(rows.find((r) => r.thread_id === tags.ids.t3)!.participants?.map((p) => p.host)).toEqual(['claude-code', 'pi']);
   const row = el.querySelector(`.ib-lbody [data-thread-id="${tags.ids.t2}"]`)!;
   expect(row.querySelector('[data-row-agents]')!.getAttribute('data-row-agents')).toBe('3');
+  // The list's own look keeps the words off the row: its ✓ or clock says them, once.
+  expect(row.querySelector('.ib-t .ib-tick')!.getAttribute('aria-label')).toBe('1 of 3 delivered · Claude Code queued,');
+  expect(row.textContent).not.toContain('1 of 3 delivered');
+  await act(async () => (await import('./listLook')).adoptSavedRows(['smallNames'], 99));
   // Pi's connection took its copy in the test before (it delivers everything it is handed): the owner still waits.
   expect(row.textContent).toContain('1 of 3 delivered · Claude Code queued');
 }, 30_000);

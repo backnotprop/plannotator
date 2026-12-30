@@ -375,6 +375,20 @@ export function defineAnnotateBundleScenarios(runtime: string, start: StartBundl
       expect((await saveWith(server, { path: stranger, text: "# New\n", baseHash: hash, allowMissingBase: true })).status).toBe(403);
     });
 
+    test("an empty bundle file leaves version one for its first content", async () => {
+      writeFileSync(spec, "");
+      const server = await openBundle();
+      const versions = async () =>
+        (await (await fetch(`${server.url}/api/plan/versions?path=${encodeURIComponent(spec)}`)).json()).versions;
+      expect(await versions()).toHaveLength(0);
+
+      writeFileSync(spec, "# First draft\n");
+      expect((await doc(server, spec)).status).toBe(200);
+      expect(await versions()).toHaveLength(1);
+      const first = await fetch(`${server.url}/api/plan/version?v=1&path=${encodeURIComponent(spec)}`);
+      expect(await first.json()).toMatchObject({ plan: "# First draft\n", version: 1 });
+    });
+
     test("each text file's version history is saved when the review opens", async () => {
       const server = await openBundle();
       const versions = async (path: string) =>

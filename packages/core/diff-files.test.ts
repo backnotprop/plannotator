@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { countPatchChanges, diffHunkLines, parseDiffToFiles, stripPatchColor } from "./diff-files";
+import { countPatchChanges, diffHunkLines, parseDiffToFiles, stripPatchColor, withBlankContextPrefixes } from "./diff-files";
 
 // #1661: `color.diff = always` (git) or `ui.color = "always"` (jj) wraps every
 // patch line in ANSI escapes, which used to parse to 0 files with no error.
@@ -407,5 +407,63 @@ describe("diffHunkLines", () => {
 
   it("refuses hunks out of order", () => {
     expect(diffHunkLines(["@@ -5 +5 @@", "-e", "+E", "@@ -1 +1 @@", "-a", "+A", ""].join("\n"))).toBeNull();
+  });
+});
+
+// The diff renderer skips a hunk row that has no ` `/`+`/`-`/`\` prefix, so a
+// bare blank context row cost the hunk a row on both sides and moved every
+// later line number by one. The renderer gets the patch with the space put back.
+describe("withBlankContextPrefixes", () => {
+  const head = ["diff --git a/pier.ts b/pier.ts", "index 1111111..2222222 100644", "--- a/pier.ts", "+++ b/pier.ts"];
+
+  it("puts the space back on a bare CR blank row in the middle of a CRLF hunk, keeping its CR", () => {
+    const rows = (blank: string) => [...head, "@@ -1,5 +1,5 @@", " north", blank, "-depth 7", "+depth 8", " lights", " cranes", ""].join("\r\n");
+    expect(withBlankContextPrefixes(rows(""))).toBe(rows(" "));
+  });
+
+  it("puts the space back on a bare empty blank row in the middle of an LF hunk", () => {
+    const rows = (blank: string) => [...head, "@@ -1,4 +1,4 @@", " north", blank, "-depth 7", "+depth 8", " lights", ""].join("\n");
+    expect(withBlankContextPrefixes(rows(""))).toBe(rows(" "));
+  });
+
+  it("puts the space back on a bare blank row that is the hunk's last row", () => {
+    const crlf = (blank: string) => [...head, "@@ -1,3 +1,3 @@", " north", "-depth 7", "+depth 8", blank, ""].join("\r\n");
+    expect(withBlankContextPrefixes(crlf(""))).toBe(crlf(" "));
+    const lf = (blank: string) => [...head, "@@ -1,3 +1,3 @@", " north", "-depth 7", "+depth 8", blank, "", "diff --git a/b b/b"].join("\n");
+    expect(withBlankContextPrefixes(lf(""))).toBe(lf(" "));
+  });
+
+  it("leaves the final split row alone, even when the hunk still counts rows", () => {
+    const short = [...head, "@@ -1,3 +1,3 @@", " north", " lights", ""].join("\n");
+    expect(withBlankContextPrefixes(short)).toBe(short);
+    const loneCr = "@@ -1,2 +1,2 @@\r\n north\r\n\r";
+    expect(withBlankContextPrefixes(loneCr)).toBe(loneCr);
+  });
+
+  it("leaves blank rows outside a hunk alone: before it, after it is complete, and between files", () => {
+    const patch = ["From 1234 Mon Sep 17 00:00:00 2001", "", ...head, "@@ -1 +1 @@", "-a", "+b", "", "", "diff --git a/c b/c", "@@ -1 +1 @@", "-c", "+d", ""].join("\n");
+    expect(withBlankContextPrefixes(patch)).toBe(patch);
+  });
+
+  it("leaves a changed line whose content is a lone CR as it is", () => {
+    const patch = [...head, "@@ -1,2 +1,2 @@", " north", "-\r", "+\r\r", "\\ No newline at end of file", ""].join("\n");
+    expect(withBlankContextPrefixes(patch)).toBe(patch);
+  });
+
+  it("returns a CRLF or LF patch whose blank rows already have their space as the same string", () => {
+    const crlf = [...head, "@@ -1,5 +1,5 @@", " north", " ", "-depth 7", "+depth 8", " lights", " cranes", "\\ No newline at end of file", ""].join("\r\n");
+    expect(withBlankContextPrefixes(crlf)).toBe(crlf);
+    const lf = crlf.replaceAll("\r\n", "\n");
+    expect(withBlankContextPrefixes(lf)).toBe(lf);
+  });
+
+  it("stops at a hunk whose rows do not fit its header and touches nothing after the misfit", () => {
+    const patch = [...head, "@@ -1,3 +1,3 @@", " north", "stray text", "", " lights", ""].join("\n");
+    expect(withBlankContextPrefixes(patch)).toBe(patch);
+  });
+
+  it("reads a fixed patch the same as diffHunkLines reads the bare one", () => {
+    const bare = [...head, "@@ -1,5 +1,5 @@", " north", "", "-depth 7", "+depth 8", " lights", " cranes", ""].join("\r\n");
+    expect(diffHunkLines(withBlankContextPrefixes(bare))).toEqual(diffHunkLines(bare));
   });
 });

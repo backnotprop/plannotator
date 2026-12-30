@@ -4,11 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { configStore } from '../config/configStore';
 import { resetStorageBackend, setStorageBackend } from '../utils/storage';
 import { ThemeProvider } from './ThemeProvider';
-import {
-  FACE_FAVICON_PNG_DATA_URL,
-  FAVICON_ICO_DATA_URL,
-  YELLOW_FAVICON_ICO_DATA_URL,
-} from '@plannotator/core/favicon';
+import { FAVICON_ICO_DATA_URL } from '@plannotator/core/favicon';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -73,60 +69,25 @@ describe('ThemeProvider favicon synchronization', () => {
     resetStorageBackend();
   });
 
-  test.skipIf(!hasDom)('nothing stored draws Glass', async () => {
+  test.skipIf(!hasDom)('draws the one favicon, the .ico with its three frames', async () => {
     configStore.loadFromBackend();
 
     await mount();
 
-    // The .ico with its three frames, so the tab takes the hand-pixelled 16 or 32.
     const link = getFaviconLink();
     expect(link?.href).toBe(FAVICON_ICO_DATA_URL);
     expect(link?.type).toBe('image/x-icon');
     expect(link?.getAttribute('sizes')).toBe('16x16 32x32 48x48');
   });
 
-  test.skipIf(!hasDom)('updates document link[rel="icon"] href, type, and sizes when faviconStyle changes', async () => {
-    // 'totman', the id people stored when the Face icon was the default, still draws the Face icon.
-    stored.set('plannotator-favicon', 'totman');
-    configStore.loadFromBackend();
-
-    await mount();
-
-    const link = getFaviconLink();
-    expect(link).not.toBeNull();
-    expect(link?.href).toBe(FACE_FAVICON_PNG_DATA_URL);
-    expect(link?.type).toBe('image/png');
-    expect(link?.getAttribute('sizes')).toBe('64x64');
-
-    await act(async () => {
-      configStore.set('faviconStyle', 'yellow');
-    });
-
-    const updatedLink = getFaviconLink();
-    expect(updatedLink?.href).toBe(YELLOW_FAVICON_ICO_DATA_URL);
-    expect(updatedLink?.type).toBe('image/x-icon');
-    expect(updatedLink?.getAttribute('sizes')).toBe('16x16 32x32 48x48');
-
-    await act(async () => {
-      configStore.set('faviconStyle', 'glass');
-    });
-
-    const glassLink = getFaviconLink();
-    expect(glassLink?.href).toBe(FAVICON_ICO_DATA_URL);
-    expect(glassLink?.type).toBe('image/x-icon');
-    expect(glassLink?.getAttribute('sizes')).toBe('16x16 32x32 48x48');
-  });
-
-  test.skipIf(!hasDom)('classic, stored by anyone who chose P before it was removed, reads as unset: Glass', async () => {
-    stored.set('plannotator-favicon', 'classic');
-    configStore.loadFromBackend();
-
-    await mount();
-
-    const link = getFaviconLink();
-    expect(link).not.toBeNull();
-    expect(link?.href).toBe(FAVICON_ICO_DATA_URL);
-    expect(link?.type).toBe('image/x-icon');
+  test.skipIf(!hasDom)('a style an older release stored (Face, Yellow, the P) is ignored: the one favicon', async () => {
+    for (const old of ['totman', 'yellow', 'classic']) {
+      stored.set('plannotator-favicon', old);
+      configStore.loadFromBackend();
+      await mount();
+      expect(getFaviconLink()?.href).toBe(FAVICON_ICO_DATA_URL);
+      await unmount();
+    }
   });
 });
 
@@ -184,12 +145,6 @@ describe('ThemeProvider favicon ownership is opt-in', () => {
 
     expect(getFaviconLink()?.href).toBe('https://host.example/brand.png');
     expect(getFaviconLink()?.type).toBe('image/png');
-
-    // And a later preference change is still ignored while ownership is off.
-    await act(async () => {
-      configStore.set('faviconStyle', 'totman');
-    });
-    expect(getFaviconLink()?.href).toBe('https://host.example/brand.png');
   });
 
   test.skipIf(!hasDom)("an opt-in mount does take over the host's favicon link", async () => {
@@ -204,6 +159,6 @@ describe('ThemeProvider favicon ownership is opt-in', () => {
 
     await mount(true);
 
-    expect(getFaviconLink()?.href).toBe(YELLOW_FAVICON_ICO_DATA_URL);
+    expect(getFaviconLink()?.href).toBe(FAVICON_ICO_DATA_URL);
   });
 });

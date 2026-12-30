@@ -1,0 +1,27 @@
+{
+  // The share portal's lazy parts and the plugin that loads them
+  // (./lazyImports.ts): the twins' EditorPartsFit and ViewerPartsFit fail here
+  // when a real component's props or names change and a twin no longer fits.
+  // Run by the root `typecheck`. The options are packages/ui's (lenient, as the
+  // UI is checked today); React's types are packages/ui's, the only workspace
+  // that installs them.
+  "extends": "../../packages/ui/tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@plannotator/core": ["../../packages/core/index.ts"],
+      "@plannotator/core/*": ["../../packages/core/*"],
+      "react": ["../../packages/ui/node_modules/@types/react"],
+      "react/*": ["../../packages/ui/node_modules/@types/react/*"],
+      "react-dom": ["../../packages/ui/node_modules/@types/react-dom"],
+      "react-dom/*": ["../../packages/ui/node_modules/@types/react-dom/*"]
+    }
+  },
+  "include": [],
+  "files": [
+    "./lazyImports.ts",
+    "./math-on-first-use.ts",
+    "../../packages/editor/lazyParts.tsx",
+    "../../packages/ui/components/viewerLazyParts.tsx"
+  ]
+}

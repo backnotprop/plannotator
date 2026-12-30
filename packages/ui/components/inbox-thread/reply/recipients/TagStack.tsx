@@ -15,7 +15,7 @@ export function TagStack({ participants }: { participants: readonly { host: stri
   return (
     <span className="ib-tg-stack" aria-hidden="true" data-tag-stack={participants.length}>
       {shown.map((p) => (
-        <Mark key={p.session} host={p.host} agent={p.session} />
+        <Mark key={p.session} host={p.host} agent={p.session} tip={false} />
       ))}
       {more > 0 && <span className="ib-tg-plus">+{more}</span>}
     </span>

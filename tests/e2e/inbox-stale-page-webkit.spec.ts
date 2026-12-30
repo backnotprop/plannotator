@@ -4,7 +4,7 @@
  *
  * The Inbox runs from source as this repo's release (tests/e2e/stale-page-inbox.ts), serving the built window. The
  * first page load is served as an older release served it: the build's one release literal (stalePage.ts
- * `pageBuild`, in the entry script) is rewritten to the release before. What is proved:
+ * `pageBuild`, in the document) is rewritten to the release before. What is proved:
  * - a phone (390 x 844) shows "Inbox updated to X · Reload" at the list's top, and at the thread's top once a thread
  *   covers the list;
  * - Reload pressed inside the reply box's 500 ms pause saves the reply draft before the page goes (the save answered
@@ -95,32 +95,43 @@ async function open(browser: Browser, phone: boolean, colorScheme: 'light' | 'da
   return context.newPage();
 }
 
-/**
- * The next page load is served as the release before served it: the build's one release literal says `older`. The
- * literal is in the window's entry script, which the page names (`/assets/<name>`, build/pack-inbox.ts), not in the page.
- */
-async function serveOlderPageOnce(page: Page) {
-  let entry: string | null = null;
-  let served = false;
+/** Give just this document the previous release's version and, optionally, its retired page file. */
+async function serveOlderPageOnce(page: Page, retired?: string) {
   await page.route('**/*', async (route) => {
-    const request = route.request();
-    if (served) return route.fallback();
-    if (request.resourceType() === 'document') {
-      const response = await route.fetch();
-      const html = await response.text();
-      entry = /<script[^>]*\bsrc="(\/assets\/[^"]+\.js)"/.exec(html)?.[1] ?? null;
-      expect(entry, 'the page names its entry script').not.toBeNull();
-      return route.fulfill({ response, body: html });
-    }
-    if (new URL(request.url()).pathname !== entry) return route.fallback();
+    if (route.request().resourceType() !== 'document') return route.fallback();
     const response = await route.fetch();
-    served = true;
-    const script = await response.text();
-    const literal = JSON.stringify(version);
-    expect(script.split(literal).length - 1, 'the build names its release once (stalePage.ts pageBuild)').toBe(1);
-    await route.fulfill({ response, body: script.replace(literal, JSON.stringify(older)) });
-  });
+    const html = await response.text();
+    const original = /globalThis\.__inboxBuild=(.*?)<\/script>/.exec(html)![1]!;
+    const build = JSON.parse(original) as { version: string; files: string[] };
+    expect(build.version).toBe(version);
+    build.version = older;
+    if (retired) build.files = build.files.map((file) => file.includes('secondaryPages-') ? retired : file);
+    await route.fulfill({ response, body: html.replace(original, () => JSON.stringify(build)) });
+  }, { times: 1 });
 }
+
+test('a restored tab with a retired page file only loads the replacement after reload', async ({ browser }) => {
+  const page = await open(browser, true);
+  const retired = '/assets/secondaryPages-retired.js';
+  await serveOlderPageOnce(page, retired);
+  const files: string[] = [];
+  page.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.includes('secondaryPages-')) files.push(path + ' ' + response.status());
+  });
+  await page.goto(url);
+  await expect(page.locator('.ib-lbody [data-stale-page]')).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    location.hash = 'settings';
+  });
+  await expect(page.locator('.ib-gerror')).toBeVisible();
+  expect([...new Set(files)]).toEqual([retired + ' 404']);
+  await page.reload();
+  await expect(page.locator('[data-settings-link="general"]')).toBeVisible();
+  expect(files.at(-1)).toMatch(/ 200$/);
+  await expect(page.locator('[data-stale-page]')).toHaveCount(0);
+});
 
 /** A shot of the page as it is: each colour scheme is its own page load (WebKit does not restyle inherited text when the scheme is switched on an open page). */
 async function shot(page: Page, name: string, scheme: 'light' | 'dark') {

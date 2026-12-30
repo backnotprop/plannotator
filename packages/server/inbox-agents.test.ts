@@ -19,6 +19,7 @@ import {
   devinDir,
   formatConnectReport,
   formatSeconds,
+  inboxAgentReach,
   isPlannotatorInboxCommand,
   planInboxAgentRemoval,
   readCodexEntry,
@@ -26,6 +27,8 @@ import {
   writeJsonEntry,
   type AgentEnvironment,
 } from "./inbox-agents";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const OURS = [...SELF, "inbox", "mcp"];
@@ -208,8 +211,10 @@ describe("agents with their own `mcp add`", () => {
     expect(report.failed[0]!.reason).toContain("codex mcp add exited with code 3 (boom: codex could not write its config (permission denied))");
     expect(formatConnectReport(report)[0]).toStartWith("Couldn't connect Codex: codex mcp add exited with code 3");
     expect(readInboxAgents(dataDir).agents.codex).toBeUndefined();
+    expect((await inboxAgentReach("codex", { dataDir, selfCommand: SELF, environment: environment() })).reason).toBe(report.failed[0]!.reason);
     const retry = await connect();
     expect(retry.added).toEqual(["codex"]);
+    expect((await inboxAgentReach("codex", { dataDir, selfCommand: SELF, environment: environment() })).reason).toBeNull();
   });
 
   test("one agent's limit: a hanging `mcp add` is stopped and reported, the others go on", async () => {
@@ -583,6 +588,18 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
     expect(report.manual).toEqual([]);
     expect(loadConfig().inboxTool).toEqual({ openclaw: true });
     expect(fake.calls()).toEqual([]);
+  });
+
+  test("Amp with Plannotator's plugin holding the Inbox connection: inboxTool on for it, no MCP entry, and amp is never run", async () => {
+    fake.install("amp");
+    const plugins = join(fake.home, ".config", "amp", "plugins");
+    mkdirSync(plugins, { recursive: true });
+    writeFileSync(join(plugins, "plannotator.ts"), readFileSync(join(import.meta.dir, "../../apps/amp-plugin/plannotator.ts"), "utf8"));
+    const report = await connect();
+    expect(report.added).toEqual(["amp"]);
+    expect(loadConfig().inboxTool).toEqual({ amp: true });
+    expect(fake.calls()).toEqual([]);
+    expect(existsSync(join(fake.home, ".config", "amp", "settings.json"))).toBe(false);
   });
 
   test("OpenClaw without the plugin is left to the person; a ClawHub install under OPENCLAW_STATE_DIR is found", async () => {

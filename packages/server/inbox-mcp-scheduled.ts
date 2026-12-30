@@ -76,7 +76,7 @@ export function registerInboxScheduledTool(server: McpServer, context: InboxSche
             .strict()
             .optional()
             .describe("Where runs work: { path }, that folder itself (default: your project_path; never home, / or a hidden folder), or { scratch: true } for a new folder."),
-          agent: z.string().optional().describe("claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe. Default: your own host."),
+          agent: z.string().optional().describe("claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity. Default: your own host."),
           model: z.string().optional(),
           effort: z.string().optional(),
           attachments: z.array(z.string()).optional().describe("Full paths of files each run gets."),
@@ -104,7 +104,7 @@ export function registerInboxScheduledTool(server: McpServer, context: InboxSche
           ...(context.noLocalReads || isInboxCloudAuthor({ kind: "agent", host: input.agent_host?.trim(), session: input.agent_session?.trim() }) ? { cloud: true as const } : {}),
         };
         if (input.op === "list") {
-          const rows = scheduled.list();
+          const rows = scheduled.list("all");
           return okComplete(rows.length === 0 ? "No routines." : rows.map(rowLine).join("\n"), { scheduled: rows });
         }
         // A change with nowhere to post its line (no thread_id, and no project to make the routine's own thread in) says so.
@@ -121,7 +121,7 @@ export function registerInboxScheduledTool(server: McpServer, context: InboxSche
           let checked = false;
           let made: Awaited<ReturnType<InboxScheduled["create"]>>;
           try {
-            made = await scheduled.create({ ...input, folder, agent: input.agent ?? input.agent_host }, by, undefined, grant !== null, () => (checked = true));
+            made = await scheduled.create({ ...input, inbox: undefined, folder, agent: input.agent ?? input.agent_host }, by, undefined, grant !== null, () => (checked = true));
           } catch (error) {
             if (grant && !checked) grants?.restore(grant);
             throw error;

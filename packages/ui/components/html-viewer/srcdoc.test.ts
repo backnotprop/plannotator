@@ -210,6 +210,12 @@ describe("no-network documents", () => {
     expect(injectNoNetworkCsp(tricky).indexOf(NO_NETWORK_CSP_META)).toBe("<!DOCTYPE html>".length);
   });
 
+  test("a </head> written inside the page's own script is not the splice point", () => {
+    const script = `<script>const wrap = "<html><head></head><body>";</script>`;
+    const page = `<!DOCTYPE html><html><head>${script}</head><body></body></html>`;
+    expect(injectIntoHead(page, INJECTION)).toBe(`<!DOCTYPE html><html><head>${script}${INJECTION}</head><body></body></html>`);
+  });
+
   test("the page's own CSP is still removed, and the viewer's survives the head injection", () => {
     const page = `<!DOCTYPE html><html><head>${MARKER}<meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body></body></html>`;
     const out = injectNoNetworkCsp(injectIntoHead(page, INJECTION));
@@ -3217,6 +3223,66 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     document.body.replaceChildren();
   });
 
+  test("a host's marker states and layout: a selected element keeps a ring, and the host hears where each marker is", async () => {
+    document.body.innerHTML = '<p id="one">One</p><p id="two">Two</p>';
+    const one = document.getElementById("one")!;
+    const two = document.getElementById("two")!;
+    one.getBoundingClientRect = () => rectOf(100, 100, 200, 40);
+    two.getBoundingClientRect = () => rectOf(100, 300, 200, 40);
+    const layouts: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-marker-layout") layouts.push(message);
+    };
+    window.addEventListener("message", collect);
+    try {
+      await withLayout(async () => {
+        for (const id of ["one", "two"]) {
+          postBridge({
+            type: "plannotator-bridge-find-and-mark",
+            id,
+            originalText: "",
+            annotationType: "comment",
+            anchor: { selector: `#${id}`, tagName: "p" },
+          });
+        }
+        await flushOverlay();
+        expect(layouts).toEqual([]);
+
+        postBridge({ type: "plannotator-bridge-set-marker-layout", active: true });
+        await flushOverlay();
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 120], ["two", 200, 320]], selected: null });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: { one: "selected", two: "resolved", three: "bogus" } });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.getAttribute("data-state")).toBe("selected");
+        expect(markersFor("two")[0]!.getAttribute("data-state")).toBe("resolved");
+        const rings = visibleHighlights("pn-hl-ring");
+        expect(rings.map((el) => [el.style.left, el.style.top, el.style.width, el.style.height])).toEqual([["96px", "96px", "208px", "48px"]]);
+        expect(layouts.at(-1)).toMatchObject({ selected: { left: 100, top: 100, width: 200, height: 40 } });
+
+        // The page scrolled: the next pass reports the new place, once.
+        one.getBoundingClientRect = () => rectOf(100, 60, 200, 40);
+        const before = layouts.length;
+        window.dispatchEvent(new Event("scroll"));
+        await flushOverlay();
+        await flushOverlay();
+        expect(layouts.length).toBe(before + 1);
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 80], ["two", 200, 320]], selected: { top: 60 } });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: null });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.hasAttribute("data-state")).toBe(false);
+        expect(visibleHighlights("pn-hl-ring")).toEqual([]);
+      });
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-marker-layout", active: false });
+      postBridge({ type: "plannotator-bridge-clear-marks" });
+      document.body.replaceChildren();
+    }
+  });
+
   test("a drag selection exports the root labels from when the real bridge captured it", async () => {
     document.body.innerHTML = '<p data-demo-missing="nested">Cart items</p>';
     const root = document.documentElement;
@@ -4574,7 +4640,8 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // 48th rect mid-selection.
         const longMarkers = markersFor("long-ann");
         expect(longMarkers.length).toBe(1);
-        expect(longMarkers[0]!.style.left).toBe("110px");
+        // Its end (110) plus half the 25 px bubble: the bubble starts where the tail ends.
+        expect(longMarkers[0]!.style.left).toBe("122.5px");
         expect(longMarkers[0]!.style.top).toBe("307.5px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =
@@ -4583,6 +4650,45 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     });
     postBridge({ type: "plannotator-bridge-clear-marks" });
     document.body.replaceChildren();
+  });
+
+  test("a text highlight's marker never covers the highlighted words: one line, or wrapped onto a second", async () => {
+    const originalGetClientRects = Range.prototype.getClientRects;
+    const px = (v: string) => Number.parseFloat(v);
+    const cases: [string, DOMRect[]][] = [
+      // Ends mid-line: "Tide window number 40" in a sentence.
+      ["one-line", [rectOf(224, 300, 157, 18)]],
+      // Wraps: runs to the line's end, then ends mid-line on the next.
+      ["wrapped", [rectOf(500, 300, 200, 18), rectOf(100, 323, 120, 18)]],
+    ];
+    await withLayout(async () => {
+      for (const [id, rects] of cases) {
+        document.body.innerHTML = "<p>Tide window number 40 opens two hours before high water</p>";
+        (Range.prototype as unknown as { getClientRects: () => DOMRect[] }).getClientRects = () => rects;
+        try {
+          postBridge({ type: "plannotator-bridge-find-and-mark", id, originalText: "Tide window number 40", annotationType: "comment" });
+          await flushOverlay();
+          const painted = visibleHighlights("pn-hl-comment").filter((el) => el.getAttribute("data-annotation-id") === id);
+          expect(painted.length).toBe(rects.length);
+          const [marker] = markersFor(id);
+          // The 25 px bubble is centred on its point (translate(-50%, -50%)).
+          const box = { left: px(marker!.style.left) - 12.5, right: px(marker!.style.left) + 12.5, top: px(marker!.style.top) - 12.5, bottom: px(marker!.style.top) + 12.5 };
+          for (const el of painted) {
+            const r = { left: px(el.style.left), top: px(el.style.top), right: px(el.style.left) + px(el.style.width), bottom: px(el.style.top) + px(el.style.height) };
+            const overlaps = box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top;
+            expect({ id, overlaps }).toEqual({ id, overlaps: false });
+          }
+          // Still on the highlight's last line, right after its end.
+          const last = rects[rects.length - 1]!;
+          expect(box.left).toBe(last.left + last.width);
+          expect(px(marker!.style.top)).toBe(last.top + last.height / 2);
+        } finally {
+          (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects = originalGetClientRects;
+        }
+        postBridge({ type: "plannotator-bridge-clear-marks" });
+        document.body.replaceChildren();
+      }
+    });
   });
 
   test("pinpoint hover over a placed marker advertises the marker, not the element beneath (m6)", async () => {
@@ -4668,7 +4774,8 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // True tail: rects[59] (top 300, height 5) — not the 48th entry.
         const hugeMarkers = markersFor("huge-ann");
         expect(hugeMarkers.length).toBe(1);
-        expect(hugeMarkers[0]!.style.left).toBe("110px");
+        // Its end (110) plus half the 25 px bubble: the bubble starts where the tail ends.
+        expect(hugeMarkers[0]!.style.left).toBe("122.5px");
         expect(hugeMarkers[0]!.style.top).toBe("302.5px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =

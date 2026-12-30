@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
+import { rememberViewerBox, useViewerCopy } from '../fittedImage';
 import { canPanToward } from '@plannotator/ui/components/imageZoom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImageAnnotator } from '@plannotator/ui/components/ImageAnnotator';
@@ -20,9 +21,18 @@ import { FullScreenCommentBin, FullScreenComposer, FullScreenComposerContext } f
 import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { useCommentFiles } from '../commentFiles';
+import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
+import { isImagePin, parseImageRegion } from '@plannotator/core/image-region';
+import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
+import { whenIdle } from '../fileStage';
+import { lazyPart, usePartReady } from '../lazyParts';
+import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
+
+/** The pins and boxes on the picture, fetched while idle once a picture shows, or on first use, and drawn at once when in. */
+const Boxes = lazyPart(() => import('./imageBoxes'));
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -112,7 +122,7 @@ export function ImageAttachmentView({
   selectedId: string | null;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
-  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean | 'not-saved'>;
   onError: (message: string) => void;
   /** Fit or Actual size when it opens (the pane's memory of this file). */
   initialFit?: 'fit' | 'actual';
@@ -155,7 +165,20 @@ export function ImageAttachmentView({
   const waiting = useRowDraft(() => {
     const files = commentFiles.kept();
     const late = commentFiles.flying();
-    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, files, late };
+    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, box: boxPending, files, late };
+  }, (row) => {
+    if (readOnly || saving || annotating || kept || boxPending || boxDraft || markup || text.trim() !== '' || commentFiles.uploading || commentFiles.kept().length > 0) return false;
+    const now = heldRowStart(file, row, annotations);
+    if (!now) return true;
+    sentWords.current = null;
+    setText(now.text);
+    setMarkup(now.markup ?? null);
+    if (row.box) {
+      setBoxPending(row.box);
+      setBoxing(true);
+    }
+    commentFiles.restore(now.files ?? [], []);
+    return true;
   });
   // A comment of this row on its way to another computer is back in it after a reload too.
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
@@ -190,6 +213,26 @@ export function ImageAttachmentView({
     if (annotating) acceptable.current = true;
   }, [annotating]);
   const [saving, setSaving] = useState(false);
+  // The spot tool (approval "image-region-comments", the lightbox's Comment): a click pins a spot, a drag draws a box, and the comment goes there.
+  const startBox = start && 'box' in start ? (start.box ?? null) : null;
+  const [boxing, setBoxing] = useState(startBox !== null);
+  const [boxDraft, setBoxDraft] = useState<NaturalBox | null>(null);
+  const [boxPending, setBoxPending] = useState<NaturalBox | null>(startBox);
+  const [boxView, setBoxView] = useState<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
+  const boxed = annotations.some((a) => a.imageRegion != null);
+  const boxesReady = usePartReady(Boxes, boxing || boxed);
+  const spots = !readOnly && natural !== null;
+  useEffect(() => (spots && !Boxes.isLoaded() ? whenIdle(() => void Boxes.preload().catch(() => {})) : undefined), [spots]);
+  const boxingRef = useRef(boxing);
+  boxingRef.current = boxing;
+  // The stage's viewport, kept without a render until boxes are drawn (every pan and zoom reports one).
+  const lastView = useRef<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
+  const boxesOn = boxing || boxed;
+  const boxesOnRef = useRef(boxesOn);
+  boxesOnRef.current = boxesOn;
+  useEffect(() => {
+    if (boxesOn) setBoxView(lastView.current);
+  }, [boxesOn]);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const zoomRef = useRef<ImageZoomStageHandle>(null);
   const source = useInboxFileSource();
@@ -206,6 +249,10 @@ export function ImageAttachmentView({
     setFailed(false);
   }, [version]);
 
+  // A picture that could not arrive (the line was down, the Inbox stopped for a moment) is asked for again, and drawn
+  // in place of the notice once it comes.
+  useAskAgain(failed ? src : null, () => pictureArrives(src), () => setFailed(false));
+
   // The pane's follow swipe asks the image whether it pans first, and whether a drag down closes.
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -214,9 +261,9 @@ export function ImageAttachmentView({
   useEffect(() => {
     if (!edgesRef) return;
     edgesRef.current = {
-      keeps: (dir) => canPanToward(zoomRef.current?.visibleBox() ?? null, naturalRef.current?.width ?? 0, dir),
+      keeps: (dir) => boxingRef.current || canPanToward(zoomRef.current?.visibleBox() ?? null, naturalRef.current?.width ?? 0, dir),
       canDismiss: () => {
-        if (modeRef.current !== 'fit') return false;
+        if (modeRef.current !== 'fit' || boxingRef.current) return false;
         // A tall screenshot fitted to its width reads from the top: a drag down further down it is a pan back up.
         const box = zoomRef.current?.visibleBox() ?? null;
         return box === null || box.y <= 1;
@@ -284,6 +331,9 @@ export function ImageAttachmentView({
     const read = () => {
       const value = parseFloat(getComputedStyle(stage).paddingTop);
       setPad(Number.isFinite(value) ? value : 0);
+      // The box Fit draws in: the copy for it is chosen here, and the read-ahead chooses the same (fittedImage.ts).
+      const inner = Number.isFinite(value) ? 2 * value : 0;
+      rememberViewerBox({ width: stage.clientWidth - inner, height: stage.clientHeight - inner });
     };
     read();
     if (typeof window.matchMedia !== 'function') return;
@@ -291,6 +341,8 @@ export function ImageAttachmentView({
     query.addEventListener?.('change', read);
     return () => query.removeEventListener?.('change', read);
   }, []);
+  // At Fit a copy about the drawn size while the recorded size holds; the original once a zoom needs it (fittedImage.ts).
+  const drawn = useViewerCopy(src, attachment, version, pad !== null, natural !== null, phone);
 
   // Ctrl + wheel (a pinch) and Safari's gesture events over the size bar or the
   // chip must not zoom the page; the stage zooms the image from its own listeners.
@@ -311,7 +363,20 @@ export function ImageAttachmentView({
 
   // A horizontal swipe on the image at Fit: more than 60 px across, less than 40 px up or down (a panorama fitted to its height pans instead).
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const swipes = onSwipe !== undefined && mode === 'fit' && fitAxis !== 'height';
+  const swipes = onSwipe !== undefined && mode === 'fit' && fitAxis !== 'height' && !boxing;
+  // Escape lets go of the box being commented, then the tool, before the viewer's own Escape.
+  useEffect(() => {
+    if (!boxing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || (boxPending && text.trim())) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (boxPending) setBoxPending(null);
+      else setBoxing(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [boxing, boxPending, text]);
 
   // A selected comment that carries a drawing shows the drawing over the image.
   const selected = selectedId ? annotations.find((a) => a.id === selectedId) : undefined;
@@ -353,17 +418,17 @@ export function ImageAttachmentView({
     }
     if (!words && !markup && added.length === 0) return;
     setSaving(true);
-    const annotation = imageCommentAnnotation({
-      id: newId(),
-      name: attachment.name,
-      text: markupWords(words, markup !== null),
-      markup,
-    });
+    const region = boxPending && natural ? parseImageRegion({ v: 1, src: attachment.ref ?? attachment.name, sourceLine: null, box: boxPending, naturalWidth: natural.width, naturalHeight: natural.height }) : null;
+    const annotation = {
+      ...imageCommentAnnotation({ id: newId(), name: attachment.name, text: markupWords(words, markup !== null), markup }),
+      ...(region ? { imageRegion: region } : {}),
+    };
     const ok = await sendRow(added.length > 0 ? { ...annotation, images: [...(annotation.images ?? []), ...added] } : annotation, markup);
     setSaving(false);
     if (ok) {
       setText('');
       setMarkup(null);
+      setBoxPending(null);
       commentFiles.clear();
     }
   };
@@ -402,7 +467,7 @@ export function ImageAttachmentView({
     setKept(words ? null : { id, image });
     onSelect?.(id);
     // A new comment says so, with Undo; a redraw only replaced the picture (Undo would take the whole comment).
-    if (!redraw) onNotice?.(markupAddedToast(() => removeKept(id)));
+    if (!redraw && ok === true) onNotice?.(markupAddedToast(() => removeKept(id)));
   };
 
   // The comment row: at the image's foot beside the thread, inside the full-screen composer's Comment tab in full screen.
@@ -428,7 +493,7 @@ export function ImageAttachmentView({
           rows={1}
           value={text}
           onChange={setText}
-          placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : 'Comment on this image…'}
+          placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : boxPending ? (isImagePin(boxPending) ? 'Comment on this spot…' : 'Comment on this box…') : 'Comment on this image…'}
           ariaLabel={kept ? `A note with your drawing on ${attachment.name}` : `Comment on ${attachment.name}`}
           destination="your comment"
           // An open skill list takes Escape first, even before a query is typed; the row's own Escape comes next.
@@ -453,14 +518,30 @@ export function ImageAttachmentView({
           }}
         />
       </div>
-      <Tip content="Draw on the image (pen, arrow, circle)">
-        <button type="button" className="ib-btn ib-cbtn" onClick={() => setAnnotating(true)} disabled={failed} data-markup-open="" aria-label={markup || kept ? 'Redraw' : 'Mark up'}>
-          <Icon name="pen" size={15} />
-          <span className="ib-cbtn-l" aria-hidden="true">
-            {markup || kept ? 'Redraw' : 'Mark up'}
-          </span>
-        </button>
-      </Tip>
+      <span className="ib-cbtns">
+        <Tip content={`${markup || kept ? 'Redraw' : 'Mark up'}: draw on the image (pen, arrow, circle)`}>
+          <button type="button" className="ib-btn ib-cbtn" onClick={() => setAnnotating(true)} disabled={failed} data-markup-open="" aria-label={markup || kept ? 'Redraw' : 'Mark up'}>
+            <Icon name="pen" size={15} />
+          </button>
+        </Tip>
+        <Tip content={boxing ? 'Click a spot, or drag over an area. Esc stops' : 'Comment on a spot or an area of the image'}>
+          <button
+            type="button"
+            className="ib-btn ib-cbtn"
+            aria-pressed={boxing}
+            aria-label="Comment on a spot"
+            disabled={failed || !natural}
+            data-image-box=""
+            onClick={() => {
+              setBoxing((on) => !on);
+              setBoxDraft(null);
+              setBoxPending(null);
+            }}
+          >
+            <CommentPinIcon />
+          </button>
+        </Tip>
+      </span>
       {commentFiles.clip}
       <FullScreenCommentBin />
       <button
@@ -534,12 +615,17 @@ export function ImageAttachmentView({
           </div>
         )}
         <div className="ib-imgbar">
-          {natural && <span className="ib-imgsize">{`${natural.width} × ${natural.height}`}</span>}
-          {natural && scale !== null && (
+          {/* Both read-outs keep their room from the first frame (inbox.css), so the bar never moves when the size arrives. */}
+          <span className="ib-imgsize" aria-hidden={natural ? undefined : true} data-image-size="">
+            {natural ? `${natural.width} × ${natural.height}` : ''}
+          </span>
+          {natural && scale !== null ? (
             <span className="ib-imgsize ib-imgzoom" data-image-zoom="">
               <span className="sr-only">Zoom </span>
               {zoomPercent(scale)}
             </span>
+          ) : (
+            <span className="ib-imgsize ib-imgzoom" aria-hidden="true" />
           )}
           <Tip content={mode === 'fit' ? 'Show the image at its own size' : 'Fit the image to the pane'}>
             <button
@@ -565,6 +651,8 @@ export function ImageAttachmentView({
               ref={zoomRef}
               key={src}
               src={src}
+              preview={drawn.preview}
+              size={drawn.size}
               alt={attachment.name}
               label={`Image: ${attachment.name}`}
               mode={mode}
@@ -580,10 +668,34 @@ export function ImageAttachmentView({
               wheelHint={wheelHint}
               onImageLoad={setNatural}
               onImageError={() => setFailed(true)}
+              drawing={boxing}
+              onDraw={
+                boxing
+                  ? (draw) => {
+                      if (draw.phase === 'move') setBoxDraft(draw.box);
+                      else {
+                        setBoxDraft(null);
+                        if (draw.phase === 'end' && draw.box) {
+                          setBoxPending(draw.box);
+                          onSelect?.(null);
+                          requestAnimationFrame(() => textRef.current?.focus());
+                        }
+                      }
+                    }
+                  : undefined
+              }
+              onViewChange={(view, stage, eased) => {
+                lastView.current = { view, stage, eased };
+                if (boxesOnRef.current) setBoxView(lastView.current);
+              }}
               overlay={
                 markupSrc ? <img className="ib-zoommarkup" src={markupSrc} alt={`${attachment.name}, marked up`} draggable={false} data-markup-overlay="" /> : null
               }
-            />
+            >
+              {(boxing || boxed) && boxesReady && (
+                <Boxes.Part annotations={annotations} view={boxView} selectedId={selectedId} draft={boxDraft} pending={boxPending} drawing={boxing} onPick={(id) => onSelect?.(id)} />
+              )}
+            </ImageZoomStage>
           )
         )}
       </div>
@@ -591,7 +703,7 @@ export function ImageAttachmentView({
         <FullScreenComposer value={composer} noun="image" comment={readOnly ? null : <div className="ib-fcomp-comment" data-image-composer="">{commentCard}</div>} />
       ) : (
         !readOnly && (
-          <div ref={markImageComposer} className="ib-imgcompose" data-image-composer="">
+          <div ref={toastFloor} className="ib-imgcompose" data-image-composer="">
             {commentCard}
           </div>
         )
@@ -613,7 +725,7 @@ export function ImageAttachmentView({
             if (!hasDrawings || !acceptable.current) return;
             acceptable.current = false;
             try {
-              const keptFile = await source.keepMarkup(blob);
+              const keptFile = await source.keepMarkup(blob, attachment);
               await addDrawing({ path: keptFile.path, name: `${stem(attachment.name)}, marked up` });
             } catch (cause) {
               onError(cause instanceof InboxApiError ? cause.message : 'The drawing was not kept.');
@@ -623,4 +735,14 @@ export function ImageAttachmentView({
       </OverWindow>
     </div>
   );
+}
+
+/** Resolves once the picture at `src` has arrived (it is then in the browser's memory, so the stage draws it at once). */
+function pictureArrives(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error('The picture did not arrive.'));
+    img.src = src;
+  });
 }

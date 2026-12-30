@@ -117,7 +117,7 @@ export async function permissionHookOutput(deps: PermissionHookDeps): Promise<st
     }
     if (body.status === "decided" && body.choice === "terminal") {
       // The person approves it in Claude Code's own dialog: no decision, so the dialog comes up.
-      log("plannotator inbox permission-hook: approve this prompt in Claude Code (Terminal).");
+      log("plannotator inbox permission-hook: answer this prompt in Claude Code.");
       return null;
     }
     if (body.status === "decided") {

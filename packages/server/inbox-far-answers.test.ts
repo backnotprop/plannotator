@@ -63,7 +63,7 @@ describe("an agent's answer in another computer's thread", () => {
     expect(new Set(keys).size).toBe(2);
     // The same session again with the same words: the first send's answer, nothing sent again.
     const again = await farAgentReply(deps, { body: "The order holds.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "reply-1" }, next, undefined);
-    expect(again!.text).toBe("Wrote: The order holds.");
+    expect(again!.text).toBe("Already sent.\nWrote: The order holds.");
     expect(sent).toHaveLength(2);
     await expect(farAgentReply(deps, { body: "Something else.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "reply-1" }, next, undefined)).rejects.toMatchObject({ code: "idempotency_key_reused" });
     expect(sent).toHaveLength(2);
@@ -82,6 +82,12 @@ describe("an agent's answer in another computer's thread", () => {
     await expect(farAgentReply(deps, { ...first, supersedes: [`${THREAD}/q1`] }, next, undefined)).rejects.toMatchObject({ code: "idempotency_key_reused" });
     await expect(farAgentReply(deps, { ...first, thread: "Another name" }, next, undefined)).rejects.toMatchObject({ code: "idempotency_key_reused" });
     expect(sent).toHaveLength(1);
+  });
+
+  test("a question taken back there goes with its reason, for the thread's computer to keep", async () => {
+    const { deps, sent } = laptop(writes);
+    await farAgentReply(deps, { body: "Not needed now.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "back-1", supersedes: [`${THREAD}/q1`], reason: "Picked from the bill." }, next, undefined);
+    expect(sent.map((entry) => entry.body.args)).toMatchObject([{ supersedes: [`${THREAD}/q1`], reason: "Picked from the bill." }]);
   });
 
   test("an older Plannotator there is refused as before, nothing held; one whose list this Inbox has not read yet is held", async () => {
@@ -108,7 +114,7 @@ describe("an agent's answer in another computer's thread", () => {
     expect(sentOld!.structured).toMatchObject({ answered_in_reply_not_marked: true });
     older.deps.answersInReply = () => true;
     const again = await farAgentReply(older.deps, { body: "Got it.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "a-1", answered_in_reply: answered }, next, undefined);
-    expect(again!.text).toBe(sentOld!.text);
+    expect(again!.text).toBe(`Already sent.\n${sentOld!.text}`);
     expect(older.sent).toHaveLength(1);
   });
 

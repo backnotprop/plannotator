@@ -156,7 +156,8 @@ test.skipIf(!hasDom)('a fold over earlier runs hides whole runs: it starts at a 
   ];
   const plan = runFolds(planFolds(messages, new Set(), 99), messages);
   expect(plan.hidden).toEqual([['msg_r1', 'msg_a1', 'msg_r2', 'msg_a2', 'msg_you', 'msg_done']]);
-  expect(earlierRunsLabel(plan.hidden[0]!, messages)).toMatch(/^2 earlier runs/);
+  // The count and the date range come apart: a narrow fold cuts the range and keeps the count whole.
+  expect(earlierRunsLabel(plan.hidden[0]!, messages)).toEqual(['2 earlier runs', expect.stringMatching(/^, Nov 1[45]/)]);
   // Run 2's last reply is new (open): the fold cannot reach Run 3's line, so it stops above Run 2's.
   expect(planFolds(messages, new Set(['msg_done']), 99).hidden).toEqual([['msg_a1', 'msg_r2']]);
   expect(runFolds(planFolds(messages, new Set(['msg_done']), 99), messages).hidden).toEqual([['msg_r1', 'msg_a1']]);

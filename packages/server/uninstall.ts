@@ -42,8 +42,9 @@ import { inboxStatus, readInboxRegistry, stopInbox } from "@plannotator/shared/i
 import { takeDownInboxTailnet } from "./inbox-devices";
 import { hasTailnetDoorRecord, readTailnetDoorRecord } from "./inbox-tailnet-door";
 import { takeDownInboxTailscale } from "./inbox-tailscale";
-import { inboxLoginItem } from "./inbox-scheduled-login";
+import { inboxLoginItemPath, removeInboxLoginItem } from "./inbox-scheduled-login";
 import { OMP_EXTENSION_PACKAGE, agentHomeAllowed, forgetInboxAgents, ompExtension, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
+import { antigravityHooksPath, antigravityHooksPresent, setAntigravityHooks } from "./inbox-antigravity-hooks";
 import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
 import { HERMES_PLUGIN_REMOVE } from "@plannotator/core/inbox-hermes";
@@ -498,13 +499,17 @@ export async function runPlannotatorUninstall(
     }
   }
 
-  // Routines' start at login (inbox-scheduled-login.ts): with the binary gone it would fail at every login.
-  const login = inboxLoginItem({ platform: environment.platform, home: environment.homeDir, argv: [], dataDir: state.dataDir, run: async ([command, ...args]) => ({ code: (await environment.runCommand(command!, args)).exitCode }) });
-  if (login.path && existsSync(login.path)) {
-    if (request.dryRun) state.planned.push(`Remove the Inbox's start at login (${login.path})`);
+  // The start at login an older version added with Routines (inbox-scheduled-login.ts), whichever data dir it names:
+  // with the binary gone it would fail at every login.
+  const loginPath = inboxLoginItemPath(environment.platform, environment.homeDir);
+  if (loginPath && existsSync(loginPath)) {
+    if (request.dryRun) state.planned.push(`Remove the Inbox's start at login (${loginPath})`);
     else {
-      await login.remove();
-      state.removed.push(`Removed the Inbox's start at login (${login.path})`);
+      const run = async ([command, ...args]: string[]) => {
+        const result = await environment.runCommand(command!, args);
+        return { code: result.exitCode, stdout: result.stdout };
+      };
+      if ((await removeInboxLoginItem({ platform: environment.platform, home: environment.homeDir, run })) === "removed") state.removed.push(`Removed the Inbox's start at login (${loginPath})`);
     }
   }
 
@@ -649,6 +654,8 @@ async function removeInboxAgentConnections(
   const notes = planInboxNoteRemoval(state.dataDir, agents, INBOX_AGENT_LABELS);
   // Plannotator's trusted-sender token in Qwen Code (inbox-qwen-trust.ts): revoked in Qwen, whoever added the MCP entry.
   const trust = agentHomeAllowed(agents) ? qwenTrustRemoval(state.dataDir, agents) : null;
+  // Antigravity's hooks (inbox-antigravity-hooks.ts): Plannotator's key alone, whatever the records say.
+  const agyHooks = agentHomeAllowed(agents) && antigravityHooksPresent(agents.homeDir) ? `Antigravity hooks plannotator-inbox (${antigravityHooksPath(agents.homeDir)}, that entry only)` : null;
   for (const skipped of [...plan.skipped, ...notes.skipped]) state.warnings.push(`Skipped: ${skipped}.`);
   if (agentHomeAllowed(agents) && hermesPluginInstalled(agents)) {
     state.warnings.push(`Skipped: Hermes Agent's Plannotator plugin and its permission to start turns, which Hermes keeps; run \`${HERMES_PLUGIN_REMOVE}\` to remove both.`);
@@ -663,6 +670,7 @@ async function removeInboxAgentConnections(
   if (request.dryRun) {
     for (const item of plan.items) state.planned.push(item.describe);
     for (const note of notes.items) state.planned.push(note.describe);
+    if (agyHooks) state.planned.push(agyHooks);
     if (trust?.runnable) state.planned.push(trust.describe);
     else if (trust) state.warnings.push(`Skipped: ${trust.describe}: qwen is not on PATH; run \`${trust.manual}\`.`);
     reportOthers();
@@ -674,6 +682,11 @@ async function removeInboxAgentConnections(
     if (result.kind === "revoked") state.removed.push(trust.describe);
     else if (result.kind === "forgotten") state.warnings.push(`Plannotator forgot ${trust.describe}, but qwen is not on PATH, so the grant may still be in Qwen Code; run \`${result.manual}\`.`);
     else state.warnings.push(`Could not remove ${trust.describe}: ${result.reason}.${result.held ? " Run" : " Plannotator no longer uses it; run"} \`${result.manual}\` to remove it.`);
+  }
+  if (agyHooks) {
+    const problem = setAntigravityHooks(false, { homeDir: agents.homeDir, self: [], dataDir: state.dataDir, platform: agents.platform });
+    if (problem) state.warnings.push(`Could not remove ${agyHooks}: ${problem}.`);
+    else state.removed.push(agyHooks);
   }
   for (const note of notes.items) {
     const result = note.apply();

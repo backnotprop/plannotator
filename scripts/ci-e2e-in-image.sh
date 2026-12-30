@@ -4,8 +4,8 @@
 #
 #   bash scripts/ci-e2e-in-image.sh <checkout> <command...>
 #
-# For the PR smoke (browser-smoke.yml) and the blame job of the main runs
-# (inbox-e2e.yml, scripts/ci-e2e-main.ts). Both build the apps and the binary
+# For the PR smoke (browser-smoke.yml) and the hunt for the merge that turned
+# main red (e2e-blame.yml, scripts/ci-e2e-main.ts). Both build the apps and the binary
 # on the runner itself, as the e2e build job does, then run the specs here, in
 # the same image, user and flags as the e2e shards' container:
 #  - the image of `<checkout>/package.json`'s @playwright/test, which holds

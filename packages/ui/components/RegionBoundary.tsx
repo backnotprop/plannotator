@@ -52,9 +52,21 @@ export interface RegionBoundaryProps {
   onRetry?: () => void;
   /** A region the host can close (a thread pane): a fourth button, `closeLabel`, closes it. */
   onClose?: () => void;
+  /** A small part of a list (one row): this in its place, with no notice and no buttons. */
+  instead?: (failed: { error: unknown; focusWasIn: () => boolean }) => ReactNode;
   /** The close button's words, as the host's own back control says them ("Back to Inbox"). */
   closeLabel?: string;
+  /**
+   * Nodes the region drew were moved by something else (a page translator, an extension): it mounts afresh by itself,
+   * before the notice is painted, at most once in `MENDS_EVERY_MS`.
+   */
+  mendsItself?: boolean;
 }
+
+export const MENDS_EVERY_MS = 10_000;
+
+/** What `insertBefore` and `removeChild` throw when a node is not where React left it. */
+const nodesMoved = (error: unknown): boolean => (error as { name?: unknown } | null)?.name === 'NotFoundError';
 
 let catchInTests = false;
 
@@ -100,6 +112,7 @@ interface BoundaryState {
 
 class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
   state: BoundaryState = { error: null, failed: false, focused: null };
+  private mendedAt = -Infinity;
 
   static getDerivedStateFromError(error: unknown): Partial<BoundaryState> {
     // Before React takes the region's nodes away: what has focus now.
@@ -116,6 +129,9 @@ class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
         // Nothing more to tell.
       }
     }
+    if (!this.props.mendsItself || !nodesMoved(error) || performance.now() - this.mendedAt < MENDS_EVERY_MS) return;
+    this.mendedAt = performance.now();
+    this.tryAgain();
   }
 
   componentDidUpdate(previous: RegionBoundaryProps) {
@@ -137,12 +153,14 @@ class Boundary extends React.Component<RegionBoundaryProps, BoundaryState> {
       );
     }
     const { focused } = this.state;
+    const focusWasIn = () => !!focused && focused !== document.body && !focused.isConnected;
+    if (this.props.instead) return this.props.instead({ error: this.state.error, focusWasIn });
     return (
       <div className={this.props.page ? 'pn-rf-page' : this.props.className}>
         <RegionFailed
           name={this.props.name}
           error={this.state.error}
-          focusWasIn={() => !!focused && focused !== document.body && !focused.isConnected}
+          focusWasIn={focusWasIn}
           onTryAgain={this.tryAgain}
           close={this.props.onClose ? { label: this.props.closeLabel ?? 'Close', onClose: this.props.onClose } : null}
         />

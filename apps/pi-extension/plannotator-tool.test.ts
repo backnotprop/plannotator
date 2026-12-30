@@ -22,7 +22,7 @@
  *  - a list of files, `reply`, or a session without UI opens anything.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateToolArguments } from "@earendil-works/pi-ai";
@@ -33,14 +33,16 @@ import {
 	PLANNOTATOR_TOOL_INPUT_SCHEMA,
 	PLANNOTATOR_TOOL_NAME,
 } from "./generated/plannotator-tool.ts";
-import type { PlanReviewDecision } from "./plannotator-browser.ts";
+import { startCodeReviewBrowserSession, type PlanReviewDecision } from "./plannotator-browser.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
+import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
+import { NO_BROWSER } from "../../tests/helpers/no-browser.ts";
 import { startAnnotateServer } from "./server/serverAnnotate.ts";
 import { startReviewServer } from "./server/serverReview.ts";
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
 const PATCH = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n";
-const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL"] as const;
+const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL", "PLANNOTATOR_BROWSER"] as const;
 
 const tempDirs: string[] = [];
 const servers: Array<{ stop: () => void }> = [];
@@ -90,7 +92,7 @@ interface Launch {
 let sessionCounter = 0;
 const freshSessionId = () => `pi-session-${process.pid}-${(sessionCounter += 1)}`;
 
-function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: BranchEntry[]; deps?: PlannotatorExtensionDeps } = {}) {
+function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: BranchEntry[]; history?: HistoryHost; deps?: PlannotatorExtensionDeps } = {}) {
 	const cwd = mkdtempSync(join(tmpdir(), "plannotator-pi-tool-"));
 	tempDirs.push(cwd);
 	const sessionId = options.sessionId ?? freshSessionId();
@@ -138,8 +140,8 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 		model: undefined,
 		modelRegistry: { find: () => undefined },
 		sessionManager: {
-			getBranch: () => options.branch ?? [],
-			getEntries: () => options.branch ?? [],
+			getBranch: () => historyAnswer(options.history ?? "sync", options.branch ?? []),
+			getEntries: () => historyAnswer(options.history ?? "sync", options.branch ?? []),
 			getSessionId: () => id,
 			getSessionFile: () => undefined,
 			getSessionName: () => undefined,
@@ -612,7 +614,9 @@ describe("plannotator tool on Pi", () => {
 		expect(closing.sent).toHaveLength(0);
 	});
 
-	test("the tool's last skips the assistant message that is calling it", async () => {
+	// #4709: the same on a host whose session history answers with a promise (some Pi forks).
+	for (const history of HISTORY_HOSTS) {
+		const on = history === "sync" ? "" : " (history answered with a promise)";
 		const branch = [
 			user("u1", "First question."),
 			assistant("a1", [{ type: "text", text: "First answer." }]),
@@ -624,14 +628,34 @@ describe("plannotator tool on Pi", () => {
 				{ type: "toolCall", id: "call-last", name: "plannotator", arguments: { action: "last" } },
 			]),
 		];
-		const harness = createHarness({ branch });
-		const result = await harness.call({ action: "last" }, harness.ctx, "call-last");
-		expect(result.terminate).toBe(true);
-		const launch = harness.launches[0]!;
-		expect(launch.text).toBe("Real answer to annotate.");
-		expect(launch.recent?.map((message) => message.messageId)).toEqual(["a2", "a1"]);
-		expect(result.content[0]!.text).toContain("Opened your recent messages in Plannotator");
-	});
+
+		test(`the tool's last skips the assistant message that is calling it${on}`, async () => {
+			const harness = createHarness({ branch, history });
+			const result = await harness.call({ action: "last" }, harness.ctx, "call-last");
+			expect(result.terminate).toBe(true);
+			const launch = harness.launches[0]!;
+			expect(launch.text).toBe("Real answer to annotate.");
+			expect(launch.recent?.map((message) => message.messageId)).toEqual(["a2", "a1"]);
+			expect(result.content[0]!.text).toContain("Opened your recent messages in Plannotator");
+		});
+
+		test(`/plannotator-last opens the newest answer; feedback on a message picked in the picker quotes that message${on}`, async () => {
+			const harness = createHarness({ branch: branch.slice(0, 4), history });
+			await harness.command("plannotator-last", "");
+			const launch = harness.launches[0]!;
+			expect(launch.text).toBe("Real answer to annotate.");
+			await postJson(`${launch.url}/api/feedback`, {
+				feedback: "Shorter please.",
+				annotations: [{ id: "m1" }],
+				selectedMessageId: "a1",
+				feedbackScope: "message",
+			});
+			await until(() => harness.sent.length > 0);
+			expect(harness.sent[0]!.text).toContain("> First answer.");
+			expect(harness.sent[0]!.text).not.toContain("> Real answer to annotate.");
+			expect(harness.sent[0]!.text).toContain("Shorter please.");
+		});
+	}
 
 	test("on one fixed port a second open is refused and names the open review", async () => {
 		const harness = createHarness();
@@ -649,6 +673,29 @@ describe("plannotator tool on Pi", () => {
 		expect(harness.launches).toHaveLength(1);
 		delete process.env.PLANNOTATOR_PORT;
 		expect((await harness.call({ action: "annotate", target: "spec.md" })).terminate).toBe(true);
+	});
+
+	test("review serves the selected patch relative to the invoking cwd and rejects directories", async () => {
+		process.env.PLANNOTATOR_BROWSER = NO_BROWSER;
+		const htmlPath = join(import.meta.dir, "review-editor.html");
+		const needsStub = !existsSync(htmlPath);
+		const harness = createHarness({ deps: { startCodeReview: startCodeReviewBrowserSession } });
+		const patch = "diff --git a/selected.txt b/selected.txt\n--- a/selected.txt\n+++ b/selected.txt\n@@ -1 +1 @@\n-original\n+selected patch contents\n";
+		if (needsStub) writeFileSync(htmlPath, MINIMAL_HTML, { flag: "wx" });
+		try {
+			await expect(harness.call({ action: "review", options: { patchFile: "." } })).rejects.toThrow("existing regular file");
+			harness.writeFile("review patch.diff", patch);
+			const result = await harness.call({ action: "review", options: { patchFile: "review patch.diff" } });
+			const response = await fetch(new URL("/api/diff", result.details?.url as string), { signal: AbortSignal.timeout(3_000) });
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({ rawPatch: patch, diffType: "static-patch" });
+		} finally {
+			try {
+				await harness.call({ action: "close", session: "all" });
+			} finally {
+				if (needsStub) rmSync(htmlPath, { force: true });
+			}
+		}
 	});
 
 	test("review maps the call to the slash command's arguments", async () => {

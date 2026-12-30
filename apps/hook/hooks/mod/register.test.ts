@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { RUN_EVENT, RUN_MATCHER } from './early-run'
+import { RUN_EVENT } from './early-run'
 import { PromptDropped, submitOrThrow } from './host'
 import { COMMANDS, INBOX_COMMAND } from './launch'
 import { PLAN_TOOL } from './plan'
@@ -63,11 +63,13 @@ describe('classic.PermissionRequest registration', () => {
     expect(PLAN_TOOL).toBe('ExitPlanMode')
   })
 
-  test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
+  test('no glob or wildcard hook: none selects other tools\' permission prompts or other tools\' tool.* events', () => {
     const hooks = registrations()
 
-    // One glob: the run hook's `tool.*`, matched on Bash and the mod's tool (as in v0.29.8); none on classic.*.
-    expect(hooks.filter((hook) => hook.event === '*' || hook.event.startsWith('!') || hook.event.endsWith('*'))).toEqual([{ event: 'tool.*', matcher: RUN_MATCHER }])
+    // No glob, wildcard or negation at all (#4752): a glob puts the mod in the chain of every event it matches, so where
+    // Claude Code's guard sends an organization tool's tool.describe or tool.offer past the user tier, every session
+    // printed "plannotator: its tool.describe hook was skipped". Every hook names its event.
+    expect(hooks.filter((hook) => hook.event.includes('*') || hook.event.startsWith('!'))).toEqual([])
   })
 })
 
@@ -86,11 +88,12 @@ describe('tool.run registration', () => {
     expect(source).not.toMatch(/\bon\(\s*RUN_EVENT\b/)
   })
 
-  test('the companion: one hook, by name, as a string literal and a function literal', async () => {
+  test('the companion: one tool.run hook, by name, and its engine.create action, each as a string literal and a function literal', async () => {
     const source = await Bun.file(new URL('../../../hook-run/hooks/register.ts', import.meta.url)).text()
 
-    expect(source.match(/\bon\(/g)).toHaveLength(1)
+    expect(source.match(/\bon\(/g)).toHaveLength(2)
     expect(source.match(/\bon\(\s*'tool\.run'\s*,\s*\{[^}]*\}\s*,\s*async \(\$/g)).toHaveLength(1)
+    expect(source.match(/\bon\(\s*'engine\.create'\s*,\s*async \(\$/g)).toHaveLength(1)
     // Self-contained: the harness loads its `register` as an inline plugin, and the engine reads each file a module imports.
     expect(source).not.toMatch(/^\s*import\s/m)
   })

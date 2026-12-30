@@ -12,6 +12,7 @@
  * new archive line, as a Combine here does for its own (`combineArchiveAgain`).
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -47,7 +48,7 @@ export function combineArchiveSkip(store: InboxStore, messageId: string, body: R
   if (seen === null || thread.messages.some((message) => (store.messageCursor(message.id) ?? 0) > seen)) return "thread_moved_on";
   if (guard.cursor !== null && (store.unarchiveSeq(thread.thread_id) ?? 0) > guard.cursor) return "unarchived";
   for (const message of thread.messages) {
-    if (message.author.kind !== "agent") continue;
+    if (!isAgentAuthor(message.author)) continue;
     for (const q of store.questionsOf(message.id)) {
       if (q.state === "open" && !q.orphaned && !guard.questions.has(`${message.id}/${q.key}`)) return "open_question";
     }

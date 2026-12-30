@@ -38,7 +38,7 @@ function agent(id: string, state: InboxAgent['state'], extra: Partial<InboxAgent
 }
 
 function sections(byGroup: Partial<Record<InboxListGroupId, InboxListRow[]>>): InboxListSection[] {
-  const ids: InboxListGroupId[] = ['priority', 'stopped', 'holding', 'waiting', 'new', 'sent', 'quiet', 'snoozed'];
+  const ids: InboxListGroupId[] = ['stopped', 'holding', 'waiting', 'new', 'sent', 'quiet', 'snoozed'];
   return ids.map((id) => ({ id, label: id, threads: byGroup[id] ?? [] })) as InboxListSection[];
 }
 
@@ -90,23 +90,21 @@ describe('the order', () => {
     expect(layout.live.map((b) => b.open)).toEqual([true, false, false]);
   });
 
-  test("an agent's threads are newest first whatever their group: a newer Quiet above an older Priority or Stopped", () => {
+  test("an agent's threads are newest first whatever their group: a newer Quiet above an older Stopped", () => {
     const s = sections({
-      priority: [row('a-priority', 3, 'waiting', by('ses_a'))],
       stopped: [row('a-stopped', 2, 'stopped', by('ses_a'))],
       waiting: [row('a-wait-tie-b', 6, 'waiting', by('ses_a'))],
       quiet: [row('a-quiet', 8, 'quiet', by('ses_a')), row('a-quiet-tie-a', 6, 'quiet', by('ses_a'))],
       sent: [row('b-sent', 9, 'sent', by('ses_b'))],
     });
     const layout = agentsLayout(inputs(s, groups(agent('ses_a', 'waiting'), agent('ses_b', 'idle'))), null, { epoch: 1, keep: null });
-    // The agents keep the urgency order: ses_a (a Priority) above ses_b's newer Sent; ses_a starts open.
+    // The agents keep the urgency order: ses_a (a Stopped) above ses_b's newer Sent; ses_a starts open.
     expect(layout.live.map((b) => [b.agent.id, b.open])).toEqual([['ses_a', true], ['ses_b', false]]);
     // Each row keeps the group it is drawn in (its marks), only its place changes.
     expect(layout.live[0]!.rows.map((r) => [r.row.thread_id, r.drawn])).toEqual([
       ['a-quiet', 'quiet'],
       ['a-quiet-tie-a', 'quiet'],
       ['a-wait-tie-b', 'waiting'],
-      ['a-priority', 'priority'],
       ['a-stopped', 'stopped'],
     ]);
     // Ties keep one order whichever group lists them first.
@@ -186,14 +184,14 @@ describe('held order between two sorts', () => {
   test('rows of mixed groups hold their places between two sorts, then go newest first', () => {
     const mixed = (p: number, s: number) =>
       sections({
-        priority: [row('p', p, 'waiting', by('ses_a'))],
+        holding: [row('p', p, 'holding', by('ses_a'))],
         stopped: [row('s', s, 'stopped', by('ses_a'))],
         waiting: [row('w', 4, 'waiting', by('ses_a'))],
         quiet: [row('q', 5, 'quiet', by('ses_a')), row('b', 6, 'quiet', by('ses_b'))],
       });
     const one = agentsLayout(inputs(mixed(3, 2), live), null, { epoch: 1, keep: null });
     expect(one.live.map((b) => [b.agent.id, ids(b.rows)])).toEqual([['ses_a', ['q', 'w', 'p', 's']], ['ses_b', ['b']]]);
-    // The Priority and the Stopped thread get newer messages in their groups: nothing moves under the reader.
+    // The Holding and the Stopped thread get newer messages in their groups: nothing moves under the reader.
     const held = agentsLayout(inputs(mixed(9, 7), live), one.places, { epoch: 1, keep: null });
     expect(held.live.map((b) => [b.agent.id, ids(b.rows)])).toEqual([['ses_a', ['q', 'w', 'p', 's']], ['ses_b', ['b']]]);
     const settled = agentsLayout(inputs(mixed(9, 7), live), held.places, { epoch: 2, keep: null });

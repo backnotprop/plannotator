@@ -17,6 +17,8 @@ import {
 } from "./pr-github-account";
 import { checkAuth, fetchPR, getUser } from "./pr-provider";
 import type { PRRuntime } from "./pr-types";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const PERSONAL = { login: "tobey", token: "gho_personalTOKEN0001" };
 const WORK = { login: "tobey-work", token: "gho_workTOKEN0002" };

@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation, Block } from '../types';
 import type { AnnotationRestoreReport } from '../hooks/useAnnotationHighlighter';
 import type { CommentAskAIContext } from './CommentPopover';
+import { onCodeHighlightSwap } from '../utils/codeHighlight';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer and web-highlighter read the DOM at module scope; load lazily so this
@@ -156,6 +157,25 @@ async function comment(text: string): Promise<void> {
   await settle();
 }
 
+/**
+ * Resolves once the code document shows its syntax highlight. Its first paint
+ * is plain text; the tokens replace it when the grammar is attached, which is
+ * async on a cold start (the file's first test), and that swap wipes a
+ * selection made before it. The tests here are about where a comment lands,
+ * so they select in the highlighted document.
+ */
+async function highlighted(container: HTMLElement): Promise<void> {
+  const done = () => !!container.querySelector('[data-block-id="block-0"] code span');
+  if (done()) return;
+  await act(() => new Promise<void>((resolve) => {
+    const off = onCodeHighlightSwap(() => {
+      if (!done()) return;
+      off();
+      resolve();
+    });
+  }));
+}
+
 const codeOf = (container: HTMLElement): Element => {
   const code = container.querySelector('[data-block-id="block-0"] code');
   if (!code) throw new Error('code document did not render');
@@ -168,6 +188,7 @@ describe.if(hasDom)('Viewer: a whole-file code document names the commented copy
   test('a comment on the second `enabled: true` exports line 4, not line 2', async () => {
     const blocks = codeBlocks();
     const { container, added } = await mountViewer(blocks, YAML);
+    await highlighted(container);
     await selectAt(codeOf(container), YAML.lastIndexOf(QUOTE), QUOTE.length);
     await comment('Turn this one off.');
 
@@ -181,6 +202,7 @@ describe.if(hasDom)('Viewer: a whole-file code document names the commented copy
 
   test('Ask AI on the second copy names line 4', async () => {
     const { container, asked } = await mountViewer(codeBlocks(), YAML);
+    await highlighted(container);
     await selectAt(codeOf(container), YAML.lastIndexOf(QUOTE), QUOTE.length);
     await askAI('Why on?');
 
@@ -193,6 +215,7 @@ describe.if(hasDom)('Viewer: a whole-file code document names the commented copy
   test('the first copy still names line 2', async () => {
     const blocks = codeBlocks();
     const { container, added, asked } = await mountViewer(blocks, YAML);
+    await highlighted(container);
     await selectAt(codeOf(container), YAML.indexOf(QUOTE), QUOTE.length);
     await askAI('And this one?');
     expect(asked[0]!.lineStart).toBe(2);
@@ -201,6 +224,39 @@ describe.if(hasDom)('Viewer: a whole-file code document names the commented copy
     await comment('Keep this one.');
     expect(added).toHaveLength(1);
     expect(parserModule!.exportAnnotations(blocks, added)).toContain(`(line 2) Feedback on: "${QUOTE}"`);
+  });
+});
+
+// A fence in a document is labelled with its whole span, so the order of the
+// entries is all that says which copy a comment is on.
+describe.if(hasDom)('Viewer: comments in one fence reach the agent in the order of the code', () => {
+  const FENCED = `# Flags\n\n\`\`\`yaml\n${YAML}\`\`\`\n`;
+
+  async function secondCopyThenTheKeyAboveIt() {
+    const blocks = parserModule!.parseMarkdownToBlocks(FENCED);
+    const fence = blocks.find((block) => block.type === 'code')!;
+    const { container, added } = await mountViewer(blocks, FENCED);
+    const code = () => container.querySelector(`[data-block-id="${fence.id}"] code`)!;
+    await selectAt(code(), YAML.lastIndexOf(QUOTE), QUOTE.length);
+    await comment('Turn this one off.');
+    await selectAt(code(), YAML.indexOf('b:'), 2);
+    await comment('Rename this key.');
+    expect(added.map((ann) => ann.startOffset)).toEqual([YAML.lastIndexOf(QUOTE), YAML.indexOf('b:')]);
+    return { blocks, added };
+  }
+  const inCodeOrder = (text: string) => {
+    expect(text).toContain('Turn this one off.');
+    expect(text.indexOf('Rename this key.')).toBeLessThan(text.indexOf('Turn this one off.'));
+  };
+
+  test('plan review and annotate', async () => {
+    const { blocks, added } = await secondCopyThenTheKeyAboveIt();
+    inCodeOrder(parserModule!.exportAnnotations(blocks, added));
+  });
+
+  test('an Inbox file', async () => {
+    const { blocks, added } = await secondCopyThenTheKeyAboveIt();
+    inCodeOrder(parserModule!.exportLinkedDocAnnotations(new Map([['docs/flags.md', { annotations: added, globalAttachments: [], blocks }]])));
   });
 });
 

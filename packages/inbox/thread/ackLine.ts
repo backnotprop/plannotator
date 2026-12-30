@@ -2,7 +2,7 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { INBOX_AUTO_SEND_ACK_NOTES, wholeMinutes } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
-import { autoAfterText, deliveryLine, deliveryLinePlainText, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
+import { autoAfterText, deliveryLine, deliveryLinePlainText, savedText, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
 
 /** Where a 👍 Looks good is on its way to the agent (amended 2026-10-16: it is sent through). */
 export type AckPillState = 'pending' | 'queued' | 'sending' | 'saved' | 'delivered' | 'not-sent';
@@ -24,6 +24,7 @@ export function ackPillLine(
   time: (iso: string) => string = whenTime,
   connection?: RecipientConnection | null,
   now: number = Date.now(),
+  shipping = false,
 ): { state: AckPillState; text: string } {
   if (ack.delivered_at) {
     // Marked by the Inbox to go in by itself: say how it went in (into the running turn, or when it ended).
@@ -38,6 +39,8 @@ export function ackPillLine(
   // The window ended after the person replied, or the agent wrote again: it was not sent.
   if (ack.not_sent === 'replied') return { state: 'not-sent', text: 'not sent: you replied' };
   if (ack.not_sent === 'wrote_again') return { state: 'not-sent', text: `not sent: ${agent} wrote again` };
+  // A Ship it reaction from before `/ship` sent the instruction instead of its own words: "Shipping" only while the thread ships.
+  if (ack.not_sent === 'shipping') return { state: 'not-sent', text: shipping ? 'Shipping' : 'Ship it sent' };
   const you = `You, ${time(ack.at)} · `;
   if (ack.settled_seq == null) return { state: 'pending', text: `${you}goes to ${agent} in a few seconds` };
   // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read. An agy conversation
@@ -58,5 +61,5 @@ export function ackPillLine(
     // An agy conversation not linked yet: saved, with the command that links it inline (a one-line summary).
     return { state: line.state === 'sending' ? 'sending' : line.command ? 'saved' : 'queued', text: `${you}${deliveryLinePlainText(line)}` };
   }
-  return { state: 'saved', text: `${you}Saved for ${agent}. It sees it when it next reads this thread.` };
+  return { state: 'saved', text: `${you}${savedText(agent)}` };
 }

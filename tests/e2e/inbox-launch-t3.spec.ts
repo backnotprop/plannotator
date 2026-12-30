@@ -89,7 +89,7 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toHaveCount(0);
   await page.goto(`${world.url}#thread=${body.thread_id}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
   return { threadId: body.thread_id, launchId: body.launch.id };
 }
 

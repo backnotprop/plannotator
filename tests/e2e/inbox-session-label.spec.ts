@@ -36,6 +36,7 @@ import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { timesShown } from './picker-time-shown';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -381,8 +382,9 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     expect(by('ses-cjk').labelText).toBe('Pi · ai-collab');
     expect(by('ses-long').nameText).toBe(LONG);
     expect(by('ses-long').nameWhole).toBe(false);
-    // A long name in a list with labels is cut at the names' column (28ch), never as wide as itself, and every row keeps
-    // its check inside it: the labels' grid (later in inbox.css, the same weight) once won and took the name's width.
+    // The name wins (the owner, 2026-12-08: "I can't see the full names"): the names' column is no longer capped at 28ch;
+    // a name longer than the row is cut at the row, and every row keeps its check inside it (the labels' grid, later in
+    // inbox.css at the same weight, once won and pushed the checks out).
     const grid = await dialog.locator('[role="listbox"]').evaluate((list) => {
       const probe = list.ownerDocument.createElement('span');
       probe.style.cssText = 'position: absolute; width: 28ch; visibility: hidden';
@@ -394,23 +396,37 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
         both: list.hasAttribute('data-session-names') && list.hasAttribute('data-session-labels'),
         nameTrack: parseFloat(getComputedStyle(list).gridTemplateColumns.split(' ')[1]!),
         cap,
+        // The list's content width: the names' column stops at 60% of it, so one long name leaves the rest their room.
+        inner: list.clientWidth - parseFloat(getComputedStyle(list).paddingLeft) - parseFloat(getComputedStyle(list).paddingRight),
+        // 8ch in the list's font: with 18% of the content width, the folder column's floor (inbox.css, min(8ch, 18%)).
+        ch8: (() => {
+          const probe = list.ownerDocument.createElement('span');
+          probe.style.cssText = 'position: absolute; width: 8ch; visibility: hidden';
+          list.append(probe);
+          const width = probe.getBoundingClientRect().width;
+          probe.remove();
+          return width;
+        })(),
         checksIn: rows.every((row) => row.querySelector('.ib-cp-check')!.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5),
-        // The time is never what gives way to a long name.
-        timesCut: rows.filter((row) => {
-          const time = row.querySelector<HTMLElement>('.ib-cp-os');
-          return !!time && time.scrollWidth > time.clientWidth;
-        }).length,
       };
     });
     expect(grid.both).toBe(true);
-    expect(grid.nameTrack).toBeLessThanOrEqual(grid.cap + 0.5);
+    expect(grid.nameTrack).toBeGreaterThan(grid.cap + 0.5);
+    expect(grid.nameTrack).toBeLessThanOrEqual(grid.inner * 0.6 + 0.5);
     expect(grid.checksIn).toBe(true);
-    expect(grid.timesCut).toBe(0);
+    // The time is never what gives way to a long name: every row's time whole in its box (one wrapped out of its
+    // one-line box is hidden, which a scrollWidth check never sees).
+    const times = await timesShown(options(dialog));
+    for (const [session, time] of Object.entries(times)) expect(time, `${session}: its time whole`).toBe('whole');
     expect(by('ses-plain-1').named).toBe(false);
     expect(by('ses-plain-1').nameText).toBe('Claude Code');
     expect(by('ses-plain-1').labelText).toBe('ai-collab');
     expect(by('ses-plain-2').labelText).toBe('ai-collab');
-    expect(by('ses-plain-1').folderWidth).toBeGreaterThan(70);
+    // A plain row keeps its folder beside the long name: never under the column's floor, min(8ch, 18%) of the list's
+    // content width (at 1440 px, 8ch of the list's font: it is the smaller of the two in this 680 px dialog).
+    const folderFloor = Math.min(grid.ch8, grid.inner * 0.18);
+    expect(folderFloor).toBeGreaterThan(40);
+    for (const plain of ['ses-plain-1', 'ses-plain-2']) expect(by(plain).folderWidth, `${plain}: its folder kept`).toBeGreaterThanOrEqual(folderFloor - 0.5);
 
     // The cut name's whole text is a tooltip; one that fits has none.
     await dialog.locator('[data-compose-session="ses-long"] .ib-cp-oa').hover();
@@ -566,47 +582,32 @@ test('a label that changes or clears reaches an open picker and To; 60 CJK chara
   }
 });
 
-test("the Board's New card shares the picker: its rows show labels, a pick works, and nothing overflows", async ({ browser }: { browser: Browser }) => {
-  for (const width of [1440, 390]) {
-    const phone = width < 768;
-    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone ? { isMobile: true, hasTouch: true } : {}), colorScheme: 'dark' });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    try {
-      await page.goto(`${world.url}#board`);
-      await page.locator('[data-board-new]').first().click();
-      const dialog = page.locator('dialog:has([data-new-card-title])');
-      await expect(dialog).toBeVisible();
-      await dialog.locator('[data-new-card-mode="send"]').click();
-      const to = dialog.locator('[data-compose-to]');
-      await expect(to).toHaveAttribute('data-compose-to', /.+/, { timeout: 20_000 });
-      await expect(to).toHaveAttribute('aria-label', 'To: choose an agent', { timeout: 20_000 });
-      // Choosing Send opens the picker once the live sessions are known; before that it stays shut.
-      if ((await to.getAttribute('aria-expanded')) !== 'true') await to.click();
-      await expect(options(dialog)).toHaveCount(SESSIONS.length, { timeout: 20_000 });
-      await expect(dialog.locator('[data-compose-session="ses-login"]')).toContainText('Fix login redirect', { timeout: 12_000 });
-      expectCleanRows(await rowFacts(dialog), width);
-      await shot(page, `board-new-card-${width}`);
-      await dialog.locator('[data-compose-session="ses-long"]').click();
-      await expect(dialog.locator('[data-compose-picker]')).toHaveCount(0);
-      await expect(to).toHaveAttribute('data-compose-to', 'ses-long');
-      await expect(to).toContainText('ai-collab');
-      if (phone) {
-        await expect(to).toContainText('Claude Code');
-        await expect(to).toHaveAttribute('aria-label', `To: Claude Code, ${LONG}, in ai-collab. Change`);
-        await expect(to.locator('[data-compose-detail]')).toContainText(LONG);
-      } else {
-        // A computer's New card names it first, as its own list does and as New message's To does.
-        await expect(to.locator('[data-compose-to-name]')).toHaveText(LONG);
-        await expect(to.locator('[data-compose-detail]')).toHaveText('· ai-collab');
-        await expect(to).toHaveAttribute('aria-label', `To: ${LONG}, Claude Code in ai-collab. Change`);
-      }
-      await shot(page, `board-new-card-to-${width}`);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
+test("the Board's New card shares the picker: its rows show labels, a pick gives the card, and nothing overflows", async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${world.url}#board`);
+    await page.locator('[data-board-new]').first().click();
+    const dialog = page.locator('dialog:has([data-new-card-title])');
+    await dialog.locator('[data-new-card-title]').fill('Sort by customer');
+    await dialog.locator('[data-card-give]').click();
+    await expect(options(dialog)).toHaveCount(SESSIONS.length, { timeout: 20_000 });
+    await expect(dialog.locator('[data-compose-session="ses-login"]')).toContainText('Fix login redirect', { timeout: 12_000 });
+    const box = (await dialog.locator('.ib-give').boundingBox())!;
+    for (const row of await options(dialog).all()) {
+      const at = (await row.boundingBox())!;
+      expect(at.height).toBeLessThan(40);
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
     }
+    await shot(page, 'board-new-card');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await dialog.locator('[data-compose-session="ses-long"]').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.ib-bcard', { hasText: 'Sort by customer' })).toContainText('Not picked up yet');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
   }
 });

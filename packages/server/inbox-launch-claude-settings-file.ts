@@ -48,9 +48,12 @@ export function mergeClaudeLaunchSettings(person: Record<string, unknown>, ours:
   const own = (key: string) => (isRecord(ours[key]) ? (ours[key] as Record<string, unknown>) : {});
   if ("env" in ours) merged.env = { ...theirs("env"), ...own("env") };
   if ("permissions" in ours) {
-    const list = (from: Record<string, unknown>) => (Array.isArray(from.allow) ? (from.allow as unknown[]) : []);
-    const allow = [...new Set([...list(theirs("permissions")), ...list(own("permissions"))])];
-    merged.permissions = { ...theirs("permissions"), ...own("permissions"), allow };
+    const both = (key: string) => {
+      const list = (from: Record<string, unknown>) => (Array.isArray(from[key]) ? (from[key] as unknown[]) : []);
+      return [...new Set([...list(theirs("permissions")), ...list(own("permissions"))])];
+    };
+    const folders = both("additionalDirectories");
+    merged.permissions = { ...theirs("permissions"), ...own("permissions"), allow: both("allow"), ...(folders.length > 0 ? { additionalDirectories: folders } : {}) };
   }
   if ("hooks" in ours) {
     const hooks: Record<string, unknown> = { ...theirs("hooks") };

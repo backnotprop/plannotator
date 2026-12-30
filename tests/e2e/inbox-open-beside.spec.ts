@@ -162,8 +162,8 @@ const sidebar = (page: Page) => page.locator('.pn-inbox .ib-sb');
 /**
  * A window where the list and two panes fit only with the docked sidebar folded, with a wide margin both ways
  * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1196 px): 1330 less the
- * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px left gutter and two
- * 6 px gaps 1440 does not fold: 1208 px beside the sidebar is 12 px more than the two panes need.)
+ * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px left gutter and the
+ * panes flush, 1440 does not fold: 1208 px beside the sidebar is 24 px more than the two panes need.)
  */
 const FOLDS_FOR_TWO = 1330;
 
@@ -209,7 +209,7 @@ test('a window where the list and two threads cannot fit even with the sidebar f
   await expect(page).toHaveURL(new RegExp(`#thread=${b}`));
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('No room for another pane');
-  await expect(toast).toContainText('“Refund retries capped (narrow)” stepped aside');
+  await expect(toast).toContainText('Refund retries capped (narrow) stepped aside');
   // Undo closes the new pane: A is back, alone, and the address names it.
   await toast.locator('[data-toast-undo]').click();
   await expect(pane(page, a)).toBeVisible();
@@ -246,6 +246,11 @@ test('a row dragged onto a pane opens there; a pane dragged by its header moves;
   await expect.poll(async () => (await pane(page, b).boundingBox())!.y).toBeGreaterThan(aNow.y + 100);
   // The pane's ⋯ menu: Move pane up puts it back over A; the layout comes back after a reload; Close pane closes it.
   await pane(page, b).locator('[data-thread-more]').click();
+  // The lower pane has less room above it than the menu is tall: every item can still be reached.
+  const menu = page.locator('[data-thread-menu]');
+  expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await menu.locator('[role="menuitem"]').last().scrollIntoViewIfNeeded();
+  await expect(menu.locator('[role="menuitem"]').last()).toBeInViewport({ ratio: 1 });
   await page.locator('[data-pane-move="top"]').click();
   // Both read on every try: A's place read once, before the move lands, is the top B moves to.
   await expect.poll(async () => (await pane(page, b).boundingBox())!.y < (await pane(page, a).boundingBox())!.y).toBe(true);
@@ -258,7 +263,7 @@ test('a row dragged onto a pane opens there; a pane dragged by its header moves;
   await expect(page.locator('.ib-layout > .pierre-layout-separator')).toHaveCount(0);
 });
 
-test('with the switch on and no thread open, the list alone runs to the window edge with square right corners; beside a thread it keeps its own', async ({ page }) => {
+test('with the switch on and no thread open, the list alone runs to the edge of the panel; beside a thread it sits flush, and the panel alone is round', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const corners = (selector: string) =>
     page.locator(selector).first().evaluate((el) => {
@@ -272,14 +277,16 @@ test('with the switch on and no thread open, the list alone runs to the window e
   await page.goto(on.url);
   await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-main > .ib-panehost:last-child > .ib-panedock:empty')).toHaveCount(1);
-  const alone = await corners('.ib-listcol');
-  expect(alone.tl).not.toBe('0px');
-  expect(alone).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
+  // One panel, 8 px in from the window. Its round edge is drawn over it and takes no click; what stands in it is square.
+  const edge = () => page.locator('.ib-main').evaluate((el) => { const s = getComputedStyle(el, '::after'); return [s.borderTopLeftRadius, s.borderBottomRightRadius, s.pointerEvents, Math.round(el.getBoundingClientRect().right)]; });
+  expect(await edge()).toEqual(['10px', '10px', 'none', 1432]);
+  expect(await corners('.ib-listcol')).toEqual({ tl: '0px', tr: '0px', br: '0px', right: 1432 });
   expect((await corners('.ib-listcol > .ib-lbody')).br).toBe('0px');
-  // A thread open: it is the pane at the edge, and the list's right corners are round again.
+  // A thread open: it is the pane at the edge; the list sits flush against it.
   await openThread(page, on, a);
-  expect((await corners('.ib-listcol')).tr).toBe(alone.tl);
-  expect(await corners('.ib-layout > [data-layout-pane]')).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
+  expect(await edge()).toEqual(['10px', '10px', 'none', 1432]);
+  expect(await corners('.ib-listcol')).toMatchObject({ tl: '0px', tr: '0px' });
+  expect(await corners('.ib-layout > [data-layout-pane]')).toMatchObject({ tr: '0px', br: '0px', right: 1432 });
 });
 
 test('with the switch off there is no Open to the side; the Settings switch turns it on without a reload', async ({ page }) => {

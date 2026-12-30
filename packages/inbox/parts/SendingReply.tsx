@@ -9,11 +9,11 @@ import { Icon } from '../icons';
 import { outboxLine } from '../machines';
 
 export function SendingReply({ sends, held, machine }: { sends: readonly SendDrawn[]; held: readonly OutboxView[]; machine: Pick<MachineView, 'name' | 'state'> | null }) {
-  const shown = sends.filter((send) => !held.some((entry) => entry.words?.trim() === send.words && outboxLine(entry, machine) !== null));
+  const shown = sends.filter((send) => send.failed || (send.words.trim() !== '' && !held.some((entry) => (entry.key === send.key || entry.words?.trim() === send.words.trim()) && outboxLine(entry, machine) !== null)));
   return (
     <>
       {shown.map((send) => (
-        <article key={send.key} className="ib-message" data-author="person" data-message-article={send.key} data-sending="">
+        <article key={send.key} className="ib-message" data-author="person" data-message-article={send.key} data-sending={send.failed ? undefined : ''}>
           <div className="ib-fline ib-is-open">
             <span className="ib-mk ib-big" aria-hidden="true">
               <Icon name="reply" />
@@ -24,15 +24,27 @@ export function SendingReply({ sends, held, machine }: { sends: readonly SendDra
             <p className="ib-held-words" dir="auto">
               {send.words}
             </p>
-            <div className="ib-delivered" data-delivery="queued">
+            {send.failed ? <FailedReply failure={send.failed} /> : <div className="ib-delivered" data-delivery="queued">
               <span className="ib-dl-main">
                 <Icon name="send" size={14} />
                 <span className="ib-dl-text">Sending…</span>
               </span>
-            </div>
+            </div>}
           </div>
         </article>
       ))}
     </>
+  );
+}
+
+export function FailedReply({ failure }: { failure: NonNullable<SendDrawn['failed']> }) {
+  return (
+    <div className="ib-delivered" data-send-failed="" role="alert">
+      <span>{failure.line}</span>
+      <span className="ib-dl-acts">
+        <button type="button" className="ib-sendnow" onClick={failure.retry}>Try again</button>
+        <button type="button" className="ib-mut" onClick={failure.dismiss}>Dismiss</button>
+      </span>
+    </div>
   );
 }

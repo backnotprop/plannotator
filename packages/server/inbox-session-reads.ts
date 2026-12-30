@@ -32,6 +32,7 @@
  * did not need: the cheap side to err on.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -76,7 +77,7 @@ const later = (a: number | null, b: number | null): number | null => (a === null
 function lastRead(store: InboxStore, session: string, messages: readonly InboxMessage[], threadId: string): number | null {
   let last = readsByStore.get(store)?.get(keyOf(session, threadId)) ?? null;
   for (const message of messages) {
-    if (message.author.kind !== "person") continue;
+    if (!isPersonAuthor(message.author)) continue;
     if (message.delivery?.session === session) last = later(last, msOf(message.delivery.at));
     for (const tag of message.tags ?? []) if (tag.session === session && tag.delivery) last = later(last, msOf(tag.delivery.at));
   }
@@ -115,7 +116,7 @@ export function staleThreadOf(store: InboxStore, messageId: string, session: str
   const read = lastRead(store, who, messages, threadId);
   let wrote: number | null = null;
   for (const other of messages) {
-    if (other.id === message.id || other.author.kind !== "agent" || other.author.session !== who) continue;
+    if (other.id === message.id || !isAgentAuthor(other.author) || other.author.session !== who) continue;
     wrote = later(wrote, msOf(other.created_at));
   }
   const contact = later(read, wrote);

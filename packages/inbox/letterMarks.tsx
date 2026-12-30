@@ -16,6 +16,7 @@
  * - Agent icons off (`hideAgents`) also takes the agent mark off the row's hover card (InboxList.tsx `RowMark`).
  */
 import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { projectNameParts } from '@plannotator/core/inbox-project-labels';
 import { lookMarks, useListLook, type ListLook, type MarksChoice, type MarksWhat } from './listLook';
 import { glyphOf, type GlyphArt } from './projectGlyphs';
 import { useProjectFaceArt, type ProjectFaceArt } from './projectFaceArt';
@@ -132,7 +133,7 @@ export function markLetters(name: string): Letters {
 
 /**
  * The letters of an agent's project tile (approval "inbox-generated-agent-icons", agents/projectFace.tsx), from the
- * project's label as the window names it, "api · work" read as "api". Words: an npm scope dropped, camel humps split,
+ * project's label as the window names it, "work/api" read as "api". Words: an npm scope dropped, camel humps split,
  * anything not a letter, digit or mark between them. Two or more words: the first letter of the first and of the last;
  * one word: its first letter and its first digit, else its last letter. By grapheme, one glyph for the scripts
  * `markLetters` draws alone, an emoji only when there are no letters, and `none` (empty text) with neither: the tile
@@ -140,10 +141,8 @@ export function markLetters(name: string): Letters {
  */
 export function projectLetters(label: string): Letters {
   const clean = label.normalize('NFC').trim().replace(/\s+/g, ' ');
-  const at = clean.indexOf(' · ');
-  const base = at < 0 ? clean : clean.slice(0, at);
+  const base = projectNameParts(clean).own;
   const split = base
-    .replace(/^@[^/\s]+\//, '')
     .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
     .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2');
   const words = split
@@ -248,12 +247,13 @@ export function projectIconOf(projectId: string): { hue: number; glyph: GlyphArt
  * `moving`: the sidebar's, where a picture an agent animated moves (as an agent's does there); everywhere else, and
  * under reduced motion, its still.
  */
-export function ProjectMark({ projectId, name, size, solid = false, className, moving = false }: { projectId: string; name: string; size: MarkSize; solid?: boolean; className?: string; moving?: boolean }) {
+export function ProjectMark({ projectId, name: shown, size, solid = false, className, moving = false }: { projectId: string; name: string; size: MarkSize; solid?: boolean; className?: string; moving?: boolean }) {
   const { marks, pictures } = useRowMarks();
   useKnownProjects();
+  const { own, rest } = projectNameParts(shown);
   const icon = projectIconOf(projectId);
   const face = useProjectFaceArt(projectId, icon?.face ?? null, moving);
-  return <LetterMark name={name} seed={projectId} size={size} solid={solid} className={className} picture={pictures && !face ? projectPictureUrl(projectId, marks) : null} hue={icon?.hue} glyph={icon?.glyph} face={face} />;
+  return <LetterMark name={own + rest} seed={projectId} size={size} solid={solid} className={className} picture={pictures && !face ? projectPictureUrl(projectId, marks) : null} hue={icon?.hue} glyph={icon?.glyph} face={face} />;
 }
 
 /** The colour alone (style "Dot"): an 8 px dot in the thread's hue. */

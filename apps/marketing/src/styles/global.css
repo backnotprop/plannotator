@@ -990,6 +990,7 @@
 }
 
 .plan-demo-terminal,
+.code-demo-terminal,
 .plan-demo-image {
   transition: opacity 0.5s ease, transform 0.5s ease;
 }
@@ -1008,7 +1009,8 @@
   transform: scale(1);
 }
 
-.plan-demo-terminal.plan-demo-faded {
+.plan-demo-terminal.plan-demo-faded,
+.code-demo-terminal.plan-demo-faded {
   opacity: 0;
   pointer-events: none;
   transform: scale(0.98);

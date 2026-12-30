@@ -22,9 +22,9 @@ import type { AttachmentStep } from './stepping';
 export interface OptionSetChoice {
   /** The choice's label, the answer ("Gmail-style ⋯"). */
   label: string;
-  /** "A", "B", …: its place among the question's choices. */
+  /** "A", "B", …: the author's own, or its place among the choices; '' for one without a letter beside lettered ones. */
   letter: string;
-  /** The label already starts with its letter ("B · Total pinned"): the caption draws no letter chip of its own. */
+  /** The question has letters of its own ("B · Total pinned"): the caption draws no letter chip. */
   lettered: boolean;
   recommended: boolean;
   /** Its place among the question's choices (a picture tile's index), choices without a picture counted. */
@@ -77,10 +77,9 @@ export function choiceLetter(index: number): string {
 /** A label's leading single capital as a token: "C · x", "C: x", "C) x", "B. Total", "A — x", "A - x", "C". Not "X-axis", "U.S.", "A.I.", "A great idea". */
 const LEADING_LETTER = /^\s*([A-Z])(?=\s*(?:[·:)]|[.\-–—](?=\s|$))|\s*$)/;
 
-/** The letter a label leads with, when it is one of the first `count` letters (so "I. Intro" on 3 choices has none); null otherwise. */
-export function labelOwnLetter(label: string, count = 26): string | null {
-  const letter = LEADING_LETTER.exec(label)?.[1] ?? null;
-  return letter !== null && letter.charCodeAt(0) - 65 < count ? letter : null;
+/** The letter a label leads with, or null. */
+export function labelOwnLetter(label: string): string | null {
+  return LEADING_LETTER.exec(label)?.[1] ?? null;
 }
 
 /** Whether a label already starts with the given letter as a token ("B · Total pinned", "B) Tabs", "B"). */
@@ -89,23 +88,19 @@ export function labelHasLetter(label: string, letter: string): boolean {
 }
 
 /**
- * Each choice's letter, given every label of the question in order. A label
- * that leads with a letter keeps it wherever the author put it ("C", "A", "B"
- * out of order); an unlabeled choice takes its position's letter. When the
- * letters would not be unique (two labels both "A", or an unlabeled choice
- * whose position letter another label owns), the whole question falls back to
- * positions, so a caption never names two choices alike.
+ * Each choice's letter, given every label of the question in order. Once the author lettered one label, every label
+ * stands as it is (`lettered`): "Today" beside "A · One line" gets no letter ('' here), and A stays A. Only a question
+ * without any gets its positions' letters.
  */
 export function choiceLetters(labels: readonly string[]): { letter: string; lettered: boolean }[] {
-  const own = labels.map((label) => labelOwnLetter(label, labels.length));
-  const letters = own.map((l, i) => l ?? choiceLetter(i));
-  if (new Set(letters).size === letters.length) return letters.map((letter, i) => ({ letter, lettered: own[i] !== null }));
-  return labels.map((label, i) => ({ letter: choiceLetter(i), lettered: labelHasLetter(label, choiceLetter(i)) }));
+  const own = labels.map(labelOwnLetter);
+  const lettered = own.some((letter) => letter !== null);
+  return own.map((letter, i) => ({ letter: lettered ? letter ?? '' : choiceLetter(i), lettered }));
 }
 
 /**
  * A picture choice's name in a viewer: "B · Quiet hover menu" (the label as it
- * is when it leads with its letter). `labels`: every label of the question, so
+ * is when the question has letters of its own). `labels`: every label of the question, so
  * the name agrees with the caption.
  */
 export function choiceName(label: string, index: number, labels: readonly string[]): string {
@@ -185,8 +180,24 @@ export const FIRST_OPTION_NOTE = 'First option';
 export function optionAnnouncement(set: OptionSet, index: number, otherFiles?: number): string {
   const choice = set.choices[index];
   if (!choice) return '';
-  const said = `Option ${choice.letter} of ${set.choices.length}: ${choice.label}${choice.recommended ? ', recommended' : ''}`;
+  const said = `Option ${choice.letter || index + 1} of ${set.choices.length}: ${choice.label}${choice.recommended ? ', recommended' : ''}`;
   if (otherFiles === undefined || index !== set.steps.length - 1) return said;
   if (otherFiles === 0) return `${said}. ${LAST_OPTION_NOTE}`;
   return `${said}. ${LAST_OPTION_NOTE}. ${otherFiles} other ${otherFiles === 1 ? 'file' : 'files'} under the ${index + 1}/${set.steps.length} button`;
+}
+
+/**
+ * The `set=` of a waiting question whose choice shows this captured picture, on that choice; null when none does. Where
+ * no thread's steps are at hand (a passed-up card, Decide): the viewer's thread still checks it is a set.
+ */
+export function choiceSetOfPicture(messages: readonly InboxMessageWire[], attachmentId: string): string | null {
+  for (const message of messages) {
+    const ref = message.inline_images?.find((image) => image.id === attachmentId)?.ref;
+    if (!ref) continue;
+    for (const question of message.questions ?? []) {
+      const choice = inboxQuestionWaitsOnPerson(question) ? question.choices.findIndex((c) => c.image?.src === ref) : -1;
+      if (choice >= 0) return `${optionSetId(message.id, question.key)}@${choice}`;
+    }
+  }
+  return null;
 }

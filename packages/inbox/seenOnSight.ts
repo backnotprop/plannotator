@@ -18,11 +18,13 @@
 
 import { useEffect, useRef } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isPersonLook } from './folding';
+import { shownFeed } from './coordinator/floatingFoot';
+import { personLookSeq } from './folding';
 import { pageInFront } from './sound';
 import { usePaneScope } from './panes/scope';
 /** The opening look says whether the person chose the thread (recentActs.ts, for Recent activity). */
 export { personOpened } from './recentActs';
+export { loadLook } from './loadLook';
 
 /** How long the first lines must stay on screen. */
 export const SEEN_DWELL_MS = 1000;
@@ -110,8 +112,7 @@ export function latestAgentSeq(thread: { messages: readonly InboxMessageWire[] }
  */
 export function unseenArrivals(messages: readonly InboxMessageWire[], through: number | null): InboxMessageWire[] {
   if (through === null) return [];
-  let floor = through;
-  for (const message of messages) if (isPersonLook(message) && typeof message.seq === 'number') floor = Math.max(floor, message.seq);
+  const floor = Math.max(through, personLookSeq(messages));
   return messages.filter((m) => m.author.kind === 'agent' && typeof m.seq === 'number' && m.seq > floor);
 }
 
@@ -133,6 +134,26 @@ export function lookThrough(arrivals: readonly InboxMessageWire[], seen: Readonl
 /** Scrolled to within AT_END_PX of the bottom. */
 export function atEnd(body: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean {
   return body.scrollHeight - body.scrollTop - body.clientHeight <= AT_END_PX;
+}
+
+/** Where the thread's messages end in its content, or null with none drawn. What stands under them (a working line) is not theirs. */
+function messagesEnd(body: HTMLElement): number | null {
+  const articles = body.querySelectorAll('[data-message-article]');
+  const last = articles[articles.length - 1];
+  return last ? last.getBoundingClientRect().bottom - body.getBoundingClientRect().top + body.scrollTop : null;
+}
+
+/** Where the messages end while the person is at the end, or null further up. Read on a scroll. */
+export const endHere = (body: HTMLElement): number | null => (atEnd(body) ? messagesEnd(body) : null);
+
+/**
+ * The person last scrolled to the end (`end`) and is still there. Messages that grew since with no scroll (Expand all,
+ * one opened, a picture, a narrower window) put the end out of view: the place they read stays. A shorter view (the
+ * reply box, a keyboard) moves no message. Read before an arrival is drawn, whose own drawing can move those above it.
+ */
+export function stillAtEnd(body: HTMLElement | null, end: number | null): boolean {
+  const now = body && end !== null ? messagesEnd(body) : null;
+  return now !== null && (now <= end! + AT_END_PX || now <= body!.scrollTop + body!.clientHeight + AT_END_PX);
 }
 
 /**
@@ -189,7 +210,7 @@ export function measureFirstLines(article: HTMLElement): FirstLines {
  * them is not). Where the browser cannot tell (no `elementFromPoint`), the
  * other checks decide alone.
  */
-function onTop(article: HTMLElement, lines: Span, view: DOMRect): boolean {
+export function onTop(article: HTMLElement, lines: Span, view: { left: number; right: number }): boolean {
   if (typeof document.elementFromPoint !== 'function') return true;
   return samplePoints(lines, article.getBoundingClientRect(), view).every(({ x, y }) => {
     const hit = document.elementFromPoint(x, y);
@@ -198,6 +219,8 @@ function onTop(article: HTMLElement, lines: Span, view: DOMRect): boolean {
 }
 
 export interface SeenOnSightOptions {
+  /** The pane already indexes ordinary articles for the new-message pill. Special cards may have no ref. */
+  element?: (id: string) => HTMLElement | null;
   /** The thread's scrolling body (the view). */
   bodyRef: React.RefObject<HTMLElement | null>;
   /** The messages to watch: arrivals not yet seen, and not folded (a folded message is not on screen). */
@@ -217,7 +240,7 @@ export interface SeenOnSightOptions {
  * away, the tab hidden, the window behind, a cover, another pane made active)
  * restarts that message's dwell.
  */
-export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSeen }: SeenOnSightOptions): void {
+export function useSeenOnSight({ bodyRef, element, candidates, covered: cover, pill, onSeen }: SeenOnSightOptions): void {
   // Read on every render, before the `||`: a skipped read would change the hooks' order whenever a cover comes or goes.
   const paneActive = usePaneScope().active;
   const covered = cover || !paneActive;
@@ -251,16 +274,16 @@ export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSe
     }
     const body = bodyRef.current;
     if (!body || candidates.length === 0) return;
-    const articleOf = (id: string) => body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`);
+    const articleOf = (id: string) => element?.(id) ?? body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`);
     const showing = (id: string): boolean => {
       // The cheap checks first: a window behind (or a hidden tab) reads nothing of the page.
-      if (state.current.covered || !pageInFront() || dialogOpen()) return false;
+      if (state.current.covered || !pageInFront()) return false;
       const article = articleOf(id);
       if (!article) return false;
-      const view = body.getBoundingClientRect();
+      const view = shownFeed(body);
       const band = state.current.pill ? PILL_BAND_PX : 0;
       const lines = requiredLines(measureFirstLines(article), view, band);
-      return firstLinesInView(lines, view, band) && onTop(article, lines, view);
+      return firstLinesInView(lines, view, band) && !dialogOpen() && onTop(article, lines, view);
     };
     const evaluate = () => {
       // Nothing is seen behind another window or in a hidden tab: every dwell stops, and no message is measured.
@@ -330,5 +353,5 @@ export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSe
     };
     // The candidates by their ids (a new list each render).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bodyRef, key]);
+  }, [bodyRef, element, key]);
 }

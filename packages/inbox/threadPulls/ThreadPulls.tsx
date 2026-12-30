@@ -3,12 +3,12 @@
  * look: `.product/approved/inbox-pr-binding/approval.md`, round 2's pictures).
  *
  * - The row's mark (`RowPullsMark`): the state icon of the PR still in play,
- *   at the right end of the row; several PRs put a grey count over the
- *   icon's top-right corner. Inside the row's button, so it opens its card on
+ *   at the right end of the row, never a number: its words and card say how
+ *   many. Inside the row's button, so it opens its card on
  *   a pointer's hover only; keyboard users hear the state in the row's name,
  *   and reach the card from the thread's button.
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
- *   the same icon and count, at the shapes icon's size. Hover or a click
+ *   the same icon, the count of PRs after it (several only), at the shapes icon's size. Hover or a click
  *   opens the card; a click keeps it open.
  * - The card (`PullsCard`): one PR is the existing hover card (RefCardView) as a
  *   recap, its comment count in its numbers; several are a list in the same
@@ -34,6 +34,7 @@ import { createPortal } from 'react-dom';
 import type { InboxThreadPullsAnswer, InboxThreadPullsSummary, InboxThreadPullWire } from '@plannotator/core/inbox-types';
 import { forgePullRefShort, parseForgeRefUrl, type ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { CopyLinkButton } from '@plannotator/ui/components/CopyLinkButton';
 import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS, RefCardView } from '@plannotator/ui/components/RefHoverCard';
 import { forgetRefCard, loadRefCard } from '@plannotator/ui/utils/refCard';
 import { cardProblem } from '@plannotator/core/problem-words';
@@ -43,6 +44,7 @@ import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
+import { formatCount } from '../format';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
@@ -50,19 +52,21 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { heardPullCard, useShownWithLive } from './liveState';
 import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
 import { Tip } from '../components/Tip';
+import { selectableLink } from '../selectableLink';
 
 const WIDTH = 400;
 const EDGE = 12;
 const GAP = 6;
 
-const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+export const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. */
-export function PullsMarkIcon({ summary, size }: { summary: InboxThreadPullsSummary; size: number }) {
+/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button carries the count as a number after it). */
+export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
+  const counted = badge && summary.count > 1;
   return (
-    <span className="ib-prc ib-cnt-host" data-pr-count={summary.count > 1 ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
+    <span className={counted ? 'ib-prc ib-cnt-host' : 'ib-prc'} data-pr-count={counted ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
       <RefMarkIcon kind="pr" state={summary.headline.state} size={size} />
-      {summary.count > 1 && <CountBadge count={summary.count} />}
+      {counted && <CountBadge count={summary.count} />}
     </span>
   );
 }
@@ -210,7 +214,7 @@ function usePopover() {
 }
 
 /** The floating card (or the sheet), beside its anchor: below and right-aligned, above when there is no room. */
-function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
+export function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const id = useId();
@@ -372,11 +376,11 @@ function shortOf(pull: InboxThreadPullWire): string {
 }
 
 /**
- * Decisions post on GitHub and GitLab PRs only: the server refuses a Bitbucket one (`forge_unsupported`), so no Post
- * decisions button or menu row is offered for it.
+ * Decisions post on GitHub and GitLab PRs only: the server refuses a Bitbucket or Forgejo one (`forge_unsupported`), so
+ * no Post decisions button or menu row is offered for it.
  */
 export function canPostDecisionsOn(pull: Pick<InboxThreadPullWire, 'platform'>): boolean {
-  return pull.platform !== 'bitbucket';
+  return pull.platform === 'github' || pull.platform === 'gitlab';
 }
 
 /**
@@ -432,7 +436,7 @@ function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWir
   );
   return (
     <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
-      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer">
+      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer" {...selectableLink}>
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
         </span>
@@ -452,7 +456,10 @@ function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWir
           </span>
         </span>
       </a>
-      {removeButton}
+      <span className="ib-prpop-acts">
+        <CopyLinkButton url={pull.url} of={shortOf(pull)} className="ib-prpop-rm" />
+        {removeButton}
+      </span>
       {link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />}
     </li>
   );
@@ -778,7 +785,7 @@ export function PullsCard({
 }
 
 /**
- * The row's mark: the state icon at the row's right end, the count over its corner for several. A pointer's hover
+ * The row's mark: the state icon alone at the row's right end; its words and its card say how many. A pointer's hover
  * opens the card after the hover card's delay; on a touch screen a tap opens the sheet instead of the thread.
  */
 export function RowPullsMark({ threadId, summary }: { threadId: string; summary: InboxThreadPullsSummary | undefined }) {
@@ -809,7 +816,7 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
       >
         <span className="ib-sr">{words}</span>
         <span aria-hidden="true">
-          <PullsMarkIcon summary={shown} size={14} />
+          <PullsMarkIcon summary={shown} size={14} badge={false} />
         </span>
       </span>
       {open && (
@@ -822,8 +829,8 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
 }
 
 /**
- * The thread's button, left of the artifacts icon: the state icon only (no number), the count over its corner for
- * several. Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
+ * The thread's button, left of the artifacts icon: the state icon with the count after it (several PRs only; its name
+ * and card say how many too). Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
  * menu asked to add a PR, so the button shows with none and its card opens on the Add field. `review` (Code review
  * on): each open PR's "Open review thread"; following one closes the card.
  */
@@ -859,7 +866,7 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
       <button
         ref={button}
         type="button"
-        className="ib-iconbtn ib-prbtn"
+        className="ib-iconbtn ib-artbtn ib-prbtn"
         aria-label={words}
         aria-haspopup="dialog"
         aria-expanded={!!open}
@@ -872,7 +879,12 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
           setOpen((now) => (now?.pinned ? null : { anchor, sheet: isPhone(), pinned: true }));
         }}
       >
-        {shown ? <PullsMarkIcon summary={shown} size={17} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown ? <PullsMarkIcon summary={shown} size={17} badge={false} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown && shown.count > 1 && (
+          <span className="ib-artbtn-n" aria-hidden="true">
+            {formatCount(shown.count)}
+          </span>
+        )}
       </button>
       {open && (
         <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover}>

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -103,7 +104,9 @@ test('the agent replaces the questions of the thread being read: one draw, the v
   });
   const watched = await watchArrivals(page, ['fieldset[data-question-key]']);
 
-  await world.claude.send({ project_path: world.project, thread: 'super', body: AGAIN, supersedes: [messageId] }, { wakes: true });
+  // Both questions, the picked one named at its pick's revision (a plain ref to it is refused).
+  const supersedes = await replaceOnPurpose(new URL(page.url()).origin, threadId, messageId);
+  await world.claude.send({ project_path: world.project, thread: 'super', body: AGAIN, supersedes }, { wakes: true });
 
   await expect(pane.getByRole('group', { name: 'Cards or table, now with numbers?' })).toBeVisible();
   await expect(pane.locator(`[data-message-id="${messageId}"] [data-question-state="superseded"]`).first()).toBeVisible();

@@ -14,6 +14,9 @@ import { forgeBody } from './descriptionLinks';
 import { ForgeMarkdown, PullDescription } from './PullDescription';
 import { Face } from './Face';
 import { clockTime } from '@plannotator/core/inbox-format';
+import { cutMiddle } from '../cutMiddle';
+
+export { cutMiddle };
 
 /**
  * The details of one PR, read again when `stamp` moves or `retry` asks (the server keeps them a minute); a failure says
@@ -192,14 +195,6 @@ export function checkLabels(checks: readonly InboxPullCheck[]): Map<InboxPullChe
   const seen = new Map<string, number>();
   for (const check of checks) seen.set(short(check), (seen.get(short(check)) ?? 0) + 1);
   return new Map(checks.map((check) => [check, seen.get(short(check))! > 1 ? check.name : short(check)]));
-}
-
-/** `text` kept to `keep` characters around a "…": a little more of its end, where checks differ (matrix, shard, OS). */
-export function cutMiddle(text: string, keep: number): string {
-  const chars = Array.from(text);
-  if (keep >= chars.length) return text;
-  const head = Math.ceil(keep * 0.4);
-  return `${chars.slice(0, head).join('').trimEnd()}…${chars.slice(chars.length - (keep - head)).join('').trimStart()}`;
 }
 
 /** Lines a check's name may take before it gives way in its middle. */

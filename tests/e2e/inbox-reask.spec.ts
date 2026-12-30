@@ -21,6 +21,7 @@
  */
 
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -247,7 +248,7 @@ test('Re-ask: the note waits Queued with Send now, the row is Sent, the agent ge
   await expect(pane.locator('[data-send-now]')).toBeVisible();
   await expect(pane.getByText(/^Asked again \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
   expect(await sectionOf(world.threadId)).toBe('sent');
-  await expect(page.locator(`[data-thread-id="${world.threadId}"]`).first()).toContainText('Re-ask queued for Claude Code');
+  await expect(page.locator(`[data-thread-id="${world.threadId}"]`).first()).toContainText('Asked to re-ask 3 open questions in one message');
   await shot(page, '2-queued-1440');
   await note.locator('summary').click();
   await expect(note.locator('pre')).toContainText('`Replaces: <id>`');
@@ -285,8 +286,7 @@ test('Re-ask: the note waits Queued with Send now, the row is Sent, the agent ge
   await expectNoReask(page);
   await shot(page, '3-reasked-1440', ['light']);
   // Every message open (a thread opened before them folds the older ones).
-  const expand = page.getByRole('button', { name: /Expand all/ });
-  if ((await expand.count()) > 0) await expand.click();
+  await openEveryMessage(pane);
   await pane.locator('.ib-pbody').evaluate((el) => el.scrollTo({ top: 0 }));
   await expect(pane.locator('[data-replaced-tag]').filter({ hasText: 'Replaced' })).toHaveCount(2);
   await expect(pane.locator('[data-replaced-tag]').filter({ hasText: 'No longer applies' })).toHaveCount(1);

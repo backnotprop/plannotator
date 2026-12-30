@@ -48,22 +48,29 @@ export const placeShown = (layout: PlaceLayout): boolean => layout.file !== 'cov
  * Where a thread opens when no "New since you looked" or "Back from snooze" line shows. With nothing new: where it
  * stands, its latest message. The top when the whole thread fits; else the end of the thread, so the latest message
  * shows in full, unless that would cut off its top (it is taller than the view), when its top lands near the top of
- * the view. Measured as the divider's landing is (its `offsetTop` in the body, 6 px above it). The top as before
- * when every message is new (never looked at: no line above the first) and in a thread of one message (its top is
- * the latest message's top).
+ * the view (`landingTop`). The top as before when every message is new (never looked at: no line above the first)
+ * and in a thread of one message (its top is the latest message's top).
  */
-export function latestInViewTop(body: HTMLElement): number {
+export function latestInViewTop(body: HTMLElement, phone = false): number {
   const end = body.scrollHeight - body.clientHeight;
   const articles = body.querySelectorAll<HTMLElement>('[data-message-article]');
   const latest = articles[articles.length - 1];
   if (end <= 0 || !latest || latest === articles[0] || body.querySelector('[data-message-article][data-new]')) return 0;
-  return Math.max(0, Math.min(end, latest.offsetTop - 6));
+  return Math.max(0, Math.min(end, landingTop(latest, phone)));
 }
+
+/**
+ * Where a thread lands on a message: just past its top line. The line parts it from the message above, which is
+ * scrolled away, so at the view's top it would only read as a rule under the bar (the bar has none). A phone's bar
+ * keeps its line, and the thread lands 6 px above the message there.
+ */
+export const landingTop = (message: HTMLElement, phone = false): number => (phone ? message.offsetTop - 6 : message.offsetTop + message.clientTop);
 
 /** What may hold a place: message parts in reading order (a message's own box is a last resort, it is long). */
 const PLACE_CANDIDATES = [
   '[data-fold-head]',
   '[data-open-head]',
+  '.ib-co-person > summary',
   '[data-message-article] :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, img, [data-attachment-id])',
 ].join(', ');
 
@@ -141,10 +148,26 @@ export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalP
   return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
 }
 
+/** Bring a landing's element there and hold it (`holdPlace`): counted from the view's top, so a reply bar opening below leaves it where it is. */
+export function landOn(body: HTMLElement, el: HTMLElement, still: boolean, inputRoot: HTMLElement): () => void {
+  const view = getComputedStyle(body);
+  const top = (parseFloat(view.scrollPaddingTop) || 0) + (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+  const room = body.clientHeight - (parseFloat(view.scrollPaddingBottom) || 0) - top - el.getBoundingClientRect().height;
+  const block = landingBlock(body, el);
+  const offset = top + (block === 'center' ? room / 2 : 0);
+  const place = { el, selector: placeSelector(el), offset, scrollTop: body.scrollTop };
+  el.scrollIntoView?.({ block, behavior: still ? 'auto' : 'smooth' });
+  return holdPlace(body, place, undefined, undefined, inputRoot, !still);
+}
+
+function placed(body: HTMLElement, place: ThreadPlace): HTMLElement | null {
+  if (place.el !== body && place.el.isConnected && body.contains(place.el)) return place.el;
+  return place.selector ? body.querySelector<HTMLElement>(place.selector) : null;
+}
+
 /** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
 export function placeTop(body: HTMLElement, place: ThreadPlace): number {
-  let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
-  if (!el && place.selector) el = body.querySelector<HTMLElement>(place.selector);
+  const el = placed(body, place);
   if (el && laidOut(el)) return body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
   return place.scrollTop;
 }
@@ -156,6 +179,20 @@ export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
   return true;
 }
 
+/**
+ * Safari 27 and later: Safari's engine, with scroll anchoring of its own. Turned back on while the thread is still
+ * settling, it can move the view by hundreds of pixels with nothing changed.
+ */
+const safariAnchors = () => typeof navigator !== 'undefined' && navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
+
+/** The holds at work on each view: the browser's anchoring is off from the first to the last. */
+const holds = new WeakMap<HTMLElement, Set<() => void>>();
+
+/** The app scrolls the thread elsewhere: every hold on the view ends, whoever started it (a file, a landing, the thread pane). */
+export function stopHolds(body: HTMLElement): void {
+  for (const stop of [...(holds.get(body) ?? [])]) stop();
+}
+
 /** How long a place is held after the last change of the thread's size (the sidebar's spring, a thumbnail loading). */
 export const PLACE_HOLD_MS = 1200;
 
@@ -163,16 +200,21 @@ export const PLACE_HOLD_MS = 1200;
  * Keep the place while the layout settles: the docked sidebar and the list
  * come back with a spring, thumbnails and fonts load, and each of those
  * reflows the messages under the view. Every resize of the view or of its
- * content puts the place back, until nothing has moved for PLACE_HOLD_MS, or
+ * content puts the place back, until nothing has moved for PLACE_HOLD_MS (in Safari with anchoring of its own, for as
+ * long as nobody touches the thread: see `safariAnchors`), or
  * anything else scrolls the thread: the person (a wheel, a touch, a key or a
  * press anywhere in `inputRoot`, the thread's whole pane: its foot and header
  * act on the thread too, and any scroll that leaves the view somewhere the hold
  * did not put it: PageDown with focus on the page, an overlay scrollbar
- * dragged) or the app (a search result landing, a jump to a card, `n`, an
- * arrival followed; those also stop it before they scroll). Returns a
- * function that stops it. `onPlaced` hears each time it puts the place back.
+ * dragged; but not the browser's own clamp, the view moved up to the new end
+ * of content that got shorter) or the app (a search result landing, a jump to
+ * a card, `n`, an arrival followed; those also stop it before they scroll). Returns a
+ * function that stops it. `onPlaced` hears each time it puts the place back. `glide`: a landing is on its way
+ * to the place; its own scrolls do not end the hold, and a change of layout on the way turns the same scroll to the new spot.
  */
-export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body): () => void {
+export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body, glide = false): () => void {
+  const target = () => Math.max(0, Math.min(placeTop(body, place), body.scrollHeight - body.clientHeight));
+  let gliding = glide && Math.abs(body.scrollTop - target()) > 1;
   if (typeof ResizeObserver !== 'function') return () => {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** The scrollTop the hold last left the view at; a scroll that finds the view elsewhere is not the hold's. */
@@ -181,21 +223,53 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   // The browser's scroll anchoring would move the view itself as the layout settles (a window stacking or
   // unstacking after this effect), and that scroll cannot be told from the person's: off while the hold puts
   // the place back instead.
-  const anchoring = body.style.overflowAnchor;
+  const held = holds.get(body) ?? new Set();
+  holds.set(body, held.add(stop));
   body.style.overflowAnchor = 'none';
+  let over = false;
+  const untilTouched = safariAnchors();
+  const startedAt = performance.now();
   const onScroll = () => {
-    if (Math.abs(body.scrollTop - heldAt) > 1) stop();
+    if (gliding) {
+      heldAt = body.scrollTop;
+      if (Math.abs(heldAt - target()) <= 1) gliding = false;
+      return;
+    }
+    if (Math.abs(body.scrollTop - heldAt) <= 1) return;
+    // The browser's own clamp, not a scroll: the content got shorter under a view held at its end (a thread at its
+    // foot while the sidebar springs back and its pictures shrink), and the browser moved the view up to the new end.
+    // The hold goes on, and puts the place back once the content is long enough again. The person's own scrolls
+    // stop it by their wheel, touch, key or press; an overlay scrollbar dragged up is not at the end.
+    const end = Math.max(0, body.scrollHeight - body.clientHeight);
+    if (body.scrollTop < heldAt && Math.abs(body.scrollTop - end) <= 1) {
+      heldAt = body.scrollTop;
+      return;
+    }
+    stop();
   };
-  const observer = new ResizeObserver(() => {
-    if (restorePlace(body, place)) {
+  const settle = () => {
+    // Long after the landing its element can be gone for good, and the scrollTop kept for that is of another time.
+    if (performance.now() - startedAt > holdMs && !placed(body, place)) return stop();
+    if (gliding) body.scrollTo({ top: target(), behavior: 'smooth' });
+    else if (restorePlace(body, place)) {
       heldAt = body.scrollTop;
       onPlaced?.();
     }
     arm();
-  });
+  };
+  const observer = new ResizeObserver(settle);
+  /** A line put in above, or taken out, long after the landing: no part that was there changes size. */
+  const parts = untilTouched ? new MutationObserver(() => {
+    for (const child of body.children) observer.observe(child, { box: 'border-box' });
+    settle();
+  }) : null;
   function stop() {
+    if (over) return;
+    over = true;
     observer.disconnect();
-    body.style.overflowAnchor = anchoring;
+    parts?.disconnect();
+    held.delete(stop);
+    if (held.size === 0) body.style.overflowAnchor = '';
     if (timer) clearTimeout(timer);
     timer = null;
     for (const type of inputs) inputRoot.removeEventListener(type, stop, true);
@@ -203,10 +277,12 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   }
   function arm() {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(stop, holdMs);
+    timer = untilTouched ? null : setTimeout(stop, holdMs);
   }
+  // The view by its inner box, its parts by their outer one: padding that changes on either moves the words.
   observer.observe(body);
-  for (const child of body.children) observer.observe(child);
+  for (const child of body.children) observer.observe(child, { box: 'border-box' });
+  parts?.observe(body, { childList: true });
   for (const type of inputs) inputRoot.addEventListener(type, stop, { capture: true, passive: true });
   body.addEventListener('scroll', onScroll, { passive: true });
   arm();

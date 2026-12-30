@@ -1,10 +1,7 @@
 /**
- * The window's one toast (design record "inbox-toast", approved 2026-10-14):
- * its approved words (pure, always run), and under DOM_TESTS=1 (happy-dom,
- * from tests/dom-test-list.txt) its shape, its actions, that a desktop toast
- * never moves for what is open (its place, the window's bottom center, is
- * CSS and is measured in tests/e2e/inbox-mark-read.spec.ts), and the phone's
- * short form.
+ * The window's one toast: its words and what it stands clear of (pure, always run), and under DOM_TESTS=1 (happy-dom,
+ * from tests/dom-test-list.txt) its shape, its actions and its swipe. When it comes and goes: app/windowToast.test.ts;
+ * how it looks: tests/e2e/inbox-toast-fit.spec.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
@@ -12,7 +9,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { markReadToast } from './markRead';
 import { expectFocusOn } from '../../tests/helpers/focus';
-import { InboxToast, splitErrorAction, toastSpeech, type InboxToastModel } from './components/Toast';
+import { InboxToast, splitFirst, toastShape, toastSpeech, type InboxToastModel } from './components/Toast';
+import { floorOver, toastFloor } from './toastFloor';
+import { setKeyHints } from './shortcuts/prefs';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -22,27 +21,16 @@ const questions = (over: Partial<InboxListRow['questions']> = {}) => ({ open: 1,
 const row = (over: Partial<Before> = {}): Before => ({ subject: 'Invoice list layout', author, questions: questions(), resolved_at: null, ...over });
 
 describe('markReadToast: the approved words', () => {
-  test('the open thread: Marked read (Read on a phone), and where it goes', () => {
-    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', warn: false });
+  test('the open thread: Marked read (Read on a phone), and where an archived one goes', () => {
+    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', name: 'Invoice list layout', warn: false });
     expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', warn: false });
   });
 
-  test("the open thread while its routine's run goes: it stays in New until the run ends, so no move is promised", () => {
-    expect(markReadToast(row({ scheduled_running: true }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
-    // An archived thread's run leaves it archived: it still goes back there.
-    expect(markReadToast(row({ scheduled_running: true, resolved_at: '2026-10-14T00:00:00Z' }), 'open').detail).toBe('Goes back to Archived');
-  });
-
-  test('a row with no thread open: where it went, and the subject that says which', () => {
-    expect(markReadToast(row(), 'list')).toEqual({ lead: 'Moved to Quiet', detail: '“Invoice list layout”', warn: false });
-    expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'list')).toEqual({ lead: 'Back in Archived', detail: '“Invoice list layout”', warn: false });
-  });
-
   test('a row while another thread is open: the subject, never words that read as the open thread', () => {
-    expect(markReadToast(row(), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
-    expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
+    expect(markReadToast(row(), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', name: 'Invoice list layout', warn: false });
+    expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', name: 'Invoice list layout', warn: false });
     // Still a warning (its icon and Reply), named by its subject.
-    expect(markReadToast(row({ questions: questions({ stopped: true }) }), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: true });
+    expect(markReadToast(row({ questions: questions({ stopped: true }) }), 'held')).toEqual({ lead: 'Marked read', phoneLead: 'Read', name: 'Invoice list layout', warn: true });
   });
 
   test('a long agent name is cut to 40 in the toast, and said whole', () => {
@@ -51,16 +39,14 @@ describe('markReadToast: the approved words', () => {
       lead: 'Marked read',
       phoneLead: 'Read',
       detail: 'Claude Code (worktree agent-a0316994da8… was stopped',
-      // A phone: what happened first, so the line's "…" only ever cuts the name.
-      phoneDetail: 'Stopped · Claude Code (worktree agent-a0316994da8…',
       warn: true,
       speech: 'Marked read. Claude Code (worktree agent-a0316994da8440ab5) was stopped.',
     });
   });
 
   test('an agent stopped or held up on it: a warning, in the open thread or from a row', () => {
-    for (const place of ['open', 'list'] as const) {
-      expect(markReadToast(row({ questions: questions({ stopped: true }) }), place)).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Claude Code was stopped', phoneDetail: 'Stopped · Claude Code', warn: true });
+    for (const place of ['open'] as const) {
+      expect(markReadToast(row({ questions: questions({ stopped: true }) }), place)).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Claude Code was stopped', warn: true });
       const held = markReadToast(row({ questions: questions({ holds_up: ['the deploy', 'the release'] }) }), place);
       expect(held).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Held up 2 things', warn: true });
     }
@@ -68,16 +54,16 @@ describe('markReadToast: the approved words', () => {
 });
 
 test('toastSpeech: the live region reads the lead and the detail as sentences, and says how to undo', () => {
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet' })).toBe('Marked read. Moves to Quiet.');
-  expect(toastSpeech({ lead: 'Moved to Quiet', detail: '“Invoice list layout”' })).toBe('Moved to Quiet. “Invoice list layout”');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived' })).toBe('Marked read. Goes back to Archived.');
+  expect(toastSpeech({ lead: 'Marked read', name: 'Invoice list layout' })).toBe('Marked read. “Invoice list layout”');
   expect(toastSpeech({ lead: 'Archived' })).toBe('Archived.');
   // An error's own message keeps its punctuation.
   expect(toastSpeech({ lead: 'The thread did not change.' })).toBe('The thread did not change.');
   const undo = () => {};
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet', onUndo: undo })).toBe('Marked read. Moves to Quiet. Press Z to undo.');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived', onUndo: undo })).toBe('Marked read. Goes back to Archived. Press Z to undo.');
   expect(toastSpeech({ lead: 'Archived', onUndo: undo }, true)).toBe('Archived. Undo is available.');
   // A toast kept short for one line can say more to a screen reader.
-  expect(toastSpeech({ lead: 'Sent to Pi', detail: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
+  expect(toastSpeech({ lead: 'Sent to Pi', name: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
 });
 
 let root: Root | null = null;
@@ -99,6 +85,7 @@ function phoneWindow(touch: boolean) {
 }
 
 afterEach(() => {
+  if (hasDom) setKeyHints(false);
   if (hasDom) window.matchMedia = realMatchMedia!;
   if (hasDom) delete (document.documentElement as { clientWidth?: number }).clientWidth;
   act(() => root?.unmount());
@@ -112,34 +99,7 @@ function boxAt(el: Element, left: number, top: number, width: number, height: nu
   el.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 }
 
-/** A 1400 × 900 window: the list column, and (with `thread`) an open pane beside it whose foot starts at y 820. */
-function windowWith(thread: boolean): HTMLElement {
-  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, get: () => 1400 });
-  host = document.createElement('div');
-  host.className = 'pn-inbox';
-  boxAt(host, 0, 0, 1400, 900);
-  const main = document.createElement('main');
-  main.className = 'ib-main';
-  const list = document.createElement('div');
-  list.className = 'ib-listcol';
-  boxAt(list, 240, 0, thread ? 380 : 1160, 900);
-  main.appendChild(list);
-  if (thread) {
-    const pane = document.createElement('section');
-    pane.className = 'ib-pane';
-    boxAt(pane, 620, 0, 780, 900);
-    const foot = document.createElement('div');
-    foot.className = 'ib-pfoot';
-    boxAt(foot, 620, 820, 780, 80);
-    pane.appendChild(foot);
-    main.appendChild(pane);
-  }
-  host.appendChild(main);
-  document.body.appendChild(host);
-  return host;
-}
-
-function show(toast: Omit<InboxToastModel, 'id'>, phone = false, into?: HTMLElement, onDismiss?: () => void, onHold?: (held: boolean) => void): HTMLElement {
+function show(toast: Omit<InboxToastModel, 'id'>, phone = false, into?: HTMLElement, onDismiss?: () => void, onHold?: (why: string, held: boolean) => void): HTMLElement {
   const target = into ?? (() => {
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -152,20 +112,6 @@ function show(toast: Omit<InboxToastModel, 'id'>, phone = false, into?: HTMLElem
   return target.querySelector('[data-inbox-toast]') as HTMLElement;
 }
 
-/** An open thread's pane (620..1400) whose foot starts at y 820. */
-function threadPane(): HTMLElement {
-  const pane = document.createElement('section');
-  pane.className = 'ib-pane';
-  boxAt(pane, 620, 0, 780, 900);
-  const foot = document.createElement('div');
-  foot.className = 'ib-pfoot';
-  boxAt(foot, 620, 820, 780, 80);
-  pane.appendChild(foot);
-  return pane;
-}
-
-const nextFrame = () => act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
-
 const buttons = (toast: HTMLElement) => [...toast.querySelectorAll('button')].map((b) => b.textContent);
 
 test.skipIf(!hasDom)('desktop warning: one line (icon, lead, detail), Reply and Undo with its Z hint, then the × at the end', () => {
@@ -174,11 +120,11 @@ test.skipIf(!hasDom)('desktop warning: one line (icon, lead, detail), Reply and 
   let dismissed = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   expect(warn).toBe(true);
+  setKeyHints(true); // Show keys on buttons (off by default)
   const toast = show({ ...copy, icon: 'warn', onUndo: () => undone++, onReply: () => replied++ }, false, undefined, () => dismissed++);
-  expect(toast.classList.contains('ib-toast-warn')).toBe(true);
-  expect(toast.classList.contains('ib-toast-wrap')).toBe(false);
-  expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
-  expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
+  expect(toast.dataset).toMatchObject({ tone: 'warn', shape: 'line' });
+  expect(toast.querySelector('[data-toast-lead]')?.textContent).toBe('Marked read');
+  expect(toast.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
   // Reply, Undo, and the × last (owner, 2026-10-20: a toast can be closed early).
   expect(buttons(toast)).toEqual(['Reply', 'Undo', '']);
   expect(toast.querySelector('[data-toast-undo] kbd')?.getAttribute('data-keycap')).toBe('Z');
@@ -223,7 +169,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
     let dismissed = 0;
     let undone = 0;
     const holds: boolean[] = [];
-    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Moves to Quiet', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (held) => holds.push(held));
+    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Goes back to Archived', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (why, held) => why === 'swipe' && holds.push(held));
     boxAt(toast, 460, 840, 400, 40);
     return { toast, holds, count: () => ({ dismissed, undone }) };
   };
@@ -235,7 +181,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
       // Slow (no flick), 200 px of a 400 px toast: half its width.
       drag(toast, [[600, 860], [610, 861], [680, 862], [740, 862], [800, 862]]);
       expect(count()).toEqual({ dismissed: 1, undone: 0 });
-      expect(holds).toEqual([true]);
+      expect(holds[0]).toBe(true);
     });
 
     test(`${where}: a short drag springs back and keeps it; its timer resumes, and the entrance does not replay`, () => {
@@ -244,12 +190,10 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
       expect(count()).toEqual({ dismissed: 0, undone: 0 });
       // Held while dragged, resumed on the spring-back.
       expect(holds).toEqual([true, false]);
-      // Back where it was: nothing left on it from the drag but the entrance kept off (removing
-      // ib-toast-dragging would otherwise bring back `animation: ib-toast-in` and replay it).
+      // Back where it was: nothing left on it from the drag.
       expect(toast.style.translate).toBe('');
       expect(toast.style.opacity).toBe('');
-      expect(toast.style.animation).toBe('none');
-      expect(toast.classList.contains('ib-toast-dragging')).toBe(false);
+      expect(toast.hasAttribute('data-drag')).toBe(false);
     });
   }
 
@@ -281,44 +225,16 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
   });
 });
 
-test.skipIf(!hasDom)('a desktop toast stays where it is whatever opens: a thread, a file beside it, a full-screen file', async () => {
-  const win = windowWith(false);
-  const toast = show({ icon: 'check', lead: 'Moved to Quiet', detail: '“Invoice list layout”', onUndo: () => {} }, false, win);
-  const placed = () => ({ style: toast.getAttribute('style'), className: toast.className });
-  const first = placed();
-  // Nothing measured onto it: the window's bottom center comes from inbox.css alone.
-  expect(first.style).toBeNull();
-
-  act(() => win.querySelector('main')!.appendChild(threadPane()));
-  await nextFrame();
-  expect(placed()).toEqual(first);
-
-  const view = document.createElement('section');
-  view.className = 'ib-view';
-  boxAt(view, 620, 0, 780, 900);
-  const foot = document.createElement('div');
-  foot.setAttribute('data-view-foot', '');
-  boxAt(foot, 620, 790, 780, 110);
-  view.appendChild(foot);
-  act(() => win.querySelector('main')!.appendChild(view));
-  await nextFrame();
-  expect(placed()).toEqual(first);
-
-  act(() => view.classList.add('ib-full'));
-  await nextFrame();
-  expect(placed()).toEqual(first);
-});
-
-test.skipIf(!hasDom)('a phone: "Read" for "Marked read", no Reply and no Z hint, Undo undoes, and the × closes it', () => {
+test.skipIf(!hasDom)('a phone: "Read" for "Marked read", its news whole beside it, no Reply, no × and no Z hint, Undo undoes', () => {
   phoneWindow(true);
   let undone = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   const toast = show({ ...copy, icon: warn ? 'warn' : 'check', onUndo: () => undone++, onReply: () => {} }, true, undefined, () => {});
-  expect(toast.classList.contains('ib-toast-phone')).toBe(true);
-  expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Read');
-  expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Stopped · Claude Code');
-  expect(buttons(toast)).toEqual(['Undo', '']);
-  expect(toast.querySelector('[data-toast-dismiss]')?.getAttribute('aria-label')).toBe('Dismiss');
+  expect(toast.querySelector('[data-toast-lead]')?.textContent).toBe('Read');
+  expect(toast.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
+  expect(toast.dataset.shape).toBe('line');
+  expect(buttons(toast)).toEqual(['Undo']);
+  expect(toast.querySelector('[data-toast-dismiss]')).toBeNull();
   expect(toast.querySelector('kbd')).toBeNull();
   act(() => (toast.querySelector('[data-toast-undo]') as HTMLButtonElement).click());
   expect(undone).toBe(1);
@@ -353,9 +269,9 @@ test.skipIf(!hasDom)('a phone: one tap of a finger on Undo undoes, with or witho
 
 test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps Reply and Undo\'s Z: no foot holds Reply there, and the keys work', () => {
   phoneWindow(false);
+  setKeyHints(true); // Show keys on buttons (off by default)
   let replied = 0;
-  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
-  expect(toast.classList.contains('ib-toast-phone')).toBe(true);
+  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
   expect(buttons(toast)).toEqual(['Reply', 'Undo', '']);
   const undo = toast.querySelector('[data-toast-undo]')!;
   expect(undo.querySelector('kbd')?.getAttribute('data-keycap')).toBe('Z');
@@ -364,139 +280,71 @@ test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps 
   expect(replied).toBe(1);
 });
 
-test.skipIf(!hasDom)('a phone toast sits above a full-screen file\'s bar, and moves when a thread\'s foot appears under it', async () => {
-  phoneWindow(true);
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
-  const page = document.createElement('div');
-  document.body.appendChild(page);
-  host = page;
-  // A file open full screen on a phone: its bar starts at y 740.
-  const dock = document.createElement('div');
-  dock.className = 'ib-fvdock-phone';
-  const bar = document.createElement('div');
-  bar.className = 'ib-fvbar';
-  boxAt(bar, 0, 740, 390, 60);
-  dock.appendChild(bar);
-  page.appendChild(dock);
-  const toast = show({ icon: 'check', lead: 'Marked read', onUndo: () => {} }, true, page, () => {});
-  expect(toast.style.bottom).toBe('68px');
-  // The file closes, a thread opens under the toast: its foot (y 700) is measured once it is there.
-  dock.remove();
-  const pane = document.createElement('section');
-  pane.className = 'ib-pane';
-  const foot = document.createElement('div');
-  foot.className = 'ib-pfoot';
-  boxAt(foot, 0, 700, 390, 100);
-  pane.appendChild(foot);
-  act(() => page.appendChild(pane));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
-  expect(toast.style.bottom).toBe('108px');
-  delete (window as { innerHeight?: number }).innerHeight;
-});
+describe.skipIf(!hasDom)('what the toast stands clear of', () => {
+  const part = (left: number, top: number, width: number, height: number, className = '') => {
+    const el = document.createElement('div');
+    el.className = className;
+    boxAt(el, left, top, width, height);
+    document.body.appendChild(el);
+    const off = toastFloor(el)!;
+    return () => (off(), el.remove());
+  };
+  const box = (left: number, width: number, height = 44) => ({ left, right: left + width, width, height }) as DOMRect;
 
-// A file full screen on a phone with its Comment / Reply card open (iPhone 15 and SE widths, as drawn there): "Added to
-// your reply" goes above the card, never over its tabs; minimized, above its pill. A fixed 148 px covered the tabs.
-for (const phone of [
-  { width: 393, height: 852, card: { left: 8, top: 644, width: 377, height: 200 }, tabsTop: 649 },
-  { width: 320, height: 568, card: { left: 8, top: 352, width: 304, height: 208 }, tabsTop: 357 },
-]) {
-  test.skipIf(!hasDom)(`a phone toast at ${phone.width} px sits above a full-screen file's Comment / Reply card and never over its tabs`, () => {
-    phoneWindow(true);
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: phone.height });
-    const page = document.createElement('div');
-    document.body.appendChild(page);
-    host = page;
-    const view = document.createElement('section');
-    view.className = 'ib-view ib-fullview ib-phone';
+  test('it rests where nothing is under it, and goes just over what is, one over the other', () => {
+    const gone = [part(620, 840, 780, 60), part(620, 790, 780, 40)];
+    // Beside the thread's foot, not over it.
+    expect(floorOver(box(100, 400), 900, 16)).toBe(16);
+    // Over the foot, then over the bar that stands on the foot.
+    expect(floorOver(box(500, 400), 900, 16)).toBe(900 - 790 + 8);
+    gone[1]!();
+    expect(floorOver(box(500, 400), 900, 16)).toBe(900 - 840 + 8);
+    gone[0]!();
+    expect(floorOver(box(500, 400), 900, 16)).toBe(16);
+  });
+
+  test('a card gathered into the corner is not there, and one taller than the window never sends it past the top', () => {
+    const view = document.createElement('div');
+    view.setAttribute('data-tools', 'tucked');
+    document.body.appendChild(view);
     const card = document.createElement('div');
-    card.className = 'ib-fcomp ib-mode-reply ib-phone';
-    boxAt(card, phone.card.left, phone.card.top, phone.card.width, phone.card.height);
+    card.className = 'ib-fcomp';
+    boxAt(card, 8, 644, 377, 200);
     view.appendChild(card);
-    page.appendChild(view);
-    const toast = show({ icon: 'check', lead: 'Markup added to your reply', phoneLead: 'Added to your reply', onUndo: () => {} }, true, page, () => {});
-    const bottom = parseFloat(toast.style.bottom);
-    // The toast's lowest pixel, 44 px tall at the least: above the card's top, so above the tabs inside it.
-    const toastBottomEdge = phone.height - bottom;
-    expect(toastBottomEdge).toBeLessThanOrEqual(phone.card.top);
-    expect(toastBottomEdge).toBeLessThan(phone.tabsTop);
-    expect(toastBottomEdge - 44).toBeGreaterThan(0);
-    delete (window as { innerHeight?: number }).innerHeight;
+    const off = toastFloor(card)!;
+    expect(floorOver(box(12, 366), 852, 20)).toBe(20);
+    view.setAttribute('data-tools', 'shown');
+    expect(floorOver(box(12, 366), 852, 20)).toBe(852 - 644 + 8);
+    boxAt(card, 8, -40, 377, 890);
+    expect(floorOver(box(12, 366), 852, 20)).toBe(852 - 44 - 8);
+    off();
+    view.remove();
   });
-}
-
-test.skipIf(!hasDom)("a phone toast ignores a card gathered into the corner (from the moment the tools tuck, its box kept), and moves when they come back", async () => {
-  phoneWindow(true);
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 852 });
-  const page = document.createElement('div');
-  document.body.appendChild(page);
-  host = page;
-  const view = document.createElement('section');
-  view.className = 'ib-view ib-fullview ib-phone';
-  view.setAttribute('data-tools', 'tucked');
-  const dock = document.createElement('div');
-  dock.className = 'ib-fvdock-phone';
-  const handle = document.createElement('div');
-  handle.className = 'ib-fvhandle';
-  boxAt(handle, 330, 790, 48, 48);
-  dock.appendChild(handle);
-  const card = document.createElement('div');
-  card.className = 'ib-fcomp ib-mode-reply ib-phone';
-  boxAt(card, 8, 644, 377, 200);
-  view.append(dock, card);
-  page.appendChild(view);
-  const toast = show({ icon: 'check', lead: 'Added to your reply', onUndo: () => {} }, true, page, () => {});
-  // Only the corner control is on screen: the toast sits over it, not 200 px up over an invisible card.
-  expect(toast.style.bottom).toBe(`${852 - 790 + 8}px`);
-  // The tools come back (an attribute, no node added): the card is measured again.
-  act(() => view.setAttribute('data-tools', 'shown'));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
-  expect(toast.style.bottom).toBe(`${852 - 644 + 8}px`);
-  delete (window as { innerHeight?: number }).innerHeight;
 });
 
-test.skipIf(!hasDom)("a phone toast sits above a full-screen file's minimized card (its pill), not over it", () => {
-  phoneWindow(true);
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 852 });
-  const page = document.createElement('div');
-  document.body.appendChild(page);
-  host = page;
-  const wrap = document.createElement('div');
-  wrap.className = 'ib-fcomp-pillwrap ib-phone';
-  boxAt(wrap, 12, 732, 52, 52);
-  page.appendChild(wrap);
-  const toast = show({ icon: 'check', lead: 'Added to your reply', onUndo: () => {} }, true, page, () => {});
-  expect(toast.style.bottom).toBe(`${852 - 732 + 8}px`);
-  delete (window as { innerHeight?: number }).innerHeight;
+test('splitFirst: what happened, then the rest; a dot in a file name or inside a quoted name ends nothing', () => {
+  expect(splitFirst('The disk is full. Free some space and try again.')).toEqual({ first: 'The disk is full', end: '.', rest: 'Free some space and try again.' });
+  expect(splitFirst('Could not open notes.v2.md')).toEqual({ first: 'Could not open notes.v2.md', end: '', rest: '' });
+  expect(splitFirst('“Dr. Who. The return” did not move. Try again.').first).toBe('“Dr. Who. The return” did not move');
 });
 
-test('splitErrorAction: what happened, then what to do (the last sentence), together the message itself', () => {
-  const two = 'The Inbox could not save your reply because the disk is full. Free some space and try again.';
-  expect(splitErrorAction(two)).toEqual({ head: 'The Inbox could not save your reply because the disk is full. ', action: 'Free some space and try again.' });
-  const three = 'It stopped. Nothing was lost! Try again?';
-  expect(splitErrorAction(three).action).toBe('Try again?');
-  expect(splitErrorAction(three).head + splitErrorAction(three).action).toBe(three);
-  // One sentence, or a dot that ends no sentence (a version, a file name): nothing to split.
-  expect(splitErrorAction('The thread did not change.')).toEqual({ head: 'The thread did not change.', action: '' });
-  expect(splitErrorAction('Could not open notes.v2.md')).toEqual({ head: 'Could not open notes.v2.md', action: '' });
-});
-
-test.skipIf(!hasDom)('an error of two sentences keeps its last, what to do, in its own span (inbox.css keeps it whole when the rest is cut)', () => {
-  const message = 'The Inbox could not save your reply because the disk is full. Free some space and try again.';
-  const toast = show({ icon: 'warn', lead: message, wrap: true }, false, undefined, () => {});
-  expect(toast.querySelector('.ib-tlead')?.textContent).toBe(message);
-  expect(toast.querySelector('.ib-taction')?.textContent).toBe('Free some space and try again.');
-});
-
-test.skipIf(!hasDom)('an error keeps its message whole and may wrap, with no actions but the ×', () => {
-  const message = 'The thread did not change: the Inbox could not be reached.';
+test('toastShape: what was done is one line, whatever its name; words too long for a line, and a phone’s problems, are a card', () => {
+  const name = 'Fix flaky tests '.repeat(12);
+  const onUndo = () => {};
   for (const phone of [false, true]) {
-    const toast = show({ icon: 'warn', lead: message, wrap: true }, phone, undefined, () => {});
-    expect(toast.querySelector('.ib-tlead')?.textContent).toBe(message);
-    expect(toast.classList.contains('ib-toast-wrap')).toBe(true);
+    expect(toastShape({ icon: 'archive', lead: 'Archived', name, onUndo }, phone)).toBe('named');
+    expect(toastShape({ icon: 'warn', lead: 'The Inbox did not answer. Try again in a moment.', wrap: true }, phone)).toBe(phone ? 'card' : 'line');
+    expect(toastShape({ icon: 'warn', lead: 'Studio needs an update to delete words. Update Plannotator there, then delete them again.', wrap: true }, phone)).toBe('card');
+    expect(toastShape({ icon: 'check', lead: 'Already has a thread', detail: 'It is open now, with your words in its reply box, not sent.' }, phone)).toBe('card');
+  }
+});
+
+test.skipIf(!hasDom)('a problem keeps its message whole for a screen reader and a copy, with only its × to press, on a phone too', () => {
+  const message = 'The thread did not change. The Inbox could not be reached.';
+  for (const touch of [false, true]) {
+    phoneWindow(touch);
+    const toast = show({ icon: 'warn', lead: message, wrap: true }, touch, undefined, () => {});
+    expect(toast.querySelector('.ib-tell-say')?.textContent).toBe(message);
     expect([...toast.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Dismiss']);
     act(() => root?.unmount());
     host?.remove();

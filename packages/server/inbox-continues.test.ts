@@ -108,7 +108,7 @@ async function world() {
     const list = (await (await fetch(`${base}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: InboxListRow[] }[] };
     return list.sections.flatMap((section) => section.threads).find((r) => r.thread_id === asked.thread_id)!;
   };
-  return { asked, bridge, poll, personReplies, postStart, personStarts, saveDraft, thread, row, pass: (ms: number) => void (now += ms) };
+  return { store: server.store, asked, bridge, poll, personReplies, postStart, personStarts, saveDraft, thread, row, pass: (ms: number) => void (now += ms) };
 }
 
 const GONE_MS = INBOX_ASKER_RESTART_GRACE_MS + INBOX_SESSION_LIVE_MS + 1;
@@ -153,6 +153,22 @@ describe("a reply after the conversation moved to a new session id", () => {
     expect((await thread()).messages.at(-1)?.delivery).toMatchObject({ state: "delivered", session: "ses-old" });
     expect(await poll("ses-new", ["ses-old"], ["ses-old"])).toEqual([]);
     expect(await poll("ses-old")).toEqual([]);
+  });
+
+  test("a word under the new id on a Board card given to the old one is its agent's own; another agent's is not", async () => {
+    const { store, poll, personStarts, pass } = await world();
+    await poll("ses-old");
+    const { thread_id } = await personStarts("ses-old");
+    const { id } = store.createCard({ project_id: store.message(thread_id)!.project_id, by: { kind: "person" }, title: "Release checks", column: "todo" }).card;
+    store.sendCard(id, { thread_id });
+    pass(GONE_MS);
+    await poll("ses-new", ["ses-old"]);
+    await poll("ses-other");
+    const says = (session: string) => {
+      store.updateCard(id, { by: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, say: "On it" });
+      return store.card(id)!.sent!.spoken;
+    };
+    expect([says("ses-other"), says("ses-new")]).toEqual([false, true]);
   });
 
   test("a live old session keeps its new thread even if another session claims it", async () => {

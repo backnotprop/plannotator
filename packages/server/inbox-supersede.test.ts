@@ -177,7 +177,7 @@ describe("send_message supersedes earlier questions", () => {
   });
 });
 
-describe("the window's routes refuse to answer a superseded question (422 question_superseded)", () => {
+describe("a superseded question: its pick is refused (422 question_superseded), a Send leaves its answer out and goes", () => {
   test("picks and Send", async () => {
     const w = await world();
     const first = structured<Sent>(await w.call("send_message", { body: WORKER }));
@@ -185,21 +185,23 @@ describe("the window's routes refuse to answer a superseded question (422 questi
     const answer = (label: string) => ({ v: 1, key: q1.key, kind: q1.kind, prompt: q1.prompt, selected: [label] });
     const picked = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 0, answer: answer("Fail the job and send it to the dead-letter queue") }] });
     expect(picked.status).toBe(200);
-    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}`] });
+    // Replaced on purpose, at the revision the pick is at (a plain ref to a picked question is refused).
+    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}@1`] });
 
     const repick = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 1, answer: answer("Retry with the same idempotency key") }] });
     expect(repick.status).toBe(422);
     expect(((await repick.json()) as { code: string }).code).toBe("question_superseded");
 
+    // The owner, 2026-12-17: a stale answer never blocks the reply. The words go; the answer is left out and named.
     const send = await w.post(`/api/inbox/messages/${first.message_id}/reply`, { idempotency_key: "s1", words: "Dead-letter it.", questions: [{ key: q1.key, revision: 1 }] });
-    expect(send.status).toBe(422);
-    const body = (await send.json()) as { code: string; superseded_by: { message_id: string; key: string | null } };
-    expect(body.code).toBe("question_superseded");
-    expect(body.superseded_by.key).not.toBeNull();
+    expect(send.status).toBe(200);
+    const body = (await send.json()) as { reply: { body: string }; dropped: { key: string; reason: string }[] };
+    expect(body.reply.body).toContain("Dead-letter it.");
+    expect(body.dropped).toEqual([expect.objectContaining({ key: q1.key, reason: "superseded" })]);
 
-    // The pick stays visible on the card, never sent; nothing was written.
+    // The pick stays visible on the card, never sent.
     const after = (await w.thread(first.thread_id)).messages;
-    expect(after.length).toBe(2);
+    expect(after.length).toBe(3);
     expect(after[0]!.questions![0]!.answer?.selected).toEqual(["Fail the job and send it to the dead-letter queue"]);
     expect(after[0]!.questions![0]!.state).toBe("superseded");
   });

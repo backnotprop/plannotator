@@ -76,7 +76,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   const navRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const uid = useId();
-  const extras = useTickRailLayer(threadId, !!box && ticks.length >= 2, navRef);
+  const extras = useTickRailLayer(threadId, !!box && ticks.length >= 2, messages.length, navRef, bodyRef);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -176,8 +176,8 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
     if (button && button !== active) button.focus({ preventScroll: true });
   }, [ticks, tickOf, entries.length]);
 
-  // Hidden by the person (thread/tickRailPref.ts): nothing drawn, in every thread.
-  if (!box || ticks.length < 2 || !extras.shown) return null;
+  // Off (thread/tickRailPref.ts): no rail, in every thread; only the one-time pointer at the thread's ⋯, while it is up.
+  if (!box || ticks.length < 2 || !extras.shown) return extras.pointer;
   const describe = (tick: Tick) => {
     const first = tick.entries[0]!;
     // In full words: the mark's state, the muted words, what the message carried, how many more the tick stands for,
@@ -282,7 +282,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
           {(first.carried || shownTick.entries.length > 1) && <CarriedLine carried={first.carried} merged={shownTick.entries.length} />}
         </div>
       )}
-      {extras.layer(box)}
+      {extras.layer}
     </div>
   );
 }

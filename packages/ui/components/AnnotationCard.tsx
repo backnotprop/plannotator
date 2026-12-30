@@ -13,6 +13,7 @@
 // own backend once `configurePlannotatorUI` installs one. Its look is
 // Tailwind classes on its own elements only.
 import React, { createContext, forwardRef, memo, useContext, useEffect, useId, useRef, useState } from 'react';
+import { isImagePin } from '@plannotator/core/image-region';
 import { AnnotationType, type Annotation } from '../types';
 import type { MentionSource } from '../utils/mentions';
 import { useMentionAutocomplete } from '../hooks/useMentionAutocomplete';
@@ -177,6 +178,8 @@ export interface AnnotationCardShownParts {
   images?: boolean;
   /** The comment's words. `false`: the stored text is the host's stand-in, not drawn, and the edit box starts empty. */
   text?: boolean;
+  /** The type word at the start of the header ("Comment", "Delete", …). */
+  type?: boolean;
 }
 
 export interface AnnotationCardProps {
@@ -345,11 +348,11 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     >
       {/* Header: type word + author · time + actions */}
       <div className="mb-1.5 flex items-center gap-1.5">
-        <span className={cn('text-[11px] font-medium', typeColor)}>{typeLabel}</span>
-        {region && regionNumber !== undefined && <RegionNumber n={regionNumber} selected={isSelected} />}
+        {parts?.type !== false && <span className={cn('text-[11px] font-medium', typeColor)}>{typeLabel}</span>}
+        {region && regionNumber !== undefined && <RegionNumber n={regionNumber} />}
         {region && (
           <span data-annotation-region="true" className="text-[9px] px-1.5 py-0.5 rounded font-medium bg-muted text-muted-foreground">
-            Region
+            {isImagePin(region.box) ? 'Pin' : 'Region'}
           </span>
         )}
         {annotation.diffContext && (
@@ -378,7 +381,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
         {header != null && header !== false && (
           <div
             data-annotation-card-header="true"
-            className="flex min-w-0 items-center"
+            className="flex min-w-0 items-center has-[[data-card-lead]]:order-first"
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
             onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}
           >

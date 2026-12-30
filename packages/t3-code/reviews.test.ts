@@ -1,30 +1,32 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { T3Credentials } from "./auth";
 import { T3Delivery } from "./delivery";
 import { T3_FAILED_REVIEW_KEEP_MS, T3_OPEN_ABANDONED_MS, T3_REVIEW_KEEP_MS, T3Reviews } from "./reviews";
 import { T3SessionBridge } from "./session-bridge";
-import { T3Thread } from "./t3-client";
+import { T3Thread, type T3Rpc } from "./t3-client";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function world() {
+function world(call: T3Rpc["call"] = async () => { throw new Error("T3 is not reached in these tests"); }) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-t3-reviews-"));
   roots.push(root);
   const directory = join(root, "reviews");
   mkdirSync(directory);
-  const thread = new T3Thread({ async call() { throw new Error("T3 is not reached in these tests"); } }, "thread-a");
+  const thread = new T3Thread({ call }, "thread-a");
   const credentials = new T3Credentials(root, new URL("http://127.0.0.1:3773/mcp"));
   const record = (id: string, fields: Record<string, unknown>) => {
     mkdirSync(join(directory, id), { recursive: true });
     writeFileSync(join(directory, id, "launch.json"), JSON.stringify({ id, kind: "annotate", subject: "notes.md", createdAt: Date.now(), token: "t".repeat(43), ...fields }));
   };
   const read = (id: string) => JSON.parse(readFileSync(join(directory, id, "launch.json"), "utf8")) as Record<string, unknown>;
-  const open = () => new T3Reviews(directory, ["plannotator"], root, root, new T3SessionBridge(thread), new T3Delivery(thread, credentials), () => {});
-  return { directory, record, read, open };
+  const notes: string[] = [];
+  const delivery = new T3Delivery(thread, credentials);
+  const open = () => new T3Reviews(directory, ["plannotator"], root, root, new T3SessionBridge(thread), delivery, (note) => { notes.push(note); });
+  return { directory, record, read, open, credentials, delivery, notes };
 }
 
 /** A pid that existed and is gone. */
@@ -84,6 +86,35 @@ describe("T3 review records", () => {
     reviews.prune(now + T3_REVIEW_KEEP_MS + 5000);
     expect(existsSync(join(w.directory, "pn-bbbbb2"))).toBe(false);
     expect(existsSync(join(w.directory, "pn-bbbbb5"))).toBe(true);
+    reviews.dispose();
+  });
+
+  test("a decision whose deliveries folder was removed is delivered once; a decision record that cannot be read ends", async () => {
+    // What regresses (#5751): a cleanup job removed the deliveries folder, every
+    // retry failed with ENOENT, and the decision never reached the thread.
+    const sends: unknown[] = [];
+    const w = world(async (_name, args) => {
+      sends.push(args.clientRequestId);
+      return { threadId: args.threadId, messageId: "m", runId: "r", status: "queued", delivery: "queued" };
+    });
+    w.credentials.save({ endpoint: w.credentials.endpoint.href, epoch: "grant", tokens: { access_token: "a", token_type: "Bearer" } });
+    rmSync(w.delivery.directory, { recursive: true });
+    w.record("pn-ccccc1", { pid: process.pid, port: 1 });
+    writeFileSync(join(w.directory, "pn-ccccc1", "result.json"), JSON.stringify({ v: 1, decision: "annotated", message: "Rename the second step.", noop: false, annotationCount: 1 }));
+    // A second failure kind: a record that will never parse ends instead of retrying.
+    w.record("pn-ccccc2", { pid: process.pid, port: 1 });
+    writeFileSync(join(w.directory, "pn-ccccc2", "result.json"), JSON.stringify({ v: 1, decision: "maybe" }));
+    const reviews = w.open();
+    for (let i = 0; i < 50 && !reviews.idle(); i++) { await tick(reviews); await Bun.sleep(20); }
+    expect(w.read("pn-ccccc1").delivered).toBe(true);
+    expect(sends).toEqual(["plannotator-review:pn-ccccc1"]);
+    expect(statSync(w.delivery.directory).mode & 0o777).toBe(0o700);
+    expect(w.read("pn-ccccc2").failure).toBeString();
+    expect(w.read("pn-ccccc2").retryCount).toBeUndefined();
+    expect(w.notes.some((note) => note.includes("pn-ccccc2"))).toBe(true);
+    expect(reviews.idle()).toBe(true);
+    await tick(reviews);
+    expect(sends).toHaveLength(1);
     reviews.dispose();
   });
 });

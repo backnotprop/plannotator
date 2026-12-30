@@ -159,6 +159,8 @@ The agent iterates on the plan until you approve, then executes with full tool a
 
 The submit tool does not wait for you: it returns as soon as the review opens, the agent ends its turn, and your decision reaches it later as a new message. While the review is open you can keep chatting with the agent in Pi, or ask it questions from the review's Ask AI panel ("Ask this session"). It still cannot change code: planning restrictions stay on until you approve. If the agent revises the plan while the review is open, the open tab updates to the new version and keeps your comments. Leaving plan mode closes an open review.
 
+When browser review is unavailable (no interactive UI or missing built assets), Plannotator normally auto-approves. Set `{ "planAutoApprove": false }` in `~/.plannotator/config.json` or `PLANNOTATOR_PLAN_AUTO_APPROVE=0` to keep the agent in plan mode instead. The environment variable overrides the setting. Native OMP `/plan` is unaffected.
+
 Pressing Esc in Pi no longer cancels an open plan review. To abandon a review, leave plan mode (`/plannotator-plan-mode` or `Ctrl+Alt+P`).
 
 ### Programmatic plan-mode control

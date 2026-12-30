@@ -27,6 +27,8 @@ import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/hel
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const NY = "America/New_York";
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -153,7 +155,7 @@ describe("Mistral Vibe routines", () => {
     }
     expect(caught).toBeInstanceOf(InboxError);
     expect((caught as InboxError).code).toBe("validation_error");
-    expect((caught as InboxError).message).toBe("agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.");
+    expect((caught as InboxError).message).toBe("agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.");
   });
 
   test("Run 1 starts vibe-acp with VIBE_ACTIVE_MODEL, handles approval, replies, then Run 2 stops Run 1 and takes over the thread", async () => {

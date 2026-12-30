@@ -8,6 +8,7 @@
  * the marker), a `![` cannot start an image, a table cell's `|` and line breaks are escaped, and a line that would
  * start a heading, list, quote, fence or table in a multi-line field is escaped at its start.
  */
+import { decisionLookWords } from "@plannotator/core/inbox-decisions";
 import { decisionAnswerLine, decisionExportDates, decisionExportGroups, decisionOtherDetail, type DecisionExportChoice, type DecisionExportItem, type DecisionExportV1 } from "./decision-export";
 
 /** The hidden first line a later step finds its own comment by (brief section 5). */
@@ -85,7 +86,9 @@ function section(item: DecisionExportItem, when: ReturnType<typeof decisionExpor
   if (item.why) facts.push(`**Why the recommendation:** ${mdInline(item.why)}  `);
   if (item.reversible) facts.push(`**Can't be undone:** ${mdInline(item.reversible.why ?? "")}  `);
   if (item.holds_up?.length) facts.push(`**Held up:** ${item.holds_up.map(mdInline).join(", ")}  `);
-  if (item.shows) facts.push(`**Shows:** ${item.shows.image ? `_(picture: ${mdInline(item.shows.image.alt)})_` : mdInline(item.shows.label)}  `);
+  // Every thing to look at with its address and reason (a picture `Shows:` alone, with no reason, as before).
+  if (item.looks?.length) for (const look of item.looks) facts.push(`**Shows:** ${mdInline(decisionLookWords(look))}  `);
+  else if (item.shows) facts.push(`**Shows:** ${item.shows.image ? `_(picture: ${mdInline(item.shows.image.alt)})_` : mdInline(item.shows.label)}  `);
   if (item.prototype) facts.push(`**Prototype:** ${mdInline(item.prototype)}  `);
   if (item.context || facts.length > 0) {
     out.push("<details><summary>Context</summary>", "");

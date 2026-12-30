@@ -51,7 +51,6 @@ test.beforeAll(async () => {
       inboxSound: { dialogShownFor: '0.0.0-dev' },
       inboxListIntro: { shownAt: past, version: 2 },
       inboxVoiceIntro: { shownAt: past },
-      favicon: 'glass',
       inboxReveals: { ...E2E_GROUP_TIP_SEEN, lastShownAt: past, sidebar_tip: { shownAt: past } },
     }),
   );

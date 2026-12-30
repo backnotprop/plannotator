@@ -6,11 +6,14 @@
  * /api/plan and /api/diff, from the machine's own check): the browser
  * never asks GitHub. This module parses that advert, decides whether the toast
  * may show now (once per version, and at most once a day across versions,
- * remembered in a cookie that every localhost port shares), and
- * words the toast for the host that launched the session.
+ * remembered in a cookie that every localhost port shares; the server keeps the
+ * same record in its machine state beside the cookie (#1052), so a browser that
+ * keeps no cookies — a temporary profile such as Glimpse's — keeps the rhythm
+ * too), and words the toast for the host that launched the session.
  */
 
 import { getItem, setItem } from './storage';
+import { keptFirstRunSeen, keepFirstRunSeen } from './firstRunSeen';
 import { noteServerSessionMismatch, withServerSession } from './serverSession';
 
 export type UpdateAction = 'script' | 'copy' | 'pi' | 'opencode';
@@ -55,12 +58,13 @@ const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const ACTIONS: readonly UpdateAction[] = ['script', 'copy', 'pi', 'opencode'];
 
 /** The server's advert, validated (anything malformed is no advert). */
-export function parseUpdateAdvert(value: unknown): UpdateAdvert | null {
+/** `managed`: the server's config says the company's own server answers (managedOffline), so its release link is not GitHub's. */
+export function parseUpdateAdvert(value: unknown, managed = false): UpdateAdvert | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   if (typeof v.version !== 'string' || !VERSION.test(v.version)) return null;
   if (typeof v.current !== 'string' || !VERSION.test(v.current)) return null;
-  if (typeof v.releaseUrl !== 'string' || !/^https:\/\/github\.com\//.test(v.releaseUrl)) return null;
+  if (typeof v.releaseUrl !== 'string' || !(managed ? /^https?:\/\/[^\s]+$/ : /^https:\/\/github\.com\//).test(v.releaseUrl)) return null;
   if (typeof v.action !== 'string' || !ACTIONS.includes(v.action as UpdateAction)) return null;
   if (typeof v.command !== 'string' || !v.command || v.command.length > 500) return null;
   return {
@@ -73,13 +77,16 @@ export function parseUpdateAdvert(value: unknown): UpdateAdvert | null {
   };
 }
 
-function readToastRecord(): { version: string; at: number } | null {
-  const raw = getItem(TOAST_KEY);
+function parseToastRecord(raw: string | null): { version: string; at: number } | null {
   if (!raw) return null;
   const at = raw.lastIndexOf('@');
   if (at <= 0) return null;
   const time = Number(raw.slice(at + 1));
   return Number.isFinite(time) ? { version: raw.slice(0, at), at: time } : null;
+}
+
+function readToastRecord(): { version: string; at: number } | null {
+  return parseToastRecord(getItem(TOAST_KEY));
 }
 
 /** Whether the toast for `version` may show now (pure, for tests; `claimUpdateToast` records it). */
@@ -91,10 +98,25 @@ export function updateToastDue(version: string, now: number, record = readToastR
   return now - record.at >= UPDATE_TOAST_INTERVAL_MS;
 }
 
-/** True the first time the toast may show for `version`; marks it shown. */
+/**
+ * True the first time the toast may show for `version`; marks it shown, in the cookie and on the server.
+ * Either record holding the toast back keeps it back: this browser's own cookie, or the server's record
+ * (read with the page's first answer, before the toast can be attempted), so a browser that keeps no cookies
+ * keeps the once-per-version / once-a-day rhythm instead of announcing on every launch. A cookie-only record
+ * from before the server kept it is sent up when it is the record holding the toast back.
+ */
 export function claimUpdateToast(version: string, now: number): boolean {
-  if (!updateToastDue(version, now)) return false;
-  setItem(TOAST_KEY, `${version}@${now}`);
+  const cookieRecord = readToastRecord();
+  const serverRecord = parseToastRecord(keptFirstRunSeen(TOAST_KEY) ?? null);
+  const heldByCookie = !updateToastDue(version, now, cookieRecord);
+  const heldByServer = serverRecord !== null && !updateToastDue(version, now, serverRecord);
+  if (heldByCookie || heldByServer) {
+    if (cookieRecord && !serverRecord) keepFirstRunSeen(TOAST_KEY, `${cookieRecord.version}@${cookieRecord.at}`);
+    return false;
+  }
+  const record = `${version}@${now}`;
+  setItem(TOAST_KEY, record);
+  keepFirstRunSeen(TOAST_KEY, record);
   return true;
 }
 

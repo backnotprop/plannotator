@@ -26,14 +26,33 @@ async function prepare(context: BrowserContext): Promise<BrowserContext> {
   await context.addInitScript(() => {
     (window as { __plannotatorInboxHeld?: object }).__plannotatorInboxHeld = {};
   });
+  // WebKit knows no clipboard permission and asks the person before a page reads: there the page reads back what it wrote.
+  const grant = context.grantPermissions.bind(context);
+  context.grantPermissions = async (permissions, options) => {
+    const others = permissions.filter((one) => !one.startsWith('clipboard-'));
+    if (context.browser()?.browserType().name() !== 'webkit' || others.length === permissions.length) return grant(permissions, options);
+    if (others.length) await grant(others, options);
+    await context.addInitScript(() => {
+      let text = '';
+      const { clipboard } = navigator;
+      if (!clipboard) return;
+      clipboard.writeText = async (next) => void (text = next);
+      clipboard.write = async ([item]) => void (text = item?.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : text);
+      clipboard.readText = async () => text;
+    });
+  };
   return context;
 }
 
+// The Inbox window registers a service worker (/sw.js). Once it controls the page, WebKit's requests no longer pass
+// page.route or context.route, so a spec that counts, holds or fails a request would miss it. Every context a spec
+// makes blocks it, also from a browser the spec launched itself (the config's `use` does not reach those); a spec
+// about the worker passes `serviceWorkers: 'allow'`.
 function track(browser: Browser): Browser {
   if (tracked.has(browser)) return browser;
   tracked.add(browser);
   const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (options) => prepare(await newContext(options));
+  browser.newContext = async (options) => prepare(await newContext({ serviceWorkers: 'block', ...options }));
   return browser;
 }
 
@@ -41,7 +60,7 @@ for (const type of [chromium, webkit] as BrowserType[]) {
   const launch = type.launch.bind(type);
   type.launch = async (options) => track(await launch(options));
   const persistent = type.launchPersistentContext.bind(type);
-  type.launchPersistentContext = async (dir, options) => prepare(await persistent(dir, options));
+  type.launchPersistentContext = async (dir, options) => prepare(await persistent(dir, { serviceWorkers: 'block', ...options }));
 }
 
 const read = (page: Page): Promise<HeldProbeRead | null> =>

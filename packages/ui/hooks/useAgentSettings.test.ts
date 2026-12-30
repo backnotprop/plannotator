@@ -51,6 +51,7 @@ describe("parseReviewProfileByEngine", () => {
       opencode: "builtin:default",
       pi: "builtin:default",
       copilot: "builtin:default",
+      antigravity: "builtin:default",
     });
   });
 
@@ -62,6 +63,7 @@ describe("parseReviewProfileByEngine", () => {
       opencode: "skill:security",
       pi: "skill:security",
       copilot: "skill:security",
+      antigravity: "skill:security",
     });
   });
 
@@ -78,6 +80,7 @@ describe("parseReviewProfileByEngine", () => {
       opencode: "skill:legacy",
       pi: "skill:legacy",
       copilot: "skill:legacy",
+      antigravity: "skill:legacy",
     });
   });
 
@@ -91,6 +94,7 @@ describe("parseReviewProfileByEngine", () => {
       opencode: "builtin:default",
       pi: "builtin:default",
       copilot: "builtin:default",
+      antigravity: "builtin:default",
     });
   });
 });

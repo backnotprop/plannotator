@@ -20,9 +20,11 @@ const COMBOS: InboxShortcutExtras[] = [false, true].flatMap((slashSearch) =>
  * The single keys the owner approved; each extra adds its own. Shift+E, H, Shift+O, C, G P and G D: approval
  * "inbox-keyboard-keys-2026-11-07" (H for Snooze, as that approval's fallback: B is G B's second key). Shift+R
  * (Refresh): approval "inbox-refresh-key".
+ * The second C is an open film's comment mode (handbook decision 0046; the owner: "Yes, C in the Inbox too").
+ * 1–9 pick a choice in decision mode only (the owner, 2026-12-18: "Keyboard shortcuts need to work in decision mode").
  */
 function approvedBare(extras: InboxShortcutExtras): string[] {
-  const core = ['E', 'Shift+E', 'Z', 'R', 'Shift+R', 'J', 'K', 'Shift+J', 'Shift+K', 'N', 'O', 'Shift+O', 'Q', 'F', 'H', 'C', '?', '[', ']'];
+  const core = ['E', 'Shift+E', 'Z', 'R', 'Shift+R', 'J', 'K', 'Shift+J', 'Shift+K', 'N', 'O', 'Shift+O', 'Q', 'F', 'H', 'C', 'C', '?', '[', ']', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
   return [...core, ...(extras.slashSearch ? ['/'] : []), ...(extras.goTo ? ['G I', 'G B', 'G P', 'G D', 'G S'] : [])].sort();
 }
 
@@ -52,7 +54,9 @@ describe('the Inbox surface', () => {
       const registry = buildInboxShortcutRegistry(extras);
       expect(validateShortcutRegistry(registry)).toEqual([]);
       const bare = bareBindings(registry);
-      expect(new Set(bare).size).toBe(bare.length);
+      // One key, two meanings, on purpose: C with a film on screen comments on it (its scope answers first and the
+      // app's New message stands down on a used key); anywhere else it is New message.
+      expect(bare.filter((b, i) => bare.indexOf(b) !== i)).toEqual(['C']);
       // A sequence's first key is never a key of its own (G would fire before G I could).
       const firsts = new Set(bare.filter((b) => b.includes(' ')).map((b) => b.split(' ')[0]));
       for (const first of firsts) expect(bare).not.toContain(first);

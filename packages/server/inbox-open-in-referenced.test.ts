@@ -12,6 +12,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { createInboxOpenInRoute, type InboxOpenInLauncher } from "./inbox-open-in";
+import { windowPress } from "../../tests/helpers/window-press";
 
 type Json = Record<string, any>;
 
@@ -115,11 +116,8 @@ function world(pulls: { threadPulls?: () => string[]; pullFile?: (pull: string, 
   const raw = (path: string) => call(new Request(`http://127.0.0.1/api/inbox/open-in/file/raw?${query(path)}`));
   const attach = async (path: string, messageId = message.id, threadId = message.thread_id) => {
     const response = await call(
-      new Request("http://127.0.0.1/api/inbox/open-in/file/attach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread: threadId, message: messageId, path, serverSession: SESSION }),
-      }),
+      // The person's comment in the window (the page's Origin and session): a bare call is an agent's, held to what the message names.
+      new Request("http://127.0.0.1/api/inbox/open-in/file/attach", windowPress("http://127.0.0.1", SESSION, { thread: threadId, message: messageId, path })),
     );
     return { status: response.status, body: (await response.json()) as Json };
   };

@@ -190,6 +190,11 @@ test("1. MacBook's artifact pinned from Studio's window: on MacBook's disk, in t
   await expect(there.locator(`[data-artifacts-group="pinned"] [data-artifact-pin="${first}"]`)).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
   await settled(there);
   await there.screenshot({ path: join(shots, 'linked-thread-pinned-seen-on-macbook.png') });
+  // Reverse direction as well: Studio's thumbnail in MacBook's window.
+  await there.goto(`${macbook.url}#thread=${own.thread}&artifacts`);
+  const thumbnail = card(there, own.keys[0]!).locator('img');
+  await expect(thumbnail).toHaveAttribute('src', /[?&]w=320/);
+  await expect.poll(() => thumbnail.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
   await there.close();
 });
 
@@ -249,7 +254,7 @@ test('4. MacBook asleep: the pin shows what it last knew; a press waits, says so
   await expect(tile).toBeVisible({ timeout: 15_000 });
   await tile.hover();
   await tile.locator('[data-artifact-pin]').click();
-  await expect(page.locator('.ib-tlead').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'pin-held-macbook-asleep.png') });
 
   await start(macbook);

@@ -1,0 +1,38 @@
+/* Pictures on question cards (the thread's cards, Decide) and the full screen viewer's Pick on a picture choice. */
+/* The question, its pictures and every choice fit a 1000 px tall window: pictures give way to the window's height. */
+@media (min-width: 721px) {
+  .pn-inbox .question-block [data-question-tiles] { --ib-qpic-max: clamp(200px, 100vh - 620px, 440px); }
+  .pn-inbox .question-block [data-question-tiles][data-question-tiles-shape="tall"] { --ib-qpic-max: clamp(320px, 100vh - 520px, 560px); }
+}
+@container ib-pics (min-width: 560px) and (max-width: 899.98px) {
+  /* Three rows share what the window leaves; a row's picture box hugs its picture. */
+  .pn-inbox .question-block [data-question-tiles][data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]):not([data-question-tiles-shape="pano"]):not([data-question-tiles-shape="mixed"]):is([data-question-tiles-words="short"], [data-question-tiles-words="medium"])[data-question-tiles-count] { --ib-qpic-max: clamp(150px, (100vh - 530px) / 3, 440px); --ib-qpic-w: min(62%, calc(var(--ib-qpic-max) * 1.78)); }
+}
+/* Choices on two lines (four to six of them) share that height. */
+@media (min-width: 721px) {
+  .pn-inbox .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: clamp(150px, (100vh - 640px) / 2, 440px); }
+}
+/* The first thing under "Based on" reads where it is when it is a picture or a clip, its name under it; the rest stay
+   small rows. It is smaller on a card whose choices carry pictures, which have the height first. */
+.pn-inbox .question-block [data-question-look-lead] { grid-column: 1 / -1; }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { flex-direction: column; gap: 6px; align-items: stretch; }
+/* A box of a set size from the first frame, so a picture arriving late moves nothing. */
+.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(180px, 100vh - 720px, 360px); box-shadow: none !important; flex: none; width: min(70%, calc(var(--ib-lead) * 1.6)); height: var(--ib-lead); }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] > :is(img, video) { width: 100%; height: 100%; object-fit: contain; object-position: left top; }
+.pn-inbox .question-block:has([data-question-tiles]) [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(120px, 100vh - 820px, 240px); }
+@media (max-width: 720px) {
+  .pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: 200px; width: 100%; }
+}
+/* The other pictures under "Based on": readable too, the name under each, in boxes of a set size. */
+.pn-inbox .question-block [data-question-looks] ul:has([data-question-look-lead] ~ li [data-question-look-preview]) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); row-gap: 8px; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look] > span:has(> [data-question-look-preview]) { flex-direction: column; align-items: stretch; gap: 6px; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] { width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 200px; min-height: 0; box-shadow: none !important; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] > img { object-fit: contain; object-position: left top; }
+/* In Decide, three pictured choices (and four phone screenshots) get the room to stand in a row, as they do in the
+   thread: stacked or wrapped, they never fit. */
+.ib-dm-main:has([data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]), [data-question-tiles-count="4"][data-question-tiles-shape="tall"]) { max-width: 1040px; }
+/* Pick on the viewer's caption: the one primary action. */
+.ib-optcap-pick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 var(--ib-fs-13, 13px)/1 var(--font-sans, system-ui); cursor: pointer; pointer-events: auto; } .ib-optcap-pick[aria-pressed="true"] { padding: 0 8px; background: transparent; color: var(--foreground); cursor: default; } .ib-optcap-pick:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+@media (pointer: coarse) { .ib-optcap .ib-optcap-pick { height: 38px; } }
+.ib-dm-comments { position: relative; margin-top: 10px; font-size: 13px; }
+.ib-dm-comments > .ib-annpop { position: static; max-width: 100%; margin-top: 8px; box-shadow: none; }

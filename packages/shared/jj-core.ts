@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
+  type CommitRange,
   type DiffResult,
   type DiffType,
   type DiffSide,
@@ -18,6 +19,7 @@ import {
   jjCommitRevset,
   jjLineBaseRevset,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseRemoteBookmark,
   validateFilePath,
 } from "./review-core";
@@ -151,7 +153,8 @@ export function isJjSnapshotDiffType(diffType: string): boolean {
     || diffType === "jj-last"
     || diffType === "jj-line"
     || diffType === "jj-evolog"
-    || parseJjCommitDiffType(diffType) !== null;
+    || parseJjCommitDiffType(diffType) !== null
+    || parseJjCommitRangeDiffType(diffType) !== null;
 }
 
 /**
@@ -196,9 +199,16 @@ export function getJjSnapshotRevsets(
         : null;
     default: {
       const commit = parseJjCommitDiffType(diffType);
-      if (!commit) return null;
-      const revset = jjCommitRevset(commit.commitId);
-      return { from: { revset, firstParentSteps: 1 }, to: { revset, firstParentSteps: 0 } };
+      if (commit) {
+        const revset = jjCommitRevset(commit.commitId);
+        return { from: { revset, firstParentSteps: 1 }, to: { revset, firstParentSteps: 0 } };
+      }
+      const range = parseJjCommitRangeDiffType(diffType);
+      if (!range) return null;
+      return {
+        from: { revset: jjCommitRevset(range.oldest), firstParentSteps: 1 },
+        to: { revset: jjCommitRevset(range.newest), firstParentSteps: 0 },
+      };
     }
   }
 }
@@ -252,20 +262,40 @@ export async function canonicalizeJjCommitDiffType(
   cwd?: string,
 ): Promise<string> {
   const commit = parseJjCommitDiffType(diffType);
-  if (!commit) return diffType;
-  if (await getJjCommitVisibility(runtime, commit.commitId, cwd) !== "hidden") return diffType;
+  if (commit) {
+    const current = await currentJjCommitId(runtime, commit.commitId, cwd);
+    return current === commit.commitId ? diffType : `jj-commit:${current}`;
+  }
+  // jj-commits:<oldest>..<newest> — each end follows its own change.
+  const range = parseJjCommitRangeDiffType(diffType);
+  if (!range) return diffType;
+  const [oldest, newest] = await Promise.all([
+    currentJjCommitId(runtime, range.oldest, cwd),
+    currentJjCommitId(runtime, range.newest, cwd),
+  ]);
+  return oldest === range.oldest && newest === range.newest ? diffType : `jj-commits:${oldest}..${newest}`;
+}
+
+/** The commit id of the current version of `commitId`'s change, or
+ * `commitId` itself when it is visible, abandoned or divergent. */
+async function currentJjCommitId(
+  runtime: ReviewJjRuntime,
+  commitId: string,
+  cwd?: string,
+): Promise<string> {
+  if (await getJjCommitVisibility(runtime, commitId, cwd) !== "hidden") return commitId;
   const change = await runtime.runJj(
-    ["log", "--no-graph", "-r", jjCommitRevset(commit.commitId), "-T", "change_id"],
+    ["log", "--no-graph", "-r", jjCommitRevset(commitId), "-T", "change_id"],
     { cwd },
   );
   const changeId = change.exitCode === 0 ? change.stdout.trim() : "";
-  if (!/^[k-z]+$/.test(changeId)) return diffType;
+  if (!/^[k-z]+$/.test(changeId)) return commitId;
   const current = await runtime.runJj(
     ["log", "--no-graph", "-r", `change_id(${changeId})`, "-T", 'commit_id ++ "\n"'],
     { cwd },
   );
   const ids = current.exitCode === 0 ? current.stdout.split("\n").map((id) => id.trim()).filter(Boolean) : [];
-  return ids.length === 1 && /^[0-9a-f]+$/.test(ids[0]) ? `jj-commit:${ids[0]}` : diffType;
+  return ids.length === 1 && /^[0-9a-f]+$/.test(ids[0]) ? ids[0] : commitId;
 }
 
 /**
@@ -302,6 +332,8 @@ export async function runJjDiff(
 ): Promise<DiffResult> {
   const commit = parseJjCommitDiffType(diffType);
   if (commit) return runJjCommitDiff(runtime, commit.commitId, cwd, options);
+  const range = parseJjCommitRangeDiffType(diffType);
+  if (range) return runJjCommitRangeDiff(runtime, range, cwd, options);
 
   let compareTarget = defaultBranch.length > 0 ? defaultBranch : JJ_TRUNK_REVSET;
 
@@ -375,6 +407,70 @@ async function runJjCommitDiff(
   return { patch, label };
 }
 
+/**
+ * `jj-commits:<oldest>..<newest>` — a run of revisions on the Commits rail as
+ * ONE diff: from the oldest revision's FIRST parent to the newest revision,
+ * the same shape as git's `commits:` range. One `jj log` over
+ * `oldest::newest` gives every revision's parents, so the first-parent walk
+ * from the newest that the rail shows is checked (and counted) here: an oldest
+ * revision that is not on that walk is not a run of the rail.
+ */
+async function runJjCommitRangeDiff(
+  runtime: ReviewJjRuntime,
+  range: CommitRange,
+  cwd?: string,
+  options?: GitDiffOptions,
+): Promise<DiffResult> {
+  const oldestRevset = jjCommitRevset(range.oldest);
+  const newestRevset = jjCommitRevset(range.newest);
+  const fallbackLabel = `Commits ${range.oldest.slice(0, 12)}..${range.newest.slice(0, 12)}`;
+  const log = await runtime.runJj([
+    "log",
+    "--no-graph",
+    "-r",
+    `${oldestRevset}::${newestRevset}`,
+    "-T",
+    'commit_id ++ "\t" ++ change_id.short(8) ++ "\t" ++ parents.map(|p| p.commit_id()).join(",") ++ "\n"',
+  ], { cwd });
+  if (log.exitCode !== 0) {
+    return { patch: "", label: fallbackLabel, error: firstErrorLine(log.stderr) ?? "Jujutsu could not resolve these revisions." };
+  }
+  const rows = new Map<string, { changeId: string; firstParent: string | undefined }>();
+  for (const line of log.stdout.split("\n")) {
+    const [id, changeId, parentIds] = line.trim().split("\t");
+    if (!id || changeId === undefined) continue;
+    rows.set(id, { changeId, firstParent: parentIds?.split(",").map((p) => p.trim()).find(Boolean) });
+  }
+  const findRow = (prefix: string) => [...rows.entries()].find(([id]) => id.startsWith(prefix.toLowerCase()));
+  const newest = findRow(range.newest);
+  const oldest = findRow(range.oldest);
+  let count = 0;
+  let reached = false;
+  for (let at = newest?.[0]; at && count <= rows.size; at = rows.get(at)?.firstParent) {
+    count += 1;
+    if (at === oldest?.[0]) { reached = true; break; }
+  }
+  if (!newest || !oldest || !reached) {
+    return { patch: "", label: fallbackLabel, error: "These revisions are not one run of the history." };
+  }
+  const label = count === 1
+    ? `1 commit: ${newest[1].changeId}`
+    : `${count} commits: ${oldest[1].changeId}..${newest[1].changeId}`;
+  const parent = oldest[1].firstParent;
+  const from = parent && !JJ_ROOT_COMMIT_ID.test(parent) ? jjCommitRevset(parent) : "root()";
+
+  const whitespaceArgs = options?.hideWhitespace ? ["-w"] : [];
+  const result = await runtime.runJj(
+    ["diff", "--git", ...whitespaceArgs, "--from", from, "--to", newestRevset],
+    { cwd },
+  );
+  if (result.exitCode !== 0) {
+    return { patch: "", label, error: firstErrorLine(result.stderr) };
+  }
+  const patch = options?.hideWhitespace ? dropHunklessGitDiffChunks(result.stdout) : result.stdout;
+  return { patch, label };
+}
+
 // --- Diff staleness fingerprint ---------------------------------------------
 // jj snapshots the working copy on every command invocation, so `@`'s commit
 // id reflects the CURRENT file state — a working-copy edit changes it. That
@@ -431,9 +527,18 @@ export async function getJjDiffFingerprint(
         // revision reads stale, and Refresh lands on its successor
         // (canonicalizeJjCommitDiffType).
         const commit = parseJjCommitDiffType(diffType);
-        if (!commit) return null;
-        const state = await getJjCommitVisibility(runtime, commit.commitId, cwd);
-        return `jj:jj-commit:${commit.commitId}:${state}`;
+        if (commit) {
+          const state = await getJjCommitVisibility(runtime, commit.commitId, cwd);
+          return `jj:jj-commit:${commit.commitId}:${state}`;
+        }
+        // jj-commits: the same rule over both ends of the range.
+        const range = parseJjCommitRangeDiffType(diffType);
+        if (!range) return null;
+        const [oldest, newest] = await Promise.all([
+          getJjCommitVisibility(runtime, range.oldest, cwd),
+          getJjCommitVisibility(runtime, range.newest, cwd),
+        ]);
+        return `jj:jj-commits:${range.oldest}..${range.newest}:${oldest}:${newest}`;
       }
     }
   } catch {
@@ -508,16 +613,20 @@ async function resolveJjSideRevs(
     case "jj-all":
       return { cwd: fileCwd, old: null, new: side("@", filePath) };
     default: {
+      // jj-commit:<id> is one revision; jj-commits:<oldest>..<newest> reads
+      // its old side below the oldest and its new side at the newest.
       const commit = parseJjCommitDiffType(diffType);
-      if (!commit) return null;
-      const revset = jjCommitRevset(commit.commitId);
+      const range = commit ? null : parseJjCommitRangeDiffType(diffType);
+      if (!commit && !range) return null;
+      const oldestRevset = jjCommitRevset(commit ? commit.commitId : range!.oldest);
+      const newestRevset = jjCommitRevset(commit ? commit.commitId : range!.newest);
       // First parent, matching runJjCommitDiff. The virtual root's empty tree
       // (a revision with no real parent) reads as an absent old side.
-      const parent = await resolveJjFirstParentCommitId(runtime, revset, fileCwd).catch(() => null);
+      const parent = await resolveJjFirstParentCommitId(runtime, oldestRevset, fileCwd).catch(() => null);
       return {
         cwd: fileCwd,
         old: parent && !JJ_ROOT_COMMIT_ID.test(parent) ? side(jjCommitRevset(parent), oldFilePath) : null,
-        new: side(revset, filePath),
+        new: side(newestRevset, filePath),
       };
     }
   }

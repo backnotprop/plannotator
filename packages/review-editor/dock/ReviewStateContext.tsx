@@ -214,7 +214,7 @@ export interface ReviewState {
     commentAuthor: string,
     commentBody: string,
     text: string,
-    options?: { id?: string; artifact?: ArtifactAnnotationMeta },
+    options?: { id?: string; commentUrl?: string; artifact?: ArtifactAnnotationMeta },
   ) => void;
   onSelectCommentAnnotation: (id: string | null) => void;
   onDeleteCommentAnnotation: (id: string) => void;
@@ -304,7 +304,7 @@ export interface ReviewState {
   /** Viewable attachments harvested from the current hosted PR/MR context. */
   prArtifacts: readonly PRArtifact[];
   openPRArtifact: (artifactId: string) => void;
-  prArtifactFocus: { readonly id: string; readonly seq: number } | null;
+  prArtifactFocus: { readonly id: string; readonly seq: number; /** A comment on it was picked: it only plays. */ readonly comment?: boolean } | null;
   onPRArtifactFocusHandled: (seq: number) => void;
   isPRContextLoading: boolean;
   prContextError: string | null;
@@ -328,6 +328,11 @@ export interface ReviewState {
   // Commit metadata when a commit:<sha> diff is active — heads the all-files
   // view (description card) and seeds its files collapsed.
   commitInfo: import('@plannotator/shared/types').CommitDiffInfo | null;
+  /** A run of commits picked in the Commits panel (`<oldest>..<newest>`):
+   * no description card, but its files open folded like one commit's. */
+  commitRangeKey?: string | null;
+  /** The line heading that range's diff ("3 commits · 1b6e4a0..7518285"). */
+  commitRangeLine?: string | null;
   semanticDiffAvailable: boolean;
   isSemanticDiffActive: boolean;
   onSemanticDiffLoadError: () => boolean;

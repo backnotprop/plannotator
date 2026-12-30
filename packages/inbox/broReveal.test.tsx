@@ -5,7 +5,7 @@
  * What regresses: the card showing on load, or for a thread whose last agent message is short, a thread left too soon
  * or for another thread, the tour or another one-time dialog this load, or something typed; Bro mode turned on by the
  * card showing or by any way out but "Turn it on"; Not now or Escape not telling the Inbox (the line's three-day gap);
- * "Turn it on" not saving the switch; a second claim after any way out; the card opening once another window turned
+ * "Turn it on" calling the settings save the server now refuses (Bro mode's switch is gone); a second claim after any way out; the card opening once another window turned
  * it on.
  *
  * Idle: the page going idle on such a thread (a thread kept open beside the list) not being its moment, or being it on
@@ -22,7 +22,6 @@ const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
 const { BroIntro } = (hasDom ? await import('./components/BroIntro') : {}) as typeof import('./components/BroIntro');
 const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
-const { turnOnFromReveal } = (hasDom ? await import('./revealTurnOn') : {}) as typeof import('./revealTurnOn');
 
 const TIMES = { pageAgeMs: 300, readMs: 60, settledMs: 60, momentMs: 1500, recheckMs: 20, claimRetryMs: 30, broReadMs: 120 };
 
@@ -125,16 +124,8 @@ function Harness({ state }: { state: State }) {
         void inboxApi.revealNotNow('bro');
         r.close();
       }}
-      onTurnOn={() =>
-        void turnOnFromReveal('bro', r.close, {
-          save: () => inboxApi.saveBro(true).then((saved) => saved.bro),
-          setSettings,
-          showToast: () => {},
-          dismissToast: () => {},
-          refreshSettings: () => Promise.resolve(),
-          openSettings: () => {},
-        })
-      }
+      // As App wires it since the writing style replaced Bro mode: the switch is gone (the server refuses it).
+      onTurnOn={r.close}
     />
   );
 }
@@ -303,14 +294,13 @@ describe.skipIf(!hasDom)('the Bro mode offer', () => {
     expect(saves()).toHaveLength(0);
   });
 
-  test('Turn it on saves the switch and closes', async () => {
+  test("Turn it on (unreachable: the server never opens it) closes and saves nothing: Bro mode's switch is gone", async () => {
     const render = await readThread();
     render({ ...BASE, thread: null });
     await until(() => card() !== null);
     press('[data-bro-intro-on]');
     expect(card()).toBeNull();
-    await until(() => saves().length === 1);
-    expect(saves()[0]!.body.bro).toEqual({ on: true });
-    expect(shownOn).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(saves()).toHaveLength(0);
   });
 });

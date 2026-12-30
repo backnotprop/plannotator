@@ -9,9 +9,9 @@
  * grown, with no day count. Version 1's record is kept under `before`, not cleared.
  *
  * Never for someone who already picked a look (the owner, 2026-11-09, q-a85c7bc9: "Yes, skip it for them";
- * `listIntroLookPicked`), as the tab icon dialog drops once a favicon is chosen.
+ * `listIntroLookPicked`).
  */
-import { inboxRowsRead } from "@plannotator/core/inbox-types";
+import { inboxRowsOldDefault, inboxRowsRead } from "@plannotator/core/inbox-types";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 
 export type ListIntroSaved = NonNullable<PlannotatorConfig["inboxListIntro"]>;
@@ -42,12 +42,11 @@ export function listIntroDue(saved: ListIntroSaved | undefined): boolean {
  * saves the look only when the person changes it (a row option in the ⋮ menu, a choice or preset in Settings → Rows,
  * a look in this dialog) or, once, when it adopts a look this browser kept from before the Inbox saved it, which was
  * the person's too. Not a pick: never saved (`inboxRows` unset, or not a list this build reads), a record with no
- * save count (`inboxRowsRev`, written by every save), and a look saved before the defaults changed with every option
- * off (`inboxRowsDefaults` unset: core `inboxRowsSaved` reads that one as "never a choice" too).
+ * save count (`inboxRowsRev`, written by every save), and an old default (core `inboxRowsOldDefault`).
  */
 export function listIntroLookPicked(config: Pick<PlannotatorConfig, "inboxRows" | "inboxRowsRev" | "inboxRowsDefaults">): boolean {
   const rows = inboxRowsRead(config.inboxRows);
   if (rows === null) return false;
   if (typeof config.inboxRowsRev !== "number" || !(config.inboxRowsRev > 0)) return false;
-  return rows.length > 0 || typeof config.inboxRowsDefaults === "number";
+  return !inboxRowsOldDefault(rows, config.inboxRowsDefaults);
 }

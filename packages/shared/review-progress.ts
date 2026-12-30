@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFil
 import { join, resolve } from "node:path";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 import { getPlannotatorDataDir } from "./data-dir";
-import { parseWorktreeDiffType, type ReviewGitRuntime } from "./review-core";
+import { parseWorktreeDiffType, STATIC_PATCH_DIFF_TYPE, type ReviewGitRuntime } from "./review-core";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -45,6 +45,25 @@ export function reviewFileFingerprints(patch: string, identities?: Record<string
   return result;
 }
 
+/** A piped patch is arbitrary text: its index IDs may describe a filtered view
+ * and a path may appear in several blocks, so only every block's bytes prove it.
+ * Text proves empty files, renames and mode changes, but not a binary stub's bytes.
+ */
+function staticPatchFingerprints(patch: string): Record<string, string> {
+  const blocks: Record<string, string[] | null> = Object.create(null);
+  for (const file of parseDiffToFiles(patch)) {
+    const known = blocks[file.path];
+    if (known === null) continue;
+    const binary = file.patch.split("\n").some(line => line.startsWith("Binary files "));
+    blocks[file.path] = binary ? null : [...(known ?? []), file.patch];
+  }
+  const result: Record<string, string> = Object.create(null);
+  for (const [path, patches] of Object.entries(blocks)) {
+    if (patches) result[path] = hash(JSON.stringify([path, patches]));
+  }
+  return result;
+}
+
 export interface ReviewProgressInput {
   patch: string;
   fileIdentities?: Record<string, string>;
@@ -62,6 +81,12 @@ export async function captureReviewProgress(
   input: ReviewProgressInput,
   runGit: ReviewGitRuntime["runGit"],
 ): Promise<ReviewProgressSnapshot | null> {
+  if (input.diffType === STATIC_PATCH_DIFF_TYPE) {
+    // A piped patch is regenerated after every edit, so its whole-patch draft
+    // key never matches again; per-file hashes still restore what did not change.
+    if (!input.cwd) return null;
+    return { key: hash(JSON.stringify(["patch", canonicalPath(input.cwd)])), fingerprints: staticPatchFingerprints(input.patch) };
+  }
   const fingerprints = reviewFileFingerprints(input.patch, input.fileIdentities);
   let identity: unknown;
   if (input.prUrl) {
@@ -72,7 +97,7 @@ export async function captureReviewProgress(
     identity = await localGitReviewIdentity(input, runGit);
     if (!identity) return null;
   } else {
-    // Piped patches and other VCS/workspace modes keep their existing draft UX.
+    // Other VCS/workspace modes keep their existing draft UX.
     return null;
   }
   return { key: hash(JSON.stringify(identity)), fingerprints };

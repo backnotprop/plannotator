@@ -1,4 +1,4 @@
-import type { InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
+import type { InboxArtifactsPage, InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import { backBy, backTo } from '../history';
 import { readRoute, type Route } from './route';
 
@@ -13,6 +13,8 @@ export interface WallPlace {
   shown: number;
   top: number;
   key: string;
+  /** The bar's counts when the wall was left: back on it they show from the first frame (absent on an older entry). */
+  counts?: InboxArtifactsPage['counts'] | null;
 }
 
 function wallEntry(): { from: string; depth: number } | null {

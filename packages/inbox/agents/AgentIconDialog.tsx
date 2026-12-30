@@ -19,9 +19,9 @@ export type AgentIconPlace = 'own' | 'sets';
  * "Use this icon" or "Animate it". Opened on the place of the icon the agent shows, it starts on that icon's page. One
  * size in both places, so a switch moves no edge; on a phone it is a full-height sheet. No shortcut: its keys are the
  * dialog's own. `shared`: a linked machine's agent (AgentMark.tsx): Sets alone, every set, no switch, opened on the
- * grid, and its pages without "Animate it".
+ * grid, and its pages without "Animate it". `onUsed`: an icon was kept (a coordinator then shows its agent's icon).
  */
-export function AgentIconDialog({ place, agent, host, name, face, shared = false, onClose }: { place: AgentIconPlace; agent: AgentFaceRef; host: string | null; name: string; face: AgentFace; shared?: boolean; onClose: () => void }) {
+export function AgentIconDialog({ place, agent, host, name, face, shared = false, onUsed, onClose }: { place: AgentIconPlace; agent: AgentFaceRef; host: string | null; name: string; face: AgentFace; shared?: boolean; onUsed?: () => void; onClose: () => void }) {
   const [on, setOn] = useState<AgentIconPlace>(shared ? 'sets' : place);
   const uid = useId();
   const agentId = typeof agent === 'string' ? agent : agent.id;
@@ -72,7 +72,7 @@ export function AgentIconDialog({ place, agent, host, name, face, shared = false
       </div>
       <div className="ib-agi-body" role={shared ? undefined : 'tabpanel'} tabIndex={-1}>
         {page && (preview || inUse) ? (
-          <SelectedIcon agent={agent} host={host} name={name} face={preview ?? face} previewing={!!preview} shared={shared} onBack={toGrid} onDone={onClose} />
+          <SelectedIcon agent={agent} host={host} name={name} face={preview ?? face} previewing={!!preview} shared={shared} onBack={toGrid} onDone={() => { onUsed?.(); onClose(); }} />
         ) : on === 'own' ? (
           <OwnIconsBody face={face} onPick={onPick} />
         ) : (

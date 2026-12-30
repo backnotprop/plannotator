@@ -3,6 +3,8 @@ import type { PRMetadata } from "@plannotator/shared/pr-types";
 import type { WorktreePool } from "@plannotator/shared/worktree-pool";
 import { fileURLToPath } from "node:url";
 import { createFakePRRuntime } from "../../tests/helpers/fake-pr-runtime";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SPA_HTML = "<!doctype html><html><body>test</body></html>";
 const ISOLATED_CHILD_ENV = "PLANNOTATOR_AI_DISABLED_TEST_CHILD";

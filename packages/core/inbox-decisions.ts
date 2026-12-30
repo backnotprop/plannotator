@@ -54,6 +54,18 @@ export interface DecisionExportChoice {
   image?: DecisionExportPicture;
 }
 
+/** One thing a question listed to look at, as exported. */
+export interface DecisionExportLook {
+  label: string;
+  src: string;
+  why?: string;
+}
+
+/** A thing to look at as one line of words: its name, its address, its reason (`log (logs/a.log) — 212 timeouts`). */
+export function decisionLookWords(look: DecisionExportLook): string {
+  return `${look.label}${look.src && look.src !== look.label ? ` (${look.src})` : ""}${look.why ? ` — ${look.why}` : ""}`;
+}
+
 export interface DecisionExportItem {
   n: number;
   id: string;
@@ -67,6 +79,11 @@ export interface DecisionExportItem {
   holds_up?: string[];
   /** `Shows:`: a picture, or a file by its name. */
   shows?: { label: string; image?: DecisionExportPicture };
+  /**
+   * Every `Shows:` line, in order (the first is `shows`), when there are several or one has a reason: its name, its
+   * address as written and its reason. Present only then, so an item with one plain `Shows:` reads as before.
+   */
+  looks?: DecisionExportLook[];
   prototype?: string;
   choices: DecisionExportChoice[];
   recommendation: { labels: string[]; text: string | null; taken: boolean | null };
@@ -100,7 +117,7 @@ export interface DecisionExportV1 {
 export interface DecisionExportInput {
   thread: { id: string; subject: string | null; project: string | null };
   messages: readonly InboxMessage[];
-  byId: ReadonlyMap<string, InboxMessage>;
+  byId: Pick<ReadonlyMap<string, InboxMessage>, "get">;
   headOf: (projectId: string) => string;
   closedByArchive: (message: InboxMessage) => boolean;
   questions: readonly InboxQuestionRecord[];
@@ -207,6 +224,15 @@ export function buildDecisionExport(input: DecisionExportInput, options: Decisio
               facts.shows.kind === "image"
                 ? { label: clean(facts.shows.label || nameOnly(facts.shows.src)), image: picture(message, record, facts.shows.src, facts.shows.label) }
                 : { label: clean(facts.shows.label || nameOnly(facts.shows.src)) || nameOnly(facts.shows.src) },
+          }
+        : {}),
+      ...(facts.looks?.length
+        ? {
+            looks: facts.looks.map((look) => ({
+              label: clean(look.label || nameOnly(look.src)) || nameOnly(look.src),
+              src: clean(look.src),
+              ...(look.why ? { why: clean(look.why) } : {}),
+            })),
           }
         : {}),
       ...(facts.prototype ? { prototype: clean(facts.prototype.label || nameOnly(facts.prototype.target)) } : {}),

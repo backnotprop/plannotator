@@ -17,6 +17,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxReplyLaunch, replyLaunchRefusal } from "./inbox-reply-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -32,7 +34,7 @@ function setEnv(name: string, value: string) {
   });
 }
 
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null> } = {}) {
+function setup(options: { opens?: string[]; adopts?: boolean; listing?: () => Promise<string | null> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-reply-launch-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -70,7 +72,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   restore.push(() => launch.stop());
   /** The sessions the Inbox hears from now: none, so the session that asked has ended. */
   const liveSessions = new Set<string>();
-  const replyLaunch = createInboxReplyLaunch({ store, launch, live: { askerLive: (session) => liveSessions.has(session) }, resolveProject: async () => project });
+  const replyLaunch = createInboxReplyLaunch({ store, launch, live: { askerLive: (session) => liveSessions.has(session) }, resolveProject: async () => project, opens: async () => options.opens ?? [] });
   // The ended session's question: it came through a waking connection, so it can be known to have ended.
   const asked = store.sendMessage({
     project_id: project.id,
@@ -124,6 +126,14 @@ describe("a reply sent to a new session when the asking one ended", () => {
     expect(store.threadOwner(asked.thread_id)).toEqual({ host: FAKE, session: "session-f1" });
   });
 
+  test("in a coordinator's chat the new session opens the folders the one it replaces did; any other thread's opens none", async () => {
+    const { store, send } = setup({ opens: ["/code/harbor"] });
+    const { reply } = await send("k1", "Please go on.");
+    expect(store.message(reply.id)!.launch!.also_folders).toEqual(["/code/harbor"]);
+    const other = setup({ opens: [] });
+    expect(other.store.message((await other.send("k1", "Please go on.")).reply.id)!.launch!.also_folders).toBeUndefined();
+  });
+
   test("a replayed Send, or the same Send twice at once, starts no second agent", async () => {
     const { store, fake, asked, send } = setup();
     const [one, two] = await Promise.all([send("k1", "Retry 3 times."), send("k1", "Retry 3 times.")]);
@@ -172,7 +182,7 @@ describe("a reply sent to a new session when the asking one ended", () => {
     await until(() => fake.calls.includes("resume f1"));
   });
 
-  test("Ship's stop line never starts the stopped session again; Ship's watch note does (the job is not done)", async () => {
+  test("Ship's stop line and the Done list's reminder never start the stopped session again; Ship's watch note does (the job is not done)", async () => {
     const { store, clock, fake, asked, send, post } = setup();
     const { reply } = await send("k1", "Ship this pull request.");
     await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
@@ -183,7 +193,8 @@ describe("a reply sent to a new session when the asking one ended", () => {
     clock.now += 1_000;
     const to = { host: FAKE, session: "session-f1" };
     store.tellShip(asked.thread_id, { body: "Stop shipping #614. Don't push or merge it; leave it as it is.", to, ship_note: { ship: "shp_1", kind: "stop" } });
-    expect(store.pendingReplies("session-f1").some((m) => m.ship_note?.kind === "stop")).toBe(true);
+    store.tellShip(asked.thread_id, { body: "Update the checklist now.", to, ship_note: { ship: `done:${asked.thread_id}`, kind: "done" } });
+    expect(store.pendingReplies("session-f1").flatMap((m) => m.ship_note?.kind ?? [])).toEqual(["stop", "done"]);
     await Bun.sleep(50);
     expect(fake.calls).not.toContain("resume f1");
     store.tellShip(asked.thread_id, { body: "Checks failed on abc1234: lint. Fix them and push.\nYou are still shipping #614.", to, ship_note: { ship: "shp_1", kind: "watch" } });

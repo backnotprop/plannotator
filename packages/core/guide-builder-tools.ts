@@ -257,7 +257,7 @@ const BUILDER_METHODOLOGY_REWRITES: ReadonlyArray<readonly [string, string]> = [
     "### chapters\nEach chapter of the review has a title, an overview, and the changed files\nit covers: add it with `guide_add_chapter`, then place its files with\n`guide_place_file`.",
   ],
   [
-    "A section is a logical unit of change, not a file and not a folder. If three\nfiles changed for one reason, that is ONE section referencing three files.\nIf one file has two unrelated changes, split it into two sections. Never\ndefault to one-section-per-file; let the logic of the change decide.",
+    "A section is a logical unit of change, not a file and not a folder. If three\nfiles changed for one reason, that is ONE section referencing three files.\nIf one file has two unrelated changes, place it in the section of the change\nthat matters most and mention the other in that section's overview. Never\ndefault to one-section-per-file; let the logic of the change decide.",
     "A chapter is a logical unit of change, not a file and not a folder. If three\nfiles changed for one reason, that is ONE chapter with three files. A file\nbelongs to exactly one chapter, whole: when one file carries two unrelated\nchanges, place it in the chapter of the change that matters most and say\nwhat else it does in its summary. Never default to one-chapter-per-file;\nlet the logic of the change decide.",
   ],
   [
@@ -310,8 +310,8 @@ function deriveBuilderMethodology(prompt: string): string {
  * as the in-app jobs send it) without its "Speed" section (the one-shot
  * exploration limit), with the output described as chapters and files placed
  * through the tools instead of JSON `sections`, `diffs` and `unplacedFiles`,
- * and without the rule to split one file across two sections, which the
- * builder (one chapter per file, like format version 1) refuses.
+ * and with a file kept whole in one chapter, as the builder (one chapter per
+ * file, like format version 1) requires.
  */
 export const GUIDE_BUILDER_METHODOLOGY = deriveBuilderMethodology(GUIDE_REVIEW_PROMPT);
 

@@ -16,6 +16,8 @@ import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { InboxStore } from "./store";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 afterEach(() => {

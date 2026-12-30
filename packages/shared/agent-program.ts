@@ -30,7 +30,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** What makes a program found under another name the agent's own CLI. */
 export interface ProgramSignature {

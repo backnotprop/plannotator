@@ -137,8 +137,10 @@ export function useHashtagPicker(options: {
   tags: InitiativeTags;
   onPick?: (initiative: InboxInitiative) => void;
   bareEscapeDismisses?: boolean;
+  /** Once a letter is typed the first row is active (opt-in; a box whose Enter sends), unless its whole tag is typed already. */
+  firstActive?: boolean;
 }) {
-  const { text, setText, fieldRef, tags, onPick, bareEscapeDismisses = false } = options;
+  const { text, setText, fieldRef, tags, onPick, bareEscapeDismisses = false, firstActive = false } = options;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
@@ -157,7 +159,9 @@ export function useHashtagPicker(options: {
   const triggerStart = trigger?.start ?? null;
   const triggerQuery = trigger?.query ?? null;
   useEffect(() => setActiveIndex(null), [triggerStart, triggerQuery]);
-  const active = activeIndex !== null && activeIndex < items.length ? activeIndex : null;
+  const typedKey = firstActive && trigger ? inboxInitiativeTagKey(trigger.query) : '';
+  const first = typedKey && matches.length > 0 && !matches.some((i) => inboxInitiativeTagKey(i.name) === typedKey) ? 0 : null;
+  const active = activeIndex !== null && activeIndex < items.length ? activeIndex : first;
 
   const readCaret = useCallback(() => {
     const el = fieldRef.current;

@@ -1,22 +1,39 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxAuthorShownName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import type { InboxAttachmentState } from '@plannotator/core/inbox-attachments';
+import type { MediaHost } from '../mediaLightbox';
+import type { OpenInSurface } from '../components/OpenIn';
+import { AttachmentTiles } from '../components/AttachmentTiles';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import { AuthorMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
 import { GhostGlyph } from './GhostGlyph';
-import { GhostTo } from './GhostTo';
+import { GhostBox } from './GhostBox';
 import { swarmApi, type SwarmRead } from './swarmApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
+import { useCoversStrip } from '../shell/WindowStrip';
+
+/** The thread's own way of opening a file: its viewer, its large pictures, its tiles' ⋯. */
+export interface GhostFilesHost {
+  open: (file: InboxAttachmentState) => void;
+  media?: MediaHost;
+  openIn?: OpenInSurface;
+}
+
+const NO_COUNTS: ReadonlyMap<string, number> = new Map();
+const nothing = () => {};
 
 /**
  * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, beside the thread
  * the way a file is (useThreadSwarm.ts says when it covers the thread instead). Its header: the ghost (GhostGlyph, the
  * full cut), "Ghost thread" and how many messages it holds. Then the agents' words, oldest first, each headed "X to Y" or
- * "X to everyone", drawn as the thread draws a message (the person's own to the left, like the rest). Its box writes to
- * every member, or to one picked in its "to" (the reply's recipient chip), as the person (`POST .../swarm` `say`).
+ * "X to everyone", drawn as the thread draws a message (the person's own to the left, like the rest). Its box
+ * (GhostBox.tsx) writes to every member, words and files, as the person (`POST .../swarm` `say`).
  * No Pause in this piece. A phone shows it as its own page; "‹ <thread title>" goes back.
  */
 export function GhostPane({
@@ -25,6 +42,7 @@ export function GhostPane({
   swarm,
   phone,
   full,
+  files,
   onClose,
 }: {
   threadId: string;
@@ -34,8 +52,10 @@ export function GhostPane({
   phone: boolean;
   /** It covers the thread (a phone, a window too narrow for both). */
   full: boolean;
+  files?: GhostFilesHost;
   onClose: () => void;
 }) {
+  useCoversStrip(full);
   const [read, setRead] = useState<SwarmRead | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -83,6 +103,18 @@ export function GhostPane({
     if (body) body.scrollTop = body.scrollHeight;
   }, [ghost.length]);
 
+  // Its newest words stay in view as the box under them grows (a line, a file), unless the person scrolled up.
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) body.scrollTop = body.scrollHeight;
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+
   // Beside the thread, the list column steps aside (swarm.css): `.pn-inbox` holds `data-ib-ghost-beside` while it is,
   // an attribute in place of a `:has()` on the window's root (packages/inbox/pageMarks.ts says why).
   useLayoutEffect(() => {
@@ -91,7 +123,6 @@ export function GhostPane({
     return holdPageMarkAbove(section, '.pn-inbox', 'data-ib-ghost-beside');
   }, [full]);
 
-  const members = (read?.swarm ?? swarm).members.filter((m) => m.joined);
   const on = (read?.swarm ?? swarm).on;
   return (
     <section ref={sectionRef} tabIndex={-1} className={`ib-view ib-ghostpane${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`} aria-label="Ghost thread" data-ghost-pane="">
@@ -125,7 +156,7 @@ export function GhostPane({
           </Tip>
         )}
       </div>
-      <div ref={bodyRef} className="ib-ghost-body" data-ghost-body="">
+      <div ref={bodyRef} className="ib-ghost-body" onScroll={({ currentTarget: body }) => (atEnd.current = body.scrollHeight - body.scrollTop - body.clientHeight < 24)} data-ghost-body="">
         {failed && !read && (
           <p className="ib-ghost-err" role="alert">
             {failed}
@@ -139,11 +170,11 @@ export function GhostPane({
           </div>
         )}
         {ghost.map((message) => (
-          <GhostMessage key={message.id} message={message} />
+          <GhostMessage key={message.id} message={message} threadId={threadId} files={files} />
         ))}
       </div>
       {on ? (
-        <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} />
+        <GhostBox key={threadId} threadId={threadId} phone={phone} onSaid={setRead} />
       ) : (
         <p className="ib-ghost-offline" data-ghost-off="">
           The swarm is off: nothing is sent from here.
@@ -153,10 +184,18 @@ export function GhostPane({
   );
 }
 
-/** One message of the ghost thread: who wrote it, to whom, when, then its words. */
-function GhostMessage({ message }: { message: InboxMessage }) {
-  const from = ghostFromWords(message, (author) => (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
-  const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
+/** One message of the ghost thread: who wrote it, to whom, when, then its words and the person's files. */
+function GhostMessage({ message, threadId, files }: { message: InboxMessage; threadId: string; files?: GhostFilesHost }) {
+  // As they were sent: the thread's viewer reads how each is now.
+  const sent = useMemo(
+    () => (message.attachments ?? []).map((file): InboxAttachmentState => ({ ...file, message_id: message.id, current: { sha256: file.sent_sha256, size: file.size, mtime: file.sent_mtime }, changed_since_sent: false, unavailable: null })),
+    [message],
+  );
+  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
+  const nameOf = useThreadAuthorName(threadId);
+  const shared = nameOf(message as InboxMessageWire);
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : inboxAuthorShownName(author)));
+  const to = ghostToWords(message, nameOf);
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
@@ -173,69 +212,20 @@ function GhostMessage({ message }: { message: InboxMessage }) {
           <b className="ib-ghost-from">
             <bdi>{from}</bdi>
           </b>
-          <span className="ib-ghost-msgto">to {ghostToWords(message)}</span>
+          <span className="ib-ghost-msgto">to {to}</span>
           <span className="ib-sp" />
           <time className="ib-ghost-tm" dateTime={message.created_at}>
             {whenTime(message.created_at)}
           </time>
         </div>
-        <SoftLineBreaksContext.Provider value={true}>
-          <div className="ib-ghost-words" dir="auto">
-            {paragraphs.map((p, i) => (
-              <p key={i}>
-                <InlineMarkdown text={p} />
-              </p>
-            ))}
-          </div>
-        </SoftLineBreaksContext.Provider>
+        {/* The thread's read-only markdown (lists, code, tables, links), as a question's context draws it. */}
+        {message.body.trim() !== '' && (
+          <SoftLineBreaksContext.Provider value={true}>
+            <ContextMarkdown className="ib-body ib-ghost-words" markdown={message.body} messageId={message.id} />
+          </SoftLineBreaksContext.Provider>
+        )}
+        {sent.length > 0 && <AttachmentTiles attachments={sent} annotationCounts={NO_COUNTS} onOpen={files?.open ?? nothing} media={files?.media} openIn={files?.openIn} />}
       </div>
     </article>
-  );
-}
-
-/** The person's words to the agents: to everyone, or to the one the "to" names. */
-function GhostBox({ threadId, members, onSaid }: { threadId: string; members: readonly string[]; onSaid: (read: SwarmRead) => void }) {
-  const [text, setText] = useState('');
-  const [to, setTo] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // A member who left is no longer one to pick.
-  useEffect(() => {
-    if (to && !members.includes(to)) setTo(null);
-  }, [to, members]);
-  const send = () => {
-    const words = text.trim();
-    if (!words || sending) return;
-    setSending(true);
-    setError(null);
-    swarmApi.say(threadId, words, to).then(
-      (read) => {
-        setSending(false);
-        setText('');
-        onSaid(read);
-      },
-      (cause: unknown) => {
-        setSending(false);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      },
-    );
-  };
-  return (
-    <div className="ib-ghost-box" data-ghost-box="">
-      {error && (
-        <p className="ib-ghost-err" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="ib-ghost-field">
-        <GhostTo members={members} to={to} onTo={setTo} />
-        <textarea className="ib-ghost-in" rows={1} value={text} placeholder="Write to the agents" aria-label={`Write to ${to ?? 'every agent'} in the ghost thread`} onChange={(event) => setText(event.target.value)} data-ghost-input="" />
-      </div>
-      <div className="ib-ghost-acts">
-        <button type="button" className="ib-btn ib-pri" disabled={!text.trim() || sending} onClick={send} data-ghost-send="">
-          Send
-        </button>
-      </div>
-    </div>
   );
 }

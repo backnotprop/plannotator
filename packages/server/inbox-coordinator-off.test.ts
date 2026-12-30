@@ -163,8 +163,7 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     const stopped = await agentCall("launch:lch_test", { verb: "stop", thread: "msg_ledger" });
     expect([stopped.status, ((await stopped.json()) as { code?: string }).code]).toEqual([409, "thread_not_managed"]);
     // A tag in the coordinator's chat names the agent to use and goes to no one: the reply keeps none (so no tagged
-    // session is woken or added), while the same tag in an ordinary thread is resolved as a tag is (here refused: the
-    // session is not live), and nothing of the coordinator's applies there.
+    // session is woken or added), while the same tag in an ordinary thread is kept, and nothing of the coordinator's applies there.
     const reply = (messageId: string, key: string) =>
       fetch(`${base}/api/inbox/messages/${messageId}/reply`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, words: "@Codex for the ledger rounding bug.", idempotency_key: key, tags: [{ host: "codex", session: "ses_codex_gone" }] }) });
     const inChat = await reply(chat.id, "coordinator-tag-1");
@@ -173,8 +172,121 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect([kept.body, kept.tags ?? null]).toEqual(["@Codex for the ledger rounding bug.", null]);
     const plain = server.store.startPersonThread({ project_id: project.id, body: "An ordinary thread.", to: { host: "claude-code", session: "launch:lch_other" }, idempotency_key: "coordinator-off-2" }).message;
     const ordinary = await reply(plain.id, "coordinator-tag-2");
-    expect([ordinary.status, ((await ordinary.json()) as { code?: string }).code]).toEqual([409, "session_not_live"]);
+    expect(ordinary.status).toBe(200);
+    expect(server.store.thread(plain.thread_id)!.messages.at(-1)!.tags).toMatchObject([{ host: "codex", session: "ses_codex_gone" }]);
   } finally {
     await stream.stop();
   }
+});
+
+test("the person's Rename coordinator… (its chat's rename) names it at once: every window hears it, over a name it was made with too", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-coordinator-rename-")));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  mkdirSync(dataDir, { recursive: true });
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+  const folder = join(root, "ledger");
+  mkdirSync(folder, { recursive: true });
+  const server = await startInboxServer({ dataDir, binaryPath: null });
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.port}`;
+  const project = server.store.ensureProject({ name: "ledger", root: folder });
+  const chat = server.store.startPersonThread({
+    project_id: project.id,
+    body: "Keep the release moving.",
+    to: { host: "claude-code", session: "launch:lch_rename" },
+    idempotency_key: "coordinator-rename-1",
+    launch: { id: "lch_rename", agent: "claude-code", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() },
+  }).message;
+  const window = { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" };
+  const made = await fetch(`${base}/api/inbox/coordinators`, { method: "POST", headers: window, body: JSON.stringify({ thread_id: chat.thread_id, name: "Ops desk", serverSession: server.serverSession }) });
+  expect(made.status).toBe(200);
+  const named = async () => ((await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { name: string | null }[] }).coordinators[0]!.name;
+  expect(await named()).toBe("Ops desk");
+  const stream = frameNames(await fetch(`${base}/api/inbox/events?window=w-coordinator-rename`, { headers: { "Sec-Fetch-Site": "same-origin" } }));
+  try {
+    await until(() => stream.names.includes("hello"));
+    const heard = stream.names.length;
+    const renamed = await fetch(`${base}/api/inbox/threads/${chat.thread_id}/name`, { method: "POST", headers: window, body: JSON.stringify({ name: "Release desk", serverSession: server.serverSession }) });
+    expect(renamed.status).toBe(200);
+    await until(() => stream.names.slice(heard).includes("coordinators"));
+    expect(await named()).toBe("Release desk");
+  } finally {
+    await stream.stop();
+  }
+});
+
+async function namedCoordinator() {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinator-name-")));
+  roots.push(dataDir);
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+  const server = await startInboxServer({ dataDir, binaryPath: null });
+  servers.push(server);
+  const origin = `http://127.0.0.1:${server.port}`;
+  const base = origin + "/api/inbox";
+  const headers = { Origin: origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" };
+  const post = async (path: string, fields: Record<string, unknown>) => {
+    const response = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(path === "/coordinator" ? fields : { ...fields, serverSession: server.serverSession }) });
+    expect(response.status, await response.text()).toBe(200);
+  };
+  const store = server.store;
+  const project = store.ensureProject({ name: "ledger", root: dataDir });
+  const start = (session: string, thread_name: string) =>
+    store.startPersonThread({ project_id: project.id, body: "Check the release.", to: { host: "claude-code", session }, idempotency_key: session, thread_name }).message.thread_id;
+  const chat = start("ses_desk", "Release");
+  await post("/coordinators", { thread_id: chat, name: "Ops desk" });
+  const name = async () => ((await (await fetch(base + "/coordinators", { headers })).json()) as { coordinators: { name: string | null }[] }).coordinators[0]!.name;
+  expect(await name()).toBe("Ops desk");
+  return { store, start, chat, name, post };
+}
+
+test("changing only a chat's subject preserves the coordinator's explicit name", async () => {
+  const { store, chat, name } = await namedCoordinator();
+  expect(store.renameThreadByAgent(chat, { subject: "New release date" }).changed).toBe(true);
+  expect(await name()).toBe("Ops desk");
+});
+
+test("a person can rename a coordinator to its chat's existing thread name", async () => {
+  const { chat, name, post } = await namedCoordinator();
+  await post(`/threads/${chat}/name`, { name: "Release" });
+  expect(await name()).toBe("Release");
+});
+
+test("a worker sees the coordinator's new name on a note sent after the person's rename", async () => {
+  const { store, start, chat, name, post } = await namedCoordinator();
+  await post(`/threads/${chat}/name`, { name: "Release desk" });
+  expect(await name()).toBe("Release desk");
+  const thread = start("ses_worker", "Changelog");
+  const by = { host: "claude-code", session: "ses_desk" };
+  await post("/coordinator", { by, verb: "adopt", thread });
+  await post("/coordinator", { by, verb: "tell", thread, text: "Check the date." });
+  expect(store.thread(thread)!.messages.at(-1)!.coordinator_note).toMatchObject({ kind: "tell", name: "Release desk" });
+});
+
+test("the person's name for a coordinator stays when an agent renames its chat", async () => {
+  const { store, chat, name, post } = await namedCoordinator();
+  await post(`/threads/${chat}/name`, { name: "Release desk" });
+  expect(store.renameThreadByAgent(chat, { name: "Agent desk" }).changed).toBe(true);
+  expect(await name()).toBe("Release desk");
+});
+
+test("naming a coordinator by its chat copies no coordinator's record on a thread's write: each holds its whole history", async () => {
+  const { store, start, chat } = await namedCoordinator();
+  const plain = start("ses_plain", "Notes");
+  const real = globalThis.structuredClone;
+  let copied = 0;
+  globalThis.structuredClone = ((value: unknown, options?: StructuredSerializeOptions) => {
+    if (value && typeof value === "object" && "managed" in value) copied += 1;
+    return real(value, options);
+  }) as typeof structuredClone;
+  try {
+    store.renameThread(plain, "Release notes");
+    store.renameThreadByAgent(chat, { subject: "New release date" });
+  } finally {
+    globalThis.structuredClone = real;
+  }
+  // At most the watch's own look at which coordinators are live, one for each of the two writes.
+  expect(copied).toBeLessThanOrEqual(2);
 });

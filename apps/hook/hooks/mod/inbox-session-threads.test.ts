@@ -70,6 +70,7 @@ describe('readSessionThreads', () => {
       url.endsWith('/api/inbox/health') ? { status: 200, ok: true, text: JSON.stringify({ serverSession: 'srv', peek: true }) } : new Promise(() => undefined)
     const started = Date.now()
     expect(await readSessionThreads(host, DATA, 'sess-1', '/work', TOOL)).toBeNull()
-    expect(Date.now() - started).toBeLessThan(INBOX_SESSION_THREADS_TIMEOUT_MS + 500)
+    // Twice the bound: a busy lane runs timers late; a read with no bound would hang to the test's limit.
+    expect(Date.now() - started).toBeLessThan(INBOX_SESSION_THREADS_TIMEOUT_MS * 2)
   })
 })

@@ -17,7 +17,7 @@
 import { forgeRefKey } from "./forge-ref-card";
 import type { InboxPullRiskJudgment } from "./inbox-pull-risk";
 
-export type InboxPullPlatform = "github" | "gitlab";
+export type InboxPullPlatform = "github" | "gitlab" | "bitbucket";
 export type InboxPullState = "open" | "draft" | "merged" | "closed";
 export type InboxPullChecks = "success" | "failure" | "pending";
 export type InboxPullReview = "approved" | "changes_requested" | "review_required";
@@ -135,11 +135,15 @@ export interface InboxPullLink {
 
 /** One host the Inbox asked, and as whom. */
 export interface InboxPullHost {
-  cli: "gh" | "glab";
+  /** `bitbucket`: Bitbucket Cloud, read with its API token (it has no CLI). */
+  cli: "gh" | "glab" | "bitbucket";
   host: string;
   login: string | null;
-  /** Why this host gave nothing this time; absent when it answered. */
-  error?: "rate_limited" | "unavailable";
+  /**
+   * Why this host gave nothing this time; absent when it answered. `refused`: Bitbucket refused its API token;
+   * `token_command`: the command that prints that token failed (no PRs shown for either).
+   */
+  error?: "rate_limited" | "unavailable" | "refused" | "token_command";
   /** With `error`: when the answer still shown for this host was read; absent when there is none (its PRs are not shown). */
   last_read?: string;
   /**
@@ -476,14 +480,18 @@ export function inboxPullStacks(pulls: readonly InboxPull[]): InboxPullStack[] {
   // branch, into a release branch): the one into the repository's trunk (its default branch when the forge said,
   // else main or master), then into another long-lived branch, then the lowest number, whatever the order.
   const rank = (pull: InboxPull) => ((pull.default_branch ? pull.base === pull.default_branch : TRUNK.test(pull.base)) ? 0 : LONG_LIVED.test(pull.base) ? 1 : 2);
+  // A PR from the default branch (a bot's back-merge `release → testing-env`) is never a layer: the default branch is
+  // a stack's base, so the PRs into it are not stacked on that PR, and that PR sits on no other.
+  const fromDefault = (pull: InboxPull) => ownHead(pull) && (pull.default_branch ? pull.head === pull.default_branch : TRUNK.test(pull.head));
   for (const pull of open) {
-    if (!ownHead(pull)) continue;
+    if (!ownHead(pull) || fromDefault(pull)) continue;
     const at = `${repoKey(pull)}\u0000${pull.head}`;
     const was = headOf.get(at);
     if (!was || rank(pull) < rank(was) || (rank(pull) === rank(was) && pull.number < was.number)) headOf.set(at, pull);
   }
   /** The open PR a PR sits on, through the merged layers between (a layer merged into an open PR's branch). */
   const parentOf = (pull: InboxPull): { parent: InboxPull; via: InboxPull[] } | null => {
+    if (fromDefault(pull)) return null;
     const via: InboxPull[] = [];
     let base = pull.base;
     for (let i = 0; i <= MERGED_STACK_LOOKBACK; i++) {
@@ -637,7 +645,7 @@ export function inboxPullMove(pull: InboxPull, linked: boolean): { move: InboxPu
   if (pull.review === "changes_requested") return { move: "on_you", reason: "changes" };
   if (pull.checks === "failure") return { move: "on_you", reason: "failing" };
   if (pull.conflicts === true) return { move: "on_you", reason: "conflicts" };
-  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: "ready", reason: "approved" };
+  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: inboxPullChecksKnown(pull) ? "ready" : "waiting", reason: "approved" };
   if (linked) return pull.checks === "pending" ? { move: "waiting", reason: "running" } : { move: "on_you", reason: "agent_ready" };
   return { move: "waiting", reason: "review" };
 }
@@ -706,17 +714,31 @@ export function inboxPullRefOfUrl(url: string): { key: string; platform: InboxPu
   return { key, platform, host, repo, number };
 }
 
-/** A pull key's parts (`host/repo#number`, GitLab's with `:pull`); null for anything else. */
+/** A pull key's parts (`host/repo#number`, GitLab's and Bitbucket Cloud's with `:pull`); null for anything else. */
 export function inboxPullRefOfKey(key: string): { key: string; platform: InboxPull["platform"]; host: string; repo: string; number: number } | null {
   const match = /^([A-Za-z0-9.-]+)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match || !INBOX_PULL_REPO.test(match[2]!)) return null;
-  return { key, platform: match[4] ? "gitlab" : "github", host: match[1]!.toLowerCase(), repo: match[2]!, number: Number(match[3]) };
+  const host = match[1]!.toLowerCase();
+  return { key, platform: match[4] ? (host === "bitbucket.org" ? "bitbucket" : "gitlab") : "github", host, repo: match[2]!, number: Number(match[3]) };
 }
 
 /** A pull key's web address, for reading one PR that isn't on the list. */
 export function inboxPullUrlOfKey(key: string): string | null {
   const ref = inboxPullRefOfKey(key);
-  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : "pull"}/${ref.number}`;
+  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : ref.platform === "bitbucket" ? "pull-requests" : "pull"}/${ref.number}`;
+}
+
+/**
+ * Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it until a read
+ * of its diff fills the size in.
+ */
+export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform" | "files">): boolean {
+  return pull.platform !== "bitbucket" || pull.files > 0;
+}
+
+/** Bitbucket's checks are not read (`checks` null means unknown there, not "none ran"): it is never "ready to land". */
+export function inboxPullChecksKnown(pull: Pick<InboxPull, "platform">): boolean {
+  return pull.platform !== "bitbucket";
 }
 
 /**

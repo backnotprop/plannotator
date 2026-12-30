@@ -78,3 +78,36 @@ test('the resolver routes only a message or Markdown attachment marker; anything
   expect(inboxImageSrcResolver('a.png', 'inbox-message:../../evil')).toBe('/api/image?path=a.png&base=inbox-message%3A..%2F..%2Fevil');
   expect(inboxImageSrcResolver('a.png')).toBe('/api/image?path=a.png');
 });
+
+test.skipIf(!hasDom)('an artifact video passed during a scroll never requests its metadata', async () => {
+  const { ArtifactVideo } = await import('./components/ArtifactsView');
+  const original = globalThis.IntersectionObserver;
+  let intersect: (visible: boolean) => void = () => {};
+  class Observer {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      intersect = isIntersecting => this.callback([{ target, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    disconnect() {}
+  }
+  try {
+    globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+    host = document.createElement('div');
+    host.className = 'ib-artbody';
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => root!.render(<ArtifactVideo src="/walkthrough.webm" onError={() => {}} />));
+    const video = host.querySelector('video')!;
+    expect(video.hasAttribute('src')).toBe(false);
+    intersect(true);
+    host.dispatchEvent(new Event('scroll'));
+    intersect(false);
+    await act(async () => { await Bun.sleep(200); });
+    expect(video.hasAttribute('src')).toBe(false);
+    intersect(true);
+    await act(async () => { await Bun.sleep(200); });
+    expect(video.getAttribute('src')).toBe('/walkthrough.webm#t=0.001');
+  } finally {
+    globalThis.IntersectionObserver = original;
+  }
+});

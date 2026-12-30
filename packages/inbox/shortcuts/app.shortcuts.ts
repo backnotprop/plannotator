@@ -36,10 +36,10 @@ export function buildInboxAppShortcuts(extras: InboxShortcutExtras = INBOX_SHORT
       ...goTo,
       compose: {
         // App.tsx: the sidebar pencil's path (approval "inbox-keyboard-keys-2026-11-07", item 4; Gmail's and Linear's C).
-        description: 'New message',
+        description: 'New thread',
         bindings: ['C'],
         section: 'Everywhere',
-        hint: 'Opens a new message to an agent.',
+        hint: 'Starts a new thread with an agent.',
         preventDefault: true,
         displayOrder: 4.5,
       },
@@ -53,7 +53,7 @@ export function buildInboxAppShortcuts(extras: InboxShortcutExtras = INBOX_SHORT
         displayOrder: 4.6,
       },
       toggleSidebar: {
-        // Wired in shell/sidebar.tsx (the sidebar primitive's own listener, unchanged); listed here for the map.
+        // Wired by the sidebar shell's own listener (shell/sidebar.tsx passes it "b"); listed here for the map.
         description: 'Show or hide the sidebar',
         bindings: ['Mod+B'],
         section: 'Everywhere',

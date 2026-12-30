@@ -50,7 +50,7 @@ function farDoor() {
       const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
       if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return Response.json({ code: "device_token_invalid" }, { status: 401 });
       if (route === "health") return Response.json({ ok: true, inbox_id: FAR, machine_links: 1, version: "0.28.70" });
-      if (route === "threads") return Response.json({ cursor: 1, sections: [], projects: [], marks: ["reply-drafts"] });
+      if (route === "threads") return Response.json({ cursor: 1, sections: [{ threads: [{ thread_id: THREAD, unsent: null }] }], projects: [], marks: ["reply-drafts"] });
       if (route === "events") {
         const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":1}\n\n`)) });
         return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
@@ -137,11 +137,18 @@ test("a far draft save from a page an earlier run of this Inbox served is taken;
 });
 
 test("Unlink with a draft held for that machine: it is counted for Unlink, and its words join the Not sent list", async () => {
-  const { dataDir, door, mini, call, save } = await linkedInbox();
+  const { dataDir, door, mini, call, save, machines } = await linkedInbox();
+  const frames: unknown[] = [];
+  cleanups.push(machines.subscribe((frame) => {
+    if (frame.event === "drafts") frames.push(frame.data);
+  }));
   door.seen.busy = true;
   const held = await save(SESSION, "Typed for the Mini while it was busy");
   expect(held.status).toBe(200);
   expect(held.body.draft).toMatchObject({ body: "Typed for the Mini while it was busy" });
+  expect(frames).toEqual([expect.objectContaining({ thread_id: THREAD, row: expect.objectContaining({
+    machine: FAR, reply_preview: held.body.draft.body, unsent: { reply_at: held.body.draft.updated_at, picks: 0, comments: 0 },
+  }) })]);
   expect(mini()).toMatchObject({ waiting: 0, drafts_held: 1 });
   const heldDir = join(inboxDir(dataDir), INBOX_MACHINE_DRAFTS_DIR, FAR);
   expect(readdirSync(heldDir)).toEqual([`${THREAD}.json`]);

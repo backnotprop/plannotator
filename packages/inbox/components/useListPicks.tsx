@@ -11,18 +11,21 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxL
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { boxState, useRowPicks, type PickRules } from '../rowPicks';
 import type { BulkWrites } from '../bulkWrites';
-import { machineTakes, type MachinesModel } from '../machines';
+import { machineTakes, takesPriority, type MachinesModel } from '../machines';
 import { inboxListPickShortcuts } from '../shortcuts/listPick.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { PickBar, PickBox, PickSheet, type PickActions } from './PickBar';
 import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
+import { GroupDialog, type GroupSelection } from './GroupDialog';
+import { priorityAction } from '../priority';
 import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
-import { drawListRows, listRowOrder } from './phoneRowMount';
+import { bringRow, inList, listRowOrder } from '../listRows';
 
 const NONE: readonly InboxListRow[] = [];
 
 export interface ListPicksInput {
+  tag?: boolean;
   sections: readonly InboxListSection[];
   /** A group's rows are drawn (open, or in List every group's but a folded Snoozed band). */
   isOpen: (group: InboxListGroupId) => boolean;
@@ -79,9 +82,9 @@ export function useListPicks(input: ListPicksInput) {
     setTimeout(() => {
       const now = document.activeElement;
       if (now && now !== document.body && !now.closest('[data-pick-bar], [data-pick-sheet], [role="menu"]')) return;
-      if (order[0]) drawListRows(body.current, [order[0]]);
-      const target = order.map((id) => body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)).find(Boolean);
-      (target ?? body.current?.querySelector<HTMLElement>('[data-thread-id]'))?.focus();
+      const list = body.current;
+      const target = order.find((id) => inList(list, id)) ?? listRowOrder(list)[0];
+      if (list && target) bringRow(list, target)?.focus();
     });
   }, [body, leavePicks]);
   const scope = useRef(input.scope);
@@ -90,21 +93,23 @@ export function useListPicks(input: ListPicksInput) {
     scope.current = input.scope;
     leave();
   }, [input.scope, leave]);
-  /** The rows that can be picked in the list's order, those a phone has not drawn yet too (phoneRowMount.tsx), for a Shift press's range. */
+  /** The rows that can be picked in the list's order, those not drawn too, for a Shift press's range. */
   const order = () => listRowOrder(body.current).filter((id) => listed.has(id));
   const drawnIds = [...(input.drawn ?? []), ...sections.filter((section) => isOpen(section.id)).flatMap((section) => section.threads.map((row) => row.thread_id))];
-  const rows = [...sections.flatMap((section) => section.threads), ...archived].filter((row, i, all) => picks.picked.has(row.thread_id) && all.findIndex((r) => r.thread_id === row.thread_id) === i);
+  const remaining = new Set(picks.picked);
+  const rows = [...sections.flatMap((section) => section.threads), ...archived].filter((row) => remaining.delete(row.thread_id));
   // Nudge (nudgeWrites.ts): read from the agents and the outbox as they are when a menu asks, made once per draw.
   let nudgeRule: ((row: InboxListRow) => NudgeItem | null) | null = null;
   const rules: PickRules = {
     drawn: (row) => sectionOf(row.thread_id) ?? (archivedIds.has(row.thread_id) ? 'archived' : null),
     snoozes: (row) => snoozesOf?.(row) ?? true,
     starred: (row) => (pinned && (!machines || machineTakes(row, machines, 'star')) ? pinned.has(row.thread_id) : null),
-    prioritizes: (row) => !machines || machineTakes(row, machines, 'priority'),
+    priority: (row) => (!machines || takesPriority(row, machines) ? priorityAction(row) : null),
     ...(bulk?.nudge ? { nudge: (row: InboxListRow) => (nudgeRule ??= listNudgeRule(machines, bulk.host?.outbox))(row) } : {}),
   };
   const [tidyAt, setTidyAt] = useState<HTMLElement | null>(null);
   const [combining, setCombining] = useState(false);
+  const [selection, setSelection] = useState<GroupSelection | null>(null);
   // A drop opened the dialog (listDrops.tsx): its Cancel leaves picking too, as every drop ends the picks
   // (drag-system.html clears them after any drop); until it closes, the drop's own end leaves them for the dialog.
   const dropOpened = useRef(false);
@@ -115,6 +120,7 @@ export function useListPicks(input: ListPicksInput) {
         rows,
         rules,
         bulk,
+        group: (kind) => setSelection({ kind, rows }),
         onGone: leave,
         snoozes: input.snoozes,
         narrow: input.narrow,
@@ -162,7 +168,7 @@ export function useListPicks(input: ListPicksInput) {
     const ids = section.threads.map((row) => row.thread_id);
     return <PickBox state={boxState(ids, picks.picked)} label={`Select all in ${section.label}`} onPick={() => picks.all(ids)} />;
   };
-  const bar =
+  const controls =
     picks.on && act ? (
       <>
         <PickBar act={act} all={boxState(drawnIds, picks.picked)} onAll={() => picks.all(drawnIds)} onDone={leave} phone={phone} />
@@ -181,6 +187,21 @@ export function useListPicks(input: ListPicksInput) {
         )}
       </>
     ) : null;
+  const bar = selection && bulk ? (
+    <>
+      {controls}
+      <GroupDialog
+        selection={selection}
+        host={bulk.host}
+        machines={machines}
+        onClose={(started) => {
+          setSelection(null);
+          if (started && !selection.results) leave();
+        }}
+        onReview={setSelection}
+      />
+    </>
+  ) : controls;
   const sheet = picks.on && act && phone ? <PickSheet act={act} /> : null;
   const stopCombine = combines ? (id: string) => combines.waiting.has(id) && void combines.stop(combines.waiting.get(id)!) : undefined;
   const combineWith = combines
@@ -196,5 +217,11 @@ export function useListPicks(input: ListPicksInput) {
     if (!dropOpened.current && picksRef.current.on) leave();
   };
   const menu: MenuPicks | undefined = act ? { has: (id) => picks.on && picks.picked.has(id), takes: (id) => listed.has(id), start: picks.start, act, stopCombine, combineWith, dropped } : undefined;
-  return { on: picks.on && !!act, has: (id: string) => picks.picked.has(id), start: act ? () => picks.start() : undefined, onClickCapture, onRowBox, groupBox, bar, sheet, menu };
+  // A tag can contain folded groups. Offer its full selection explicitly, without
+  // changing the toolbar checkbox, which selects only rows in open groups.
+  const selectTag = act && input.tag && sections.length ? (() => {
+    const ids = [...new Set(sections.flatMap(section => section.threads.map(row => row.thread_id)))];
+    return ids.length > 1 ? { count: ids.length, start: () => { picks.start(); picks.all(ids); } } : undefined;
+  })() : undefined;
+  return { selectTag, on: picks.on && !!act, has: (id: string) => picks.picked.has(id), start: act ? () => picks.start() : undefined, onClickCapture, onRowBox, groupBox, bar, sheet, menu };
 }

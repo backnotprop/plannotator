@@ -4,6 +4,8 @@
  * - With no `parts`: the words follow typing, `@` stays plain text (no picker, no status line, even with `tags`
  *   given), and the `/` list draws its own icon on every row, a Plannotator built-in's too.
  * - With a host's own tags part: its picker opens on `@`, and the field's status line says the host's `words`.
+ * - `enterPicks` (a box whose Enter sends): Enter on a name being typed takes the list's first row and never reaches
+ *   the host; a whole skill name, or a bare `/`, reaches it. Without it, a list nobody arrowed into takes no Enter.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -42,10 +44,13 @@ const HOST_TAGS: FieldTagsPart = {
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let changes: string[] = [];
+/** The keys no list took. */
+let hostKeys: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   changes = [];
+  hostKeys = [];
   catalog.resetSkillCatalogCache();
   catalog.setSkillCatalogTransport(async () => SKILLS);
 });
@@ -61,7 +66,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function Field({ parts, words }: { parts?: FieldParts; words?: Partial<FieldWords> }) {
+function Field({ parts, words, enterPicks }: { parts?: FieldParts; words?: Partial<FieldWords>; enterPicks?: boolean }) {
   const [value, setValue] = useState('');
   return (
     <ComposerFieldBase
@@ -76,11 +81,13 @@ function Field({ parts, words }: { parts?: FieldParts; words?: Partial<FieldWord
       tags={TAGS}
       parts={parts}
       words={words}
+      enterPicks={enterPicks}
+      onKeyDown={(event) => void hostKeys.push(event.key)}
     />
   );
 }
 
-async function open(props: { parts?: FieldParts; words?: Partial<FieldWords> } = {}): Promise<HTMLTextAreaElement> {
+async function open(props: { parts?: FieldParts; words?: Partial<FieldWords>; enterPicks?: boolean } = {}): Promise<HTMLTextAreaElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
@@ -131,4 +138,36 @@ test.skipIf(!hasDom)('a host’s tags part opens on @, and the status line says 
   await type(await open({ parts: { tags: HOST_TAGS }, words: { tagsCount: (count) => `${count} helpers here` } }), '@');
   expect(document.querySelector('[data-host-picker]')?.textContent).toBe('Ada');
   expect(tagLive()?.textContent).toBe('1 helpers here');
+});
+
+async function enter(el: HTMLTextAreaElement) {
+  await act(async () => void el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+  return { value: el.value, reached: hostKeys.splice(0).length };
+}
+
+test.skipIf(!hasDom)('where Enter sends, a name being typed takes the first row: the half name never reaches the host', async () => {
+  const el = await open({ parts: { tags: HOST_TAGS }, enterPicks: true });
+  await type(el, 'ask /read');
+  expect(await enter(el)).toEqual({ value: 'ask /readback ', reached: 0 });
+  // Picked: the next Enter is the host's.
+  expect((await enter(el)).reached).toBe(1);
+  await type(el, '@Ad');
+  const tagged = await enter(el);
+  expect([tagged.value.trim(), tagged.reached]).toEqual(['ask /readback @Ada', 0]);
+  expect((await enter(el)).reached).toBe(1);
+});
+
+test.skipIf(!hasDom)('where Enter sends, a whole skill name and a bare slash are the host’s Enter', async () => {
+  const el = await open({ enterPicks: true });
+  await type(el, '/');
+  expect((await enter(el)).reached).toBe(1);
+  await type(el, 'readback');
+  expect(await enter(el)).toEqual({ value: '/readback', reached: 1 });
+});
+
+test.skipIf(!hasDom)('elsewhere a list nobody arrowed into takes no Enter', async () => {
+  const el = await open({ parts: { tags: HOST_TAGS } });
+  await type(el, '/read');
+  expect(await enter(el)).toEqual({ value: '/read', reached: 1 });
 });

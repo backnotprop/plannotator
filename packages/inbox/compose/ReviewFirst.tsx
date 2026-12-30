@@ -10,10 +10,13 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../icons';
 import { openLocal } from '../pulls/localNav';
 import type { LocalOpen } from '../pulls/localRoute';
+import { toastFloor } from '../toastFloor';
 import { FolderMenu } from './FolderMenu';
 import type { LaunchProject } from './model';
 import type { ReviewBoxRequest, ReviewKind } from './reviewBox';
 import { reviewAsksFirst, reviewFolderDefault, reviewFolderOfPath, reviewFolders, type ReviewFolder, type ReviewFolderSource } from './reviewFirstModel';
+/** The Branch row under the folder row (ReviewWhere.tsx), with this step's own parts. */
+export { useReviewWhere } from './ReviewWhere';
 
 /**
  * The box's step for the plain door. `asking`: Local's first step is showing (Folder, Changes, the two buttons).
@@ -101,7 +104,7 @@ export function ReviewFolderRow({ projects, folder, home, phone, onPick }: { pro
  */
 export function ReviewFirstFoot({ phone, withAgent, canOpen, onCancel, onAgent, onOpen }: { phone: boolean; withAgent: boolean; canOpen: boolean; onCancel: () => void; onAgent: () => void; onOpen: () => void }) {
   return (
-    <div className="ib-cp-foot ib-cp-rvfirst" data-review-first="">
+    <div className="ib-cp-foot ib-cp-rvfirst" ref={toastFloor} data-review-first="">
       <span className="ib-sp" />
       {!phone && (
         <button type="button" className="ib-btn ib-ghost" onClick={onCancel} data-compose-cancel="">

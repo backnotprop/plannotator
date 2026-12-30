@@ -89,7 +89,7 @@ const reach = (windows: number, allowed: number): InboxNotifyReach => ({ enabled
 describe.if(hasDom)('the line above the list', () => {
   test('ask: Turn on and Not now', () => {
     const calls: string[] = [];
-    const el = mount(<NotificationAsk kind="ask" onTurnOn={() => calls.push('on')} onNotNow={() => calls.push('not-now')} />);
+    const el = mount(<NotificationAsk kind="ask" onTurnOn={() => void calls.push('on')} onNotNow={() => calls.push('not-now')} />);
     const line = el.querySelector('[data-notification-ask="ask"]') as HTMLElement;
     expect(line).not.toBeNull();
     (line.querySelector('.ib-pri') as HTMLButtonElement).click();
@@ -98,7 +98,7 @@ describe.if(hasDom)('the line above the list', () => {
 
   test('moved: prominent, names the address it was allowed at and this one, one-click Allow', () => {
     const calls: string[] = [];
-    const el = mount(<NotificationAsk kind="moved" movedFrom="http://127.0.0.1:59812" onTurnOn={() => calls.push('allow')} onNotNow={() => {}} />);
+    const el = mount(<NotificationAsk kind="moved" movedFrom="http://127.0.0.1:59812" onTurnOn={() => void calls.push('allow')} onNotNow={() => {}} />);
     const line = el.querySelector('[data-notification-ask="moved"]') as HTMLElement;
     expect(line.className).toContain('ib-askmoved');
     expect(line.textContent).toContain('127.0.0.1:59812');
@@ -110,7 +110,7 @@ describe.if(hasDom)('the line above the list', () => {
 
   test('blocked: a quiet line with How to allow and Hide, no Turn on', () => {
     const calls: string[] = [];
-    const el = mount(<NotificationAsk kind="blocked" onTurnOn={() => calls.push('on')} onNotNow={() => calls.push('hide')} onSettings={() => calls.push('settings')} />);
+    const el = mount(<NotificationAsk kind="blocked" onTurnOn={() => void calls.push('on')} onNotNow={() => calls.push('hide')} onSettings={() => calls.push('settings')} />);
     const line = el.querySelector('[data-notification-ask="blocked"]') as HTMLElement;
     expect(line.className).toContain('ib-askquiet');
     const labels = [...line.querySelectorAll('button')].map((b) => b.textContent);

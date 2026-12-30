@@ -22,11 +22,14 @@ export const SessionAskStatus: React.FC<{ response: AIResponse }> = ({ response 
 };
 
 /**
- * Colour for an answer's error line: a busy session is a choice, not a
- * failure, so it reads muted; every other error keeps the destructive tone.
+ * Colour for an answer's error line: a busy session is a choice, and a busy
+ * answer settled by picking another provider is a plain end, not failures, so
+ * they read muted; every other error keeps the destructive tone.
  */
 export function sessionAskErrorTone(response: Pick<AIResponse, 'errorCode'>): string {
-  return response.errorCode === SESSION_ASK_ERROR_CODES.agentBusy ? 'text-muted-foreground' : 'text-destructive';
+  return response.errorCode === SESSION_ASK_ERROR_CODES.agentBusy || response.errorCode === SESSION_ASK_ERROR_CODES.notSent
+    ? 'text-muted-foreground'
+    : 'text-destructive';
 }
 
 const buttonClass =

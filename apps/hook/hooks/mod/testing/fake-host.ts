@@ -8,6 +8,8 @@ import type { Host, HttpResult, ProcessResult, TranscriptMessage } from '../host
 export interface RunCall {
   argv: readonly string[]
   env?: Record<string, string>
+  /** The folder it was told to run in; none: the session's working folder (which may be gone). */
+  cwd?: string
 }
 
 export interface FakeHost extends Host {
@@ -68,7 +70,7 @@ export function fakeHost(): FakeHost {
       return { cancel: () => timers.delete(fn) }
     },
     run: async (argv, init) => {
-      const call: RunCall = { argv, env: init?.env }
+      const call: RunCall = { argv, env: init?.env, ...(init?.cwd === undefined ? {} : { cwd: init.cwd }) }
       host.runs.push(call)
       const answered = host.onRun(call)
       if (answered) return answered
@@ -103,6 +105,12 @@ export function fakeHost(): FakeHost {
         if (host.files.get(`${dir}/by`) === argv[5] && !host.files.has(`${dir}/delivered`) && !host.files.has(`${dir}/reported`)) {
           for (const path of [...host.files.keys()]) if (path === dir || path.startsWith(`${dir}/`)) host.files.delete(path)
         }
+      } else if (argv[3] === 'plannotator-inbox-take-over') {
+        // INBOX_TAKE_OVER_SCRIPT: only while the claim is still that process's.
+        const [dir, owner, mine] = argv.slice(4) as [string, string, string]
+        if (!host.files.has(dir) || host.files.has(`${dir}/over`) || (host.files.get(`${dir}/in_turn`) ?? '').split('\n')[0] !== owner || host.files.has(`${dir}/delivered`) || host.files.has(`${dir}/reported`)) return { exitCode: 3, stdout: '', stderr: '' }
+        if (mine) host.files.set(`${dir}/in_turn`, `${mine}\n`)
+        else for (const path of [...host.files.keys()]) if (path === dir || path.startsWith(`${dir}/`)) host.files.delete(path)
       }
       return { exitCode: 0, stdout: '', stderr: '' }
     },

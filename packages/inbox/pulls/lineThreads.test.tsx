@@ -78,6 +78,21 @@ test.if(hasDom)('resolved: one line that says so, who, the first words and how m
   expect(box().tagName).toBe('BUTTON');
 });
 
+test.if(hasDom)('a thread folded by a later push too: the whole line above its comments folds it, its chevron after the first word', () => {
+  draw(at(thread({ resolved: true, outdated: true, line: null }), 'outdated'));
+  act(() => (box() as HTMLButtonElement).click());
+  const top = box().querySelector<HTMLButtonElement>('.ib-lt-top')!;
+  expect(top.tagName).toBe('BUTTON');
+  expect(top.getAttribute('aria-expanded')).toBe('true');
+  const chev = top.querySelector('.ib-fold-chev')!;
+  expect(chev.previousSibling?.textContent).toBe('Resolved');
+  // The words after it are in the button too, so a click on them folds it.
+  const outdated = top.lastElementChild as HTMLElement;
+  expect(outdated.contains(chev)).toBe(false);
+  act(() => outdated.click());
+  expect(box().getAttribute('aria-expanded')).toBe('false');
+});
+
 test.if(hasDom)('only bots speaking: one line, marked bot, that says why; a bot in a person\'s thread leaves it open', () => {
   draw(at(thread({ comments: [said('b1', { author: 'coderabbitai[bot]', bot: true })] })));
   expect(box().getAttribute('data-pull-thread-folded')).toBe('bot');
@@ -143,6 +158,8 @@ test.if(hasDom)("a thread on a whole file: folded, one line that says so, even u
   expect(band.textContent).toContain('sam');
   expect(band.textContent).toContain('Use CREATE INDEX CONCURRENTLY here.');
   expect(band.querySelector('.ib-lt-at')).not.toBeNull();
+  // Its chevron is right after the count, never before its words.
+  expect(band.querySelector('.ib-fold-chev')!.previousElementSibling).toBe(band.querySelector('[aria-label="2 comments"]'));
   expect(comments()).toEqual([]);
   act(() => band.click());
   // The host moves it: the band only records the choice.
@@ -150,6 +167,7 @@ test.if(hasDom)("a thread on a whole file: folded, one line that says so, even u
   drawFile(true);
   expect(box().hasAttribute('data-open')).toBe(true);
   expect(comments()).toEqual(['w1', 'w2']);
+  expect(host.querySelector('.ib-ft-top .ib-fold-chev')!.previousElementSibling!.textContent).toBe('2 comments');
   expect(host.querySelector('a[aria-label="Open this thread on GitHub"]')!.getAttribute('href')).toBe('https://github.com/acme/web/pull/7#discussion_w1');
   act(() => (host.querySelector('[data-pull-thread-refold]') as HTMLElement).click());
   expect(fileThreadOpen(memory, 'W1')).toBe(false);

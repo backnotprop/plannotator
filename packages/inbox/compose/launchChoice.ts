@@ -11,17 +11,31 @@ export function pickLaunchModel(choice: InboxLaunchChoice, choices: InboxLaunchC
 
 export const shortLaunchModel = (model: string) => model.slice(model.lastIndexOf('/') + 1);
 
+/** What comes before a model's short name ("openai", "openrouter/openai") when another listed model has that same name; else null. */
+export function launchModelProvider(model: string, choices: InboxLaunchChoices): string | null {
+  const name = shortLaunchModel(model);
+  if (!choices.models.some((other) => other !== model && shortLaunchModel(other) === name)) return null;
+  return model.slice(0, model.length - name.length - 1) || null;
+}
+
 /** The model menu shows (a Model column): listed models, or OpenCode's list being read or not readable (Default only). */
 export const launchChoiceHasModels = (choices: InboxLaunchChoices) => choices.models.length > 0 || !!choices.reading || !!choices.unread;
 
 /**
- * The button's words in three parts, so only the default's name gives way on a narrow line: "Default (" + name +
- * ") · high · build". Null when no named default shows (a model is picked, or the default is unknown).
+ * The button's words in three parts, so the model's name gives way first on a narrow line: "Default (" + name +
+ * ") · high · build", or a picked name + " · openai · high" when two providers list that name. Null when a picked
+ * model's name says enough, or the default is unknown.
  */
 export function launchChoiceButtonParts(choice: InboxLaunchChoice, choices: InboxLaunchChoices): { lead: string; name: string; tail: string } | null {
-  if (choice.model || !choices.default_model || !launchChoiceHasModels(choices)) return null;
-  const rest = [choice.effort, choice.primary_agent].filter(Boolean).join(' · ');
-  return { lead: 'Default (', name: shortLaunchModel(choices.default_model), tail: `)${rest ? ` · ${rest}` : ''}` };
+  const model = choice.model ?? choices.default_model;
+  if (!model || !launchChoiceHasModels(choices)) return null;
+  const provider = launchModelProvider(model, choices);
+  if (choice.model && !provider) return null;
+  const from = provider ? ` · ${provider}` : '';
+  const rest = [choice.effort, choice.primary_agent].filter(Boolean).map((word) => ` · ${word}`).join('');
+  return choice.model
+    ? { lead: '', name: shortLaunchModel(model), tail: from + rest }
+    : { lead: 'Default (', name: shortLaunchModel(model), tail: `${from})${rest}` };
 }
 
 export function launchChoiceButton(choice: InboxLaunchChoice, choices: InboxLaunchChoices): string {

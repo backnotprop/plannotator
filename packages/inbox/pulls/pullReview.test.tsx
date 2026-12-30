@@ -1197,7 +1197,7 @@ test.skipIf(!hasDom)('Open the diff, in every state, and each open row go straig
     mount(<Page answer={{ ...model, links }} stackId={STACK_ID} onReview={(_id, key, scope) => reviewed.push(`${key}:${scope}`)} />);
     await settle();
     // Beside the one primary button.
-    expect([name, el('[data-pulls-open-diff]').closest('.ib-pr-actions')!.querySelectorAll('.ib-pri')]).toEqual([name, expect.objectContaining({ length: 1 })]);
+    expect([name, el('[data-pulls-open-diff]').closest('.ib-pr-actions')!.querySelectorAll('.ib-pri').length]).toEqual([name, 1]);
     await act(async () => el('[data-pulls-open-diff]').click());
     expect([name, reviewed]).toEqual([name, [`${first.key}:layer`]]);
     await act(async () => el(`[data-pulls-layer="${stack[2]!.key}"] button`).click());

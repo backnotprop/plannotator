@@ -1,3 +1,5 @@
+import { carryDebugTiming } from './debugLog';
+
 export async function gzipped(text: string): Promise<ArrayBuffer | null> {
   if (typeof CompressionStream === 'undefined') return null;
   try {
@@ -24,5 +26,8 @@ export async function wholeBody(response: Response, progress: () => void): Promi
     bytes.set(part, at);
     at += part.length;
   }
-  return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+  const whole = new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+  // The debug log's parse timing (debugLog.ts) follows the body to the answer that is read.
+  carryDebugTiming(response, whole);
+  return whole;
 }

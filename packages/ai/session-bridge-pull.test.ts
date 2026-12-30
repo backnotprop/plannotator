@@ -443,3 +443,30 @@ describe("takePullSessionBridgeConfig", () => {
     expect(takePullSessionBridgeConfig({ PLANNOTATOR_SESSION_BRIDGE_TOKEN: TOKEN, PLANNOTATOR_SESSION_BRIDGE_HOST: "someone" })).toBeUndefined();
   });
 });
+
+describe("pull session bridge client: another client took the bridge", () => {
+  test("after `superseded` it stays away before polling again, so two clients don't supersede each other in a loop", async () => {
+    let polls = 0;
+    const fetchStub = (async (url: string | URL | Request) => {
+      if (new URL(String(url)).pathname === SESSION_BRIDGE_POLL_PATH) polls += 1;
+      // A real poll goes over the network: one macrotask at least, so a loop without a wait can't starve the timers.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return Response.json({ commands: [], superseded: true, features: ["taken_over"] });
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const run = runPullSessionBridgeClient({
+      baseUrl: `http://${HOST}`,
+      token: TOKEN,
+      bridge: fakeHost().bridge,
+      signal: controller.signal,
+      pollWaitMs: 100,
+      statusIntervalMs: 10_000,
+      supersededWaitMs: { min: 1_000, jitter: 0 },
+      fetch: fetchStub,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    controller.abort();
+    await run;
+    expect(polls).toBe(1);
+  });
+});

@@ -8,6 +8,8 @@ export {
   type BridgeUnavailableInfo,
   type HtmlViewerInline,
   type HtmlViewerProps,
+  type HtmlMarkerLayout,
+  type HtmlMarkerState,
   type HtmlResourcePolicy,
 } from "./HtmlViewer";
 export { BRIDGE_PROTOCOL_VERSION } from "./bridge-script";

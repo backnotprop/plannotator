@@ -194,9 +194,6 @@ test('every row, every look, 320 and 390, at the largest text size: the time is 
         for (const look of [[], ['compact'], ['titleFirst'], ['highlight', 'compact', 'hideAgents']]) {
           await post('/api/inbox/settings', { rows: look, text_size });
           await openList(page);
-          // The read row is in Quiet, folded by default.
-          const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-          if ((await quiet.getAttribute('aria-expanded')) !== 'true') await quiet.click();
           for (const [name, id] of Object.entries(rows)) {
             const where = `${width}px, text ${text_size}, [${look.join(' ')}], ${name}`;
             const line = await lineOf(page, id);

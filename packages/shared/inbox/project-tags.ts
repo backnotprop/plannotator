@@ -20,6 +20,7 @@
 import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_INITIATIVE_NAME_MAX, inboxInitiativeNameKey, isInboxId, type InboxAuthor, type InboxInitiative, type InboxProject } from "@plannotator/core/inbox-types";
+import { INBOX_FIRST_ID, type InboxBoxId } from "./inbox-set";
 import { InboxError } from "./schema";
 
 export const INBOX_PROJECT_TAGS_FILE = "project-tags.json";
@@ -87,8 +88,9 @@ export interface ProjectTagsStore {
   project(id: string): InboxProject | null;
   canonicalProjectId(id: string): string;
   projectGroup(id: string): string[];
-  initiatives(): InboxInitiative[];
-  createInitiative(input: { name: unknown; by: InboxAuthor }): InboxInitiative;
+  shownTags(): InboxInitiative[];
+  shownTag(id: string): string | null;
+  createInitiative(input: { name: unknown; by: InboxAuthor; inbox?: unknown }): InboxInitiative;
 }
 
 export interface InboxProjectTags {
@@ -101,8 +103,8 @@ export interface InboxProjectTags {
   reader(): ((projectId: string) => string[]) | null;
   /** Put the project in a live tag (`on`) or take it out. Answers its tags. */
   set(projectId: unknown, tagId: unknown, on: boolean): string[];
-  /** The same by the tag's name (a linked machine's window names a tag so): made when none is and `on`. */
-  setNamed(projectId: unknown, name: unknown, on: boolean): string[];
+  /** The same by the tag's name in `inbox` (a linked machine's window names a tag so): made when none is and `on`. */
+  setNamed(projectId: unknown, name: unknown, on: boolean, inbox?: InboxBoxId): string[];
   /** The sets changed (a write here): the windows read the list again. */
   onChange(listener: () => void): () => void;
 }
@@ -110,11 +112,14 @@ export interface InboxProjectTags {
 export function createInboxProjectTags(store: ProjectTagsStore): InboxProjectTags {
   let sets = readInboxProjectTags(store.dir);
   const listeners = new Set<() => void>();
-  const live = () => new Set(store.initiatives().filter((tag) => tag.deleted_at === null).map((tag) => tag.id));
+  const live = () => new Set(store.shownTags().map((tag) => tag.id));
 
   const tagsWith = (projectId: string, alive: ReadonlySet<string>): string[] => {
     const out: string[] = [];
-    for (const member of store.projectGroup(projectId)) for (const tag of sets.get(member) ?? []) if (alive.has(tag) && !out.includes(tag)) out.push(tag);
+    for (const member of store.projectGroup(projectId)) for (const id of sets.get(member) ?? []) {
+      const tag = alive.has(id) ? id : store.shownTag(id);
+      if (tag && !out.includes(tag)) out.push(tag);
+    }
     return out;
   };
 
@@ -144,7 +149,7 @@ export function createInboxProjectTags(store: ProjectTagsStore): InboxProjectTag
     const next = new Map(sets);
     if (on) next.set(id, [...(next.get(id) ?? []), tagId]);
     // Off: out of every project of the group, so a tag a combined project brought goes too.
-    else for (const member of store.projectGroup(id)) if (next.has(member)) next.set(member, next.get(member)!.filter((tag) => tag !== tagId));
+    else for (const member of store.projectGroup(id)) if (next.has(member)) next.set(member, next.get(member)!.filter((tag) => store.shownTag(tag) !== tagId));
     commit(next);
     return tagsWith(id, alive);
   };
@@ -157,14 +162,14 @@ export function createInboxProjectTags(store: ProjectTagsStore): InboxProjectTag
       return (projectId) => tagsWith(store.canonicalProjectId(projectId), alive);
     },
     set,
-    setNamed: (projectId, name, on) => {
+    setNamed: (projectId, name, on, inbox = INBOX_FIRST_ID) => {
       const id = head(projectId);
       if (typeof name !== "string" || !name.trim() || [...name.trim()].length > INBOX_INITIATIVE_NAME_MAX) throw new InboxError("validation_error", "name: a tag's name.", { field: "name" });
       const key = inboxInitiativeNameKey(name);
-      const found = store.initiatives().find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
+      const found = store.shownTags().find((tag) => (tag.inbox ?? INBOX_FIRST_ID) === inbox && inboxInitiativeNameKey(tag.name) === key);
       if (found) return set(id, found.id, on);
       if (!on) return tagsWith(id, live());
-      return set(id, store.createInitiative({ name, by: { kind: "person" } }).id, true);
+      return set(id, store.createInitiative({ name, by: { kind: "person" }, inbox }).id, true);
     },
     onChange: (listener) => {
       listeners.add(listener);

@@ -8,7 +8,7 @@
  *   route, as a window's reply on another computer sends its files): each attachment is an upload id here, and a picture
  *   the body shows by a file's name shows that upload (inbox-cloud-pictures.ts). Nothing is read from this disk.
  * - A branch report names its head (its computer read it from its own git), as a cloud agent's does.
- * - The session is woken by its own computer, so its next step reads as one a reply wakes.
+ * - The session is woken by its own computer, which says whether it can (`wakes`). An older one does not say: it can.
  */
 
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -35,16 +35,20 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
   const sent = new Set(uploads.map((upload) => upload.id));
   const context: InboxMcpContext = {
     ...base,
-    farAuthor: { id: input.machine, name: input.machine_name },
+    farAuthor: { id: input.machine, name: input.machine_name, project: input.machine_project },
     cloudAgent: { homeRoot: FAR_HOME },
     inlineImageFiles: uploads,
     recordAttachments: async (items) => {
       if (!items.every((item) => typeof item === "string" && sent.has(item))) throw new InboxError("validation_error", "attachments: each one a file sent to this computer.");
       return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString());
     },
-    sessionWakes: async () => true,
+    sessionWakes: async () => input.wakes ?? true,
+    ...(input.assistant ? { assistant: input.assistant } : {}),
   };
-  const args = { ...input.args, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
+  // The file the person approves, named by its place among the files sent (inbox-far-tags.ts FAR_SEND_FIELDS).
+  const { approval_index: gateAt, priority_item: _ranked, ...sentArgs } = input.args;
+  const gate = typeof gateAt === "number" && Number.isInteger(gateAt) && typeof files[gateAt] === "string" ? { approval: files[gateAt] } : {};
+  const args = { ...sentArgs, ...gate, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
   const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } };
   const handler = createMcpHandler(() => createInboxMcpServer(context), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
   const response = await handler.fetch(

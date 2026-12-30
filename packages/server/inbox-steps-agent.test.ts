@@ -17,7 +17,7 @@
  * shows it, the compaction list says "steps 2/5", a reply's wake carries the
  * approved line, and the entry stays within 5% of the size the window states.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,9 +25,12 @@ import { INBOX_TOOL_COST, type InboxAuthor } from "@plannotator/core/inbox-types
 import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_STEPS_START_WAKE_LINE,
+  INBOX_ARCHIVE_TOOL_DESCRIPTION,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_CLOSING_LINE,
   inboxAgentTool,
   inboxSessionThreadsText,
+  inboxToolsWithoutStyle,
   inboxWakeText,
   parseInboxBridgeCommands,
   parseInboxToolList,
@@ -135,7 +138,8 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const w = await world(config);
       // The switch decides only the window: on for one who never touched it, off for one who turned it off.
       expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
-      const served = await w.tools();
+      // The writing style (on by default) taken out: the bundled list is its off words.
+      const served = inboxToolsWithoutStyle(await w.tools()).map((tool) => (tool.name === "resolve_message" ? { ...tool, description: INBOX_ARCHIVE_TOOL_DESCRIPTION } : tool));
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
       expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));
@@ -158,11 +162,71 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     expect((await w.personReplies("Ship it.")).status).toBe(200);
     const [command] = await w.poll();
     expect(command!.steps).toEqual({ done: 2, total: 5, doing: "Replay the failures in staging" });
-    expect(inboxWakeText(command!).endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(inboxWakeText(command!).endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
     const next = PLAN.map((s) => (s.status === "doing" ? { step: s.step, status: "done" } : s));
     const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: next });
     expect(sent.isError).toBeFalsy();
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
+  });
+
+  test("a stale list: the wake names its open steps and their age, a fresh one keeps the short line; the same list sent again is fresh", async () => {
+    const w = await world();
+    await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+    const list = () => w.server.store.stepsOf(w.thread, "ses_a")!;
+    const written = Date.parse(list().updated_at);
+    const DAY = 24 * 60 * 60_000;
+    try {
+      setSystemTime(new Date(written + DAY - 60_000));
+      await w.personReplies("One.");
+      const fresh = (await w.poll()).at(-1)!;
+      expect(inboxWakeText(fresh)).toContain(APPROVED_WAKE);
+
+      setSystemTime(new Date(written + 3 * DAY - 60_000));
+      await w.personReplies("Waiting.");
+      const early = inboxWakeText((await w.poll()).at(-1)!);
+      for (const part of ["2 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(early).toContain(part);
+      expect(early).not.toContain("Ship it behind a flag");
+
+      setSystemTime(new Date(written + 4 * DAY + 60_000));
+      await w.personReplies("Two.");
+      const stale = inboxWakeText((await w.poll()).at(-1)!);
+      expect(stale).not.toContain(APPROVED_WAKE);
+      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Ship it behind a flag" (waiting)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
+      for (const settled of ["Classify failed charges", "Retry Stripe 409s"]) expect(stale).not.toContain(settled);
+
+      await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+      expect(Date.parse(list().updated_at)).toBe(written);
+      await w.personReplies("Three.");
+      expect(inboxWakeText((await w.poll()).at(-1)!)).toContain(APPROVED_WAKE);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a list whose open steps all wait on the person is stale after 3 days, and the same list sent again starts that anew", async () => {
+    const w = await world();
+    const steps = [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }];
+    const send = () => w.call("steps", { ...w.agent, thread_id: w.thread, steps });
+    await send();
+    const DAY = 24 * 60 * 60_000;
+    const written = Date.parse(w.server.store.stepsOf(w.thread, "ses_a")!.updated_at);
+    const openAt = async (at: number) => {
+      setSystemTime(new Date(at));
+      await w.personReplies(`At ${at}.`);
+      return (await w.poll()).at(-1)!.steps?.stale?.open ?? null;
+    };
+    try {
+      expect(await openAt(written + 3 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 3 * DAY)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+      setSystemTime(new Date(written + 4 * DAY));
+      await send();
+      setSystemTime(new Date(written + 6 * DAY));
+      await send();
+      expect(await openAt(written + 9 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 9 * DAY + 60_000)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("code review only: no steps action or field, a steps call writes nothing, and a send that carries steps still goes", async () => {
@@ -237,6 +301,20 @@ describe("the action and the field", () => {
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
   });
 
+  test("a step set to waiting with nothing asked is answered with how to reach the person; with a question, an action item or a plan open, it is not", async () => {
+    const line = "Only a question or an action item reaches the person. Send one, or set this step to todo and say in its note what it waits on.";
+    const waiting = [{ step: "Owner approves the film", status: "waiting" }];
+    const w = await world();
+    const alone = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: waiting });
+    expect(alone.content[0]!.text).toEndWith(line);
+    expect((await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Owner approves the film", status: "doing" }] })).content[0]!.text).not.toContain(line);
+    const send = async (body: string) => (await w.call("send_message", { ...w.agent, project_path: w.project, body, subject: body.slice(0, 20), steps: waiting })).content[0]!.text;
+    expect(await send("Here is the film.")).toContain(line);
+    expect(await send(":::question\nShip this film?\n\n- [ ] Yes\n- [ ] No\n:::")).not.toContain(line);
+    expect(await send(":::action\nSign in to the store\n\nOnly you can.\n:::")).not.toContain(line);
+    expect(await send(":::plan\nMove the film to the new page.\n\n1. Cut the film\n2. Put it on the page\n3. Check it on a phone\n:::")).not.toContain(line);
+  });
+
   test("a status written as in_progress, pending, completed or skipped is saved as doing, todo, done, dropped; blocked is refused", async () => {
     const w = await world();
     const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "a", status: "completed" }, { step: "b", status: "In Progress" }, { step: "c", status: "pending" }, { step: "d", status: "skipped" }] });
@@ -244,6 +322,24 @@ describe("the action and the field", () => {
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps.map((s) => s.status)).toEqual(["done", "doing", "todo", "dropped"]);
     const blocked = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "a", status: "blocked" }] });
     expect(blocked.isError).toBe(true);
+  });
+
+  test("a waiting step's question, \"<message id>/<key>\", is saved and shown by read_thread; any other shape is refused and nothing is written", async () => {
+    const w = await world();
+    const ref = `${w.thread}/q-1a2b3c4d`;
+    const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question: ` ${ref} ` }, { step: "Ship", status: "todo", question: "" }] });
+    expect(saved.isError).toBeFalsy();
+    const steps = w.server.store.stepsOf(w.thread, "ses_a")!.steps;
+    expect(steps[0]!.question).toBe(ref);
+    expect("question" in steps[1]!).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(read.content[0]!.text).toContain(`- waiting: Pick the retry window (on ${ref})`);
+    const before = w.server.store.cursor();
+    for (const question of ["q-1a2b3c4d", w.thread, `${w.thread}/x-1a2b3c4d`, 7]) {
+      const bad = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question }] });
+      expect(bad.isError).toBe(true);
+    }
+    expect(w.server.store.cursor()).toBe(before);
   });
 
   test("past the limits nothing is sent and nothing is written", async () => {
@@ -292,7 +388,7 @@ describe("the action and the field", () => {
     const [command] = await w.poll();
     expect(command!.steps).toEqual({ done: 2, total: 5, doing: "Replay the failures in staging" });
     const wake = inboxWakeText(command!);
-    expect(wake.endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(wake.endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
   });
 
   // The owner, 2026-11-09: when the person answers the session's questions in a thread where it keeps no checklist,
@@ -300,8 +396,9 @@ describe("the action and the field", () => {
   // in the window, or still there once the session keeps a list.
   test("a reply that answers the session's questions, with no list of its own there: the wake says when to start one, the checklist hidden or not", async () => {
     const w = await world(HIDDEN);
+    // Each ask its own question: the same one again in the thread is answered from the thread, not posted (#5914).
     const ask = async (key: string) => {
-      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
+      const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: `The cursor fix is in.\n\n:::question\nHow far back should the ${key} backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::` });
       return sent.structuredContent!.message_id as string;
     };
     const answer = async (messageId: string, key: string) => {
@@ -325,7 +422,7 @@ describe("the action and the field", () => {
     // Hidden in the window, answers: the line, before the closing line.
     let command = await answer(await ask("k-ask-hidden"), "k-answer-hidden");
     expect(command.steps_start).toBe(true);
-    expect(inboxWakeText(command).endsWith(`\n\n${INBOX_STEPS_START_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(inboxWakeText(command).endsWith(`\n\n${INBOX_STEPS_START_WAKE_LINE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
     // A plain reply: nothing.
     expect((await w.personReplies("Thanks.")).status).toBe(200);
     const plain = await newest();

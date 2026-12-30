@@ -12,9 +12,9 @@ import { voiceBlock } from './voice';
 import { createVoiceGate, encodeWav, voiceClock } from './voiceAudio';
 import { spaced } from './voiceField';
 import { voiceIntroMayAsk, voiceIntroWanted, type VoiceIntroLoad } from './voiceIntro';
-import { voiceLine } from './voiceLine';
+import { voiceLine, voiceWarning } from './voiceLine';
 import { placeMarker, type MarkerRoom } from './voiceMarker';
-import { VOICE_BARS, VOICE_COUNTDOWN_MS, type VoiceMeter, type VoiceView } from './voiceSession';
+import { VOICE_BARS, type VoiceMeter, type VoiceView } from './voiceSession';
 
 describe('encodeWav', () => {
   test('48 kHz in, 24 kHz mono 16-bit out, with a header that matches the data', async () => {
@@ -119,14 +119,29 @@ describe('the status line', () => {
     expect(voiceLine(view({}), meter({ elapsedMs: 9000, voice: false, voiceSeen: true }), false)?.state).toBe('hold');
   });
 
-  test('warns of the silence stop in tap mode only', () => {
-    expect(voiceLine(view({ mode: 'tap' }), meter({ voice: false, quietMs: 11_000 }), false)?.state).toBe('silencestop');
-    expect(voiceLine(view({ mode: 'hold' }), meter({ voice: false, quietMs: 11_000 }), false)?.state).toBe('hold');
+  test.each([false, true])('a long pause leaves the clocks running and a tap gets a mic reminder (phone %p)', (phone) => {
+    const paused = meter({ voice: false, quietMs: 180_000, elapsedMs: 2_700_000, transcribedMs: 2_504_000 });
+    expect(voiceLine(view({ mode: 'tap' }), paused, phone)).toMatchObject({ state: 'still-on', time: '45:00', transcribed: '41:44' });
+    expect(voiceLine(view({ mode: 'hold' }), paused, phone)?.state).toBe('hold');
+    expect(voiceLine(view({ mode: 'tap' }), { ...paused, quietMs: 0, voice: true }, phone)?.state).toBe('tap');
   });
 
-  test('counts down from 1:45', () => {
-    expect(voiceLine(view({ mode: 'tap' }), meter({ elapsedMs: VOICE_COUNTDOWN_MS - 1000 }), false)?.time).toBe('1:44');
-    expect(voiceLine(view({ mode: 'tap' }), meter({ elapsedMs: VOICE_COUNTDOWN_MS + 3000 }), false)).toMatchObject({ state: 'nearcap', time: '0:12 left' });
+  test.each([false, true])('the clock passes two minutes and shows progress through Stop (phone %p)', (phone) => {
+    const listening = view({ mode: 'tap' });
+    expect(voiceLine(listening, meter({ elapsedMs: 108_000 }), phone)?.time).toBe('1:48');
+    expect(voiceLine(listening, meter({ elapsedMs: 121_000, transcribedMs: 0 }), phone)).toMatchObject({ time: '2:01', transcribed: '0:00' });
+    const sending = view({ phase: 'sending', clipMs: 3_600_000 });
+    expect(voiceLine(sending, meter({ transcribedMs: 3_588_000 }), phone)).toMatchObject({ time: '60:00', transcribed: '59:48' });
+  });
+
+  test('a failed part warns while the mic runs, and a tab-only warning stays through Retry and clears on Cancel', () => {
+    const issue = meter({ stalled: true });
+    expect(voiceWarning(view({}), issue)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'sending' }), issue)).toBeFalsy();
+    const temporary = meter({ storageFull: true });
+    expect(voiceWarning(view({ phase: 'sending' }), temporary)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'idle', kept: true }), temporary)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'idle' }), temporary)).toBeFalsy();
   });
 
   test('says nothing in the moment the mic opens, then a stuck mic gets a line', () => {

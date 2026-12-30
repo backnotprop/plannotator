@@ -10,7 +10,7 @@ ogImage: "https://plannotator.ai/assets/inbox/inbox-og.jpg"
 
 **Plannotator Inbox is an async surface for your long-running coding agents.** Over a run they have questions. They hit blockers. They produce plans and prototypes and diffs you need to review. The Inbox is where all of that arrives while they keep working. You read it like mail and answer or annotate with Plannotator when you get to it. It runs with `plannotator inbox`.
 
-![The Inbox list with threads grouped by what each one needs](/assets/inbox/1.1-dark.webp)
+![The Inbox list with threads grouped by what each one needs](/assets/inbox/plannotator-inbox-list-dark.webp)
 
 ## Agents run for hours
 
@@ -56,7 +56,7 @@ When a run finishes, the agent sends a guided review.
 
 Pi has been working in `ledger` since the morning, moving the CSV export off an in-memory array. Its message says peak memory on the March ledger went from 1.9 GB to 140 MB, and that it wrote a guided review so you can read the change in order. Four sections; the second is the one to look at hardest.
 
-![The guided review open at section two of four next to its diff](/assets/inbox/4.2-dark.webp)
+![The guided review open at section two of four next to its diff](/assets/inbox/plannotator-inbox-guided-review-dark.webp)
 
 It opens in Plannotator's guide viewer, inside the thread. Each section has a summary, its own diff and a reviewed mark, and every file in it is checked against the real diff. You read section two first, mark it reviewed, and come back to the rest after dinner. The plan you approved, the decision you made mid-run and the prototype you marked up end here, as code you can read in one sitting.
 

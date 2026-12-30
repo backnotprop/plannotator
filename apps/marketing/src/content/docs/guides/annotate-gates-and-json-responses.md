@@ -68,7 +68,7 @@ If the reviewer approves while leaving notes, direct structured transport preser
 
 The object is emitted as a single line of JSON per invocation. One invocation, one decision, one line on stdout.
 
-Approved and annotated objects also carry `annotationCount`, the number of annotations the decision carried, for example `"annotationCount": 2`. Read unknown fields as optional: older versions omit this one. The strict result record (`--require-approval`, `--result-file`) does not include it.
+Approved and annotated objects also carry `annotationCount`, the number of annotations the decision carried, for example `"annotationCount": 2`. Every object also carries `target`, the absolute file or folder path, URL, or list of files the review was of. Read unknown fields as optional: older versions omit these. The strict result record (`--require-approval`, `--result-file`) carries both.
 
 ## `--gate`
 

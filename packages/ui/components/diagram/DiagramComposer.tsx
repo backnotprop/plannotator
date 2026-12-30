@@ -7,7 +7,7 @@ import { Button } from '../ui/button';
 import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
-import { Icon } from '../inbox-thread/icons';
+import { PlanIcon } from '../inbox-thread/planIcons';
 import { CommentDraftScopeContext } from '../../utils/commentDraftScope';
 import { commentDraftEpoch, diagramCardDrafts, onCommentDraftsReset } from '../../utils/commentDraftStore';
 
@@ -49,6 +49,7 @@ export function DiagramComposer({
   onCancel,
   onAskAI,
   initialText,
+  autoFocus = true,
 }: {
   draft: DiagramComposerDraft;
   anchorRect: ScreenRect;
@@ -70,6 +71,8 @@ export function DiagramComposer({
   onAskAI?: (question: string) => Promise<boolean>;
   /** Opt-in: the words it opens with (a comment the host kept and put back). Absent: empty, as always. */
   initialText?: string;
+  /** Opt-out: it opens without taking the focus. */
+  autoFocus?: boolean;
 }) {
   // The comment card (opt-in, `configurePlannotatorUI({ commentCard })`): read once, so a box never changes look open.
   const [card] = useState(getCommentCardEnabled);
@@ -99,7 +102,8 @@ export function DiagramComposer({
   const [asking, setAsking] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    textareaRef.current?.focus();
+    if (autoFocus) textareaRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // A refused question hands the keyboard back to the textarea, once it is
   // enabled again (it is disabled while the question is pending).
@@ -199,7 +203,7 @@ export function DiagramComposer({
         onKeyDown={(event) => event.stopPropagation()}
       >
         <button type="button" className="pn-cbox-close" onClick={onCancel} aria-label="Close (your words are kept)" title="Close (your words are kept)" data-comment-card-close="">
-          <Icon name="chevD" size={16} />
+          <PlanIcon name="chevD" size={16} />
         </button>
         <div className="pn-cbox-quote">
           On {on} ({diagramTargetName(target)}){draft.sourceLine !== null && ` · line ${draft.sourceLine[0]}`}{draft.additional.length > 0 && ` · +${draft.additional.length} more`}
@@ -235,7 +239,7 @@ export function DiagramComposer({
               title="Discard this comment"
               data-comment-card-discard=""
             >
-              <Icon name="trash" size={15} />
+              <PlanIcon name="trash" size={15} />
             </button>
           )}
           <button type="button" className="pn-cbox-save" disabled={!canWrite || submitting || asking || text.trim() === ''} onClick={submit} data-comment-card-submit="">

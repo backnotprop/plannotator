@@ -29,6 +29,13 @@ def load_plugin(name: str = "plannotator_under_test"):
     return module
 
 
+def unset_session_vars() -> None:
+    from gateway import session_context
+
+    for var in session_context._VARS.values():
+        var.set(session_context._UNSET)
+
+
 def grant(on: bool = True, plugin_id: str = "plannotator") -> None:
     hermes_config.CURRENT.clear()
     if on:
@@ -53,6 +60,15 @@ class FakeHermes:
         self.live: set = set()
         self.injected_event = threading.Event()
         self.unloads: list = []
+
+    def reload(self):
+        """What Hermes does to a plugin it reloads: unload it, drop its modules and hooks, import it again, register it on a new context."""
+        self.unload()
+        self.tools.clear()
+        self.hooks.clear()
+        plugin = load_plugin()
+        plugin.register(self)
+        return plugin
 
     def on_unload(self, callback):
         self.unloads.append(callback)
@@ -96,25 +112,27 @@ class FakeHermes:
         return results
 
     @contextmanager
-    def turn(self, key, surface, cwd="", chat_type="", actor="", session_id=None):
+    def turn(self, key, surface, cwd="", chat_type="", actor="", session_id=None, answer=None, completed=True, turn_id=None):
         self.live.add(key)
         tokens = set_session_vars(platform=surface, session_key=key, session_id=session_id or key, chat_type=chat_type, user_id=actor)
         surface_token = _surface.set(surface)
         cwd_token = _cwd.set(cwd)
         try:
-            self.fire("pre_llm_call", session_id=session_id or key, user_message="", conversation_history=[], is_first_turn=False, model="m", platform=surface)
+            self.fire("pre_llm_call", session_id=session_id or key, user_message="", conversation_history=[], is_first_turn=False, model="m", platform=surface, turn_id=turn_id)
             yield self
-            self.fire("on_session_end", session_id=session_id or key, completed=True, interrupted=False, model="m", platform=surface)
+            if answer is not None:
+                self.fire("post_llm_call", session_id=session_id or key, assistant_response=answer, model="m", platform=surface)
+            self.fire("on_session_end", session_id=session_id or key, completed=completed, failed=not completed, interrupted=False, model="m", platform=surface)
         finally:
             _cwd.reset(cwd_token)
             _surface.reset(surface_token)
             clear_session_vars(tokens)
 
-    def call_tool(self, name, args):
+    def call_tool(self, name, args, session_id="s1"):
         handler = self.tools[name]["handler"]
         context = contextvars.copy_context()
         out = {}
-        worker = threading.Thread(target=lambda: out.update(result=context.run(handler, args, task_id="t1", session_id="s1")))
+        worker = threading.Thread(target=lambda: out.update(result=context.run(handler, args, task_id="t1", session_id=session_id)))
         worker.start()
         worker.join(60)
         return out.get("result")

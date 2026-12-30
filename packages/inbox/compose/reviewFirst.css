@@ -5,6 +5,27 @@
 /* The folder menu opens under the button, as the pull request picker opens under its own. */
 .ib-cp-rvfolder .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: 8px; width: min(480px, calc(100% - 22px)); }
 .ib-cp-foot.ib-cp-rvfirst { gap: 8px; }
+/* New review's Branch row (ReviewWhere.tsx): its menu, Whole branch's "since <base>", a choice this branch can't have. */
+.ib-cp-rvfolder > .ib-cp-tobtn .ib-cp-tod { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cp-rvfolder .ib-cp-picker.ib-cp-rvwhere-menu:not([data-phone]) { top: calc(100% + 4px); left: 8px; width: min(440px, calc(100% - 22px)); }
+.ib-cp-rvbase { position: relative; display: inline-flex; flex: none; }
+.ib-cp-rvbasebtn, .ib-cp-rvbaseplain { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 28px; margin-left: 2px; padding: 0 7px; border-radius: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; }
+.ib-cp-rvbasebtn b, .ib-cp-rvbaseplain b { color: var(--foreground); font-weight: 600; }
+/* A phone: "since <base>" is drawn 28px tall and pressed across 44px. */
+dialog.ib-cp[data-phone] .ib-cp-rvbasebtn::after { content: ''; position: absolute; inset: -8px 0; }
+/* Why a choice is greyed, for a screen reader (the Tip shows it on hover, the phone's line under the row). */
+.ib-cp-srwhy { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.ib-cp-rvbasebtn:hover, .ib-cp-rvbasebtn[aria-expanded='true'] { background: var(--ib-lane-bg, var(--muted)); color: var(--foreground); }
+.ib-cp-rvbasebtn > svg { color: var(--muted-foreground); }
+.ib-cp-rvbase .ib-cp-picker.ib-cp-rvwhere-menu:not([data-phone]) { top: calc(100% + 6px); left: 0; width: 300px; }
+.ib-cp-rvsize[data-review-size-failed] { min-width: 0; white-space: normal; text-align: right; }
+/* A quiet line in the Changes row, under its controls, at the rows' inset (ReviewWhere.tsx): the row wraps to hold it. */
+.ib-cp-rvrow:has(> .ib-cp-rvnote) { flex-wrap: wrap; }
+.ib-cp-rvnote { flex: 1 0 100%; margin: 0 0 3px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
+.ib-cp[data-phone] .ib-cp-rvnote { margin-top: 4px; }
+.ib-cp-choice[data-off] { opacity: 0.42; cursor: default; }
+.ib-cp-choice[data-off] input { cursor: default; }
+.ib-cp-choice[data-off]:hover { color: var(--muted-foreground); }
 /* A phone: the two buttons share the row, each a full tap target (the foot's own phone padding, phoneComposer.css). */
 /* No words to float over the keyboard: the phone's card holds only the two buttons, at the foot of the screen. */
 dialog.ib-cp[data-phone] .ib-cp-pcard:has(> .ib-cp-rvfirst) { flex: 0 0 auto; margin-top: auto; border: 0; background: transparent; box-shadow: none; }

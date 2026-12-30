@@ -54,7 +54,7 @@ describe("parseFarBoard", () => {
         links: { "github.com/northwind/api#7": { via: "url", thread_id: B_THREAD, project_id: B_PROJECT, thread_subject: "API", agent: null, last: null, guide: null }, "github.com/northwind/api#8": { thread_id: B_THREAD, project_id: B_PROJECT } },
         projects: { "github.com/northwind/api": [B_PROJECT, "not-a-project"] },
         cards: {},
-        hosts: [{ cli: "gh", host: "ghe.example.com", login: "dana-work", error: "unavailable" }, { cli: "svn", host: "x" }],
+        hosts: [{ cli: "gh", host: "ghe.example.com", login: "dana-work", error: "unavailable" }, { cli: "svn", host: "x" }, { cli: "bitbucket", host: "bitbucket.org", login: "charlie-d" }],
       },
       { judgments: { "github.com/northwind/api#7": { level: "high", why: "Touches auth." }, "github.com/northwind/api#9": { level: "nope", why: "" } } },
       "2026-11-14T10:00:00.000Z",
@@ -65,7 +65,7 @@ describe("parseFarBoard", () => {
     expect(Object.keys(board.links)).toEqual(["github.com/northwind/api#7"]);
     expect(board.projects["github.com/northwind/api"]).toEqual([B_PROJECT]);
     // Who it is on a host, never that machine's read errors.
-    expect(board.hosts).toEqual([{ cli: "gh", host: "ghe.example.com", login: "dana-work" }]);
+    expect(board.hosts).toEqual([{ cli: "gh", host: "ghe.example.com", login: "dana-work" }, { cli: "bitbucket", host: "bitbucket.org", login: "charlie-d" }]);
     expect(Object.keys(board.judgments)).toEqual(["github.com/northwind/api#7"]);
   });
 

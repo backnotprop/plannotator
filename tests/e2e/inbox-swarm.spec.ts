@@ -4,8 +4,8 @@
  * two live agent sessions in one project (the bridge's long-poll, as the mod, Pi and OpenCode run it): Claude Code
  * working, Codex idle.
  *
- *  0. Swarm is off: the route refuses. Settings → Capabilities → Experimental: the Swarm row's switch turns it on,
- *     saved in config.json as `experimental.swarm`.
+ *  0. Swarm is off: the route refuses. Settings → Capabilities' main list: the Swarm row's switch turns it on and
+ *     off, saved in config.json as `experimental.swarm`, and a reload keeps each.
  *  1. New message: Claude Code in To, Add an agent and Codex beside it, the Swarm badge pressed (`/swarm` in the
  *     words). Send: one thread, its root to Claude Code and tagging Codex, and a swarm.
  *  2. The agents join, say what they are doing and talk in the ghost thread through `POST /api/inbox/swarm` (what
@@ -222,13 +222,16 @@ const savedExperimental = () => {
   }
 };
 
-test('off by default; Settings → Capabilities → Experimental has the Swarm row, and its switch turns Swarm on', async ({ page }) => {
-  // Off: the route an agent's `plannotator inbox swarm` asks refuses.
+test("off by default; Settings → Capabilities' main list has the Swarm row, its switch turns Swarm on and off, and a reload keeps it", async ({ page }) => {
+  // Off: the route an agent's `plannotator inbox swarm` asks refuses, saying how to turn it on.
   const off = await fetch(new URL('/api/inbox/swarm', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'status', by: CLAUDE }) });
-  expect([off.status, ((await off.json()) as { code?: string }).code]).toEqual([409, 'swarm_off']);
+  const refused = (await off.json()) as { code?: string; error?: string };
+  expect([off.status, refused.code]).toEqual([409, 'swarm_off']);
+  expect(refused.error).toContain('plannotator inbox capability swarm on');
 
   await openWindow(page, 1440, 900, '#settings/capabilities');
-  const row = page.locator('[data-settings-experimental] [data-settings-swarm]');
+  const row = page.locator('[data-settings-capabilities] [data-settings-swarm]');
+  await expect(page.locator('[data-settings-experimental] [data-settings-swarm]')).toHaveCount(0);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await expect(row.locator('.ib-l')).toHaveText('Swarm');
   await expect(row.locator('.ib-desc')).toHaveText('Several agents work one thread as a team, and talk to each other in its ghost thread.');
@@ -239,6 +242,16 @@ test('off by default; Settings → Capabilities → Experimental has the Swarm r
   await expect.poll(savedExperimental).toEqual({ swarm: true });
   // On at once, for agents too.
   await expect.poll(async () => (await read<{ experimental?: { swarm?: { on: boolean } } }>('/api/inbox/settings')).experimental?.swarm?.on).toBe(true);
+  // A reload keeps it on; off, and a reload keeps it off; then on again for the tests after this one.
+  for (const on of [false, true]) {
+    await page.reload();
+    await expect(sw).toHaveAttribute('aria-checked', String(!on), { timeout: 20_000 });
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', String(on));
+    await expect.poll(savedExperimental).toEqual({ swarm: on });
+  }
+  await page.reload();
+  await expect(sw).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
   await shot(page, '11-settings-swarm-on');
 });
@@ -266,7 +279,6 @@ test('the agents join, say what they do and talk; the thread shows the summary r
   await expect(summary).toBeVisible({ timeout: 20_000 });
   await expect(summary.locator('.ib-swarm-sum')).toHaveText('2 agents · 1 working');
   const ghost = page.locator('[data-ghost-button]');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('2');
   await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 2 new');
   // First in the bar: no other button sits between the title and it.
   const first = await page.evaluate(() => {
@@ -309,7 +321,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   const pane = page.locator('[data-ghost-pane]');
   await expect(pane).toBeVisible();
   await expect(ghost).toHaveAttribute('aria-pressed', 'true');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   // Beside the thread, not over it.
   await expect(pane).not.toHaveClass(/ib-full/);
   const beside = await page.evaluate(() => {
@@ -318,6 +330,20 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
     return { right: ghostPane.left >= thread.right - 1, threadShown: thread.width > 300 };
   });
   expect(beside).toEqual({ right: true, threadShown: true });
+  // The list steps aside, so with the sidebar closed the thread's title is what clears the window strip's buttons.
+  const toggle = page.locator('[data-window-strip] [data-sidebar="trigger"]');
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'collapsed');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const strip = Math.max(...[...document.querySelectorAll('[data-window-strip] button')].map((b) => b.getBoundingClientRect().right));
+        return document.querySelector('section.ib-pane .ib-phead h1, section.ib-pane .ib-phead h2')!.getBoundingClientRect().left - strip;
+      }),
+    )
+    .toBeGreaterThan(0);
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'expanded');
   const lines = pane.locator('[data-ghost-message] .ib-ghost-line');
   await expect(lines).toHaveCount(2);
   await expect(lines.nth(0)).toContainText('Claude Code');
@@ -327,7 +353,6 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   // Looked at: the count is none on the next read too.
   await expect.poll(async () => (await read<{ swarm: { ghost_unread?: number } }>(`/api/inbox/threads/${threadId}/swarm`)).swarm.ghost_unread ?? 0).toBe(0);
 
-  await expect(pane.locator('[data-ghost-to]')).toContainText('everyone');
   await pane.locator('[data-ghost-input]').fill('Keep every amount in cents, and list the refunds in the thread when you are done.');
   await pane.locator('[data-ghost-send]').click();
   await expect(pane.locator('[data-ghost-message]')).toHaveCount(3);
@@ -344,7 +369,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   await pane.locator('[data-ghost-close]').click();
   await expect(pane).toHaveCount(0);
   await swarmAsk(CODEX, { action: 'say', thread: threadId, text: 'All 14 are listed in refunds-short.csv.', to: 'Claude Code' });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('1', { timeout: 20_000 });
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 1 new', { timeout: 20_000 });
 });
 
 test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) => {
@@ -353,7 +378,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   await page.goto(`${world.url}#thread=${quietId}`);
   const ghost = page.locator('[data-ghost-button]');
   await expect(ghost).toBeVisible({ timeout: 20_000 });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   await ghost.click();
   const empty = page.locator('[data-ghost-pane] [data-ghost-empty]');
   await expect(empty).toBeVisible();
@@ -362,7 +387,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   // The Ghost button's, the pane's header's and the empty state's.
   await expectGhostsUnstretched(page, 3);
   // The shot once New message's "Sent to" toast has gone by itself (it sits over the pane's Send while it is up).
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await shot(page, '05-ghost-pane-empty');
 });
 
@@ -451,7 +476,7 @@ test("the plan: Claude Code's proposal is its first reply in the thread, drawn a
   const [light, dark] = [await bandIn('light'), await bandIn('dark')];
   expect(dark).not.toBe(light);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await cardShot(page, '08-plan-card-first-reply');
 });
 
@@ -588,15 +613,15 @@ for (const [width, height] of [[390, 844], [360, 800], [320, 700]] as const) {
     await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent]')).toHaveCount(0);
     // No mark of an agent beside the button: the row's only marks are its two.
     await expect(dialog.locator('.ib-cp-foot .ib-atile')).toHaveCount(2);
-    // The fullest row: the saved draft's check is in it too.
-    await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
+    // Autosave leaves the row to the recipients and controls.
+    await expect(dialog.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible({ timeout: 20_000 });
     const fit = await page.evaluate(() => {
       const d = document.querySelector('dialog[data-compose]')!;
       const foot = d.querySelector<HTMLElement>('.ib-cp-foot')!;
       const box = foot.getBoundingClientRect();
       const inner = { left: box.left + parseFloat(getComputedStyle(foot).paddingLeft), right: box.right - parseFloat(getComputedStyle(foot).paddingRight) };
       const r = (selector: string) => d.querySelector(selector)!.getBoundingClientRect();
-      const parts = ['.ib-cp-foot > .ib-cp-clip', '[data-compose-skills]', '[data-swarm-to]', '[data-compose-saved]', '[data-compose-send]'].map(r);
+      const parts = ['.ib-cp-foot > .ib-cp-clip', '[data-compose-skills]', '[data-swarm-to]', '[data-compose-send]'].map(r);
       const send = r('[data-compose-send]');
       const word = d.querySelector<HTMLElement>('[data-swarm-to] .ib-swto-w')!;
       return {
@@ -652,7 +677,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 600]] as const) 
       byBadge: Math.max(p.note.left - p.badge.right, p.badge.left - p.note.right, p.note.top - p.badge.bottom, p.badge.top - p.note.bottom) <= 12,
     });
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });
-    // The draft saves while it is open: "Draft · saved" comes into the To row and the badge moves; still off the message.
+    // The draft saves while it is open: still off the message.
     await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 20_000 });
     await expect(note).toBeVisible();
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });

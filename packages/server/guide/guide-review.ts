@@ -703,6 +703,10 @@ export function createGuideSession(): GuideSession {
 
     async buildCommand({ cwd, patch, diffType, options, prMetadata, changedFiles, config, repair }) {
       const engine = (typeof config?.engine === "string" ? config.engine : "claude") as "claude" | "codex" | MarkerEngineId;
+      // An ACP engine (Antigravity) runs code reviews only: a guide job naming
+      // one, sent straight to the API, is refused before anything starts.
+      const acpEngine = MARKER_ENGINES[engine as MarkerEngineId];
+      if (acpEngine?.acp) throw new Error(`${acpEngine.name} runs code reviews only, not Guided Reviews.`);
       const explicitModel = typeof config?.model === "string" && config.model ? config.model : null;
       // "sonnet" is a Claude model, so we must NOT pass it to Codex or the
       // marker engines (Cursor, OpenCode, Pi) when no model is explicitly

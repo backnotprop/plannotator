@@ -150,12 +150,15 @@ export async function openThread(page: Page, world: ListWorld, t: ListThread): P
  * it in over the thread's foot, Send included (SidebarPeek). The spec's pointer starts at (0, 0), on that strip,
  * and CI's browser has delivered a move there with no input from the spec: the panel opened and, as the pointer
  * never entered or left it, stayed over Send. Moves the pointer across the panel and off it, so an open panel
- * shuts and a pending one never opens.
+ * shuts; the panel can open after the pointer has passed it, so the sweep repeats until it is gone.
  */
 export async function pointerOffTheEdge(page: Page): Promise<void> {
-  await page.mouse.move(120, 4);
-  await page.mouse.move(page.viewportSize()!.width / 2, 4);
-  await expect(page.locator('[data-sidebar-peek][data-visible]')).toHaveCount(0);
+  const peek = page.locator('[data-sidebar-peek][data-visible]');
+  await expect(async () => {
+    await page.mouse.move(120, 4);
+    await page.mouse.move(page.viewportSize()!.width / 2, 4);
+    await expect(peek).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
 }
 
 /** Where everything behind the list is, once a phone's pane has finished pushing in. */

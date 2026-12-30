@@ -97,6 +97,17 @@ describe("what its messages are stored under", () => {
     expect(batch.map(nameOf)).toEqual(["Pi", "Oh My Pi"]);
   });
 
+  test("a rule takes no agent_name, even beside a message from the same Oh My Pi session", () => {
+    const rule = {
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "add_rule", arguments: { rule: "Use tabs", agent_session: "omp-1", agent_host: "pi" } },
+    };
+    expect(withRuntimeAgentName(rule, runtimeOf)).toBeNull();
+    const batch = withRuntimeAgentName([rule, call("omp-1", "pi")], runtimeOf) as unknown[];
+    expect(batch[0]).toBe(rule);
+    expect(nameOf(batch[1])).toBe("Oh My Pi");
+  });
+
   test("a plain Pi session, another host, a name the agent chose and a call that is not a tool call are left alone", () => {
     expect(withRuntimeAgentName(call("pi-1", "pi", "Pi"), runtimeOf)).toBeNull();
     expect(withRuntimeAgentName(call("omp-1", "claude-code", "Claude Code"), runtimeOf)).toBeNull();

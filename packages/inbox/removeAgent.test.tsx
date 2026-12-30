@@ -165,9 +165,11 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   await settle();
   for (const [session, name] of [['ses_claude', 'Claude Code'], ['ses_pi', 'Pi']] as const) {
     const row = el.querySelector(`[data-recipient-row="${session}"]`) as HTMLElement;
-    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-more]') ? 'more' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
-    // The circle stays the row's end; Remove is right before it, in the Tab order (name, its Rename… ⋯, Remove, circle).
-    expect(parts).toEqual(['name', 'more', 'remove', 'circle']);
+    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-more]') ? 'more' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-hand]') ? 'hand' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
+    // The circle stays the row's end; Remove is right before it, in the Tab order (name, its Rename… ⋯, Hand off where
+    // the row can take the thread, Remove, circle).
+    expect(parts.filter((p) => p !== 'hand')).toEqual(['name', 'more', 'remove', 'circle']);
+    if (parts.includes('hand')) expect(parts.indexOf('hand')).toBe(parts.indexOf('remove') - 1);
     const remove = row.querySelector('[data-recipient-remove]') as HTMLButtonElement;
     expect(remove.textContent).toBe('Remove');
     expect(remove.getAttribute('aria-label')).toBe(`Remove ${name} from this thread`);
@@ -185,7 +187,7 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   expect(removes()).toEqual([{ path: `/api/inbox/threads/${M1}/remove-agent`, body: { session: 'ses_pi' } }]);
   // The toast: "Removed Pi", "Removed" on a phone, with Undo.
   expect(toasts).toHaveLength(1);
-  expect(toasts[0]).toMatchObject({ lead: 'Removed Pi', phoneLead: 'Removed' });
+  expect(toasts[0]).toMatchObject({ lead: 'Removed', name: 'Pi' });
   expect(typeof toasts[0]!.onUndo).toBe('function');
   // A one-agent thread again: no chip, the line in the thread, and the reply goes to Claude Code though Pi wrote last.
   expect(chip(el)).toBeNull();
@@ -253,7 +255,7 @@ test.skipIf(!hasDom)('a phone: a row slides left over Remove; past a third it re
   await swipe(-140);
   await settle();
   expect(removes()).toEqual([{ path: `/api/inbox/threads/${M1}/remove-agent`, body: { session: 'ses_pi' } }]);
-  expect(toasts[0]).toMatchObject({ lead: 'Removed Pi', phoneLead: 'Removed' });
+  expect(toasts[0]).toMatchObject({ lead: 'Removed', name: 'Pi' });
 });
 
 test('the list: Remove only on the thread\'s own agents, never with one agent left, nor where the thread\'s machine does not take it', () => {

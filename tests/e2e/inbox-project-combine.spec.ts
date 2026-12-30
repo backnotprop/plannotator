@@ -71,7 +71,7 @@ const sidebarNames = (page: Page) => page.locator('.ib-projs .ib-name').allTextC
 const field = (page: Page) => page.locator('[data-project-name-field]');
 const menu = (page: Page) => page.locator('[data-project-menu]');
 const clash = (page: Page) => page.locator('[data-project-clash]');
-const toast = (page: Page) => page.locator('.ib-toast');
+const toast = (page: Page) => page.locator('[data-inbox-toast]');
 const live = (page: Page) => page.locator('[data-inbox-live]');
 
 async function colored(browser: Browser, url: string, scheme: 'light' | 'dark'): Promise<BrowserContext> {
@@ -310,7 +310,7 @@ test('one project everywhere: its list, the thread, search, the menu and a reloa
   // The ⋯ menu of a combined project is any project's: undoing later is the agent's, not the window's.
   await page.goto(world.url);
   await row(page, 'docs').locator('.ib-pmore').click({ force: true });
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Mark all as read', 'Archive all', 'Add tag', 'Rename…']);
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Mark all as read', 'Archive all', 'Rename…']);
   await page.keyboard.press('Escape');
   await expect.poll(() => rowProject(page, threads.docs)).toBe('docs');
 });
@@ -520,12 +520,12 @@ test('Tidy offers the clones: only what is ticked is combined, one Undo for all 
   await billing.locator('input').uncheck();
   await page.locator('[data-tidy-go]').click();
   await expect(toast(page)).toContainText('Combined into ledger-api');
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('ledger-api'))).toHaveLength(1);
-  expect((await sidebarNames(page)).filter((name) => name.startsWith('billing-svc'))).toHaveLength(2);
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('ledger-api'))).toHaveLength(1);
+  expect((await sidebarNames(page)).filter((name) => name.endsWith('billing-svc'))).toHaveLength(2);
   expect(await offered()).toBe(2);
   // Undo says no to that pair: it stands apart again and is not offered.
   await toast(page).getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('ledger-api'))).toHaveLength(2);
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('ledger-api'))).toHaveLength(2);
   await expect.poll(offered).toBe(2);
 
   // Both ticked: one toast, one Undo for both.
@@ -533,15 +533,15 @@ test('Tidy offers the clones: only what is ticked is combined, one Undo for all 
   await page.locator('[data-tidy-go]').click();
   await expect(toast(page)).toContainText('Combined 2 projects');
   await expect.poll(() => sidebarNames(page)).toEqual(expect.arrayContaining(['acme', 'docs', 'docs-site', 'web-app', 'field-notes']));
-  expect((await sidebarNames(page)).filter((name) => name.startsWith('billing-svc'))).toHaveLength(1);
-  await expect(row(page, 'acme · workspaces')).toHaveCount(0);
+  expect((await sidebarNames(page)).filter((name) => name.endsWith('billing-svc'))).toHaveLength(1);
+  await expect(row(page, 'workspaces/acme')).toHaveCount(0);
   await page.mouse.move(1200, 800);
   await page.waitForTimeout(250);
   await page.screenshot({ path: join(proofDir, '06-after-tidy-light.png') });
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(toast(page)).toHaveCount(0);
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('billing-svc'))).toHaveLength(2);
-  await expect(row(page, 'acme · workspaces')).toBeVisible();
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('billing-svc'))).toHaveLength(2);
+  await expect(row(page, 'workspaces/acme')).toBeVisible();
 
   // Nothing is left to offer: no number on Tidy, no group.
   await expect.poll(offered).toBe(0);
@@ -554,8 +554,8 @@ test('Tidy offers the clones: only what is ticked is combined, one Undo for all 
 
 test('a name several projects match: a button each, and Enter does not choose', async () => {
   const { page } = world;
-  // Two projects read "billing-svc · …".
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('billing-svc'))).toHaveLength(2);
+  // Two projects read "…/billing-svc".
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('billing-svc'))).toHaveLength(2);
 
   await openRename(page, 'web-app');
   await page.keyboard.type('billing-svc');
@@ -574,7 +574,7 @@ test('a name several projects match: a button each, and Enter does not choose', 
 
   // The whole label names one, and the toast says the name it will have: alone in its group, it loses the parent.
   await openRename(page, 'web-app');
-  await page.keyboard.type('billing-svc · code');
+  await page.keyboard.type('code/billing-svc');
   await expect(clash(page)).toContainText('already exists. Combine them?');
   await page.keyboard.press('Enter');
   await expect(toast(page).locator('text=Combined into billing-svc')).toHaveText(/^Combined into billing-svc$/);
@@ -609,8 +609,8 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   const combined = projects(['combine', ids.site, '--into', ids.docs], 'ses-combiner-0001', folders.site);
   expect(combined.stderr).toBe('');
   expect(combined.status).toBe(0);
-  expect(combined.stdout).toContain('Combined Marketing site into docs. To undo: ');
-  expect(combined.stdout).toContain(` inbox projects undo ${ids.site}`);
+  expect(combined.stdout).toContain('Combined Marketing site into docs.\nTo undo: ');
+  expect(combined.stdout).toContain(` inbox projects separate ${ids.site}`);
   // The window that was open follows, with nothing to reload.
   await expect(row(page, 'Marketing site')).toHaveCount(0);
   await expect.poll(() => rowProject(page, threads.site)).toBe('docs');
@@ -623,7 +623,7 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   const undone = projects(['undo', ids.site], 'ses-undoer-0002', dirname(dataDir));
   expect(undone.stderr).toBe('');
   expect(undone.status).toBe(0);
-  expect(undone.stdout).toBe('Marketing site is its own project again.\n');
+  expect(undone.stdout).toMatch(/^Marketing site is its own project again\.\nTo undo: /);
   rememberInboxOf(dataDir);
   world.url = (JSON.parse(spawnSync(binary, ['inbox', 'status', '--json'], { env: world.env, encoding: 'utf8' }).stdout) as { url: string }).url.replace(/\/$/, '');
   await world.agent.close().catch(() => {});

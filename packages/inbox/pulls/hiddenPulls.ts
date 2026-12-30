@@ -11,12 +11,13 @@
  * PR back. One toast with Undo, as the board's Close.
  */
 import { useSyncExternalStore } from 'react';
-import { inboxPullLabel, inboxPullRepoOfKey, type InboxPull, type InboxPullHidden, type InboxPullsAnswer, type InboxRepoHidden, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
+import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { inboxPullLabel, inboxPullRefOfKey, inboxPullRepoOfKey, type InboxPull, type InboxPullHidden, type InboxPullsAnswer, type InboxRepoHidden, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { pullInProject } from './model';
 import { post } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { forgeName } from './labels';
 import { rowInSlot } from '../settle';
 
@@ -325,7 +326,7 @@ export function hidToast(pulls: readonly Pick<InboxPull, 'number' | 'platform'>[
 
 /** The Inbox list's Hide item: "Hide pull request", "Hide merge request" (GitLab), "Hide 3 pull requests". */
 export function hideKeysWords(keys: readonly string[]): string {
-  const noun = keys.length > 0 && keys.every((key) => key.endsWith(':pull')) ? 'merge request' : 'pull request';
+  const noun = keys.length > 0 && keys.every((key) => platformOfKey(key) === 'gitlab') ? 'merge request' : 'pull request';
   return keys.length === 1 ? `Hide ${noun}` : `Hide ${formatCount(keys.length)} ${noun}s`;
 }
 
@@ -334,10 +335,13 @@ export function shownToast(labels: readonly string[]): string {
   return labels.length === 1 ? `Showing ${labels[0]} again` : `Showing ${formatCount(labels.length)} again`;
 }
 
+/** A PR key's forge: GitLab's and Bitbucket's keys end `:pull` (told apart by host), GitHub's don't. */
+const platformOfKey = (key: string): InboxPull['platform'] => inboxPullRefOfKey(key)?.platform ?? (key.endsWith(':pull') ? 'gitlab' : 'github');
+
 /** The PR's label from its key (`host/owner/repo#12`, a GitLab merge request's `…#12:pull`): "#12" or "!12". */
 export function hiddenLabel(hidden: Pick<InboxPullHidden, 'key'>): string {
   const match = /#(\d+)(:pull)?$/.exec(hidden.key);
-  return match ? `${match[2] ? '!' : '#'}${match[1]}` : hidden.key;
+  return match ? `${FORGE_SPECS[platformOfKey(hidden.key)].pullMark}${match[1]}` : hidden.key;
 }
 
 /** Its repository from its key: `owner/repo` (without github.com), else `host/owner/repo`. */
@@ -357,7 +361,7 @@ const writeHidden = (change: { hide?: readonly { key: string; title: string; url
     ...(change.show_repos ? { show_repos: [...change.show_repos] } : {}),
   });
 
-export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
+export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => ToastShown;
 
 /** How long the toast, and so its Undo, stays: the board's Close's. */
 export const HIDE_UNDO_MS = 8_000;
@@ -380,8 +384,8 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
     {
       icon: 'check',
       lead: hidLead(hidToast(pulls), threads, pulls.length),
-      detail: `Still open on ${new Set(pulls.map((pull) => pull.platform)).size === 1 ? forgeName(pulls[0]!) : 'GitHub and GitLab'}`,
-      onUndo: () => void showWithToast(keys, labels, toast),
+      detail: `Still open on ${stillOpenOn(keys)}`,
+      onUndo: () => showWithToast(keys, labels, toast),
       noKey: true,
     },
     HIDE_UNDO_MS,
@@ -389,10 +393,10 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
   return true;
 }
 
-/** Where a hidden PR is still open, from its keys: "GitHub", "GitLab" or both. */
-function stillOpenOn(keys: readonly string[]): string {
-  const gitlab = keys.filter((key) => key.endsWith(':pull')).length;
-  return gitlab === 0 ? 'GitHub' : gitlab === keys.length ? 'GitLab' : 'GitHub and GitLab';
+/** Where a hidden PR is still open, from its keys: "GitHub", "GitLab", "Bitbucket", or "GitHub and GitLab". */
+export function stillOpenOn(keys: readonly string[]): string {
+  const platforms = new Set(keys.map(platformOfKey));
+  return (['github', 'gitlab', 'bitbucket'] as const).filter((platform) => platforms.has(platform)).map((platform) => forgeName({ platform })).join(' and ');
 }
 
 /**
@@ -428,7 +432,7 @@ export async function hideThreadsWithUndo(threadIds: readonly string[], toast: T
       lead,
       detail: hid.length > 0 ? `Still open on ${stillOpenOn(hid)}` : 'Its pull requests were hidden already',
       onUndo: () =>
-        void undoThreadHide(hid, rehid).then(
+        undoThreadHide(hid, rehid).then(
           () => toast?.({ icon: 'check', lead: hid.length > 0 ? shownToast(labels) : rehid.length === 1 ? 'The thread is back' : `${formatCount(rehid.length)} threads are back` }, HIDE_UNDO_MS),
           (cause: unknown) => toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS),
         ),
@@ -440,14 +444,14 @@ export async function hideThreadsWithUndo(threadIds: readonly string[], toast: T
 }
 
 /** Show again (Hidden's button, or Undo), with its toast. */
-export async function showWithToast(keys: readonly string[], labels: readonly string[], toast: Toast | undefined): Promise<void> {
+export async function showWithToast(keys: readonly string[], labels: readonly string[], toast: Toast | undefined): Promise<number | boolean> {
   try {
     await showPulls(keys);
   } catch (cause) {
-    toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS);
-    return;
+    return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
   toast?.({ icon: 'check', lead: shownToast(labels) }, HIDE_UNDO_MS);
+  return true;
 }
 
 /** How many frames focus waits for a hidden item to leave the screen before it gives up (a refused write keeps it). */
@@ -495,10 +499,9 @@ export async function hideRepoWithUndo(repo: Pick<InboxRepoHidden, 'key' | 'labe
     {
       icon: 'check',
       lead: `Hid ${repo.label}`,
-      detail: `New pull requests there stay hidden too · Still open on ${forgeName(repo)}`,
-      onUndo: () => void showRepoWithToast({ key: repo.key, label: repo.label }, toast),
+      detail: 'New pull requests stay hidden too',
+      onUndo: () => showRepoWithToast({ key: repo.key, label: repo.label }, toast),
       noKey: true,
-      wrap: true,
     },
     HIDE_UNDO_MS,
   );
@@ -506,12 +509,12 @@ export async function hideRepoWithUndo(repo: Pick<InboxRepoHidden, 'key' | 'labe
 }
 
 /** Show a repository again (Hidden's button, or Undo), with its toast. */
-export async function showRepoWithToast(repo: Pick<InboxRepoHidden, 'key' | 'label'>, toast: Toast | undefined): Promise<void> {
+export async function showRepoWithToast(repo: Pick<InboxRepoHidden, 'key' | 'label'>, toast: Toast | undefined): Promise<number | boolean> {
   try {
     await showRepo(repo.key);
   } catch (cause) {
-    toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS);
-    return;
+    return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
   toast?.({ icon: 'check', lead: shownToast([repo.label]) }, HIDE_UNDO_MS);
+  return true;
 }

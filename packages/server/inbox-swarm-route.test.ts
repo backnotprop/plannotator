@@ -3,10 +3,11 @@
  * window's `threads/:id/swarm`, and what a member is handed. The failures these guard: another site's page or a
  * device door (a phone, a linked computer's window) reaching the agents' route; the route answering while the switch
  * is off; a linked computer speaking for one of this computer's sessions; a ghost message worded as the person's
- * reply; and a swarm's first message handed without its join line.
+ * reply; a swarm's first message handed without its join line; and the person's files from the ghost pane dropped,
+ * unnamed to a member, or written twice.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
@@ -16,6 +17,7 @@ import type { SkillCatalogEntry } from "@plannotator/core/skill-references-rende
 import { SWARM_SKILL, swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { SWARM_NAME_MAX, SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute, type SwarmRouteContext } from "./inbox-swarm-route";
 import { swarmWakeOf } from "./inbox-swarm-wake";
@@ -92,6 +94,37 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "say", text: "x" })).status).toBe(422);
 });
 
+test("a member blocked on the person reads waiting on the person in status and join, here and from a linked computer (#5614)", async () => {
+  const { ctx: base, thread, store, project } = world();
+  // Every connection busy: a member read as waiting is waiting on the person, not on a turn.
+  const ctx: SwarmRouteContext = { ...base, live: () => "working" };
+  startSwarm(store, thread);
+  const send = (author: Record<string, unknown>, body: string, key: string, extra: Record<string, unknown> = {}) =>
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", ...author } as never, body, reply_to: thread, idempotency_key: key, ...extra });
+  await ask(ctx, { action: "join", thread, by: CODEX });
+  // A launch's permission card is written by the member's own `perm:` identity (inbox-launch-permission.ts).
+  send({ host: "codex", session: "perm:ses_codex", name: "Codex" }, ":::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::", "perm-1", { permission: true });
+  // Claude Code asks the person before it joins (it may be blocked on the card for the join itself).
+  send(CLAUDE, ":::question\nPrice per berth or per metre?\n\n- [ ] Berth\n- [ ] Metre\n:::", "q-1");
+  // A member on a linked computer asks the person in the thread.
+  const machine = "ibx_01KAZ0000000000000000000PI";
+  farSwarmAnswer(ctx, machine, { ask: { action: "join", thread }, session: "ses_pi", host: "pi", name: null });
+  send({ host: "pi", session: "ses_pi", name: "Pi", machine }, ":::action\nRotate the berth API key\n:::", "a-1");
+  const status = String((await ask(ctx, { action: "status", by: CODEX })).json.text);
+  expect(status).toContain("- Codex, on the thread's computer, waiting on the person");
+  expect(status).toContain("- Claude Code, on the thread's computer, not joined yet, waiting on the person");
+  expect(status).toMatch(/- Pi, on [^\n]*, waiting on the person/);
+  const joined = String((await ask(ctx, { action: "join", thread, by: CLAUDE })).json.text);
+  expect(joined).toContain("- Codex, on the thread's computer, waiting on the person");
+  // A linked computer's agent reads the same roster.
+  expect(String(farSwarmAnswer(ctx, machine, { ask: { action: "status", thread }, session: "ses_pi", host: "pi" }).text)).toContain("- Codex, on the thread's computer, waiting on the person");
+  // Answered: no longer waiting.
+  const card = store.threadMessageIds(thread).map((id) => store.message(id)!).find((m) => m.author.kind === "agent" && m.author.session === "perm:ses_codex")!;
+  const q = store.questionsOf(card.id)[0]!;
+  store.sendReply(card.id, { questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Allow once"] } }], idempotency_key: "r-1" });
+  expect(String((await ask(ctx, { action: "status", by: CLAUDE })).json.text)).toContain("- Codex, on the thread's computer, working");
+});
+
 test("a linked computer's agent joins and speaks as its own session only", () => {
   const { ctx, thread, store } = world();
   startSwarm(store, thread);
@@ -132,6 +165,36 @@ test("the window reads the ghost thread, writes as the person, turns the swarm o
   expect(store.swarmOf(plain)).toBeNull();
   state.on = false;
   expect((await call("GET")).status).toBe(404);
+});
+
+test("the person's files from the ghost pane: every member is handed their paths, a resend writes nothing more, a file that is gone sends nothing", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  joinSwarm(store, thread, { session: "ses_claude", host: "claude-code", name: null });
+  joinSwarm(store, thread, { session: "ses_codex", host: "codex", name: null });
+  const ghost = store.swarmOf(thread)!.ghost_id!;
+  const upload = async (name: string, text: string) => (await receiveInboxUpload(store.dir, name, new Blob([text]).stream(), { at: new Date().toISOString() })).upload_id;
+  const say = async (body: Record<string, unknown>) => {
+    const req = new Request(`http://127.0.0.1:1/api/inbox/threads/${thread}/swarm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return (await swarmWindowRoute(req, new URL(req.url), ctx, readBody))!.status;
+  };
+  const first = await upload("rates.md", "# Rates");
+  const send = { say: { text: "Use these.", uploads: [first] }, idempotency_key: "key-1" };
+  expect([await say(send), await say(send)]).toEqual([200, 200]);
+  const [said, ...more] = store.ghostMessages(ghost);
+  expect(more).toEqual([]);
+  expect(said!.tags!.map((t) => t.session).sort()).toEqual(["ses_claude", "ses_codex"]);
+  const path = said!.attachments![0]!.path;
+  expect(readFileSync(path, "utf8")).toBe("# Rates");
+  for (const session of ["ses_claude", "ses_codex"]) {
+    const reply = store.pendingReplies(session, { tags: true }).find((m) => m.id === said!.id)!;
+    const command = swarmWakeOf(store, reply, { type: "reply", id: reply.id, thread_id: reply.thread_id, reply_to: reply.reply_to, subject: null, body: reply.body, url: "http://x/" }, true);
+    expect(command).toMatchObject({ moved: true, notice: SWARM_WORDS.wakePerson, body: `Use these.\n\nAttached: rates.md (${path})` });
+  }
+  // Files alone go; a file that is gone, with words or without, writes nothing.
+  expect(await say({ say: { text: "", uploads: [await upload("berths.csv", "a,b")] }, idempotency_key: "key-2" })).toBe(200);
+  expect(await say({ say: { text: "And this.", uploads: [first] }, idempotency_key: "key-3" })).toBe(422);
+  expect(store.ghostMessages(ghost).map((m) => [m.body, m.attachments!.map((a) => a.name)])).toEqual([["Use these.", ["rates.md"]], ["", ["berths.csv"]]]);
 });
 
 test("a ghost message is a notice naming who wrote it; the swarm's first message ends with its join line", () => {

@@ -246,22 +246,34 @@ describe("snooze", () => {
     expect(server.store.snoozes()).toEqual([]);
   });
 
-  test("a thread in the person's Priority keeps it while snoozed and when it comes back", async () => {
+  test("back from a snooze, a thread stays placed by when it came back once it is read or unsnoozed; Undo gives it its old place", async () => {
     const { server, send } = await setup();
-    const a = await send(ASK, "ses_a");
-    expect((await post(server, `/api/inbox/threads/${a.thread_id}/priority`, { priority: true })).status).toBe(200);
-    const first = server.store.priorities().threads[0]!.at;
-    await snooze(server, a.thread_id, later(800));
-    // Snoozed: in the band (the window draws it there, not in Priority), its priority kept.
-    const snoozed = (await list(server)).snoozed!.find((r) => r.thread_id === a.thread_id)!;
-    expect(snoozed.priority).toEqual({ person: true, at: first, ask: null });
-    let back = await list(server);
-    for (let i = 0; i < 40 && back.snoozed!.length > 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      back = await list(server);
-    }
-    expect(back.snoozed).toEqual([]);
-    expect(back.sections.flatMap((s) => s.threads).find((r) => r.thread_id === a.thread_id)!.priority).toEqual({ person: true, at: first, ask: null });
+    const a = await send("Old news", "ses_a");
+    await Bun.sleep(5);
+    await send("Newer news", "ses_b");
+    const row = async () => (await list(server)).sections.flatMap((s) => s.threads).find((r) => r.thread_id === a.thread_id)!;
+    const written = (await row()).last_at;
+    await snooze(server, a.thread_id, later(3_600_000));
+    await post(server, `/api/inbox/threads/${a.thread_id}/snooze`, { until: null, undo: true });
+    expect((await row()).last_at).toBe(written);
+
+    const until = new Date(Date.now() + 300).toISOString();
+    await snooze(server, a.thread_id, until);
+    await Bun.sleep(400);
+    // Snoozed again before it is read, then Undo.
+    await snooze(server, a.thread_id, later(3_600_000));
+    await post(server, `/api/inbox/threads/${a.thread_id}/snooze`, { until: null, undo: true });
+    expect((await row()).last_at).toBe(until);
+    await post(server, `/api/inbox/threads/${a.thread_id}/seen`, {});
+    expect(await row()).toMatchObject({ unread: false, last_at: until });
+    expect((await row()).snooze_back ?? null).toBeNull();
+
+    const before = new Date().toISOString();
+    await snooze(server, a.thread_id, later(3_600_000));
+    await snooze(server, a.thread_id, null);
+    expect((await row()).last_at >= before).toBe(true);
+    // What an agent reads is as it was.
+    expect(server.store.listRow(a.thread_id)!.last_at).toBe(written);
   });
 
   test("a time gone by is refused; Unsnooze ends it", async () => {

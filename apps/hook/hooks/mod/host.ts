@@ -6,6 +6,8 @@
  * also what `claude plugin validate` needs to follow `$`.
  */
 
+import type { EngineSubagent } from './subagents'
+
 export interface ProcessResult {
   exitCode: number
   stdout: string
@@ -96,12 +98,17 @@ export interface Host {
   /**
    * `$.session.append` of a user-role row (the model reads it; the person
    * does not see it as typed): in a running turn it is in the turn's next
-   * model request, the one way a plugin puts words into a running turn
-   * (`$.prompt.submit` never folds into one). Rejects when the row was
+   * model request. Rejects when the row was
    * refused, or the engine has no `$.session.append`. Optional for hosts
    * (tests) that model an engine without it.
    */
   appendUserRow?(text: string): Promise<void>
+  /** The person's own words into the running turn, as their message; resolves once they entered it (or, when it ended, a turn of their own). */
+  submitPersonsWords?(text: string): Promise<void>
+  /** As `submit`, but read at the running turn's next step; a turn of its own when that turn ended first. */
+  submitIntoTurn?(text: string): Promise<void>
+  /** Whether this engine lets a prompt join the running turn (`$.prompt.submit` with `wait: false`). */
+  joinsTurnAvailable?(): Promise<boolean>
   /**
    * Whether this engine has `$.session.append` (a build that documents it;
    * `claude plugin validate` refuses reading `$.session.append` as a value,
@@ -109,6 +116,12 @@ export interface Host {
    * is never advertised.
    */
   sessionAppendAvailable?(): Promise<boolean>
+  /** `$.agent.list()`: this session's subagents. Rejects, or absent, on an engine without it. */
+  listSubagents?(): Promise<readonly EngineSubagent[]>
+  /** Write to one subagent: read at its next step; a finished or cut-off one goes on with its memory. Rejects when it could not. */
+  tellSubagent?(id: string, text: string): Promise<void>
+  /** Stop one that is at work. Rejects when it could not. */
+  stopSubagent?(id: string): Promise<void>
   /**
    * The plugin this process loaded: its plugin.json version, its folder
    * (`$.plugin.root`) and when the module loaded (ms). Read once per process.
@@ -144,8 +157,13 @@ export interface Host {
   log(text: string): void
   toast(text: string): void
   messages(): Promise<TranscriptMessage[]>
-  /** `body` absent for a GET. */
-  fetch(url: string, init: { method: string; headers: Record<string, string>; body?: string }): Promise<HttpResult>
+  /**
+   * The person's side of the conversation as the next request carries it, a text block each. Unlike `messages`, with
+   * the rows a plugin wrote that no request carried yet. Rejects where the engine cannot give it.
+   */
+  requestTexts?(): Promise<string[]>
+  /** `body` absent for a GET. Without `timeoutMs`, and before 2.1.333 with it, Claude Code ends the request after 30 s. */
+  fetch(url: string, init: { method: string; headers: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResult>
   abortTurn(turnId: string): Promise<void>
   randomHex(bytes: number): string
   /** A line in the mod's debug log (PLANNOTATOR_MOD_DEBUG=1); a no-op otherwise. */

@@ -1,42 +1,51 @@
 /**
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
- * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts, remembered across reloads in its cookie as
- * before) and Last sent (listSentView.ts; both still end at a reload). Turning one on turns the other two off; picking
- * the one that is on goes back to the whole list.
+ * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
+ * turns the others off; picking the one that is on in a menu goes back to the whole list (its name above the list refreshes instead). Every one, Priority too, ends at a reload
+ * and on leaving the list it was turned on in, so a list always opens on All.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
- * bar above the list while one is on (components/ViewSwitchBar.tsx) and the filter menu's rows (ListFilter.tsx).
+ * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
+ * (ListFilter.tsx). The menu's "Filter row" hides or shows the chips, remembered per browser as the list's view is.
  */
 import { useSyncExternalStore } from 'react';
+import { storage } from '@plannotator/ui/utils/storage';
 import type { ListFilterSource } from './components/ListFilter';
-import { appliedFilter, countWhere, rowNotSeen } from './listFilter';
+import { appliedFilter, countWhere, rowNotSeen, withoutView } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
-import { useRoutineThreads } from './listFilterRoutines';
+import { routineIdsOf, useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
 import { leaveSentView, showSentView, useSentView } from './listSentView';
 import { useThreadTags } from './threadTags';
+import { useSuperOn } from './super/superOn';
 
-export type ListViewKey = 'recent' | 'notSeen' | 'sent';
+export type ListViewKey = 'priority' | 'recent' | 'notSeen' | 'done' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
-/** The views' names and marks, in the order the hover list and the bar read them; `short`: beside a thread, a phone. */
-export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'send' }[] = [
+/** The views' names and marks, in the order the hover list and the chips read them; `short`: beside a thread, a phone. */
+export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'checkCircle' | 'send' }[] = [
   { key: 'recent', label: 'Recent activity', short: 'Recent', icon: 'clickHere' },
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
+  { key: 'done', label: 'Done', short: 'Done', icon: 'checkCircle' },
   { key: 'sent', label: 'Last sent', short: 'Sent', icon: 'send' },
 ];
+/** Priority (priorityView/): what agents ranked. In the filter on this page, as Not seen is; never in its cookie. */
+export const PRIORITY_LABEL = 'Priority';
 
 /** Which views are on in this list. */
 export function useViewsOn(source: ListFilterSource): ViewsOn {
   const place = source.place ?? '';
-  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place) };
+  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), priority: source.filter.priority === true, done: source.filter.done === true };
 }
 
-export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent;
+/** Priority is offered while something is in it, and while it is on: its last thread leaving never takes the person out. */
+export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority !== null || on.priority;
+
+export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority || on.done;
 
 /**
  * How many times Not seen has been switched on on this page: its live region speaks once per turn
- * (components/ListViewSaid.tsx), never for a Not seen read back from the cookie as the page loads.
+ * (components/ListViewSaid.tsx).
  */
 let notSeenTurns = 0;
 const listeners = new Set<() => void>();
@@ -45,34 +54,83 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 const readTurns = () => notSeenTurns;
+const switched = new Set<() => void>();
+/** Runs in the press that switches the view, any view, so the list it opens on is drawn once. */
+export function onListViewSwitched(run: () => void): () => void {
+  switched.add(run);
+  return () => void switched.delete(run);
+}
 
 export function useNotSeenTurn(): number {
   return useSyncExternalStore(subscribe, readTurns, readTurns);
 }
 
 /**
- * Turn `key` on and the other two off; `key` already on (or null): back to the whole list. Returns the view now on.
+ * Turn `key` on and the others off; `key` already on (or null): back to the whole list. Returns the view now on.
  */
 export function switchListView(key: ListViewKey | null, source: ListFilterSource, on: ViewsOn): ListViewKey | null {
   const next = key !== null && on[key] ? null : key;
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
-  if ((next === 'notSeen') !== source.filter.notSeen) source.onChange({ ...source.filter, notSeen: next === 'notSeen' });
+  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true) || (next === 'done') !== (source.filter.done === true)) {
+    const rest = withoutView(source.filter);
+    source.onChange(next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next]: true, viewIn: place } : rest);
+  }
   if (next === 'notSeen') {
     notSeenTurns += 1;
     for (const listener of [...listeners]) listener();
   }
   if (next === 'recent') showRecentView(place);
   if (next === 'sent') showSentView(place);
+  for (const run of [...switched]) run();
   return next;
 }
 
-/** Not seen's count, as the filter menu's row counts it (within the other picks): the bar's, which has no menu. */
+/** Not seen's count within the other picks: the chips' and the menu's. */
 export function useNotSeenCount(source: ListFilterSource): number {
   const host = useThreadTags();
   const routines = useRoutineThreads();
-  const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off'), host?.tags ?? null);
-  const isRoutine = routines.state === 'ready' ? routines.test : undefined;
-  return countWhere(source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, isRoutine);
+  const superOn = useSuperOn();
+  const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off', superOn, routineIdsOf(routines)), host?.tags ?? null);
+  return countWhere(source.elsewhere ?? source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, routines.state === 'ready' ? routines.test : undefined);
+}
+
+export const VIEW_CHIPS_COOKIE = 'plannotator-inbox-view-chips';
+export const VIEW_CHIPS_LABEL = 'Filter row';
+const chipsListeners = new Set<() => void>();
+let chipsShown: boolean | null = null;
+const readChips = (): boolean => {
+  if (chipsShown !== null) return chipsShown;
+  try {
+    chipsShown = storage.getItem(VIEW_CHIPS_COOKIE) !== 'hidden';
+  } catch {
+    chipsShown = true;
+  }
+  return chipsShown;
+};
+const subscribeChips = (listener: () => void) => {
+  chipsListeners.add(listener);
+  return () => void chipsListeners.delete(listener);
+};
+const shownOnServer = () => true;
+
+/** The chips above the list are shown (the default) or hidden by the menu's "Filter row". */
+export const useViewChipsShown = (): boolean => useSyncExternalStore(subscribeChips, readChips, shownOnServer);
+
+export function setViewChipsShown(shown: boolean): void {
+  try {
+    storage.setItem(VIEW_CHIPS_COOKIE, shown ? 'shown' : 'hidden');
+  } catch {
+    // A page with no cookies: the choice holds until it reloads.
+  }
+  if (chipsShown === shown) return;
+  chipsShown = shown;
+  for (const listener of [...chipsListeners]) listener();
+}
+
+/** Tests only: a fresh page that has read nothing. */
+export function resetViewChipsForTests(): void {
+  chipsShown = null;
+  for (const listener of [...chipsListeners]) listener();
 }

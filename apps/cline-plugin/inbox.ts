@@ -97,9 +97,10 @@ export interface ClinePluginApi {
   registerTool?: (tool: ClineToolDefinition) => void;
 }
 
-/** What a run hook is given: the runtime snapshot (`agentId` names the agent whose run it is). */
+/** What a run hook is given: the runtime snapshot (`agentId` names the agent whose run it is); `afterRun` also gets the run's result. */
 export interface ClineRunContext {
   snapshot?: { agentId?: string };
+  result?: { status?: string; outputText?: string };
 }
 
 /** A prompt of ours waiting for its run: delivered, given back to the Inbox, or its wait started again. */
@@ -223,7 +224,10 @@ export class ClineInboxSession {
 
   afterRun(context: ClineRunContext | undefined): void {
     const key = context?.snapshot?.agentId ?? "run";
-    if (this.runs.delete(key) || (key !== "run" && this.runs.delete("run"))) return;
+    const seen = this.runs.delete(key) || (key !== "run" && this.runs.delete("run"));
+    const result = context?.result;
+    if (this.runs.size === 0 && result?.status === "completed" && typeof result.outputText === "string") this.wake.turnWords(result.outputText);
+    if (seen) return;
     // A run this worker never saw start (it began before the worker did): ours waits in Cline's queue behind it.
     for (const entry of this.waiting) entry.rearm();
   }

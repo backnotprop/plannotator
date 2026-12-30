@@ -27,13 +27,28 @@ curl -fsSL https://raw.githubusercontent.com/backnotprop/plannotator/main/apps/a
   -o ~/.config/amp/plugins/plannotator.ts
 ```
 
-Restart Amp or run `plugins: reload` from the command palette.
+Restart Amp or run `thread: reload configuration` from the command palette.
 
 For project-local installation, copy the plugin to:
 
 ```text
 .amp/plugins/plannotator.ts
 ```
+
+## Inbox
+
+The plugin gives Amp the `plannotator_inbox` tool, and your reply in the
+[Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/) comes back into
+the Amp thread that asked. The tool starts off. Run `plannotator inbox` once: it
+finds the plugin and turns the tool on. You can also use the switch for Amp in the
+Inbox's **Settings → Agents**. It applies from the next message in each thread.
+
+- Your reply waits until the thread is idle, then starts a turn. It never goes
+  into a running turn.
+- After Amp reloads its plugins, a thread is woken again from its next turn.
+- The plugin runs one `plannotator inbox connection` process next to Amp, which
+  talks only to the Inbox on `127.0.0.1`.
+- Built from Amp's plugin API documentation; not yet tried in a real Amp.
 
 ## CLI compatibility and feedback recovery
 
@@ -66,7 +81,7 @@ export PLANNOTATOR_AMP_USE_SOURCE=1
 export PLANNOTATOR_CWD="$PWD"
 ```
 
-Run `plugins: reload` in Amp. When the plugin is loaded from this repository, it
+Run `thread: reload configuration` in Amp. When the plugin is loaded from this repository, it
 runs the checkout's source entrypoint instead of a global `plannotator` binary.
 You can also point directly at a source entry:
 

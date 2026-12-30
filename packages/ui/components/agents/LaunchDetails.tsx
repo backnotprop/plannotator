@@ -3,7 +3,8 @@ import { GUIDE_ENGINE_LABEL, GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from '@plannot
 import { cn } from '../../lib/utils';
 import { OptionPicker } from '../OptionPicker';
 import { ModelSourceHint } from '../ModelSourceHint';
-import { ClaudeIcon, CodexIcon, CopilotIcon, CursorIcon, OpenCodeIcon, PiIcon } from '../icons/AgentIcons';
+import { inSkillOrder, skillPlaceLabel } from './skillPlace';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, CopilotIcon, CursorIcon, OpenCodeIcon, PiIcon } from '../icons/AgentIcons';
 import type { ReviewEngine } from '../../hooks/useAgentSettings';
 import type { LaunchConfig, LaunchSide } from '../../hooks/useLaunchConfig';
 
@@ -14,6 +15,7 @@ const ENGINE_ICON: Record<ReviewEngine, React.FC<{ className?: string }>> = {
   opencode: OpenCodeIcon,
   pi: PiIcon,
   copilot: CopilotIcon,
+  antigravity: AntigravityIcon,
 };
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -119,7 +121,13 @@ export function LaunchDetails({
           <OptionPicker
             trigger="field"
             value={config.profileId}
-            options={config.profiles.map((p) => ({ value: p.id, label: p.label }))}
+            options={[
+              ...config.profiles.filter((p) => p.source === 'builtin'),
+              ...inSkillOrder(
+                config.profiles.flatMap((p) => (p.source === 'builtin' ? [] : [p])),
+                (p) => ({ repo: p.source === 'repo', name: p.label, from: p.from }),
+              ),
+            ].map((p) => ({ value: p.id, label: p.label, ...(p.source !== 'builtin' && { tag: skillPlaceLabel(p.from) }) }))}
             onChange={config.setProfileId}
             {...(onAddReview ? { footerAction: { label: 'Add a review skill', onClick: onAddReview } } : {})}
           />

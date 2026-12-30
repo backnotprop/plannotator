@@ -43,19 +43,22 @@
  * tailnet address never share (and a tab left on an old port has its own).
  */
 
+import { hearFrom } from './data/heard';
 import { runEvents } from './data/runEvents';
+import { EARLY_FRAMES_MAX, EVENTS_CHANNEL, takeEarlyEvents, type ChannelLike } from './earlyList';
 import { inboxUrl } from './inboxUrl';
-import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
+import { windowStamp } from './thisWindow';
+import { MISSED_BEAT_MS, STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
 /** The Web Lock the leader holds while it holds the stream. */
 export const EVENTS_LOCK = 'plannotator-inbox-events';
 /** The channel the leader passes frames on. */
-export const EVENTS_CHANNEL = 'plannotator-inbox-events';
+export { EVENTS_CHANNEL };
 /** Each tab's own lock, held for its life; its release tells the leader the tab is gone. */
 export const WINDOW_LOCK_PREFIX = 'plannotator-inbox-window:';
 /** Frames a tab keeps from the channel before it subscribes (its first list read): beyond this it reads the list again anyway. */
-export const EARLY_FRAMES_MAX = 5000;
+export { EARLY_FRAMES_MAX };
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 export type SharedEventsMessage =
@@ -65,7 +68,7 @@ export type SharedEventsMessage =
    * `from`: the seq its stream started after; a tab that has seen less fetches the lines between.
    * `reopen`: the leader opened its silent stream again (followers leave the stream to it; an older tab ignores it).
    */
-  | { v: 1; type: 'leader'; window: string; from: number; to?: string; reopen?: boolean }
+  | { v: 1; type: 'leader'; window: string; from: number; to?: string; reopen?: boolean; up?: boolean }
   /** A follower is here (or wants to know the leader): the leader watches its lock and answers. */
   | { v: 1; type: 'join'; window: string }
   /** A visible follower asks whether a leader is alive (its main thread runs); the leader answers at once. */
@@ -94,12 +97,6 @@ export const FOLLOWER_STALE_JITTER_MS = 5_000;
 
 interface LockManagerLike {
   request(name: string, options: { signal?: AbortSignal; steal?: boolean }, callback: () => Promise<unknown> | unknown): Promise<unknown>;
-}
-
-interface ChannelLike {
-  postMessage(message: unknown): void;
-  close(): void;
-  onmessage: ((event: { data: unknown }) => void) | null;
 }
 
 /** What the module needs from the page; tests pass fakes. */
@@ -160,8 +157,9 @@ let active: { servedBy: () => string | null } | null = null;
  */
 export function prepareInboxEvents(channel: (name: string) => ChannelLike = defaultChannel): void {
   if (early || !sharedInboxEventsSupported()) return;
-  const frames: unknown[] = [];
-  const opened = channel(EVENTS_CHANNEL);
+  const prepared = channel === defaultChannel ? takeEarlyEvents() : undefined;
+  const frames: unknown[] = prepared?.frames ?? [];
+  const opened = prepared?.channel ?? channel(EVENTS_CHANNEL);
   opened.onmessage = (event) => {
     // A heartbeat carries nothing to keep (and would take a record's place under the cap).
     const data = event.data as { type?: unknown; frame?: { name?: unknown } } | null;
@@ -221,7 +219,7 @@ function defaultChannel(name: string): ChannelLike {
 }
 
 function defaultSendGone(windowId: string, unloading: boolean): void {
-  const body = JSON.stringify({ window: windowId, gone: true });
+  const body = JSON.stringify({ window: windowId, gone: true, at: windowStamp() });
   try {
     if (unloading && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(inboxUrl('/window'), new Blob([body], { type: 'application/json' }))) return;
@@ -259,7 +257,7 @@ export function parseEventStreamText(text: string): InboxEventFrame[] {
   }
   return frames;
 }
-const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
+const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat', 'later'] as const;
 
 async function defaultCatchUp(cursor: number): Promise<InboxEventFrame[]> {
   const res = await fetch(inboxUrl(`/events?cursor=${cursor}&once=1`), { headers: { Accept: 'text/event-stream' }, cache: 'no-store' });
@@ -370,6 +368,8 @@ export function subscribeSharedInboxEvents(
    */
   let departed = false;
   let connected = false;
+  /** The stream that serves this tab is up: its `hello` came, and nothing has cut it since. */
+  let up = false;
   const tabHandlers: InboxEventHandlers = {
     ...handlers,
     onConnect: (hello) => {
@@ -554,6 +554,12 @@ export function subscribeSharedInboxEvents(
   /** A frame from this tab's own stream, while it leads: heard, passed on, handled. */
   function onStreamFrame(frame: InboxEventFrame): void {
     if (!leading) return;
+    if (frame.name === 'lost') {
+      up = false;
+      post({ v: 1, type: 'frame', leader: win.id, frame });
+      return;
+    }
+    if (frame.name === 'hello') up = true;
     liveness.heard();
     post({ v: 1, type: 'frame', leader: win.id, frame });
     deliver(frame, 'stream');
@@ -567,6 +573,7 @@ export function subscribeSharedInboxEvents(
    */
   function reconnect(): void {
     if (stopped || suspended) return;
+    up = false;
     if (leading) {
       trace({ type: 'reopen', from: lastSeq });
       closeStream?.();
@@ -586,6 +593,7 @@ export function subscribeSharedInboxEvents(
   }
 
   const stepDown = () => {
+    up = false;
     tenure = null;
     if (leading) {
       leading = false;
@@ -667,9 +675,14 @@ export function subscribeSharedInboxEvents(
   const onMessage = (data: unknown) => {
     if (stopped || !isMessage(data)) return;
     if (data.type === 'frame') {
+      if (data.frame.name === 'lost') {
+        if (!leading) up = false;
+        return;
+      }
       if (data.leader !== win.id && !leading) {
         liveness.heard();
         cancelCheck();
+        if (data.frame.name === 'hello' || leader === null) up = true;
         // Frames name the leader only for a tab that knows none (a stale leader's last frames must not take the tab back).
         if (leader === null) setLeader(data.leader);
       }
@@ -690,7 +703,8 @@ export function subscribeSharedInboxEvents(
       if (data.window === win.id || leading) return;
       cancelCheck();
       leaderSaidAt = Date.now();
-      setLeader(data.window);
+      // Its stream opens now, or opens again: up once its `hello` comes. One that answers a tab says how its stream is.
+      if (setLeader(data.window) || data.reopen === true) up = data.to !== undefined && data.up !== false;
       // A new leader's announcement: tell it this tab is here (it watches this tab's lock and answers this tab only).
       // Not for a leader reopening its stream (`reopen`): it knows this tab already.
       if (data.to === undefined && data.reopen !== true) post({ v: 1, type: 'join', window: win.id });
@@ -699,7 +713,7 @@ export function subscribeSharedInboxEvents(
     if (data.type === 'join') {
       if (!leading || data.window === win.id) return;
       watch(data.window);
-      post({ v: 1, type: 'leader', window: win.id, from: ledFrom, to: data.window });
+      post({ v: 1, type: 'leader', window: win.id, from: ledFrom, to: data.window, up });
     }
   };
   // Whether this tab still hears the stream (liveStream.ts), with its own `visibilitychange` and `online` listeners.
@@ -735,6 +749,8 @@ export function subscribeSharedInboxEvents(
   // leader, and the report that follows (`onConnect`) reads `served_by` from
   // here. Set after it, that report named no leader, the leader's own answer
   // then changed nothing, and the server never counted this tab.
+  // A wake, a catch-up still owed or a missed heartbeat: this tab does not know what it missed (data/heard.ts).
+  const unhear = hearFrom(() => up && !suspended && !catching && !behind && Date.now() - liveness.heardAt() < MISSED_BEAT_MS);
   const self = { servedBy: () => (leading ? null : leader) };
   active = self;
   channel.onmessage = (event) => onMessage(event.data);
@@ -813,6 +829,7 @@ export function subscribeSharedInboxEvents(
   return () => {
     if (stopped) return;
     stopped = true;
+    unhear();
     liveness.stop();
     watches.delete(liveness);
     cancelCheck();
@@ -850,8 +867,14 @@ export function subscribeOwnInboxEvents(
 ): () => void {
   let lastSeq = cursor;
   let stopped = false;
+  let up = false;
   const onFrame = (frame: InboxEventFrame) => {
     if (stopped) return;
+    if (frame.name === 'lost') {
+      up = false;
+      return;
+    }
+    if (frame.name === 'hello') up = true;
     liveness.heard();
     const seq = recordSeq(frame);
     if (seq !== null) {
@@ -864,6 +887,7 @@ export function subscribeOwnInboxEvents(
     {
       reconnect: () => {
         if (stopped) return;
+        up = false;
         close();
         close = env.open(lastSeq, onFrame, win);
       },
@@ -883,9 +907,11 @@ export function subscribeOwnInboxEvents(
   );
   let close = env.open(lastSeq, onFrame, win);
   watches.add(liveness);
+  const unhear = hearFrom(() => up && Date.now() - liveness.heardAt() < MISSED_BEAT_MS);
   return () => {
     if (stopped) return;
     stopped = true;
+    unhear();
     liveness.stop();
     watches.delete(liveness);
     close();

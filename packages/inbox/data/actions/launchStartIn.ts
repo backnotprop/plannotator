@@ -5,7 +5,7 @@ import { inboxUrl } from '../../inboxUrl';
 declare module '../../api' {
   interface InboxLaunchSettings {
     /** Where new agents start: the Inbox (in the background), Rex or T3 Code. Absent from an older Inbox. */
-    start_in?: 'inbox' | 'rex' | 't3' | 'orca';
+    start_in?: 'inbox' | 'rex' | 't3' | 'orca' | 'boat';
     /** Rex's app is attached on this computer now (only in this computer's own Settings answer). */
     rex_here?: boolean;
     /** Rex on that computer is a server with no app beside it (Linux, FreeBSD): "not here" means its server is not running. */
@@ -28,8 +28,12 @@ declare module '../../api' {
     orca_old?: true;
     /** The agents that can start in Orca. */
     orca_agents?: string[];
+    /** boat is linked on this computer (Settings → Cloud agents): offered then, or while it is the choice. */
+    boat_here?: boolean;
+    /** The agents that can start on boat. */
+    boat_agents?: string[];
   }
 }
 
 /** Save the choice; the answer is the launch settings as they stand. */
-export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3' | 'orca') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });
+export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3' | 'orca' | 'boat') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });

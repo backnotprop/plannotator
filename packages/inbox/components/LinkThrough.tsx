@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { LinkThroughPairView, LinkThroughRowView, LinkThroughStatus, LinkThroughView } from '@plannotator/core/inbox-link-through';
-import { apiPost, InboxApiError } from '../api';
+import { apiPost } from '../api';
 import { Icon } from '../icons';
 import { inboxUrl } from '../inboxUrl';
 import { errorText } from '../toastError';
@@ -39,7 +39,7 @@ export function LinkThroughRows({ view, onChanged }: { view: LinkThroughView | u
       await apiPost(inboxUrl('/machines/link-through'), body);
     } catch (cause) {
       unpress(key);
-      setErrors((current) => ({ ...current, [key]: cause instanceof InboxApiError ? cause.message : errorText(cause, 'The link did not go through.') }));
+      setErrors((current) => ({ ...current, [key]: errorText(cause, 'The link did not go through.') }));
     }
     onChanged();
   };

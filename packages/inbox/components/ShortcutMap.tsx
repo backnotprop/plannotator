@@ -19,6 +19,7 @@ import { keyLive, MapKeys } from '../shortcuts/hint';
 import { useTouchPhone } from '../phone';
 import { setKeyHints, shortcutPrefs, useShortcutPrefs } from '../shortcuts/prefs';
 import { Modal } from './Updates';
+import { targetElement } from '../focusLanding';
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -36,8 +37,8 @@ function rowBindings(row: MapRow, touchPhone: boolean, hidden: ReadonlySet<strin
 
 /** Where focus goes when the map closes and nothing focusable opened it (a cold page, `?` from nowhere): what is on screen. */
 function mapFallback(): HTMLElement | null {
-  for (const selector of ['[data-attachment-pane]', '.ib-main .ib-lbody [aria-current="true"][data-thread-id], .ib-main .ib-lbody [data-thread-id].ib-sel', 'section.ib-pane h2.ib-subject', '.ib-main .ib-lbody [data-thread-id]', '.ib-main h1', '.ib-main h2']) {
-    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((candidate) => candidate.getClientRects().length > 0);
+  for (const target of ['[data-attachment-pane]', '.ib-main .ib-lbody [aria-current="true"][data-thread-id], .ib-main .ib-lbody [data-thread-id].ib-sel', 'section.ib-pane h2.ib-subject', { row: null }, '.ib-main h1', '.ib-main h2'] as const) {
+    const el = targetElement(target);
     if (el) return el;
   }
   return null;
@@ -80,7 +81,7 @@ export function ShortcutMap({ onClose, onSettings }: { onClose: () => void; onSe
         </div>
         <p className="ib-sub" id="ib-map-sub">
           {touchPhone
-            ? 'On this device only ? and the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'
+            ? 'On this device only ?, 1–9 and the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'
             : prefs.singleKeys
               ? 'Single keys work when you are not typing. Esc closes this.'
               : 'Single-key shortcuts are off: only the keys with ⌘, Ctrl, Esc, Enter and the arrows work. Esc closes this.'}
@@ -102,7 +103,7 @@ export function ShortcutMap({ onClose, onSettings }: { onClose: () => void; onSe
                           <dd>
                             {bindings.map((binding, i) => (
                               <span key={binding} className="ib-mapkeys">
-                                {i > 0 && joined && <span className="ib-mapor">or</span>}
+                                {i > 0 && (joined || row.range) && <span className="ib-mapor">{row.range ? '–' : 'or'}</span>}
                                 <MapKeys binding={binding} />
                               </span>
                             ))}

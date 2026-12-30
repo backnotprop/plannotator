@@ -23,6 +23,7 @@ import { plainTextLinkSpans, usePlainTextLinkers } from "../utils/refCardProvide
 import { proseRefLinkProps } from "../utils/refCardClick";
 import { autolinkMayFollow, autolinkRunningPast, emailMayFollow, findWwwAutolinks, matchEmailAutolink, matchHtmlEntity, matchWwwAutolink, wwwAutolinkHref } from "../utils/inlineAutolinks";
 import { FOOTNOTE_REF_RE, footnoteKey } from "../utils/footnotes";
+import { splitLinkDestination } from "../utils/linkDestination";
 import { FootnoteRef, useFootnoteScope } from "./footnotes/footnoteScope";
 
 export interface DocPreviewResult {
@@ -30,6 +31,11 @@ export interface DocPreviewResult {
   filepath?: string;
 }
 export type DocPreviewFetcher = (path: string, base?: string) => Promise<DocPreviewResult | null>;
+
+/** With `dir="ltr"`, an inline code span reads left to right on its own: a path or command inside a Hebrew or
+ *  Arabic sentence stays whole and leaves the sentence's punctuation where it was. Changes nothing in English. A
+ *  class, not a style attribute, so a code span's markup keeps no `style`. */
+const CODE_BIDI = '[unicode-bidi:isolate]';
 
 /**
  * Default code-file hover-preview fetcher — Plannotator's `/api/doc` behavior, verbatim.
@@ -108,7 +114,7 @@ const CodeFileLink: React.FC<{
 
   if (gate.render === 'plain') {
     return (
-      <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+      <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
         {display}
       </code>
     );
@@ -137,7 +143,8 @@ const CodeFileLink: React.FC<{
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className="code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors"
+        className={`code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors ${CODE_BIDI}`}
+        dir="ltr"
         title={isAmbiguous ? `${display} — multiple matches` : `View: ${display}`}
       >
         {display}
@@ -479,6 +486,16 @@ function imgTagAttributes(tag: string): { src: string; alt: string; width?: numb
   return { src: read('src')?.trim() ?? '', alt: read('alt') ?? '', width: size('width'), height: size('height') };
 }
 
+/** Pictures that failed in this window, newest last, so one drawn again is its line from the first frame. */
+const failedPictures = new Set<string>();
+const FAILED_PICTURES_MAX = 500;
+const HELD_MIN_PX = 40;
+function noteFailed(src: string) {
+  failedPictures.delete(src);
+  failedPictures.add(src);
+  if (failedPictures.size > FAILED_PICTURES_MAX) failedPictures.delete(failedPictures.values().next().value!);
+}
+
 const HostResolvedImage: React.FC<{
   src: string;
   alt: string;
@@ -491,28 +508,47 @@ const HostResolvedImage: React.FC<{
 }> = ({ src, alt, width, height, writtenSrc, onImageClick }) => {
   const retry = useContext(ImageRetryContext);
   /** The src that failed, and the host's retry key then (`ImageRetryContext`). */
-  const [failure, setFailure] = useState<{ src: string; key: string | number | undefined } | null>(null);
+  const [failure, setFailure] = useState<{ src: string; key: string | number | undefined } | null>(() => (retry?.line && failedPictures.has(src) && retry.retries(src) ? { src, key: undefined } : null));
   const failed = failure?.src === src;
   /** A src that failed, then loaded off the page: the element loads it again under a new fragment (not sent). */
   const [reloaded, setReloaded] = useState<{ src: string; n: number } | null>(null);
   const retryKey = retry?.key;
-  const retrying = failed && retry !== null && failure.key !== retryKey && retry.retries(src);
+  const [asked, setAsked] = useState(0);
+  /** The height it had when it failed on screen: its line keeps that space until the document is drawn again. */
+  const [heldHeight, setHeldHeight] = useState<number | null>(null);
+  const tryable = failed && retry !== null && retry.retries(src);
+  const retrying = tryable && failure.key !== retryKey;
   useEffect(() => {
     if (!retrying) return;
     // Off the page first (a few at a time in the window): the placeholder stays until the picture is there.
     return probeImage(src, (loaded) => {
       if (!loaded) return setFailure({ src, key: retryKey });
+      failedPictures.delete(src);
       // The same element, a new URL string: WebKit does not load again a URL that failed for it when it is set again.
       setReloaded((last) => ({ src, n: last?.src === src ? last.n + 1 : 1 }));
       setFailure(null);
     });
-  }, [retrying, src, retryKey]);
+  }, [retrying, src, retryKey, asked]);
+  const again = () => {
+    setFailure({ src, key: undefined });
+    setAsked((n) => n + 1);
+  };
   const shownSrc = reloaded?.src === src && !src.includes('#') ? `${src}#retry-${reloaded.n}` : src;
   return (
     <>
       {failed && (
-        <span key="unavailable" className={`${UNAVAILABLE_IMAGE_CLASS} annotation-exclude`} title="Image could not be loaded" data-image-unavailable="">
-          {alt || 'Image'}
+        <span key="unavailable" className={`${UNAVAILABLE_IMAGE_CLASS} annotation-exclude`} title="Image could not be loaded" data-image-unavailable={tryable && retry.line ? (heldHeight ? 'held' : 'line') : ''} style={heldHeight ? { minHeight: heldHeight } : undefined}>
+          {tryable && retry.line ? (
+            <>
+              {retry.line}
+              <span data-image-name="">{alt || 'Image'}</span>
+              <button type="button" data-image-again="" aria-disabled={(retrying && failure.key === undefined) || undefined} aria-label={`Try again: ${alt || 'Image'}`} onClick={(event) => (event.stopPropagation(), !retrying && again())}>
+                Try again
+              </button>
+            </>
+          ) : (
+            alt || 'Image'
+          )}
         </span>
       )}
       <img
@@ -529,7 +565,14 @@ const HostResolvedImage: React.FC<{
         loading="lazy"
         // Only for a host's smaller copy (`width`): the default stays as it was for every other host.
         decoding={width ? 'async' : undefined}
-        onError={() => setFailure({ src, key: retryKey })}
+        onError={(event) => {
+          if (retry?.line) {
+            noteFailed(src);
+            const height = event.currentTarget.offsetHeight;
+            setHeldHeight(height > HELD_MIN_PX ? height : null);
+          }
+          setFailure({ src, key: retryKey });
+        }}
         onClick={(e) => {
           e.stopPropagation();
           if (!failed) onImageClick?.(src, alt);
@@ -750,9 +793,9 @@ export const InlineMarkdown: React.FC<{
     // Where `remaining` starts in `text`.
     const at = text.length - remaining.length;
     // HTML comments: skip entirely — they should be invisible per CommonMark.
-    // The parser doesn't recognize <!-- --> as a block-level construct, so
-    // comments inside paragraphs land here. Without this, path detection
-    // would linkify paths inside comments.
+    // The parser makes no block of its own for <!-- -->: it keeps a comment
+    // whole in the block it is in, so every one lands here. Without this, path
+    // detection would linkify paths inside comments.
     let match = scan.comment(at);
     if (match) {
       remaining = remaining.slice(match[0].length);
@@ -785,12 +828,16 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Raw HTML tags (utils/inlineHtmlTags): `<sub>` `<sup>` `<kbd>` `<mark>`
-    // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
-    // draws nothing, its words kept where they are prose. A bare `<iframe>`
-    // mention stays text. Never markup: React elements and text only.
+    // draw as elements, a void `<br>` as a line break; a tag the sanitizer
+    // drops (`<iframe …>`, `<script>`) draws nothing, its words kept where they
+    // are prose. A bare `<iframe>` mention stays text. Never markup: React
+    // elements and text only.
     const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
-      if (html.kind !== 'drop') {
+      if (html.kind === 'void') {
+        // A `br` in its own place, as the highlighter expects: no wrapper around it.
+        parts.push(<br key={key++} />);
+      } else if (html.kind !== 'drop') {
         const inner = (
           <InlineMarkdown
             text={html.inner}
@@ -1100,8 +1147,11 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    // Italic: *text* or _text_ (avoid intraword underscores). As on GitHub, a
+    // `*` opens only before a non-space and closes only after one, and never
+    // inside a code span, so globs (`*.log and *.tmp`) and products (`a * b`)
+    // stay literal. Bold above keeps its looser pairing, so `** Note:**` stays bold.
+    match = scan.asteriskItalic(at);
     if (match) {
       parts.push(
         <em key={key++}>
@@ -1174,7 +1224,7 @@ export const InlineMarkdown: React.FC<{
       } else {
         parts.push(
           <CodeSpan key={key++} text={codeContent}>
-            <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+            <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
               {codeContent}
             </code>
           </CodeSpan>,
@@ -1211,7 +1261,7 @@ export const InlineMarkdown: React.FC<{
             style={{ backgroundColor: hex }}
             title={hex}
           />
-          <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+          <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
             {hex}
           </code>
         </span>,
@@ -1267,9 +1317,10 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // @mention — only at word boundary. GitHub-style handle pattern.
+    // @mention — only at word boundary. GitHub-style handle pattern. It never ends mid-word: "@René" (or "@Rene"
+    // with a combining accent) stays plain text, not blue up to the first non-ASCII letter.
     if (!linkLabel && !/\w/.test(previousChar)) {
-      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
+      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?![\w\p{L}\p{M}])/u);
       if (match) {
         const handle = match[1];
         const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
@@ -1388,7 +1439,7 @@ export const InlineMarkdown: React.FC<{
     match = scan.image(at);
     if (match) {
       const alt = match[1];
-      const src = match[2];
+      const { url: src, title: imageTitle } = splitLinkDestination(match[2]);
       // A host's resolver (RenderedMarkdown `resolveImage`) decides first;
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
@@ -1429,6 +1480,7 @@ export const InlineMarkdown: React.FC<{
             key={key++}
             src={imgSrc}
             alt={alt}
+            title={imageTitle}
             data-image-src={src}
             className="max-w-full rounded my-2 cursor-zoom-in"
             loading="lazy"
@@ -1465,12 +1517,13 @@ export const InlineMarkdown: React.FC<{
       const found = scan.link(at);
       if (!found) return null;
       const linkText = text.slice(at + 1, found.textEnd);
-      const linkUrl = text.slice(found.textEnd + 2, found.urlEnd);
+      // `[x](url "title")`: the title is not part of the url.
+      const { url: linkUrl, title: linkTitle } = splitLinkDestination(text.slice(found.textEnd + 2, found.urlEnd));
       if (!linkText || !linkUrl) return null;
-      return { linkText, linkUrl, consumed: found.urlEnd + 1 - at };
+      return { linkText, linkUrl, linkTitle, consumed: found.urlEnd + 1 - at };
     })();
     if (linkParsed) {
-      const { linkText, linkUrl, consumed } = linkParsed;
+      const { linkText, linkUrl, linkTitle, consumed } = linkParsed;
       // Its label is markdown too (`` [`README.md`](…) ``), drawn without links.
       const label = <InlineMarkdown text={linkText} linkLabel imageBaseDir={imageBaseDir} githubRepo={githubRepo} repoHost={repoHost} />;
       const safeLinkUrl = sanitizeLinkUrl(linkUrl);
@@ -1628,6 +1681,7 @@ export const InlineMarkdown: React.FC<{
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline underline-offset-2 hover:text-primary/80"
+            title={linkTitle}
           >
             {label}
           </a>,

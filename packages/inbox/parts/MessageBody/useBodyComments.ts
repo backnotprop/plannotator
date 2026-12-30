@@ -84,6 +84,18 @@ export function useBodyComments({ comments, message, blocks, onPick, pictures = 
       for (const a of fresh) painted.current.delete(a.id);
     };
   }, [commentsOn, commentList]);
+  // A fold that opened (revealedText.ts): a comment whose words it shows and that has no highlight in it is drawn again.
+  const repaintRevealed = useCallback((root: HTMLElement) => {
+    const words = flatWords(root.textContent ?? '');
+    const lost = (commentsRef.current?.annotations ?? []).filter((a) => {
+      if (!painted.current.has(a.id) || !annotationOwnsHighlight(a) || a.diagramAnchor || a.htmlBlockAnchor != null) return false;
+      const quote = flatWords(a.originalText);
+      return quote !== '' && words.includes(quote) && !root.querySelector(`[data-bind-id="${CSS.escape(a.id)}"]`);
+    });
+    if (lost.length === 0) return;
+    viewerRef.current?.applySharedAnnotations(lost);
+    commentsRef.current?.onPainted?.();
+  }, []);
   // ── Comments on an element of a live html block, in place (the owner's pick "A · In place", 2026-11-20) ──
   // Each block draws its own (ui's HtmlEmbedBlock, by the anchor's place and source); a comment that names a place
   // no block has is unanchored here, since no block will say so.
@@ -115,5 +127,8 @@ export function useBodyComments({ comments, message, blocks, onPick, pictures = 
         : undefined,
     [commentsOn, htmlBlockIndex, htmlBlockComments, embedSelected, pictures],
   );
-  return { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate };
+  return { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed };
 }
+
+/** Words with their spacing closed up, as a highlight's quote is compared with the page's text. */
+const flatWords = (text: string): string => text.replace(/\s+/g, ' ').trim();

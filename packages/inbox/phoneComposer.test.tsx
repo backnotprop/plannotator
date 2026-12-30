@@ -293,24 +293,6 @@ test.skipIf(!hasDom)('a phone: while the sheet is open focus stays in it, and wh
   expect(text.isConnected).toBe(true);
 });
 
-test.skipIf(!hasDom)('a phone: "Tag another agent" closes the sheet and leaves the caret in the reply, where the @ is typed', async () => {
-  const text = await openReply(TWO_AGENTS(), true);
-  await click(control());
-  await until(() => sheet() !== null, 'the sheet');
-  // happy-dom has no execCommand: the typing itself is the browser's.
-  const typed: string[] = [];
-  (document as unknown as { execCommand: (command: string, ui: boolean, value: string) => boolean }).execCommand = (_command, _ui, value) => {
-    typed.push(`${document.activeElement === text ? 'reply' : 'elsewhere'}:${value}`);
-    return true;
-  };
-  await click(q('[data-recipient-tag]'));
-  delete (document as unknown as { execCommand?: unknown }).execCommand;
-  expect(typed).toEqual(['reply: @']);
-  expect(sheet()).toBeNull();
-  // The action's own focus is not taken back by the sheet: the reply has it at once.
-  expectFocusOn(text, 'the reply box');
-});
-
 // ── New message ──
 
 async function openCompose(phone: boolean) {
@@ -336,7 +318,7 @@ test.skipIf(!hasDom)('a phone: To is a pill in the foot\'s row with no To line a
   expect(row.querySelector('.ib-sheet-t')!.textContent).toBe('Claude Code');
   expect(row.querySelector('.ib-sheet-d')!.textContent).toContain('acme-web');
   // The running sessions, then the start rows.
-  expect([...document.querySelectorAll('[data-compose-to-sheet] [data-compose-cap]')].map((cap) => cap.textContent)).toEqual(['Running', 'Start new']);
+  expect([...document.querySelectorAll('[data-compose-to-sheet] [data-compose-cap]')].map((cap) => cap.textContent)).toEqual(['Agents', 'Start new']);
   await click(row);
   expect(q('[data-compose-to-sheet][data-shown]')).toBeNull();
   expect(to().getAttribute('data-compose-to')).toBe('ses_claude');

@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { InboxAgentsGroup } from "@plannotator/core/inbox-types";
 import { INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_REMINDER_TEXT, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, inboxWakeText } from "./generated/inbox/connection.ts";
 import { entriesCarryReminder, PI_INBOX_REMINDER_CUSTOM_TYPE } from "./inbox.ts";
 import { INBOX_INSTALL_TEXT } from "./generated/inbox/agent-link.ts";
@@ -40,6 +41,8 @@ import {
 } from "../../tests/helpers/inbox-world.ts";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost.ts";
 import { messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model.ts";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 /**
  * The last message of a request that is not the Inbox reminder: Pi appends the
@@ -69,6 +72,8 @@ interface RpcClientLike {
 	onEvent(listener: (event: RpcEvent) => void): () => void;
 	prompt(message: string): Promise<void>;
 	steer(message: string): Promise<void>;
+	setModel(provider: string, modelId: string): Promise<unknown>;
+	setThinkingLevel(level: "minimal"): Promise<void>;
 	getState(): Promise<{ sessionId: string; sessionFile?: string; isStreaming: boolean; pendingMessageCount: number }>;
 }
 
@@ -128,7 +133,10 @@ async function openPi(w: InboxWorld, m: ScriptedModel, options: { cli?: string; 
 					api: "openai-completions",
 					apiKey: "scripted",
 					compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-					models: [{ id: "scripted", name: "Scripted", reasoning: false, contextWindow: 200_000, maxTokens: 8_192 }],
+					models: [
+						{ id: "scripted", name: "Scripted", reasoning: false, contextWindow: 200_000, maxTokens: 8_192 },
+						{ id: "scripted-thinking", name: "Scripted thinking", reasoning: true, contextWindow: 100_000, maxTokens: 8_192 },
+					],
 				},
 			},
 		}),
@@ -469,8 +477,8 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		expect(lines[2]).toStartWith(`[Thread ${asked.thread_id}: 2 messages, `);
 		expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE);
 		expect(wake).toContain(words);
-		const wakeRequest = m.requests.find((request) => lastMessage(request).text === wake);
-		expect(wakeRequest && lastMessage(wakeRequest).role).toBe("user");
+		const wakeRequest = await waitFor("the wake's model request", () => m.requests.find((request) => lastMessage(request).text === wake));
+		expect(lastMessage(wakeRequest).role).toBe("user");
 		w.proof(`Pi started the user message (followUp), and the model received it as the last user message:\n${wake}\n`);
 
 		const delivered = await waitFor("the delivery record", async () => (await thread(w, asked.thread_id)).messages.find((message) => message.id === replyId)?.delivery);
@@ -489,6 +497,32 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		w.proof(`the wake's answer (send_message with reply_to ${replyId}) landed in thread ${asked.thread_id}: Replied`);
 		await Bun.sleep(3_000);
 		expect(wakes(pi)).toHaveLength(1);
+	}, 120_000);
+
+	test("two replies sent while Pi works go in as one turn, once, and both are recorded as delivered", async () => {
+		const w = world("02b-two-replies-one-turn");
+		knob(w, true);
+		startInbox(w);
+		const busyTurn = gate();
+		const m = model(askingScript((request) => (lastMessage(request).role === "user" && lastMessage(request).text.includes("Work on it") ? { text: "Worked.", hold: busyTurn.promise } : null)));
+		const pi = await openPi(w, m);
+		await ask(pi, "Ask the person what to do on a 409.");
+		const asked = sentFrom(m);
+		await pi.client.prompt("Work on it");
+		await waitFor("the working turn", () => m.requests.some((request) => lastMessage(request).text.includes("Work on it")));
+		const ids = [await personSends(w, asked.message_id, "Retry with the same key."), await personSends(w, asked.message_id, "And log the body.")];
+		await Bun.sleep(1_500);
+		expect(wakes(pi)).toHaveLength(0);
+		busyTurn.release();
+		await waitFor("both recorded", async () => {
+			const messages = (await thread(w, asked.thread_id)).messages;
+			return ids.every((id) => messages.find((message) => message.id === id)?.delivery?.state === "delivered");
+		});
+		// Past Pi's 15 s look at a message that did not arrive: neither goes in again.
+		await Bun.sleep(17_000);
+		expect(wakes(pi)).toHaveLength(1);
+		expect(wakes(pi)[0]).toContain("Retry with the same key.");
+		expect(wakes(pi)[0]).toContain("And log the body.");
 	}, 120_000);
 
 	test("compose: Pi's poll carries its folder, so a session that never wrote is listed under its project; a thread the person starts for it arrives with the new-thread line and the answer lands in it", async () => {
@@ -526,7 +560,7 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		const message = ((await response.json()) as { message: { id: string; thread_id: string } }).message;
 		const wake = await waitFor("the new-thread wake", () => wakes(pi)[0]);
 		expect(wake.split("\n").slice(1, 3)).toEqual([INBOX_NEW_THREAD_INSTRUCTION, INBOX_NAME_THREAD_LINE]);
-		expect(wake).toBe(inboxWakeText({ type: "message", new_thread: true, name_thread: true, id: message.id, thread_id: message.thread_id, subject: "Idea: a retry budget for the relay", body: "Idea: a retry budget for the relay." }));
+		expect(wake).toBe(inboxWakeText({ type: "message", done_known: true, new_thread: true, name_thread: true, id: message.id, thread_id: message.thread_id, subject: "Idea: a retry budget for the relay", body: "Idea: a retry budget for the relay." }));
 		const answered = await waitFor("the answer in the person's thread", async () => {
 			const last = (await thread(w, message.thread_id)).messages.at(-1);
 			return last?.author.kind === "agent" ? last : null;
@@ -537,6 +571,32 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		expect(named).toBe("Relay retry budget");
 		w.proof(`the wake:\n${wake}\n\nthe answer landed in ${message.thread_id}, named "${named}"`);
 	}, 120_000);
+
+	test("a live Pi session reports context usage and picks up a model and thinking change without relaunch", async () => {
+		const w = world("02c-session-facts");
+		knob(w, true);
+		startInbox(w);
+		const pi = await openPi(w, model(() => ({ text: "A local response." })));
+		await ask(pi, "Check the live context.");
+		const { port } = registry(w);
+		const agent = async () => {
+			const res = await fetch(`http://127.0.0.1:${port}/api/inbox/threads`);
+			const { agents } = (await res.json()) as { agents: InboxAgentsGroup[] };
+			return agents.flatMap((group) => group.agents).find((one) => one.session === pi.sessionId);
+		};
+		const before = await waitFor("Pi's current context usage", async () => {
+			const one = await agent();
+			return one?.context !== undefined ? one : null;
+		}, 35_000);
+		expect(before).toMatchObject({ model: "scripted", effort: "off", context: expect.any(Number) });
+		await pi.client.setModel("scripted", "scripted-thinking");
+		await pi.client.setThinkingLevel("minimal");
+		const after = await waitFor("Pi's model and thinking changes", async () => {
+			const one = await agent();
+			return one?.model === "scripted-thinking" && one.effort === "minimal" ? one : null;
+		}, 35_000);
+		expect(after.context).toBeDefined();
+	}, 90_000);
 
 	test("a typed prompt goes first, and a prompt typed into the wake's turn takes it over: one delivery, no abort", async () => {
 		const w = world("03-take-over");

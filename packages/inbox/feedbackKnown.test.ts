@@ -35,6 +35,8 @@ const MUST: [string, string][] = [
   ['can I use this on my phone?', 'phone'],
   ['is there a mobile app', 'phone'],
   ['how do I set up tailscale', 'phone'],
+  ['can I review code without an agent?', 'review-without-agent'],
+  ['I just want to review the diff myself', 'review-without-agent'],
   ['can agents start themselves', 'start-agents'],
   ['I want to start an agent from the inbox', 'start-agents'],
   ['can I launch Claude Code from here', 'start-agents'],
@@ -134,13 +136,18 @@ describe('known answers', () => {
     }
   });
 
-  test('Code review (no answer yet), Shape and System (held) are never offered', () => {
-    for (const answer of KNOWN_ANSWERS) expect(`${answer.answer} ${answer.faq?.answer ?? ''}`).not.toMatch(/code review|\bshape\b|\bsystem\b/i);
-    for (const text of ['can I review code in the inbox', 'I want the shape boards', 'show me the system drawing']) expect(found(text)).toBeNull();
+  test('Shape and System (held) are never offered', () => {
+    for (const answer of KNOWN_ANSWERS) expect(`${answer.answer} ${answer.faq?.answer ?? ''}`).not.toMatch(/\bshape\b|\bsystem\b/i);
+    for (const text of ['I want the shape boards', 'show me the system drawing']) expect(found(text)).toBeNull();
   });
 
   test('Common questions are the entries with a question, in the list\'s order', () => {
-    expect(FEEDBACK_FAQ.map((item) => item.id)).toEqual(['list-moves', 'simple-list', 'rows', 'done', 'phone']);
+    expect(FEEDBACK_FAQ.map((item) => item.id)).toEqual(['list-moves', 'simple-list', 'rows', 'done', 'phone', 'review-without-agent']);
+  });
+
+  test('reviewing code without an agent is a Common question whose action opens Settings → Capabilities, where the Code review switch is', () => {
+    const item = FEEDBACK_FAQ.find((entry) => entry.id === 'review-without-agent');
+    expect(item?.action?.kind).toBe('settings-capabilities');
   });
 
   test('the settings read hides what this Inbox does not offer', () => {

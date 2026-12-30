@@ -15,47 +15,28 @@
  * and then only when its thread changed since (`threadVersion`): the whole thread is read once per change, so a
  * hand-off or a removal however far back counts, and an unchanged list read costs one lookup per row.
  */
-import { inboxRowArchived, inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { gridNudgeKeyRead } from "@plannotator/shared/inbox/grid-nudge-key";
-import { gridNudgeNeverStale } from "@plannotator/shared/inbox/grid-nudge-row";
+import { gridNudgeNeverStale, gridNudgeOfThread } from "@plannotator/shared/inbox/grid-nudge-row";
 import { GRID_STALE_MS, gridPullInPlay, gridPullOwners, gridStretch, type GridPullIn } from "@plannotator/shared/inbox/grid";
 
 export interface GridNudgeStore {
   threadMessageIds(threadId: string): readonly string[];
+  threadNudge(threadId: string): InboxGridNudgeRow | undefined;
   message(id: string): InboxMessage | null;
   messageCursor(id: string): number | null;
   threadVersion(threadId: string): string;
 }
 
 // A row that can never be stale (Grid's Needs you): shared with the window's list Nudge (grid-nudge-row.ts).
-export { gridNudgeNeverStale };
-
-/** One thread's `grid_nudge`, read from all its messages. */
-export function gridNudgeOfThread(store: Pick<GridNudgeStore, "threadMessageIds" | "message" | "messageCursor">, threadId: string): InboxGridNudgeRow | undefined {
-  const ids = store.threadMessageIds(threadId);
-  if (ids.length === 0) return undefined;
-  const all = ids.flatMap((id) => store.message(id) ?? []);
-  const messages = all.filter((message) => !message.taken_back_at);
-  const target = inboxWordsMessage(messages, () => false);
-  if (!target) return undefined;
-  let last: InboxGridNudgeRow["last"] = null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!;
-    if (message.author.kind !== "person" || !message.nudge) continue;
-    const answer = messages.slice(i + 1).find((later) => later.author.kind === "agent");
-    last = { at: message.created_at, quiet_from: message.nudge.quiet_from, answered_at: answer?.created_at ?? null };
-    break;
-  }
-  const taken = all.filter((message) => message.nudge && message.taken_back_at).length;
-  // What the person saw of the thread when the row was read: a nudge carries it (`seen_through_seq`), so one the agent
-  // has moved past since is refused (409 thread_moved_on), here and on a linked computer (Rule 11).
-  const seq = store.messageCursor(ids.at(-1)!) ?? 0;
-  return { to: target.id, seq, agent: inboxWordsRecipient(target), taken, last };
-}
+export { gridNudgeNeverStale, gridNudgeOfThread };
 
 /** Movement this close after a stretch's start is that start (the window's clock arithmetic, a ms rounding). */
 const MOVED_SLACK_MS = 5_000;
+
+/** Each PR's owner by the list it was read from: the store gives another array once any PR's record changes (`allThreadPulls`). */
+const ownersByList = new WeakMap<readonly { thread_id: string; pull: string; added_at: string }[], ReadonlyMap<string, string>>();
 
 type StretchRow = Pick<InboxListRow, "thread_id" | "created_at" | "last_agent_at" | "sent">;
 
@@ -69,11 +50,14 @@ export function gridStretchReader(
   pulls: readonly { thread_id: string; pull: string; added_at: string; state: GridPullIn["state"] }[],
   live: (key: string) => { checks_at?: string | null } | undefined,
   steps: readonly { thread_id: string; updated_at: string; steps: readonly { at: string }[] }[] | null,
-): (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number {
-  const owners = gridPullOwners(pulls.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })));
+): ((row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number) & { owns(pull: { thread_id: string; pull: string }): boolean } {
+  let owners = ownersByList.get(pulls);
+  if (!owners) ownersByList.set(pulls, (owners = gridPullOwners(pulls.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })))));
+  const ownerOf = owners;
+  const owns = (pull: { thread_id: string; pull: string }) => (ownerOf.get(pull.pull) ?? pull.thread_id) === pull.thread_id;
   const byThread = new Map<string, { added_at: string; state: GridPullIn["state"]; checks_at: string | null }[]>();
   for (const pull of pulls) {
-    if ((owners.get(pull.pull) ?? pull.thread_id) !== pull.thread_id) continue;
+    if (!owns(pull)) continue;
     const list = byThread.get(pull.thread_id) ?? [];
     list.push({ added_at: pull.added_at, state: pull.state, checks_at: gridPullInPlay(pull.state) ? (live(pull.pull)?.checks_at ?? null) : null });
     byThread.set(pull.thread_id, list);
@@ -85,10 +69,11 @@ export function gridStretchReader(
     const was = latest.get(list.thread_id);
     if (!was || list.updated_at > was.updated_at) latest.set(list.thread_id, { updated_at: list.updated_at, at: list.steps.reduce((last, step) => (step.at > last ? step.at : last), list.steps[0]!.at) });
   }
-  return (row, last, now) => {
+  const read = (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => {
     const { moved, plan } = gridStretch({ created_at: row.created_at, last_agent_at: row.last_agent_at ?? null, sent: row.sent ?? null, pulls: byThread.get(row.thread_id) ?? [], steps_at: latest.get(row.thread_id)?.at ?? null, nudge: last }, now);
     return plan ?? moved;
   };
+  return Object.assign(read, { owns });
 }
 
 /** `409 nudge_sent`'s sentence, in this one place (the owner's words, 2026-12-01). */
@@ -171,15 +156,17 @@ export function gridNudgeHeld<E extends { key: string }>(pending: readonly E[], 
 }
 
 /** The reader the list's Grid decoration calls per row, kept for the server's life (its cache). */
-export function gridNudgeReader(store: GridNudgeStore): (row: InboxListRow) => InboxGridNudgeRow | undefined {
+export function gridNudgeReader(store: GridNudgeStore): ((row: InboxListRow) => InboxGridNudgeRow | undefined) & { has(threadId: string): boolean } {
   const cache = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
-  return (row) => {
+  const read = (row: InboxListRow) => {
     const kept = cache.get(row.thread_id);
     if (!kept && gridNudgeNeverStale(row)) return undefined;
     const version = store.threadVersion(row.thread_id);
     if (kept?.version === version) return kept.value;
-    const value = gridNudgeOfThread(store, row.thread_id);
+    const value = store.threadNudge(row.thread_id);
     cache.set(row.thread_id, { version, value });
     return value;
   };
+  /** Read before: from then on a row that waits on the person carries it too. */
+  return Object.assign(read, { has: (threadId: string) => cache.has(threadId) });
 }

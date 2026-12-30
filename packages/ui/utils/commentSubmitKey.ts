@@ -47,6 +47,31 @@ export function isCommentSubmitKey(event: CommentSubmitKeyEvent, enterSaves: boo
   return enterSaves && !event.shiftKey && !event.altKey;
 }
 
+/**
+ * A plain Enter where Enter sends (the Inbox's Ask and a coordinator's chat, on a computer): no Shift, which adds a
+ * line, and never the Enter that commits an input method's word. ⌘/Ctrl+Enter is each box's own.
+ */
+export function isSendEnter(event: CommentSubmitKeyEvent): boolean {
+  return event.key === 'Enter' && !isImeCompositionKey(event) && !event.shiftKey && !event.metaKey && !event.ctrlKey;
+}
+
+/**
+ * Whether a new line at `caret` would be inside a code block still open there (``` or ~~~, indented or not): Enter is
+ * part of the code. On the closing fence's own line the block is over. ```` ```words``` ```` on one line opens none.
+ */
+export function inOpenCodeFence(text: string, caret: number): boolean {
+  let fence: string | null = null;
+  for (const line of text.slice(0, caret).split('\n')) {
+    const match = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const [, marks, rest] = match as unknown as [string, string, string];
+    if (fence === null) {
+      if (marks[0] === '~' || !rest.includes('`')) fence = marks;
+    } else if (marks[0] === fence[0] && marks.length >= fence.length && rest.trim() === '') fence = null;
+  }
+  return fence !== null;
+}
+
 export function holdsImeEscape(event: CommentSubmitKeyEvent & { stopPropagation(): void }): boolean {
   if (event.key !== 'Escape' || !isImeCompositionKey(event)) return false;
   event.stopPropagation();

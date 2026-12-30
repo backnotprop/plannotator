@@ -8,6 +8,11 @@
  *   allow-list). `<mark>` draws as a `<span data-html-mark>`: the annotation
  *   highlighter paints comments with `<mark>`, and web-highlighter numbers
  *   parents by tag, so an author's `<mark>` would renumber with every comment.
+ * - `<br>` is void: it has no content and no close tag, so `<br>`, `<br/>` and
+ *   `<br />` each draw a break on their own (GitHub draws one in a table cell
+ *   too). `</br>` draws one as well: HTML5 parses the close form as `<br>`,
+ *   and the raw HTML block path draws it so. No attribute of the tag reaches
+ *   the page.
  * - A tag the sanitizer drops (DROPPED_HTML_BLOCK_TAGS: `iframe`, `script`,
  *   `form`, `svg`…) is dropped. Its content goes too where the sanitizer drops
  *   it (`script`, `style`, `iframe`, `svg`…: code, never prose); elsewhere its
@@ -25,9 +30,18 @@
  */
 import { DROPPED_HTML_BLOCK_TAGS, HTML_BLOCK_OPEN_RE, isHtmlTagSpelling } from '@plannotator/core/markdown-structure';
 
-export type InlineHtmlElement = 'sub' | 'sup' | 'kbd' | 'mark';
+export type InlineHtmlElement = 'sub' | 'sup' | 'kbd' | 'mark' | 'br';
 
-const ELEMENTS: ReadonlySet<string> = new Set<InlineHtmlElement>(['sub', 'sup', 'kbd', 'mark']);
+const ELEMENTS: ReadonlySet<string> = new Set<InlineHtmlElement>(['sub', 'sup', 'kbd', 'mark', 'br']);
+
+/**
+ * Elements on the allow-list that open and close in one tag: no content, no
+ * close tag to look for. `<br>` is the one inline markdown has a use for
+ * (`1. foo<br>2. bar` in a table cell, as GitHub draws it). `</br>` counts as
+ * the same break: HTML5 parses the close form as a start tag, and the raw
+ * HTML block path draws it.
+ */
+const VOID_ELEMENTS: ReadonlySet<string> = new Set<InlineHtmlElement>(['br']);
 
 /**
  * Dropped tags whose content the sanitizer (DOMPurify's default FORBID_CONTENTS)
@@ -45,6 +59,8 @@ const TAG_RE = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?
 export type InlineHtmlMatch =
   /** Draw `tag` around `inner` (markdown). */
   | { kind: 'element'; tag: InlineHtmlElement; inner: string; length: number }
+  /** Draw a void `tag` (`<br>`, `<br/>`, `<br />`): no content, no close tag. */
+  | { kind: 'void'; tag: InlineHtmlElement; length: number }
   /** Draw `inner` (markdown) without the tags around it. */
   | { kind: 'unwrap'; inner: string; length: number }
   /** Draw nothing for these characters. */
@@ -107,7 +123,11 @@ export function matchInlineHtml(text: string, tag: RegExpMatchArray | null = TAG
   const [whole, slash, rawName, attributes, selfClosing] = tag;
   const name = rawName!.toLowerCase();
   // A capitalised name (`<Button>`, `<Kbd>`) is an MDX or JSX component: text, as before.
-  if (slash || !isHtmlTagSpelling(rawName!)) return null;
+  if (!isHtmlTagSpelling(rawName!)) return null;
+  // A void element opens and closes in one tag: `<br>`, `<br/>`, `<br />` and
+  // HTML5's `</br>` all draw the same break; no attribute reaches the page.
+  if (VOID_ELEMENTS.has(name)) return { kind: 'void', tag: name as InlineHtmlElement, length: whole!.length };
+  if (slash) return null;
   if (ELEMENTS.has(name)) {
     if (selfClosing) return null;
     const close = closeAfter(text, whole!.length, name);
@@ -165,7 +185,8 @@ export function inlineHtmlDrawsNothing(text: string): boolean {
     }
     const match = text[i] === '<' ? matchInlineHtml(text.slice(i)) : null;
     if (!match) return false;
-    if (match.kind === 'element') return false;
+    // A void element draws its own box: a paragraph holding only `<br>` is not empty.
+    if (match.kind === 'element' || match.kind === 'void') return false;
     if (match.kind === 'unwrap' && !inlineHtmlDrawsNothing(match.inner) && match.inner.trim() !== '') return false;
     dropped = true;
     i += match.length;

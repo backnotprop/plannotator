@@ -1,8 +1,9 @@
 /**
- * A theme switch lands in one frame (owner, 2026-11-02). theme.css gives every
- * element a 150 ms colour transition; a switch changes every colour, so it
- * used to start one transition per element at once, and the page froze for
- * about 0.4 s before the fade even began. ThemeProvider now holds
+ * A theme switch lands in one frame (owner, 2026-11-02). theme.css then gave
+ * every element a 150 ms colour transition; a switch changes every colour, so
+ * it started one transition per element at once, and the page froze for
+ * about 0.4 s before the fade even began (parts with their own colour
+ * transition would still fade without the hold). ThemeProvider now holds
  * `pn-theme-switching` on <html> while a switch lands, and theme.css sets
  * every transition's duration and delay to 0 s under it.
  *
@@ -18,8 +19,9 @@
  *    following the computer's scheme both ways.
  * And what must not change with it: a transition already running (here a
  * transform, as a sheet or menu runs) keeps running through the switch, and
- * once it has landed every element has its 150 ms colour transition back, so
- * hovers fade as before.
+ * once it has landed a surface that moves (a tooltip's classes) has its own
+ * 150 ms transition back. (Hovers no longer fade at all: theme.css's `*` rule
+ * now runs no transition; only starting-style surfaces get theirs back.)
  *
  * Build first: `bun run --cwd apps/review build && bun run build:hook`, and
  * the binary (see inbox.spec.ts), then
@@ -82,10 +84,26 @@ const press = (page: Page, selector: string) =>
   }, selector);
 const shownLight = (page: Page) => page.evaluate(() => document.documentElement.classList.contains('light'));
 
-/** Settled: the hold is gone and an ordinary element has theme.css's colour transition again. */
-async function expectHoverFadesBack(page: Page) {
+/**
+ * Settled: the hold is gone, and a surface that moves has its own timing back. The probe carries a tooltip's real
+ * classes (Tooltip.tsx; every app's Tailwind build scans it): under the hold theme.css pins its duration to 0 s, after
+ * it the `duration-150` utility applies again; and its property list is its own (theme.css's `revert-layer` for
+ * starting-style surfaces), not the `none` theme.css's `*` rule gives every other element.
+ */
+async function expectSurfacesMoveAgain(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('pn-theme-switching'))).toBe(false);
-  expect(await page.evaluate(() => getComputedStyle(document.body).transitionDuration)).toBe('0.15s');
+  const probe = await page.evaluate(() => {
+    const el = document.createElement('div');
+    el.className = 'transition-[opacity,scale] duration-150 ease-out data-[starting-style]:opacity-0 data-[starting-style]:scale-95';
+    document.body.appendChild(el);
+    const style = getComputedStyle(el);
+    const seen = { duration: style.transitionDuration, property: style.transitionProperty };
+    el.remove();
+    return seen;
+  });
+  expect(probe.duration).toBe('0.15s');
+  // Under reduced motion it only fades (theme.css); otherwise it fades and scales.
+  expect(probe.property).toContain('opacity');
 }
 
 let server: Server | null = null;
@@ -177,7 +195,7 @@ test('the Inbox: the toggle, Settings, Match system and the computer changing sc
     expect(await colourRunsDuring(page, () => page.emulateMedia({ colorScheme: 'dark' }))).toBe(0);
     expect(await shownLight(page)).toBe(false);
 
-    await expectHoverFadesBack(page);
+    await expectSurfacesMoveAgain(page);
   } finally {
     await context.close();
   }
@@ -188,7 +206,7 @@ test('the Inbox under reduced motion still lands in one frame', async ({ browser
   try {
     expect(await colourRunsDuring(page, () => press(page, 'button[data-theme-toggle]'))).toBe(0);
     expect(await shownLight(page)).toBe(false);
-    await expectHoverFadesBack(page);
+    await expectSurfacesMoveAgain(page);
   } finally {
     await context.close();
   }
@@ -239,7 +257,7 @@ for (const [surface, path] of [['plan review', '/plan'], ['code review', '/revie
       expect(await shownLight(page)).toBe(false);
       expect(await colourRunsDuring(page, () => page.emulateMedia({ colorScheme: 'light' }))).toBe(0);
       expect(await shownLight(page)).toBe(true);
-      await expectHoverFadesBack(page);
+      await expectSurfacesMoveAgain(page);
     } finally {
       await context.close();
     }

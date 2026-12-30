@@ -34,6 +34,8 @@ html.pn-vscode.pn-vscode.pn-vscode {
   --warning: var(--vscode-editorWarning-foreground);
   --font-sans: var(--vscode-font-family);
   --font-mono: var(--vscode-editor-font-family);
+  --pn-mix: oklab;
+  --pn-lch: initial;
 }
 html.pn-vscode body { background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font-family: var(--vscode-font-family); }
 

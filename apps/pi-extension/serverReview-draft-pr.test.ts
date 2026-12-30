@@ -15,6 +15,8 @@ import type { PRMetadata } from './generated/pr-types.ts';
 import { startReviewServer } from './server/serverReview.ts';
 import { setPRCommandRuntimeForTests } from './server/pr.ts';
 import { createFakePRRuntime, type FakePRRuntime } from '../../tests/helpers/fake-pr-runtime.ts';
+import { realProcessTimeout } from '../../tests/helpers/real-process-timeout.ts';
+realProcessTimeout();
 
 const ENV_KEYS = ['PLANNOTATOR_AI', 'PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_PORT', 'PLANNOTATOR_REMOTE', 'PLANNOTATOR_BROWSER'] as const;
 const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
@@ -268,7 +270,7 @@ describe('in-place PR switches', () => {
     });
     await withSwitchableSession(PATCH_BEFORE_PUSH, prMetadata, async (url) => {
       const switched = await switchTo43(url);
-      expect(switched.draftState).toEqual({ found: false, draftGeneration: 40 });
+      expect(switched.draftState).toMatchObject({ found: false, draftGeneration: 40 });
       const stale = await fetch(`${url}/api/draft`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -286,7 +288,7 @@ describe('in-place PR switches', () => {
     await withSession(PATCH_PR_43, pr43, (url) => saveDraft(url, 12));
     await withSwitchableSession(PATCH_BEFORE_PUSH, prMetadata, async (url) => {
       const switched = await switchTo43(url);
-      expect(switched.draftState).toEqual({ found: true, draftGeneration: 12 });
+      expect(switched.draftState).toMatchObject({ found: true, draftGeneration: 12 });
       const body = await (await fetch(`${url}/api/draft`)).json();
       expect(body.codeAnnotations[0].text).toBe('unsent');
     });

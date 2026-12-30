@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { inboxKeys } from './data/keys';
 import { putThread, staleThread } from './data/queries/thread';
 import { joinThreadRead, watchStaleOpen, type ThreadFlight } from './threadFlights';
 
-test('reads of one thread never overlap; a read asked while one is out gets the next read, which starts after it', async () => {
+test('reads of a responsive thread share one follow-up after the current read', async () => {
   const flights = new Map<string, ThreadFlight>();
   let out = 0;
   let most = 0;
@@ -79,6 +79,7 @@ test('the open thread left stale by any path is read after a short wait, and onl
   const model = (threadId: string, cursor: number) => ({ cursor, thread: { thread_id: threadId, messages: [] } }) as never;
   putThread(client, 'open', model('open', 1));
   putThread(client, 'other', model('other', 1));
+  const pane = new QueryObserver(client, { queryKey: inboxKeys.thread('open'), enabled: false }).subscribe(() => {});
   const reads: string[] = [];
   const stop = watchStaleOpen(client, () => 'open', (id) => reads.push(id), 20);
   staleThread(client, 'other');
@@ -89,5 +90,6 @@ test('the open thread left stale by any path is read after a short wait, and onl
   await new Promise((r) => setTimeout(r, 60));
   expect(reads).toEqual(['open']);
   stop();
+  pane();
   client.clear();
 });

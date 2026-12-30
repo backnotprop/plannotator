@@ -62,6 +62,8 @@ interface Seen {
 
 let setHostSending: (sending: boolean) => void = () => {};
 let setRoute: (open: boolean) => void = () => {};
+/** The host's `enterSends` (a coordinator's chat): undefined is every other box. */
+let enterSends: (() => boolean) | undefined;
 /** The host shows another thread under the same box (the Inbox's pane is reused across threads). */
 let showThread: (id: string) => void = () => {};
 const OTHER = 'msg_01M6RF00000000000000000012';
@@ -105,6 +107,7 @@ function WiredBox({ store, uploader, seen, out }: { store: ReplyDraftStore; uplo
           pressNote.current = 'by chord';
           return false;
         },
+        enterSends,
         escape: () => seen.calls.push('escape'),
         close: () => seen.calls.push('close'),
         discard: () => {
@@ -135,6 +138,7 @@ afterEach(() => {
     el.remove();
   }
   roots = [];
+  enterSends = undefined;
 });
 
 const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
@@ -198,6 +202,52 @@ test.skipIf(!hasDom)('the chord the host takes sends nothing; Escape is the host
   expect(seen.sends.length).toBe(0);
   key(el, { key: 'Escape' });
   expect(seen.calls.join('|')).toBe('change words|chord|escape');
+});
+
+/** A key in the field: whether the field keeps it (a new line), and whether the window's own keys could hear it. */
+function enterIn(el: HTMLElement, init: KeyboardEventInit & { keyCode?: number } = {}) {
+  let heard = false;
+  const hear = () => (heard = true);
+  window.addEventListener('keydown', hear);
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+  act(() => void field(el).dispatchEvent(event));
+  window.removeEventListener('keydown', hear);
+  return { newLine: !event.defaultPrevented, heard };
+}
+
+test.skipIf(!hasDom)('a box whose Enter does not send: Enter stays a new line', () => {
+  const { el, seen } = mount();
+  typeIn(el, 'ship it');
+  expect(enterIn(el).newLine).toBe(true);
+  expect(seen.sends.length).toBe(0);
+});
+
+test.skipIf(!hasDom)('where Enter sends: once, as the chord does; Shift, a composing input method and an open code block keep their Enter', () => {
+  enterSends = () => true;
+  const { el, seen } = mount();
+  typeIn(el, '```\nls');
+  expect(enterIn(el).newLine).toBe(true);
+  typeIn(el, '- one');
+  expect(enterIn(el, { shiftKey: true }).newLine).toBe(true);
+  expect(enterIn(el, { isComposing: true }).newLine).toBe(true);
+  expect(enterIn(el, { keyCode: 229 }).newLine).toBe(true);
+  expect(seen.sends.length).toBe(0);
+  expect(enterIn(el)).toEqual({ newLine: false, heard: false });
+  expect(seen.sends.join('|')).toBe('by chord');
+  // The second Enter, and the same one held: no second Send, no new line, nothing for the window's keys.
+  expect(enterIn(el)).toEqual({ newLine: false, heard: false });
+  expect(enterIn(el, { repeat: true })).toEqual({ newLine: false, heard: false });
+  expect(seen.sends.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('where Enter sends but Send cannot be pressed, or the key is held: the Enter does nothing at all', () => {
+  let ready = false;
+  enterSends = () => ready;
+  const { el, seen } = mount();
+  expect(enterIn(el)).toEqual({ newLine: false, heard: false });
+  ready = true;
+  expect(enterIn(el, { repeat: true })).toEqual({ newLine: false, heard: false });
+  expect(seen.calls.length + seen.sends.length).toBe(0);
 });
 
 test.skipIf(!hasDom)('while the host’s Send holds the words, Discard and typing do nothing; files still come in, as the host’s Send keeps them', async () => {

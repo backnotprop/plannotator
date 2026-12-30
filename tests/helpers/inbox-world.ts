@@ -109,6 +109,8 @@ export function worldEnv(w: InboxWorld): Record<string, string> {
     PLANNOTATOR_BIN: "",
     // Never the hosted relay (tests/setup/feedback-archive-off.ts says why).
     PLANNOTATOR_RELAY_URL: process.env.PLANNOTATOR_RELAY_URL || "http://127.0.0.1:9",
+    // A question's push and row come at once, also with a relay the test runs itself (packages/server/inbox-alert-hold.ts).
+    PLANNOTATOR_INBOX_ALERT_HOLD_MS: process.env.PLANNOTATOR_INBOX_ALERT_HOLD_MS || "0",
     // Never GitHub: a release build's daily update check refuses at once.
     PLANNOTATOR_UPDATE_API_URL: process.env.PLANNOTATOR_UPDATE_API_URL || "http://127.0.0.1:9/releases/latest",
     // Never the real install script: Update now in a world fails fast unless a test serves one.

@@ -13,7 +13,7 @@
  */
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 
-export type RowPatch = Partial<Pick<InboxListRow, 'read_at' | 'unread' | 'unseen' | 'resolved_at' | 'section'>>;
+export type RowPatch = Partial<Pick<InboxListRow, 'read_at' | 'unread' | 'unseen' | 'resolved_at' | 'section' | 'done' | 'questions' | 'ranked' | 'snoozed'>>;
 
 /** Mark read, drawn at once: read, not bold, nothing unseen. */
 export function readRowPatch(at: string): RowPatch {

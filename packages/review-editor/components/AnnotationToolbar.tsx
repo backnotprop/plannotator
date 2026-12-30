@@ -9,6 +9,7 @@ import { ToolbarState } from '../hooks/useAnnotationToolbar';
 import { useTabIndent } from '../hooks/useTabIndent';
 import { formatLineRange, formatTokenContext } from '../utils/formatLineRange';
 import { AskAIInput } from './AskAIInput';
+import { SuggestionDiff } from './SuggestionDiff';
 import { SparklesIcon } from '@plannotator/ui/components/SparklesIcon';
 import { ConventionalLabelPicker, type LabelDef } from './ConventionalLabelPicker';
 import type { ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
@@ -61,6 +62,7 @@ interface AnnotationToolbarProps {
    * switch to a comment.
    */
   askOnly?: boolean;
+  onHostAsk?: () => void;
 }
 
 // The 338px border box contains the 320px composer, padding, and border.
@@ -138,6 +140,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   onViewAIResponse,
   aiHistoryMessages = [],
   askOnly = false,
+  onHostAsk,
 }) => {
   const FeedbackTools = useContext(LineFeedbackToolsContext);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -146,6 +149,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const toolbarWidth = Math.min(TOOLBAR_MAX_WIDTH, visibleBounds.width);
   const horizontalInset = toolbarWidth / 2;
   const suggestedCodeRef = useRef<HTMLTextAreaElement>(null);
+  // The open suggestion box emptied over selected lines suggests removing them (#4797).
+  const removingLines = showSuggestedCode && !!selectedOriginalCode && !suggestedCode.trim() && suggestedCode !== selectedOriginalCode;
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const liveSource = useLiveCommentSource();
   const mention = useMentionAutocomplete({ text: commentText, setText: setCommentText, textareaRef: commentRef, source: liveSource });
@@ -361,9 +366,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 ref={suggestedCodeRef}
                 value={suggestedCode}
                 onChange={(e) => setSuggestedCode(e.target.value)}
-                placeholder="Enter code suggestion..."
+                placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
                 className="suggested-code-input"
-                rows={4}
+                rows={removingLines ? 1 : 4}
                 autoFocus={!coarsePointer}
                 spellCheck={false}
                 onKeyDown={(e) => {
@@ -374,6 +379,12 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   }
                 }}
               />
+              {/* An emptied box over selected lines suggests removing them (#4797). */}
+              {removingLines && (
+                <div className="mt-1.5 suggestion-removal-preview">
+                  <SuggestionDiff original={selectedOriginalCode!} suggested="" />
+                </div>
+              )}
             </div>
           ) : (
             <button
@@ -404,7 +415,19 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 
           <div className="flex items-center gap-2 mt-3">
             {/* Ask AI button — left side */}
-            {aiAvailable && !isEditing && (
+            {onHostAsk ? (
+              <button
+                type="button"
+                onClick={onHostAsk}
+                disabled={voiceBusy}
+                className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Ask about these lines"
+                data-host-ask=""
+              >
+                <SparklesIcon className="w-3 h-3" />
+                Ask
+              </button>
+            ) : aiAvailable && !isEditing && (
               <button
                 onClick={handleAskAIClick}
                 className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1 transition-colors"
@@ -423,7 +446,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             {/* Add Comment button — right side */}
             <button
               onClick={submitWithTags}
-              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim())}
+              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim() && !removingLines)}
               className="review-toolbar-btn primary disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
             >
               {isEditing ? 'Update' : 'Add Comment'}

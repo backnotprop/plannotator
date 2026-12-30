@@ -221,8 +221,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   const send = dialog.locator('[data-compose-send]');
   await expect(send).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Meta+Enter');
-  await expect(dialog.locator('[data-compose-error]')).toHaveText('Nothing sent: no live agent is chosen. Save it as a draft.');
-  await expect(dialog.locator('[data-compose-save]')).toBeVisible();
+  await expect(dialog.locator('[data-compose-error]')).toHaveText('Nothing sent: no live agent is chosen. It is kept as a draft.');
   await shot(page, '03-no-agent-save-draft');
 
   // One Escape keeps it as a draft and leaves, with no question (approval "inbox-compose-escape-keeps").
@@ -250,8 +249,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   await expect(row).toContainText('Idea: let the Inbox list show which agent session wrote…');
   await shot(page, '04-drafts-list');
 
-  // A phone with no agent running: empty, the top bar shows the disabled Send; once something is written,
-  // it offers Save draft in Send's place.
+  // A phone with no agent running: empty, Send is off; once something is written, the top bar says it is saved.
   const phone = await world.context.browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   const mobile = await phone.newPage();
   try {
@@ -259,16 +257,19 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
     await expect(sheet.locator('[data-compose-to="none"]')).toBeVisible();
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);
+    await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toHaveCount(0);
     await expect(sheet.locator('.ib-cp-foot [data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
     await sheet.getByRole('textbox', { name: 'Message' }).fill('Idea: let the Inbox list show which agent session wrote each thread.');
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveText('Save draft');
+    await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible();
     await sheet.getByRole('textbox', { name: 'Message' }).blur();
     await shot(mobile, '10b-phone-no-agent', ['dark', 'light']);
     // Emptied, Cancel closes keeping nothing (with words it keeps a draft: composeEscape.test.tsx).
     await sheet.getByRole('textbox', { name: 'Message' }).fill('');
     await sheet.locator('[data-compose-cancel]').click();
     await expect(sheet).toHaveCount(0);
+    // The draft it had saved goes with the words, before this phone's browser does.
+    await mobile.goto(`${world.url}#drafts`);
+    await expect(mobile.locator('[data-draft-id]')).toHaveCount(1);
   } finally {
     await phone.close();
   }
@@ -305,7 +306,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await dialog.locator('[data-compose-send]').click();
   await expect(dialog).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
-  await expect(toast.locator('.ib-tdetail')).toHaveText('in ledger');
+  await expect(toast.locator('[data-toast-name]')).toHaveText('in ledger');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Sent to Claude Code in ledger. It takes it as its next turn.');
   // The draft is gone; with none left, so is the sidebar row.
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);
@@ -325,7 +326,8 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   // The session's connection polls idle: it takes it within seconds.
   await expect(pane.locator('[data-delivery="sending"]').locator('.ib-dl-text')).toHaveText('Sending to Claude Code…');
   const listRow = page.locator(`.ib-listcol [data-thread-id="${command.thread_id}"]`).first();
-  await expect(listRow).toContainText('To Claude Code');
+  await expect(listRow.locator('.ib-title, .ib-m2').first()).toBeVisible();
+  await expect(listRow).not.toContainText('To Claude Code');
   // The thread's name as compose showed it, the row's title (approval "list-rows-mail-icons").
   await expect(listRow.locator('.ib-title, .ib-m2').first()).toContainText('Inbox list');
   await claude.deliver(command.id);
@@ -342,7 +344,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
 // the inbox list at all."): with a thread open, the held list took no new
 // row, so the thread the person just started was missing until they closed
 // the one they were reading.
-test('Send with a thread open: the new thread is in Sent at once, "To Claude Code", while the thread stays open and the other rows keep their order', async () => {
+test('Send with a thread open: the new thread is in Sent at once, without "To Claude Code", while the thread stays open and the other rows keep their order', async () => {
   const { page } = world;
   const { port } = registry();
   const list = async () => (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: { thread_id: string; subject: string }[] }[] };
@@ -368,9 +370,9 @@ test('Send with a thread open: the new thread is in Sent at once, "To Claude Cod
       return id;
     })
     .not.toBe('');
-  const row = page.locator(`.ib-listcol .ib-lbody [data-section-id="sent"] [data-thread-id="${id}"]`);
+  const row = page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"][data-section="sent"]`);
   await expect(row).toBeVisible();
-  await expect(row).toContainText('To Claude Code');
+  await expect(row).not.toContainText('To Claude Code');
   // The thread being read is still open, and every other row is where it was.
   await expect(pane).toBeVisible();
   expect(page.url()).toContain(reading.thread_id);
@@ -400,22 +402,20 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);
 
-  // A phone: the list header's compose icon, the sheet, Save draft from its top bar, the Drafts page.
+  // A phone: the list header's compose icon, the sheet, the Drafts page.
   const phone = await world.context.browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   const mobile = await phone.newPage();
   try {
     await mobile.goto(world.url);
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
-    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
-    // Empty: no Save draft, and Send at the foot is disabled.
+    await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
+    // Empty: Send at the foot is disabled.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);
     await expect(sheet.locator('.ib-cp-foot [data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
     await sheet.getByRole('textbox', { name: 'Message' }).fill('Rename the Quiet section to “Done”? Quiet reads like “muted” to me.');
-    // To (the pill in the foot's row) starts empty: the top bar offers Save draft until a session is picked.
+    // To (the pill in the foot's row) starts empty.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).toHaveAttribute('data-compose-to', 'choose');
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveText('Save draft');
     await sheet.locator('.ib-cp-foot [data-compose-to]').click();
     await sheet.locator('[data-compose-to-sheet] [data-compose-session="ses-claude"]').click();
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).toHaveAttribute('data-compose-to', 'ses-claude');

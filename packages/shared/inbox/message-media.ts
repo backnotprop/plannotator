@@ -3,7 +3,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { INBOX_INLINE_MEDIA_MAX_BYTES } from "@plannotator/core/inbox-inline-media";
 import { inboxStatEtag } from "./attachments";
 import { inboxAudioServedType } from "./audio";
-import { locateInboxMessageImage, stillSameFile, type InboxMessageImageInput } from "./message-images";
+import { inboxMessageImageWaits, locateInboxMessageImage, stillSameFile, type InboxMessageImageInput } from "./message-images";
 import { sniffInboxVideo } from "./video";
 
 export type InboxMessageMediaOpen =
@@ -16,6 +16,7 @@ const HEAD_BYTES = 64 * 1024;
 const refuse = (status: number, code: string, error: string): InboxMessageMediaOpen => ({ ok: false, status, code, error });
 
 export async function openInboxMessageMedia(input: InboxMessageImageInput): Promise<InboxMessageMediaOpen> {
+  if (await inboxMessageImageWaits(input)) return refuse(403, "image_unreadable", "Plannotator can't read that file.");
   const located = locateInboxMessageImage(input, "media");
   if (!located.ok) return located;
   let handle: FileHandle;

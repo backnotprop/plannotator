@@ -7,12 +7,12 @@
  *    a name is never cut more than in today's look and never differently when
  *    Open shows, left to right and right to left; a screen without hover keeps
  *    its room (inbox-attachment-hover.spec.ts proves nothing moves);
- *  - layout corners one step smaller (panes 10, row pills 8, tiles 10), buttons
- *    unchanged;
+ *  - layout corners one step smaller (the panel 10, row pills 6, tiles 10), the
+ *    foot's buttons 6;
  *  - the text size (`--inbox-text-size`, the Text size setting, 14 by default):
  *    13 takes the base to 13 with the window and ui's drawing following,
  *    nothing under 11 px, and 15 grows every size;
- *  - list rows with no line between them, at today's pitch, light and dark,
+ *  - a list row's fill from line to line, all one height,
  *    beside an open thread and on a phone.
  *
  * Each part is checked against its switch turned off (today's look) in the same
@@ -111,48 +111,40 @@ test.afterAll(async () => {
   }
 });
 
-test("rows have no line between them at today's pitch; the hover pill still marks the row", async () => {
+/** A row's fills run from the line above it to its own line. */
+const fills = (els: Element[]) => els.map((e) => { const c = getComputedStyle(e), f = getComputedStyle(e, '::before'); return [c.borderTopWidth, c.borderBottomWidth, f.top, f.bottom, e.getBoundingClientRect().height % 1]; });
+
+test("a row's fill reaches from line to line, every row as high as the next; under the mouse it lifts", async () => {
   const { page } = world;
   await page.goto(world.url);
   const rows = page.locator('.ib-row');
   await expect(rows.first()).toBeVisible();
   await shot(page, '1-list');
-  const soft = await rows.evaluateAll((els) => els.map((e) => ({ line: getComputedStyle(e).borderBottomColor, width: getComputedStyle(e).borderBottomWidth, h: e.getBoundingClientRect().height })));
-  for (const row of soft) {
-    expect(row.line).toBe('rgba(0, 0, 0, 0)');
-    expect(row.width).toBe('1px');
-  }
-  const back = await todays(page, 'rows');
-  const today = await rows.evaluateAll((els) => els.map((e) => ({ line: getComputedStyle(e).borderBottomColor, h: e.getBoundingClientRect().height })));
-  await back();
-  expect(today.map((r) => r.h)).toEqual(soft.map((r) => r.h));
-  expect(today[0]!.line).not.toBe('rgba(0, 0, 0, 0)');
-  // Dark too.
-  await page.evaluate(() => document.documentElement.classList.replace('light', 'dark'));
-  // (ui fades colours over 150 ms when the theme changes.)
-  await expect.poll(() => rows.first().evaluate((e) => getComputedStyle(e).borderBottomColor)).toBe('rgba(0, 0, 0, 0)');
-  await page.evaluate(() => document.documentElement.classList.replace('dark', 'light'));
+  for (const row of await rows.evaluateAll(fills)) expect(row).toEqual(['0px', '1px', '0px', '0px', 0]);
+  expect(new Set(await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).size, 'one height').toBe(1);
+  const lift = () => page.locator('.ib-rw:has(> .ib-row)').nth(1).evaluate((e) => getComputedStyle(e).boxShadow);
+  expect(await lift()).toBe('none');
   await rows.nth(1).hover();
-  await expect.poll(() => rows.nth(1).evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await expect.poll(lift).not.toBe('none');
 });
 
-test('beside an open thread the two-line rows have no line either', async () => {
+test('beside an open thread too, the open one filled', async () => {
   const { page } = world;
   await page.goto(`${world.url}#thread=${world.thread}`);
   await expect(page.locator('section.ib-pane [data-thread-more]')).toBeVisible();
   const rows = page.locator('.ib-nrow');
   await expect(rows.first()).toBeVisible();
-  for (const line of await rows.evaluateAll((els) => els.map((e) => getComputedStyle(e).borderBottomColor))) expect(line).toBe('rgba(0, 0, 0, 0)');
-  // The open row's pill reads with no lines around it.
+  for (const row of await rows.evaluateAll(fills)) expect(row).toEqual(['0px', '1px', '0px', '0px', 0]);
   expect(await page.locator('.ib-nrow.ib-sel').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-  // Only the rows lose their lines: the thread's own lines (its header's, its foot's) keep today's colour.
-  const lines = () => page.evaluate(() => [getComputedStyle(document.querySelector('.ib-phead')!).borderBottomColor, getComputedStyle(document.querySelector('.ib-pfoot')!).borderTopColor]);
-  const soft = await lines();
+  // The thread's foot keeps today's colour (it shows only with text under it). Its
+  // header has the one hairline the list's header has beside it (lean headers: one line across the panes).
+  const line = () => page.evaluate(() => getComputedStyle(document.querySelector('.ib-pfoot')!).borderTopColor);
+  const soft = await line();
   const back = await todays(page, 'rows');
-  const today = await lines();
+  const today = await line();
   await back();
   expect(soft).toEqual(today);
-  expect(soft[0]).not.toBe('rgba(0, 0, 0, 0)');
+  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe('1px');
   await shot(page, '2-thread');
 });
 
@@ -233,20 +225,20 @@ test("a tile's Open holds no room, at rest or shown (hover, keyboard focus): it 
   await page.locator('.ib-atts').last().screenshot({ path: join(proofDir, '4-tiles-rest.png') });
 });
 
-test('layout corners are one step smaller; buttons keep theirs', async () => {
+test('layout corners are one step smaller, the buttons of the foot 6', async () => {
   const { page } = world;
   await page.goto(`${world.url}#thread=${world.thread}`);
   await expect(page.locator('section.ib-pane [data-thread-more]')).toBeVisible();
   const r = (selector: string, pseudo?: string) => page.locator(selector).first().evaluate((e, p) => getComputedStyle(e, p ?? null).borderTopLeftRadius, pseudo);
-  expect(await r('.ib-main > .ib-pane')).toBe('10px');
-  expect(await r('.ib-main > .ib-listcol')).toBe('10px');
-  expect(await r('.ib-nrow', '::before')).toBe('8px');
-  expect(await r('.ib-band')).toBe('8px');
+  // The list and the thread are one panel, which rounds its corners; inside it they sit flush.
+  expect(await r('.ib-main > .ib-pane')).toBe('0px');
+  expect(await r('.ib-main > .ib-listcol')).toBe('0px');
+  expect(await r('.ib-main', '::after')).toBe('10px');
   expect(await r('.ib-att-t')).toBe('10px');
-  expect(await r('.pn-inbox fieldset.question-block')).toBe('12px');
-  // Buttons are not layout: the header's and the foot's keep their corners.
+  expect(await r('.pn-inbox fieldset.question-block')).toBe('10px');
+  // The header's and the foot's buttons.
   expect(await r('section.ib-pane [data-thread-more]')).toBe('10px');
-  expect(await r('.ib-pfoot .ib-btn')).toBe('999px');
+  expect(await r('.ib-pfoot .ib-btn')).toBe('6px');
 });
 
 test("the text size is 14 by default; at 13 the base is 13 and every size follows, none under 11 px; at 15 every size grows", async () => {
@@ -266,11 +258,11 @@ test("the text size is 14 by default; at 13 the base is 13 and every size follow
     });
   const off = await sizes();
   expect(off.base).toBe('14px');
-  expect(off.prompt).toBe('15px');
+  expect(off.prompt).toBe('16px');
   await page.evaluate(() => document.documentElement.style.setProperty('--inbox-text-size', '13'));
   const on = await sizes();
   expect(on.base).toBe('13px');
-  expect(parseFloat(on.prompt)).toBeCloseTo(15 * (13 / 14), 1);
+  expect(parseFloat(on.prompt)).toBeCloseTo(16 * (13 / 14), 1);
   expect(parseFloat(on.subject)).toBeLessThan(parseFloat(off.subject));
   // One knob: every text that was 11 px or more is still at least 11 px, and none grew.
   expect(on.each.length).toBe(off.each.length);
@@ -287,15 +279,13 @@ test("the text size is 14 by default; at 13 the base is 13 and every size follow
   await page.evaluate(() => document.documentElement.style.removeProperty('--inbox-text-size'));
 });
 
-test('a phone: list rows with no line, a tile keeps its Open with its own room', async ({ browser }) => {
+test('a phone: a tile keeps its Open with its own room', async ({ browser }) => {
   const { defaultBrowserType: _ignored, ...options } = devices['Pixel 7'] as typeof devices['Pixel 7'] & { defaultBrowserType?: string };
   const context = await browser.newContext({ ...options, colorScheme: 'light' });
   try {
     const page = await context.newPage();
     await page.goto(world.url);
-    const rows = page.locator('.ib-mrow');
-    await expect(rows.first()).toBeVisible();
-    for (const line of await rows.evaluateAll((els) => els.map((e) => getComputedStyle(e).borderBottomColor))) expect(line).toBe('rgba(0, 0, 0, 0)');
+    await expect(page.locator('.ib-mrow').first()).toBeVisible();
     await page.screenshot({ path: join(proofDir, '6-phone-list-light.png') });
     await page.goto(`${world.url}#thread=${world.thread}`);
     const tile = page.locator(`.ib-atts .ib-att-t:has(.ib-fname[data-name="${LONG}"])`).last();

@@ -24,15 +24,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { resetInboxThemeForTests } = (hasDom ? await import('./theme') : {}) as typeof import('./theme');
 const { readThemePairCookies } = (hasDom ? await import('@plannotator/ui/config/settings') : {}) as typeof import('@plannotator/ui/config/settings');
 const { configStore } = (hasDom ? await import('@plannotator/ui/config') : {}) as typeof import('@plannotator/ui/config');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type Theme = { mode?: 'light' | 'dark' | 'system'; light?: string; dark?: string };
 
@@ -229,7 +228,7 @@ test.skipIf(!hasDom)('the toggle flips light and dark, keeps the choice across a
   await until(() => !landingInstantly(), 'the instant-switch hold to go');
   expect(toggle(el).getAttribute('aria-label')).toBe('Switch to dark mode');
   expect(window.location.hash).toBe('');
-  expect(el.querySelector('[aria-label="Settings"]')).toBeNull();
+  expect(el.querySelector('.ib-spage[aria-label="Settings"]')).toBeNull();
   // Kept where plan review reads it: the cookie at once, config.json after the store's write-back.
   expect(readThemePairCookies()?.mode).toBe('light');
   await until(() => themeOnDisk()?.mode === 'light', 'config.json to say light');
@@ -242,8 +241,8 @@ test.skipIf(!hasDom)('the toggle flips light and dark, keeps the choice across a
   await until(() => themeOnDisk()?.mode === 'dark', 'config.json to say dark');
 
   act(() => settingsRow(again).click());
-  await until(() => window.location.hash === '#settings', 'the Settings page');
-  expect(again.querySelector('[aria-label="Settings"]')).not.toBeNull();
+  await until(() => window.location.hash === '#settings', 'the Settings address');
+  await until(() => again.querySelector('.ib-spage[aria-label="Settings"]') !== null, 'the Settings page');
 });
 
 test.skipIf(!hasDom)("Settings' Match system goes back to following this computer", async () => {

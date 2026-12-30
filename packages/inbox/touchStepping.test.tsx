@@ -217,8 +217,9 @@ test.skipIf(!hasDom)('the bar is a touch tablet\'s only: beside the thread and i
   host?.remove();
 
   await render(plan, { on: 'mouse', full: false });
-  expect(bar()).not.toBeNull();
-  expect(bar()!.hasAttribute('data-touch-bar')).toBe(false);
+  expect(bar()).toBeNull();
+  expect(host!.querySelector('.ib-vhead [data-step-label]')).not.toBeNull();
+  expect(host!.querySelector('[data-touch-bar]')).toBeNull();
   expect(area().hasAttribute('data-file-swipe')).toBe(false);
   act(() => root?.unmount());
   host?.remove();

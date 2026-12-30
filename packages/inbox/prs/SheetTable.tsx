@@ -6,7 +6,7 @@
  * one. Narrow, Risk goes first, then Updated and Size (prs.css).
  */
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { inboxPullIsOpen, inboxPullLabel, type InboxPull, type InboxPullRiskJudgment, type InboxPullStack } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel, inboxPullSizeKnown, type InboxPull, type InboxPullRiskJudgment, type InboxPullStack } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Face, Named } from '../pulls/Face';
 import { RiskMark } from '../pulls/RiskMark';
@@ -154,9 +154,11 @@ export function SheetTable(props: {
           <span>{ageShort(pull.updated_at, now)}</span>
         </td>
         <td className="ib-prtb-size">
-          <span>
-            <span className="ib-prtb-add">+{pull.additions.toLocaleString()}</span> <span className="ib-prtb-del">−{pull.deletions.toLocaleString()}</span>
-          </span>
+          {inboxPullSizeKnown(pull) && (
+            <span>
+              <span className="ib-prtb-add">+{pull.additions.toLocaleString()}</span> <span className="ib-prtb-del">−{pull.deletions.toLocaleString()}</span>
+            </span>
+          )}
         </td>
       </tr>
     );

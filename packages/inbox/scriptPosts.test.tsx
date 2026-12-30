@@ -13,12 +13,18 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. The pure parts run without it.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxListSection, InboxMessageWire, InboxProject, InboxReplyDraftRow, InboxRowDelivery, InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_SCRIPT_SAVED_TEXT } from '@plannotator/core/inbox-delivery-line';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { authorName, isScriptAuthor, messageAuthorName, rowIsScript, rowRecipientName, threadAskerName } from './scriptAuthor';
 import { rowScriptOf, scriptTip } from './components/RowAgents';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 
@@ -176,7 +182,7 @@ async function draw(node: ReactNode) {
 const threadProps = { sent: null, onQuestions: () => {}, onChanged: async () => {}, onClose: () => {}, file: null, onOpenFile: () => {}, onOpenGuide: () => {} };
 
 describe('drawn', () => {
-  test.skipIf(!hasDom)("the list: a script's row draws the terminal, named Script; an agent's row and a routine's row beside it do not change", async () => {
+  for (const narrow of [false, true]) test.skipIf(!hasDom)(`${narrow ? 'beside a thread' : 'wide'}, ` + "the list: a script's row draws the terminal, named Script; an agent's row and a routine's row beside it do not change", async () => {
     const { InboxList } = await import('./components/InboxList');
     const { SidebarProvider } = await import('./shell/sidebar');
     const { resetScheduledForTests } = await import('./scheduled/store');
@@ -186,7 +192,7 @@ describe('drawn', () => {
     ] as InboxListSection[];
     const el = await draw(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} pinned={new Set()} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} pinned={new Set()} />
       </SidebarProvider>,
     );
     const rowEl = (id: string) => el.querySelector(`[data-thread-id="${id}"]`)!;
@@ -224,7 +230,7 @@ describe('drawn', () => {
     }
     const reply = el.querySelector('[data-message-article="msg_3"]')!;
     expect(reply.querySelector('.ib-to')!.textContent).toStartWith('to Script');
-    expect(el.textContent).toContain('Saved for Script. It sees it when it next reads this thread.');
+    expect(el.textContent).toContain(INBOX_SCRIPT_SAVED_TEXT);
     // One screen, one name: the reply box names the script too.
     const open = [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Reply')!;
     act(() => open.click());
@@ -332,6 +338,7 @@ describe('drawn', () => {
     const article = el.querySelector('[data-message-article="msg_1"]')!;
     expect(article.querySelector('.ib-fl-nm')!.textContent).toBe('An agent');
     expect(article.querySelector('[data-script-mark]')).toBeNull();
-    expect(article.querySelector('svg[data-icon="code"]')).not.toBeNull();
+    // Its one agent's mark is beside the title (thread/TitleFace.tsx), its message draws none of its own.
+    expect(el.querySelector('.ib-phead [data-title-face] svg[data-icon="code"]')).not.toBeNull();
   });
 });

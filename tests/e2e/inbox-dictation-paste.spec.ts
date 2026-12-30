@@ -304,7 +304,7 @@ test('compose: after focus moves to another control in the dialog', async () => 
   await dictate(page, 'An idea for later. ');
   await expectLanded(message, 'An idea for later.');
   // Focus moves to another of the dialog's controls (no agent is live here, so To is plain text).
-  await page.getByRole('dialog').getByRole('button', { name: 'Save draft' }).focus();
+  await page.getByRole('dialog').locator('[data-compose-send]').focus();
   await expect(message).not.toBeFocused();
   await dictate(page, 'With one more thought. ');
   await expectLanded(message, 'With one more thought.');
@@ -363,6 +363,8 @@ test('a full-screen file: its own comment box (portaled outside the file) takes 
     await dictate(p, 'Second thought. ');
     await expectLanded(comment, 'Second thought.');
     expect(await comment.inputValue()).toBe('First thought. Second thought. ');
+    // Given up: unsent words outlive the closed page, and would open over the file in the next one.
+    await comment.fill('');
   } finally {
     await p.close();
   }

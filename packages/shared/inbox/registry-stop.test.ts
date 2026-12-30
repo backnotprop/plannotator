@@ -184,6 +184,7 @@ describe("the process proof", () => {
       "/Users/a b/.local/bin/plannotator inbox",
       "/Users/a/.local/bin/plannotator inbox --no-open --tailscale",
       "plannotator inbox --no-open",
+      "/Users/a/.local/bin/plannotator inbox --no-open --no-connect",
       "/opt/bun run /work/apps/hook/server/index.ts inbox --no-open",
     ]) {
       expect(isInboxServerCommand(line)).toBe(true);

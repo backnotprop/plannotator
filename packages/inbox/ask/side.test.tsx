@@ -28,6 +28,7 @@
  */
 import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { act } from 'react';
+import { ANTIGRAVITY_MARK_DATA_URI } from '@plannotator/ui/components/icons/antigravityMark';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HostMark, hostHasMark } from '@plannotator/ui/components/inbox-thread/icons';
@@ -321,11 +322,11 @@ test.skipIf(!hasDom)("an Antigravity thread: Side is Antigravity's own mark, nam
   const mark = side()!.querySelector('.ib-mk')!;
   expect(mark.isEqualNode(markOf('antigravity'))).toBe(true);
   expect(mark.querySelector('[data-icon="code"]')).toBeNull();
-  expect(mark.querySelector('img')!.getAttribute('src')).toStartWith('data:image/svg+xml;base64,');
+  expect(mark.querySelector('img')!.getAttribute('src')).toBe(ANTIGRAVITY_MARK_DATA_URI);
 });
 
 for (const agent of [
-  { host: 'kiro', name: 'Kiro' },
+  { host: 'amp', name: 'Amp' },
   { host: 'some-new-agent', name: 'some-new-agent' },
   { host: null, name: 'An agent' },
 ]) {

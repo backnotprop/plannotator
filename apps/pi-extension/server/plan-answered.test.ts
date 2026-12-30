@@ -110,3 +110,20 @@ describe("pi plan /api/deny answersOnly", () => {
 		expect("answersOnly" in decision).toBe(false);
 	});
 });
+
+describe("a late decision on Pi", () => {
+	test("is told what settled the review, as the Bun server tells it", async () => {
+		const plan = `# Pi plan late decision test ${Math.random().toString(36).slice(2, 10)}\n\nStep one.\n`;
+		createdPlans.push(plan);
+		const server = await startPlanReviewServer({ plan, htmlContent: MINIMAL_HTML, origin: "pi" });
+		const post = (path: string, body: Record<string, unknown>) =>
+			fetch(`${server.url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ planSave: { enabled: false }, ...body }) });
+		try {
+			expect((await post("/api/approve", {})).status).toBe(200);
+			expect(await (await post("/api/deny", { feedback: "late" })).json()).toEqual({ ok: true, duplicate: true, decision: "approved" });
+			expect(await (await post("/api/approve", {})).json()).toEqual({ ok: true, duplicate: true, decision: "approved" });
+		} finally {
+			server.stop();
+		}
+	});
+});

@@ -390,8 +390,9 @@ test('shots: the two commands with their copy buttons, desktop light and dark, a
     const card = await openThread(page, npmThread);
     const buttons = card.locator('[data-action-why] button[title="Copy code"]');
     await expect(buttons).toHaveCount(2);
-    // Both buttons show without a hover on a phone.
-    for (const i of [0, 1]) expect(await buttons.nth(i).evaluate((b) => getComputedStyle(b).opacity)).toBe('1');
+    // Both buttons show without a hover on a phone. Copy is drawn again beside Run once the computer's Run state
+    // lands (ActionCommandRun), so the check reads the button on the page now, not one taken before that.
+    for (const i of [0, 1]) await expect(buttons.nth(i)).toHaveCSS('opacity', '1');
     await card.locator('[data-action-why] pre').first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(proofDir, 'phone-light.png') });

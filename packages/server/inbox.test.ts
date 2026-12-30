@@ -16,10 +16,11 @@ import { packApp } from "@plannotator/shared/packed-app";
 import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-diff-assets";
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_QUESTIONS_HELP } from "../../apps/hook/server/inbox-help-questions";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
-import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
+import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -220,8 +221,47 @@ describe("startup, registry and health", () => {
       expect(second.portChanged).toBe(true);
       const list = await (await fetch(`http://127.0.0.1:${second.port}/api/inbox/threads`)).json();
       expect(typeof list.notice).toBe("string");
+      second.stop();
+      servers.splice(servers.indexOf(second), 1);
     } finally {
       squatter.stop(true);
+    }
+    // One busy start never makes the stand-in port the lasting one: the next start goes back.
+    const third = await start(dataDir);
+    expect(third.port).toBe(port);
+  });
+
+  test("PLANNOTATOR_INBOX_PORT sets the port; busy at a start, the Inbox runs elsewhere once and comes back", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const fixed = probe.port as number;
+    probe.stop(true);
+    const saved = process.env.PLANNOTATOR_INBOX_PORT;
+    process.env.PLANNOTATOR_INBOX_PORT = String(fixed);
+    try {
+      const first = await start(dataDir);
+      expect(first.port).toBe(fixed);
+      first.stop();
+      servers.splice(servers.indexOf(first), 1);
+      const squatter = Bun.serve({ hostname: "127.0.0.1", port: fixed, fetch: () => new Response("not the inbox") });
+      try {
+        const second = await start(dataDir);
+        expect(second.port).not.toBe(fixed);
+        expect(readInboxRegistry(dataDir)!.home_port).toBe(fixed);
+        second.stop();
+        servers.splice(servers.indexOf(second), 1);
+        // Still busy at the next start: the same stand-in, so a bookmark made meanwhile keeps working.
+        const third = await start(dataDir);
+        expect(third.port).toBe(second.port);
+        third.stop();
+        servers.splice(servers.indexOf(third), 1);
+      } finally {
+        squatter.stop(true);
+      }
+      expect((await start(dataDir)).port).toBe(fixed);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_INBOX_PORT;
+      else process.env.PLANNOTATOR_INBOX_PORT = saved;
     }
   });
 
@@ -440,7 +480,7 @@ describe("security refusals, by real requests", () => {
 
 describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", () => {
   test("its example reads as a stopped question that holds up two pieces of work", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain(INBOX_STOP_EXAMPLE);
+    expect(INBOX_QUESTIONS_HELP).toContain(INBOX_STOP_EXAMPLE);
     const [question, ...rest] = parseInboxQuestionBlocks(INBOX_STOP_EXAMPLE);
     expect(rest).toEqual([]);
     expect(question!.prompt).toBe("Which database password should I use for staging?");
@@ -450,9 +490,9 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never write `Stopped: no`");
+    expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
-      expect(SEND_BODY_DESCRIPTION).toContain(`\`${value}\``);
+      expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
       const [question] = parseInboxQuestionBlocks(`:::question\nWhich one?\n\nStopped: ${value}\nHolds up: ${value}\n\n- [ ] A\n- [ ] B\n:::`);
       expect(question!.stopped).toBeNull();
       expect(question!.holds_up).toEqual([]);
@@ -464,9 +504,19 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
   test("send_message with question blocks, pick, Send, read_thread returns the answer", async () => {
     const root = tempRoot();
     const project = gitProject(root);
-    // The default tool list: the switches decided here, never by a config.json an earlier file in this process left on.
-    const server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
-    const client = await mcpClient(server);
+    // The default tool list and words: no switch and none of the person's rules from a config.json an earlier file in
+    // this process left on (the server reads the rules through the env as a client connects).
+    const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "settings");
+    let server: InboxServer;
+    let client: Awaited<ReturnType<typeof mcpClient>>;
+    try {
+      server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
+      client = await mcpClient(server);
+    } finally {
+      if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    }
 
     expect(client.getInstructions()).toBe(INBOX_MCP_INSTRUCTIONS);
     expect(INBOX_MCP_INSTRUCTIONS.length).toBeLessThan(2048);
@@ -495,17 +545,18 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     }
     // The Inbox-only `Stopped:` / `Holds up:` lines ride send_message's `body`
     // field (a field description reaches the model whole).
-    const bodySchema = (tools.tools.find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
+    // (The person's writing style, on by default, rides there too: taken out, the field is the off words.)
+    const bodySchema = (inboxToolsWithoutStyle(parseInboxToolList(tools)).find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
     expect(bodySchema.description).toBe(SEND_BODY_DESCRIPTION);
     // The `plannotator_inbox` tool words `body` shortly (Pi and OpenCode send it with every request): a
     // question block the store reads, the Inbox-only lines, and `plannotator inbox --help` for the rest.
-    const agentTool = inboxAgentTool(parseInboxToolList({ tools: tools.tools }))!;
+    const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
-    for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);
+    for (const part of [":::question-multi", ":::question-text", "`Stopped: <", "`Holds up: <", "`Shows: ![", "Recommended:", "`Decided: <"]) expect(agentBody).toContain(part);
     const [example] = parseInboxQuestionBlocks(agentBody);
-    expect(example).toMatchObject({ stopped: null, holds_up: ["sync release"] });
-    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true, false]);
+    expect(example).toMatchObject({ stopped: null, holds_up: [] });
+    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true]);
     expect(agentTool.description).toContain("plannotator inbox --help");
     expect(agentTool.description.length).toBeLessThan(2048);
     // Where a ref links (a bare #104 meant for another repo once linked into the thread's project):
@@ -613,10 +664,7 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     );
     expect(others.threads).toHaveLength(0);
 
-    const resolved = structured<{ thread: { resolved_at: string | null } }>(
-      await client.callTool({ name: "resolve_message", arguments: { message_id: sendJson.reply.id } }),
-    );
-    expect(resolved.thread.resolved_at).not.toBeNull();
+    expect((await post(server, `/api/inbox/messages/${sent.message_id}/resolve`, { resolved: true })).status).toBe(200);
     const closed = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.thread_id}`)).json();
     expect(closed.thread.messages[0].questions.map((q: InboxQuestion) => q.state)).toEqual(["closed", "closed"]);
     const late = await post(server, `/api/inbox/messages/${sent.message_id}/reply`, { idempotency_key: "late", words: "one more" });
@@ -735,9 +783,9 @@ describe("the window's routes: settings, restart, favicon", () => {
         await client.callTool({ name: "send_message", arguments: { body: QUESTION_MESSAGE, project_path: gitProject(root) } }),
       );
       // The window's settings read (`?store=0`) never walks the store: the sizes are Settings → Storage's own read.
-      const walk = server.store.diskUsage.bind(server.store);
+      const walk = server.store.diskUsageInTurns.bind(server.store);
       let walks = 0;
-      server.store.diskUsage = () => {
+      server.store.diskUsageInTurns = () => {
         walks += 1;
         return walk();
       };
@@ -749,14 +797,14 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(settings.mcp_url).toBe(`http://127.0.0.1:${server.port}/mcp`);
       expect(settings.port).toBe(server.port);
       // Nothing set: the defaults, on for the Claude Code mod, off on Pi, OpenCode and DeepSeek Harness.
-      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false }, env: null });
+      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false }, env: null });
 
       const storage = await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings/storage`);
       expect(storage.status).toBe(200);
       const store = await storage.json();
       expect(walks).toBe(1);
       // The same numbers the settings read carried before: the store's own count, unchanged.
-      expect(store).toEqual(JSON.parse(JSON.stringify(walk())));
+      expect(store).toEqual(JSON.parse(JSON.stringify(await walk())));
       expect(store.dir).toBe(settings.store_dir);
       // A page older than the storage read asks without the marker and reads `settings.store`: it still gets it whole,
       // never an empty stand-in (without it that page's Settings throws and the whole window goes blank).
@@ -816,7 +864,7 @@ describe("the window's routes: settings, restart, favicon", () => {
 
       const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { pi: true } });
       expect(saved.status).toBe(200);
-      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false });
+      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false });
       await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { "claude-code": false } });
       // Each host keeps its own choice; an unset host keeps its default.
       expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxTool).toEqual({ pi: true, "claude-code": false });
@@ -998,58 +1046,32 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
-  test("the favicon saves into config.json `favicon`, glass unless chosen, and /favicon.png answers with it", async () => {
+  test("one favicon for everybody: an older window's favicon pick is taken and ignored, and an old saved pick changes nothing", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");
     const previous = process.env.PLANNOTATOR_DATA_DIR;
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     try {
       mkdirSync(dataDir, { recursive: true });
+      // A pick an older release saved.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ favicon: "totman" }));
       const server = await start(dataDir);
       const base = `http://127.0.0.1:${server.port}`;
-      const read = async () => (await (await fetch(`${base}/api/inbox/settings`)).json()).favicon;
-      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { favicon?: unknown; theme?: unknown };
-      const icon = async () => new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer());
-      expect(await read()).toBe("glass");
-      expect(await icon()).toEqual(FAVICON_PNG_BYTES);
-      // "classic" was the P icon until it was removed after 0.28.57: no longer a choice.
-      for (const bad of ["face", "Glass", "classic", "", null, 1, { style: "glass" }]) {
-        const refused = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: bad });
-        expect(refused.status).toBe(422);
-        expect((await refused.json()).code).toBe("validation_error");
-      }
-      // A refused part saves nothing, the valid parts beside it included.
-      const mixed = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" }, favicon: "navy" });
-      expect(mixed.status).toBe(422);
-      expect(existsSync(join(dataDir, "config.json")) ? onDisk().theme : undefined).toBeUndefined();
-
-      for (const [style, bytes] of [
-        ["totman", FACE_FAVICON_PNG_BYTES],
-        ["yellow", YELLOW_FAVICON_PNG_BYTES],
-        ["glass", FAVICON_PNG_BYTES],
-      ] as const) {
-        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: style });
+      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { favicon?: unknown };
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.ico`)).arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
+      expect("favicon" in (await (await fetch(`${base}/api/inbox/settings`)).json())).toBe(false);
+      // A window still open from an older release saves its Favicon row: not an error, and nothing is written.
+      for (const old of ["yellow", "classic"]) {
+        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: old });
         expect(saved.status).toBe(200);
-        expect((await saved.json()).favicon).toBe(style);
-        expect(onDisk().favicon).toBe(style);
-        expect(await read()).toBe(style);
-        expect(await icon()).toEqual(bytes);
+        expect("favicon" in (await saved.json())).toBe(false);
       }
-      // A choice made in plan review (config.json written by POST /api/config) is what the Inbox reads.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...onDisk(), favicon: "totman" }));
-      expect(await read()).toBe("totman");
-      // The installed app's manifest and touch icon follow the same choice (inbox-app-icons.ts).
-      const manifest = await fetch(`${base}/manifest.webmanifest`);
-      expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
-      const [face] = (await manifest.json()).icons as { src: string }[];
-      expect(face.src).toBe("/app-icon/face-256.png");
-      const touch = new Uint8Array(await (await fetch(`${base}/apple-touch-icon.png`)).arrayBuffer());
-      expect(touch).toEqual(new Uint8Array(await (await fetch(`${base}${face.src}`)).arrayBuffer()));
-      // A config.json that still says "classic" (0.28.57's P): read as unset, Glass, and the file is left as it is.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...onDisk(), favicon: "classic" }));
-      expect(await read()).toBe("glass");
-      expect(await icon()).toEqual(FAVICON_PNG_BYTES);
-      expect(onDisk().favicon).toBe("classic");
+      expect(onDisk().favicon).toBe("totman");
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+      // The installed app keeps the Glass icons, whatever was picked before.
+      const [first] = (await (await fetch(`${base}/manifest.webmanifest`)).json()).icons as { src: string }[];
+      expect(first.src).toBe("/app-icon/glass-192.png");
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1093,7 +1115,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(saved.status).toBe(200);
       expect(await saved.json()).toMatchObject({ rows: ["compact", "previewTwo"], rows_rev: 1 });
       // With it: the look from before (never saved reads as the defaults) and who saved (no one: the window), for Undo.
-      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "previewTwo"], inboxRowsRev: 1, inboxRowsDefaults: 2, inboxRowsPrev: ["smallNames"], inboxRowsBy: null });
+      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "previewTwo"], inboxRowsRev: 1, inboxRowsDefaults: 3, inboxRowsPrev: ["smallNames", "titleFirst", "projectPicture"], inboxRowsBy: null });
       expect(await settings()).toMatchObject({ rows: ["compact", "previewTwo"], rows_rev: 1 });
 
       const deadline = Date.now() + 1500;
@@ -1103,7 +1125,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       }
       controller.abort();
       // With the look from before and who saved (the window: no one), for "<agent> changed" and Undo.
-      expect(text).toContain(`event: rows\ndata: ${JSON.stringify({ rows: ["compact", "previewTwo"], rev: 1, prev: ["smallNames"], by: null })}`);
+      expect(text).toContain(`event: rows\ndata: ${JSON.stringify({ rows: ["compact", "previewTwo"], rev: 1, prev: ["smallNames", "titleFirst", "projectPicture"], by: null })}`);
 
       // All off is a saved look (not "never saved"): an empty list, so no window adopts old cookies again.
       const none = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: [] });
@@ -1118,19 +1140,41 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(await settings()).toMatchObject({ rows: ["smallNames", "unreadDot"], rows_rev: 7 });
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: ["sparkles"], inboxRowsDefaults: 2 }));
       expect(await settings()).toMatchObject({ rows: [], rows_rev: 0 });
-      // Smaller thread names became a default (2026-11-05). A look saved before that (no `inboxRowsDefaults`) that is
-      // the old defaults, every option off, was never a choice: it reads as today's defaults. Any other old look is the
-      // person's, kept as it is (smaller names off). One saved since then is read as saved, every option off included.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 3 }));
-      expect(await settings()).toMatchObject({ rows: ["smallNames"], rows_rev: 3 });
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: ["compact"], inboxRowsRev: 3 }));
-      expect(await settings()).toMatchObject({ rows: ["compact"], rows_rev: 3 });
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 3, inboxRowsDefaults: 2 }));
-      expect(await settings()).toMatchObject({ rows: [], rows_rev: 3 });
       // The next save counts on from the file's.
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 7 }));
       const after = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: ["highlight"] });
       expect(await after.json()).toMatchObject({ rows: ["highlight"], rows_rev: 8 });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("a look that is exactly the default of its time moves to today's list once; a changed look, or Balanced pressed since, never does", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      const server = await start(dataDir);
+      const config = join(dataDir, "config.json");
+      const rows = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()) as { rows: string[] | null }).rows;
+      const kept = async (inboxRows: string[], inboxRowsDefaults?: number) => {
+        writeFileSync(config, JSON.stringify({ inboxRows, inboxRowsRev: 3, inboxRowsDefaults }));
+        return rows();
+      };
+      const today = ["smallNames", "titleFirst", "projectPicture"];
+      expect(await kept([])).toEqual(today);
+      expect(await kept(["smallNames"], 2)).toEqual(today);
+      // Not the default of its time: the person's.
+      expect(await kept([], 2)).toEqual([]);
+      expect(await kept(["smallNames"])).toEqual(["smallNames"]);
+      expect(await kept(["compact", "smallNames"], 2)).toEqual(["compact", "smallNames"]);
+      // Moved, then Balanced (an older window sends the same body): kept, whoever reads it next.
+      await kept(["smallNames"], 2);
+      await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: ["smallNames"] });
+      expect(await rows()).toEqual(["smallNames"]);
+      expect(JSON.parse(readFileSync(config, "utf8"))).toMatchObject({ inboxRows: ["smallNames"], inboxRowsRev: 4, inboxRowsDefaults: 3, inboxRowsPrev: today });
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1172,7 +1216,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       // An agent's command: who made it rides with the save, to the file, the answer and every window.
       const by = { host: "claude-code", session: "ses_rows" };
       expect((await save({ rows: ["compact", "smallNames"], rows_by: by })).body).toMatchObject({ rows: ["compact", "smallNames"], rows_rev: 5, rows_prev: ["smallNames", "roomy"], rows_by: by });
-      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "smallNames"], inboxRowsRev: 5, inboxRowsDefaults: 2, inboxRowsPrev: ["smallNames", "roomy"], inboxRowsBy: by });
+      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "smallNames"], inboxRowsRev: 5, inboxRowsDefaults: 3, inboxRowsPrev: ["smallNames", "roomy"], inboxRowsBy: by });
       expect(await heard(5)).toEqual({ rows: ["compact", "smallNames"], rev: 5, prev: ["smallNames", "roomy"], by });
 
       // Undo is one save of the look from before, by whoever asked (here the window: no one); undo again is a redo.
@@ -1546,14 +1590,14 @@ describe("the window's routes: settings, restart, favicon", () => {
   test("the favicon is served for the window's link", async () => {
     const dataDir = join(tempRoot(), "data");
     const previous = process.env.PLANNOTATOR_DATA_DIR;
-    // The favicon style is read from config.json: the temp one, never the real one.
+    // A temp data dir, never the real one.
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     try {
       const server = await start(dataDir);
       const icon = await fetch(`http://127.0.0.1:${server.port}/favicon.png`);
       expect(icon.status).toBe(200);
       expect(icon.headers.get("content-type")).toMatch(/^image\//);
-      // The window links /favicon.ico: Glass's .ico, so the tab shows the hand-pixelled 16 or 32.
+      // The window links /favicon.ico: the multi-size .ico, so the tab takes its 16 or 32 frame.
       const ico = await fetch(`http://127.0.0.1:${server.port}/favicon.ico`);
       expect(ico.status).toBe(200);
       expect(ico.headers.get("content-type")).toBe("image/x-icon");

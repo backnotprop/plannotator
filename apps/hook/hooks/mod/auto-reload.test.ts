@@ -198,6 +198,21 @@ describe('when Plannotator reloads itself', () => {
     expect(state.runs).toBe(AUTO_RELOAD_MAX_REFUSALS)
   })
 
+  test('a session nobody writes to after a refusal still runs for the next version', async () => {
+    const { d, state, record } = deps()
+    state.runError = new Error('$.command.run is not available in this mode: no session is bound in this process')
+    const reload = new AutoReload(d)
+    reload.setOffer({ installed: '0.28.51' })
+    await reload.tick()
+    state.runError = null
+    await reload.tick()
+    expect(state.runs).toBe(1)
+    reload.setOffer({ installed: '0.28.52' })
+    await reload.tick()
+    expect(state.runs).toBe(2)
+    expect(record()).toMatchObject({ version: '0.28.52', outcome: 'pending' })
+  })
+
   test('nothing runs without a way to read the box or run the command', async () => {
     const { d, state } = deps()
     for (const reload of [new AutoReload({ ...d, promptText: undefined }), new AutoReload({ ...d, run: undefined })]) {

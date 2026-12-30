@@ -5,11 +5,14 @@ import { CodeAnnotation, type CodeAnnotationScope, type EditorAnnotation, type A
 import { Button } from '@plannotator/ui/components/ui/button';
 import { DecisionNoteField } from '@plannotator/ui/components/DecisionControl';
 import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopover';
+import { ClampedCommentBody } from './ClampedCommentBody';
 import { CommentMeta } from './CommentMeta';
 import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotationCard';
 import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
 import { HighlightedCode } from './HighlightedCode';
+import { SuggestionDiff } from './SuggestionDiff';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { FileNameChip } from './FileNameChip';
@@ -127,9 +130,11 @@ interface ReviewSidebarProps {
 }
 
 const SuggestionPreview: React.FC<{ code: string; originalCode?: string; language?: string }> = ({ code, originalCode, language }) => {
+  // An emptied suggestion over its lines is a removal (#4797).
+  const isRemoval = suggestsRemoval({ suggestedCode: code, originalCode });
   const diffStats = originalCode ? {
     removed: originalCode.split('\n').length,
-    added: code.split('\n').length,
+    added: isRemoval ? 0 : code.split('\n').length,
   } : null;
 
   return (
@@ -141,13 +146,14 @@ const SuggestionPreview: React.FC<{ code: string; originalCode?: string; languag
         Suggestion
         {diffStats && (
           <span className="ml-auto text-xs font-mono">
-            <span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>
-            {' '}
+            {diffStats.added > 0 && <><span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>{' '}</>}
             <span style={{ color: 'var(--destructive)' }}>-{diffStats.removed}</span>
           </span>
         )}
       </div>
-      <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>
+      {isRemoval
+        ? <SuggestionDiff original={originalCode!} suggested="" />
+        : <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>}
     </div>
   );
 };
@@ -533,13 +539,13 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             </div>
           </div>
         ) : annotation.text && (
-          <div className="text-xs text-foreground/80 line-clamp-2 review-comment-markdown">
+          <ClampedCommentBody lines={2} className="text-xs text-foreground/80 review-comment-markdown">
             {renderInlineMarkdown(annotation.text)}
-          </div>
+          </ClampedCommentBody>
         )}
-        {annotation.suggestedCode && !isGeneralScope && (
+        {hasSuggestion(annotation) && !isGeneralScope && (
           <div className="mt-1.5">
-            <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
+            <SuggestionPreview code={annotation.suggestedCode ?? ''}originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>
         )}
         {editingOutdated?.id !== annotation.id && (
@@ -603,9 +609,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           </div>
         )}
         {note && (
-          <div className="text-xs text-foreground/80 line-clamp-2 review-comment-markdown">
+          <ClampedCommentBody lines={2} className="text-xs text-foreground/80 review-comment-markdown">
             {renderInlineMarkdown(note)}
-          </div>
+          </ClampedCommentBody>
         )}
         <CommentActions copyText={note || undefined} onDelete={onDelete} selected={isSelected} />
       </div>

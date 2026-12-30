@@ -4,6 +4,7 @@ export interface InboxAskChat {
   subject: string | null;
   project: string;
   host: string | null;
+  session?: string;
   /** When anything last happened in the chat. */
   at: string;
   unread: boolean;

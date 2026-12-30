@@ -1,3 +1,4 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import {
   callTreeAt,
   findCallTreeRoot,
@@ -27,7 +28,8 @@ export function listPatchHunks(file: { path: string; oldPath?: string; patch: st
   let newLine = 0;
   let lastContextNew: number | null = null;
   let seenChange = false;
-  for (const line of file.patch.split('\n')) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const line of withBlankContextPrefixes(file.patch).split('\n')) {
     const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (header) {
       const oldStart = Number(header[1]);

@@ -55,7 +55,7 @@ import {
 } from './utils/pendingExternalTab';
 import { PRPlatformIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { RepoIcon } from '@plannotator/ui/components/RepoIcon';
-import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink } from '@plannotator/shared/pr-types';
+import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink, readPRNoteLists } from '@plannotator/shared/pr-types';
 import type { CallFlowAdvert, CallFlowNode } from '@plannotator/shared/call-flow-types';
 import { configStore, useConfigValue, setReviewPanelView } from '@plannotator/ui/config';
 import { repoLabel } from '@plannotator/ui/utils/repoLabel';
@@ -194,6 +194,7 @@ import { PRSelector } from './components/PRSelector';
 import { PRSwitchOverlay } from './components/PRSwitchOverlay';
 import { usePRStack } from './hooks/usePRStack';
 import { useDiffFreshness } from './hooks/useDiffFreshness';
+import { useReviewContextNotes } from './hooks/useReviewContextNotes';
 import { useTreeScope } from './hooks/useTreeScope';
 import { compileReviewFileFilter } from '@plannotator/shared/review-file-filter';
 import { useRepoFiles } from './hooks/useRepoFiles';
@@ -279,7 +280,7 @@ import { CommitsPanel } from './components/CommitsPanel';
 import { useCommitsView } from './hooks/useCommitsView';
 import { shouldRepairPanelPair } from './utils/panelPairRepair';
 import { resolvePanelView } from './utils/resolvePanelView';
-import { isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
+import { commitRangeFromMode, commitRangeLine, isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
 import { needsGuideHint, markGuideHintSeen } from './utils/guideIntro';
 import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { ExternalLineAnnotationComposer } from './components/ExternalLineAnnotationComposer';
@@ -305,6 +306,7 @@ import {
   type ReviewRecoveryStorage,
 } from './utils/reviewSubmissionRecovery';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 
 declare const __APP_VERSION__: string;
 
@@ -313,7 +315,10 @@ declare const __APP_VERSION__: string;
 // iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// Copying selected text plays a light across its highlight once (utils/copyShimmer),
+// unless Settings → General → Copy shimmer is off.
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true, copyShimmer: true });
+followCopyShimmerSetting();
 
 function getReviewRecoveryStorage(): ReviewRecoveryStorage | null {
   try {
@@ -1087,10 +1092,13 @@ const ReviewApp: React.FC = () => {
     handleLoadFullDiff,
     handlePRSwitch,
   } = usePRStack(prStackCallbacksRef);
-  const [reviewDestination, setReviewDestination] = useState<'agent' | 'platform'>(() => {
+  const [chosenDestination, setReviewDestination] = useState<'agent' | 'platform'>(() => {
     const stored = storage.getItem('plannotator-review-dest');
     return stored === 'agent' ? 'agent' : 'platform'; // 'github' (legacy) → 'platform'
   });
+  // `review --agent-only`: the saved choice is neither used nor changed.
+  const [agentOnly, setAgentOnly] = useState(false);
+  const reviewDestination = agentOnly ? 'agent' : chosenDestination;
   const [showDestinationMenu, setShowDestinationMenu] = useState(false);
   // One-time spotlight pointing first-time PR reviewers at the destination
   // switcher. Renders only after the first-run dialog chain has fully cleared.
@@ -1502,18 +1510,26 @@ const ReviewApp: React.FC = () => {
     } : undefined,
   });
 
-  // Merge local + SSE annotations, deduping draft-restored externals against
-  // live SSE versions. Prefer the SSE version when both exist (same source,
-  // type, and originalText). This avoids the timing issues of an effect-based
-  // cleanup — draft-restored externals persist until SSE actually re-delivers them.
+  // Without a server draft target, keep context scoped to this view for the
+  // lifetime of the review. A refresh changes the snapshot used to check anchors.
+  const sessionContextTarget = diffData ? JSON.stringify(['session', diffType, selectedBase]) : undefined;
+  const { contextNotes, draftContextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
+    externalAnnotations,
+    target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? sessionContextTarget,
+    prUrl: prMetadata?.url,
+    prDiffScope,
+    snapshotId,
+    files,
+  });
+
+  // Prefer live feedback annotations over copies restored from a draft.
   const sessionAnnotations = useMemo(() => {
-    if (externalAnnotations.length === 0) return annotations;
+    const externalFeedback = externalAnnotations.filter(a => !isContextAnnotation(a));
+    if (externalFeedback.length === 0 && contextNotes.length === 0) return annotations;
 
     const local = annotations.filter(a => {
       if (!a.source) return true;
-      // A context note (#2588) is never a live copy of a restored comment.
-      return !externalAnnotations.some(ext =>
-        !isContextAnnotation(ext) &&
+      return !externalFeedback.some(ext =>
         ext.source === a.source &&
         ext.type === a.type &&
         ext.filePath === a.filePath &&
@@ -1523,11 +1539,10 @@ const ReviewApp: React.FC = () => {
       );
     });
 
-    return [...local, ...externalAnnotations];
-  }, [annotations, externalAnnotations]);
+    return [...local, ...externalFeedback, ...contextNotes];
+  }, [annotations, externalAnnotations, contextNotes]);
   // The reviewer's own review: an outside tool's context notes (#2588) are
-  // drawn on the diff but are not the reviewer's comments, so the sidebar, the
-  // counts, the draft, the feedback and Post never see them.
+  // drawn on the diff and saved separately from the reviewer's comments.
   const allAnnotations = useMemo(
     () => (sessionAnnotations.some(isContextAnnotation) ? sessionAnnotations.filter(a => !isContextAnnotation(a)) : sessionAnnotations),
     [sessionAnnotations],
@@ -1546,6 +1561,8 @@ const ReviewApp: React.FC = () => {
   const { draftBanner, draftTargetChanged, restoreDraft, getDraftGeneration, dismissDraft, adoptDraftTarget, flushBeforeSwitch: flushDraftBeforeSwitch } = useCodeAnnotationDraft({
     transport: localDraftTransport,
     annotations: allAnnotations,
+    contextNotes: draftContextNotes,
+    onRestoreContextNotes: restoreContextNotes,
     descriptionAnnotations,
     commentAnnotations,
     viewedFiles,
@@ -1580,7 +1597,7 @@ const ReviewApp: React.FC = () => {
     if (items.descriptionAnnotations.length > 0) setDescriptionAnnotations((prev) => [...prev, ...items.descriptionAnnotations]);
     if (items.commentAnnotations.length > 0) setCommentAnnotations((prev) => [...prev, ...items.commentAnnotations]);
     const count = merged.length + items.descriptionAnnotations.length + items.commentAnnotations.length;
-    toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
+    if (count > 0) toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
   };
 
   const handleRestoreDraft = useCallback(() => {
@@ -1647,11 +1664,15 @@ const ReviewApp: React.FC = () => {
   const [aiAvailable, setAiAvailable] = useState(false);
   const [aiProviders, setAiProviders] = useState<Array<{ id: string; name: string; capabilities: Record<string, boolean>; models?: Array<{ id: string; label: string; default?: boolean }> }>>([]);
   const [aiDefaultProvider, setAiDefaultProvider] = useState<string | null>(null);
-  const { aiConfig, applyConfigChange } = useAIProviderConfig({
+  const aiChatKey = isLoading ? null : aiChatStorageKey(currentServerSession(), 'review');
+  const { aiConfig, applyConfigChange, providerPicked: aiProviderPicked } = useAIProviderConfig({
     providers: aiProviders,
     defaultProvider: aiDefaultProvider,
     available: aiAvailable,
     origin,
+    // "Ask this session" or a separate provider is picked per review (#4693):
+    // kept across a reload of this review, never saved as the default.
+    pagePickKey: aiChatKey ? `${aiChatKey}:provider` : null,
   });
   // Explicit provider activation: runs deferred (Codex) model discovery on a
   // user gesture and merges the refreshed metadata, so the model picker and
@@ -1679,7 +1700,7 @@ const ReviewApp: React.FC = () => {
   }, [guideOpen, guideHintActive]);
   const agentTool = useAgentToolSetting();
   const aiChat = useAIChat({
-    storageKey: isLoading ? null : aiChatStorageKey(currentServerSession(), 'review'),
+    storageKey: aiChatKey,
     patch: diffData?.rawPatch ?? '',
     diffType,
     base: committedBase,
@@ -1830,23 +1851,24 @@ const ReviewApp: React.FC = () => {
     return () => { cancelled = true; };
   }, [aiUIEnabled]);
 
+  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   // Provider/model/effort selection logic lives in the shared hook above; the
   // app only composes the session reset (the hook can't own it — see the cycle
   // note in useAIProviderConfig).
   const handleAIConfigChange = useCallback((config: { providerId?: string | null; model?: string | null; reasoningEffort?: string | null }) => {
     // Switching the picker to a provider is an explicit gesture — activate it
     // so its deferred model discovery (Codex) refreshes the advertised list.
-    if (config.providerId) activateAIProvider(config.providerId);
-    applyConfigChange(config);
+    if (config.providerId) activateAIProvider(config.providerId, { picked: true });
+    // With "Ask this session" offered, choosing between it and a separate
+    // provider holds for this review only: the next review starts on the
+    // session again, and the saved default provider is left alone.
+    applyConfigChange(config, hasSessionBridge && config.providerId ? { persist: false } : undefined);
     resetAISession();
-  }, [activateAIProvider, applyConfigChange, resetAISession]);
+  }, [activateAIProvider, applyConfigChange, resetAISession, hasSessionBridge]);
 
-  // "Ask this session": the busy choice re-asks with a busy policy. There is
-  // no fallback to another provider: a server with a bridge offers nothing
-  // else. Only wired when the server offers a bridge, so other hosts render as
-  // before.
+  // "Ask this session": the busy choice re-asks with a busy policy. Only
+  // wired when the server offers a bridge, so other hosts render as before.
   const retryAI = aiChat.retry;
-  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   const handleSessionAskAction = useCallback((questionId: string, action: SessionAskAction) => {
     void retryAI(questionId, { busyPolicy: action });
   }, [retryAI]);
@@ -1856,8 +1878,10 @@ const ReviewApp: React.FC = () => {
   const aiSurfaceOpen = reviewSidebar.isOpen && reviewSidebar.activeTab === 'ai';
   useEffect(() => {
     if (!aiAvailable || !aiSurfaceOpen) return;
-    activateAIProvider(aiConfig.providerId);
-  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, activateAIProvider]);
+    // A provider the person picked for this review, restored after a reload,
+    // is their pick, so its model list loads as it did when they picked it.
+    activateAIProvider(aiConfig.providerId, aiProviderPicked ? { picked: true } : undefined);
+  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, aiProviderPicked, activateAIProvider]);
 
   // File-aware Ask AI: the all-files surface resolves the owning file itself
   // (its toolbar selection lives in a file the single-file panel may never
@@ -2074,6 +2098,11 @@ const ReviewApp: React.FC = () => {
       const commitIdx = rest.lastIndexOf(':commit:');
       if (commitIdx !== -1 && /^commit:[0-9a-f]{4,64}$/i.test(rest.slice(commitIdx + 1))) {
         return { activeWorktreePath: rest.slice(0, commitIdx), activeDiffBase: rest.slice(commitIdx + 1) };
+      }
+      // `worktree:<path>:commits:<oldest>..<newest>`, split the same way.
+      const rangeIdx = rest.lastIndexOf(':commits:');
+      if (rangeIdx !== -1 && /^commits:[0-9a-f]{4,64}\.\.[0-9a-f]{4,64}$/i.test(rest.slice(rangeIdx + 1))) {
+        return { activeWorktreePath: rest.slice(0, rangeIdx), activeDiffBase: rest.slice(rangeIdx + 1) };
       }
       const lastColon = rest.lastIndexOf(':');
       if (lastColon !== -1) {
@@ -2676,7 +2705,10 @@ const ReviewApp: React.FC = () => {
     });
   }, [dockApi, prMetadata]);
 
-  const [prArtifactFocus, setPRArtifactFocus] = useState<{ id: string; seq: number } | null>(null);
+  const [prArtifactFocus, setPRArtifactFocus] = useState<{ id: string; seq: number; comment?: boolean } | null>(null);
+  const playPickedComment = useCallback((artifact: ArtifactAnnotationMeta) => {
+    if (artifact.anchor.kind === 'video') setPRArtifactFocus((prev) => ({ id: artifact.artifactId, seq: (prev?.seq ?? 0) + 1, comment: true }));
+  }, []);
   const openPRArtifact = useCallback((artifactId: string) => {
     // A selected note on another artifact would pull the panel back to it.
     const description = descriptionAnnotationsRef.current.find((a) => a.id === selectedDescriptionAnnotationIdRef.current);
@@ -3059,6 +3091,7 @@ const ReviewApp: React.FC = () => {
         prPatchIncomplete?: boolean;
         prPatchUpgradeAvailable?: boolean;
         platformUser?: string;
+        agentOnly?: boolean;
         viewedFiles?: string[];
         error?: string;
         isWSL?: boolean;
@@ -3093,7 +3126,7 @@ const ReviewApp: React.FC = () => {
         agentTool.adopt(data.serverConfig);
         setAutoUpdateActive(data.autoUpdateActive === true);
         setAutoUpdateNotice(parseAutoUpdateNotice(data.autoUpdateNotice));
-        setUpdateAdvert(parseUpdateAdvert(data.updateAvailable));
+        setUpdateAdvert(parseUpdateAdvert(data.updateAvailable, data.serverConfig?.managedOffline === true));
         setUpdateCheckFailing(parseUpdateCheckFailing(data.updateCheckFailing));
         updateCheckSetting.adopt(data.serverConfig as Record<string, unknown> | undefined);
         cookieHostSetting.adopt(data.serverConfig as Record<string, unknown> | undefined);
@@ -3164,6 +3197,7 @@ const ReviewApp: React.FC = () => {
           }),
         });
         if (data.platformUser) setPlatformUser(data.platformUser);
+        if (data.agentOnly) setAgentOnly(true);
         // Initialize viewed files from GitHub's state (set before draft restore so draft takes precedence)
         if (data.viewedFiles && data.viewedFiles.length > 0) {
           setViewedFiles(new Set(data.viewedFiles));
@@ -3539,6 +3573,10 @@ const ReviewApp: React.FC = () => {
       updateExternalAnnotation(id, updates);
       return;
     }
+    if (ann && isContextAnnotation(ann)) {
+      editRestoredContextNote(id, updates);
+      return;
+    }
     const before = annotationsRef.current.find((annotation) => annotation.id === id);
     if (!before) return;
     const after = { ...before, ...updates };
@@ -3552,7 +3590,7 @@ const ReviewApp: React.FC = () => {
         afterSelection: selectedAnnotationIdRef.current,
       });
     }
-  }, [updateExternalAnnotation, externalAnnotations, reviewHistory]);
+  }, [updateExternalAnnotation, externalAnnotations, editRestoredContextNote, reviewHistory]);
 
   // selectedAnnotationId is cleared via a functional update (not a captured
   // value): this handler is captured by Pierre slot portals (inline annotation
@@ -3562,8 +3600,10 @@ const ReviewApp: React.FC = () => {
   const handleDeleteAnnotation = useCallback((id: string) => {
     const ann = allAnnotationsRef.current.find(a => a.id === id);
     if (ann?.source) reviewHistory.clear();
-    if (ann?.source && externalAnnotations.some(e => e.id === id)) {
-      deleteExternalAnnotation(id);
+    const liveExternal = ann?.source && externalAnnotations.some(e => e.id === id);
+    if (liveExternal || (ann && isContextAnnotation(ann))) {
+      if (liveExternal) deleteExternalAnnotation(id);
+      else deleteRestoredContextNote(id);
       if (selectedAnnotationIdRef.current === id) {
         selectedAnnotationIdRef.current = null;
         setSelectedAnnotationId(null);
@@ -3587,8 +3627,8 @@ const ReviewApp: React.FC = () => {
         afterSelection,
       });
     }
-  }, [deleteExternalAnnotation, externalAnnotations, reviewHistory]);
-  const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, prContext, fetchPRContext]);
+  }, [deleteExternalAnnotation, externalAnnotations, deleteRestoredContextNote, reviewHistory]);
+  const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, canPost: !agentOnly, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, agentOnly, prContext, fetchPRContext]);
   const revealLiveLines = useCallback((filePath: string, start: number, end: number, side: 'old' | 'new') => {
     handleScrollToAILines(filePath, start, end, side);
     window.setTimeout(() => setPendingSelection((current) => (current && current.start === start && current.end === end ? null : current)), 900);
@@ -3782,7 +3822,10 @@ const ReviewApp: React.FC = () => {
   // toggling back to Sections switches the diff back to since-base.
   const sectionsCapable = !prMetadata && reviewMode !== 'workspace'
     && !!gitContext?.diffOptions?.some(option => option.id === 'since-base');
+  // The commit anchor on screen: a sha, or `<oldest>..<newest>` for a range
+  // picked in the Commits panel (activeCommitRange splits it).
   const activeCommitSha = commitShaFromMode(activeDiffBase) ?? null;
+  const activeCommitRange = useMemo(() => commitRangeFromMode(activeDiffBase), [activeDiffBase]);
 
   // The view actually RENDERED for the current selection — a latent
   // 'sections'/'commits' selection the session can't offer resolves to the
@@ -4336,22 +4379,12 @@ const ReviewApp: React.FC = () => {
   }, [handlePanelViewSelect, setGroupByKind, effectivePanelView]);
 
 
-  // Open a commit's own diff (vs its first parent) in the center dock. The
-  // switch resets the dock to the all-files surface via the existing
-  // needsInitialDiffPanel flow; re-clicking the active commit just re-focuses
-  // that panel (e.g. after the user closed the tab).
-  const handleSelectCommit = useCallback((sha: string) => {
-    // Compose the worktree prefix ONCE and use it for both the re-click check
-    // and the switch itself (going through handleDiffSwitch would compose it
-    // a second time in a second place — fragile duplication for no benefit;
-    // its evolog base handling never applies to commit diffs).
-    // A jj session opens the jj family (the git provider owns `commit:`, and
-    // a pure jj repo has no git work tree to run it in); jj has no worktrees.
-    const fullDiffType = commitsVcs === 'jj'
-      ? `jj-commit:${sha}`
-      : activeWorktreePath
-        ? `worktree:${activeWorktreePath}:commit:${sha}`
-        : `commit:${sha}`;
+  // Open a commit-family diff (one commit or a picked range, already composed
+  // with its worktree prefix) in the center dock. The switch resets the dock
+  // to the all-files surface via the existing needsInitialDiffPanel flow;
+  // re-clicking the active selection just re-focuses that panel (e.g. after
+  // the user closed the tab).
+  const openCommitDiff = useCallback((fullDiffType: string) => {
     if (fullDiffType === diffType) {
       openAllFilesPanel();
       return;
@@ -4368,7 +4401,39 @@ const ReviewApp: React.FC = () => {
       preCommitDiffRef.current = { diffType, base: selectedBase };
     }
     void fetchDiffSwitch(fullDiffType);
-  }, [activeWorktreePath, commitsVcs, diffType, selectedBase, fetchDiffSwitch, openAllFilesPanel]);
+  }, [diffType, selectedBase, fetchDiffSwitch, openAllFilesPanel]);
+
+  // Open one commit's own diff (vs its first parent).
+  const handleSelectCommit = useCallback((sha: string) => {
+    // Compose the worktree prefix ONCE and use it for both the re-click check
+    // and the switch itself (going through handleDiffSwitch would compose it
+    // a second time in a second place — fragile duplication for no benefit;
+    // its evolog base handling never applies to commit diffs).
+    // A jj session opens the jj family (the git provider owns `commit:`, and
+    // a pure jj repo has no git work tree to run it in); jj has no worktrees.
+    const fullDiffType = commitsVcs === 'jj'
+      ? `jj-commit:${sha}`
+      : activeWorktreePath
+        ? `worktree:${activeWorktreePath}:commit:${sha}`
+        : `commit:${sha}`;
+    openCommitDiff(fullDiffType);
+  }, [activeWorktreePath, commitsVcs, openCommitDiff]);
+
+  // A run of commits shift-picked in the panel, as ONE diff from the oldest
+  // commit's first parent to the newest commit. The same entry path as a
+  // single commit, so the restore memo and re-click rules hold for both.
+  const handleSelectCommitRange = useCallback((oldest: string, newest: string) => {
+    if (oldest === newest) {
+      handleSelectCommit(newest);
+      return;
+    }
+    const fullDiffType = commitsVcs === 'jj'
+      ? `jj-commits:${oldest}..${newest}`
+      : activeWorktreePath
+        ? `worktree:${activeWorktreePath}:commits:${oldest}..${newest}`
+        : `commits:${oldest}..${newest}`;
+    openCommitDiff(fullDiffType);
+  }, [activeWorktreePath, commitsVcs, handleSelectCommit, openCommitDiff]);
 
   // The Commits-view session machine (log + poll + HEAD auto-select + center
   // veil) lives in the hook so its invariants stay in one file; App supplies
@@ -4384,6 +4449,11 @@ const ReviewApp: React.FC = () => {
     diffError,
     onOpenCommit: handleSelectCommit,
   });
+  // "3 commits · 1b6e4a0..7518285" above a picked range's diff.
+  const activeCommitRangeLine = useMemo(
+    () => commitRangeLine(commitsView.commits, activeCommitRange),
+    [commitsView.commits, activeCommitRange],
+  );
 
   // Reload un-trap: the server keeps ONE session-global diff, so a page
   // loaded while a commit:<sha> diff is active is served that commit — but
@@ -4606,6 +4676,7 @@ const ReviewApp: React.FC = () => {
   }, [prMetadata?.url, reviewHistory]);
 
   const handleSelectDescriptionAnnotation = useCallback((id: string | null) => {
+    const picked = selectedDescriptionAnnotationIdRef.current !== id;
     setSelectedDescriptionAnnotationId(prev => {
       const next = !id || prev === id ? null : id;
       selectedDescriptionAnnotationIdRef.current = next;
@@ -4616,8 +4687,9 @@ const ReviewApp: React.FC = () => {
     if (ann?.artifact) {
       setSelectedCommentAnnotationId(null);
       openPRArtifactsPanel();
+      if (picked) playPickedComment(ann.artifact);
     }
-  }, [descriptionAnnotations, openPRArtifactsPanel]);
+  }, [descriptionAnnotations, openPRArtifactsPanel, playPickedComment]);
 
   const handleDeleteDescriptionAnnotation = useCallback((id: string) => {
     const index = descriptionAnnotationsRef.current.findIndex((annotation) => annotation.id === id);
@@ -4647,10 +4719,11 @@ const ReviewApp: React.FC = () => {
   }, [askAI]);
 
   // --- PR comment annotations (button-driven notes attached to a whole comment) ---
-  const handleAddCommentAnnotation = useCallback((commentId: string, commentAuthor: string, commentBody: string, text: string, options?: { id?: string; artifact?: ArtifactAnnotationMeta }) => {
+  const handleAddCommentAnnotation = useCallback((commentId: string, commentAuthor: string, commentBody: string, text: string, options?: { id?: string; commentUrl?: string; artifact?: ArtifactAnnotationMeta }) => {
     const ann: CommentAnnotation = {
       id: options?.id ?? crypto.randomUUID(),
       commentId,
+      commentUrl: options?.commentUrl,
       commentAuthor,
       commentBody,
       text,
@@ -4674,6 +4747,7 @@ const ReviewApp: React.FC = () => {
   }, [prMetadata?.url, reviewHistory]);
 
   const handleSelectCommentAnnotation = useCallback((id: string | null) => {
+    const picked = selectedCommentAnnotationIdRef.current !== id;
     setSelectedCommentAnnotationId(prev => {
       const next = !id || prev === id ? null : id;
       selectedCommentAnnotationIdRef.current = next;
@@ -4686,11 +4760,12 @@ const ReviewApp: React.FC = () => {
     if (ann?.artifact) {
       setSelectedDescriptionAnnotationId(null);
       openPRArtifactsPanel();
+      if (picked) playPickedComment(ann.artifact);
     } else if (ann) {
       openPROverviewPanel();
       setCommentScrollTarget(prev => ({ commentId: ann.commentId, token: (prev?.token ?? 0) + 1 }));
     }
-  }, [commentAnnotations, openPROverviewPanel, openPRArtifactsPanel]);
+  }, [commentAnnotations, openPROverviewPanel, openPRArtifactsPanel, playPickedComment]);
 
   const handleDeleteCommentAnnotation = useCallback((id: string) => {
     const index = commentAnnotationsRef.current.findIndex((annotation) => annotation.id === id);
@@ -5013,6 +5088,8 @@ const ReviewApp: React.FC = () => {
     registerAllFilesCollapseToggle,
     onAllFilesCollapsedChange: setAllFilesAllCollapsed,
     commitInfo,
+    commitRangeKey: activeCommitRange ? activeCommitSha : null,
+    commitRangeLine: activeCommitRangeLine,
     isSemanticDiffActive,
     semanticDiffAvailable: semanticDiffUsable,
     onSemanticDiffLoadError: handleSemanticDiffLoadError,
@@ -5061,7 +5138,7 @@ const ReviewApp: React.FC = () => {
     aiHistoryForSelection, getAIHistoryForFile, agentJobs.jobs, prMetadata, prContext, prArtifacts, openPRArtifact, prArtifactFocus, handlePRArtifactFocusHandled,
     isPRContextLoading, prContextError, fetchPRContext, platformUser, openDiffFile,
     handleAllFilesVisibleFileChange, handleFileScrolledPast,
-    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, isSemanticDiffActive, semanticDiffUsable,
+    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, activeCommitRange, activeCommitSha, activeCommitRangeLine, isSemanticDiffActive, semanticDiffUsable,
     handleSemanticDiffLoadError, handleSemanticDiffLoadSuccess, handleAddAnnotationForFile,
     callFlowAvailable, callFlowAdvert, callFlowAnalysis, retryCallFlowAnalysis, isCallFlowNodeInPatch, isCallFlowActive, openCallFlowPanel, callFlowInstall,
     hostNotes, callTreeRequest, openCallTreeNode, returnFromCallTree, clearCallTreeRequest,
@@ -5119,6 +5196,12 @@ const ReviewApp: React.FC = () => {
       : exportReviewFeedback([], prMetadata, feedbackDiffContext, prReviewScopeLabel);
   }, [allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel, visibleEditorAnnotations, visibleDescriptionAnnotations, prContext?.body, visibleCommentAnnotations]);
 
+  // The PR description and PR comment notes as items, for a receiver that handles each on its own.
+  const prNotes = useMemo(() => readPRNoteLists({
+    descriptionAnnotations: visibleDescriptionAnnotations,
+    commentAnnotations: visibleCommentAnnotations,
+  }), [visibleDescriptionAnnotations, visibleCommentAnnotations]);
+
   const totalAnnotationCount = allAnnotations.length + visibleEditorAnnotations.length + visibleDescriptionAnnotations.length + visibleCommentAnnotations.length;
 
   // Copy the same full feedback the agent gets (code + editor + PR description +
@@ -5165,6 +5248,7 @@ const ReviewApp: React.FC = () => {
           approved: false,
           feedback: feedbackMarkdown,
           annotations: allAnnotations,
+          ...prNotes,
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),
       }).catch(throwUnreachable);
@@ -5193,7 +5277,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, feedbackMarkdown, allAnnotations, getDraftGeneration, flushReviewProgress]);
+  }, [feedbackUrl, feedbackMarkdown, allAnnotations, prNotes, getDraftGeneration, flushReviewProgress]);
 
   // Exit review session without sending any feedback
   const handleExit = useCallback(async () => {
@@ -5240,6 +5324,7 @@ const ReviewApp: React.FC = () => {
           withAnnotations: options?.withAnnotations === true,
           feedbackMarkdown,
           annotations: allAnnotations,
+          prNotes,
         }))),
       }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
@@ -5267,7 +5352,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, flushReviewProgress]);
+  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, prNotes, flushReviewProgress]);
   // The failure toast's Retry and Copy feedback read the page when clicked:
   // Retry runs the latest handler, Copy copies what that handler would send.
   const latestDecision = {
@@ -5351,13 +5436,13 @@ const ReviewApp: React.FC = () => {
   // withPRContext-stamped, so it survives an in-place PR switch (see the
   // factory's doc in reviewDecision.ts). `prose`: words selected in the
   // guide's overview or a chapter's text, kept on the comment as its quote.
-  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment): boolean => {
+  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment, images?: ImageAttachment[]): boolean => {
     // Mirrors the 'note' route's guard: a commit during an in-flight decision
     // POST would append an annotation the captured body never carries — the
     // server then deletes the draft and the comment vanishes from wire and
     // archive alike.
     if (submitted || busyWithDecision) return false;
-    const note = createGeneralReviewComment(text, identity, prose);
+    const note = createGeneralReviewComment(text, identity, prose, images);
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);
@@ -5572,7 +5657,7 @@ const ReviewApp: React.FC = () => {
           // deliver the status line verbatim, without the request-changes
           // suffix. Never inferred from the empty annotations: agent-path
           // feedback can be all PR description / PR comment / editor
-          // comments, which ride only in `feedback`.
+          // comments, which are never in `annotations`.
           platform: true,
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),
@@ -5707,7 +5792,7 @@ const ReviewApp: React.FC = () => {
   // replaces counted any two Alt releases.
   useReviewEditorDoubleTap({
     handlers: {
-      toggleDestination: prMetadata ? () => {
+      toggleDestination: prMetadata && !agentOnly ? () => {
         setReviewDestination(prev => {
           const next = prev === 'platform' ? 'agent' : 'platform';
           storage.setItem('plannotator-review-dest', next);
@@ -5940,7 +6025,7 @@ const ReviewApp: React.FC = () => {
   );
 
   const compactReviewDestination: CompactReviewDestination | undefined =
-    isCompactTouchLayout && origin && prMetadata
+    isCompactTouchLayout && origin && prMetadata && !agentOnly
       ? {
           value: reviewDestination,
           platform: prMetadata.platform,
@@ -6301,7 +6386,7 @@ const ReviewApp: React.FC = () => {
             {!isCompactTouchLayout && (origin ? (
               <>
                 {/* Destination dropdown (PR mode only) */}
-                {prMetadata && (
+                {prMetadata && !agentOnly && (
                   <div className="relative">
                     <button
                       data-pn-touch-target={isCompactTouchLayout || undefined}
@@ -6555,6 +6640,13 @@ const ReviewApp: React.FC = () => {
 
         {/* Main content */}
         <div className={`relative flex-1 flex overflow-hidden ${isResizing ? 'select-none' : ''}`}>
+          {isResizing && (
+            <div
+              data-resize-shield="true"
+              aria-hidden="true"
+              className="fixed inset-0 z-[9999] cursor-col-resize"
+            />
+          )}
           {!guideOpen && shouldShowFileTree && isNavigatorPresented && showCommitsPanel && (
             <ReviewNavigatorContainer
               closing={navigatorPresence.closing}
@@ -6572,8 +6664,10 @@ const ReviewApp: React.FC = () => {
                 isLoading={commitsView.isLoading}
                 isLoadingMore={commitsView.isLoadingMore}
                 error={commitsView.error}
-                activeCommitSha={activeCommitSha}
+                activeCommitSha={activeCommitRange ? null : activeCommitSha}
+                activeRange={activeCommitRange}
                 onSelectCommit={(sha) => completeNavigatorSelection(() => handleSelectCommit(sha))}
+                onSelectRange={(oldest, newest) => completeNavigatorSelection(() => handleSelectCommitRange(oldest, newest))}
                 onShowMore={commitsView.showMore}
                 onRetry={commitsView.refresh}
                 headLabel={commitsVcs === 'jj' ? '@' : 'HEAD'}
@@ -6780,7 +6874,7 @@ const ReviewApp: React.FC = () => {
                         <p className="text-xs text-muted-foreground mt-1">
                           {activeDiffBase === 'since-base' && `No changes since ${selectedBase || gitContext?.defaultBranch || 'main'}${activeWorktreePath ? ' in this worktree' : ''} — committed, uncommitted, or untracked.`}
                           {showsLocalVsRemoteEmptyState && `Your local branch matches its remote-tracking branch${activeWorktreePath ? ' in this worktree' : ''}.`}
-                          {commitShaFromMode(activeDiffBase) && 'This commit has no changes.'}
+                          {commitShaFromMode(activeDiffBase) && (activeCommitRange ? 'These commits have no changes together.' : 'This commit has no changes.')}
                           {activeDiffBase === 'uncommitted' && `No uncommitted changes${activeWorktreePath ? ' in this worktree' : ' to review'}.`}
                           {activeDiffBase === 'staged' && "No staged changes. Stage some files with git add."}
                           {activeDiffBase === 'unstaged' && "No unstaged changes. All changes are staged."}

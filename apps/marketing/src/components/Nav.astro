@@ -53,7 +53,7 @@ const isWorkspacesActive = currentPath.startsWith('/workspaces/');
           <span class="text-muted-foreground/50">|</span>
           {isInboxSection && (
             <Fragment>
-              {/* Wide screens only: a phone's bar has room for Workspaces or this, and Workspaces stays. */}
+              {/* Wide screens only: a phone's bar has room for Spaces or this, and Spaces stays. */}
               <a
                 href="/inbox/agents/"
                 class:list={[
@@ -75,7 +75,7 @@ const isWorkspacesActive = currentPath.startsWith('/workspaces/');
           isWorkspacesActive ? 'text-foreground font-medium' : 'text-muted-foreground hover:text-foreground',
         ]}
       >
-        Workspaces
+        Spaces
         <span class="text-[0.6875rem] px-1 py-px rounded bg-primary/15 text-primary border border-primary/30 leading-none">soon</span>
       </a>
       <span class="text-muted-foreground/50">|</span>

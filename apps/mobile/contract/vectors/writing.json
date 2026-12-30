@@ -69,6 +69,9 @@
           "id": "ses_api",
           "host": "claude-code",
           "label": "Claude Code",
+          "used": 1795428300000,
+          "busy": true,
+          "here": true,
           "full": null,
           "agent": "Claude Code",
           "detail": "api-server · working · since T(2026-11-23T09:14:00.000Z)",
@@ -83,6 +86,7 @@
           "id": "ses_pi",
           "host": "pi",
           "label": "Pi",
+          "used": 1795428060000,
           "full": null,
           "agent": "Pi",
           "detail": "api-server · idle · since T(2026-11-23T08:02:00.000Z)",
@@ -97,6 +101,8 @@
           "id": "mcp_reader",
           "host": null,
           "label": "Review bot",
+          "used": 1795419000000,
+          "here": true,
           "full": null,
           "agent": "Review bot",
           "detail": "wrote here at T(2026-11-23T07:30:00.000Z)",
@@ -126,7 +132,12 @@
             "session": "ses_pi",
             "label": "Pi"
           }
-        ]
+        ],
+        "recipient_tag": {
+          "host": "claude-code",
+          "session": "ses_api",
+          "label": "Claude Code"
+        }
       }
     },
     {
@@ -237,6 +248,8 @@
           "id": "ses_cc1",
           "host": "claude-code",
           "label": "Claude Code",
+          "used": 1795410000000,
+          "here": true,
           "full": null,
           "agent": "Claude Code",
           "detail": "storefront · since T(2026-11-23T05:00:00.000Z)",
@@ -251,6 +264,8 @@
           "id": "ses_cc2",
           "host": "claude-code",
           "label": "Claude Code (another session)",
+          "used": 1795428300000,
+          "busy": true,
           "full": null,
           "agent": "Claude Code",
           "detail": "storefront · working · since T(2026-11-23T05:30:00.000Z)",
@@ -265,6 +280,7 @@
           "id": "ses_cc3",
           "host": "claude-code",
           "label": "Claude Code (docs-site)",
+          "used": 1795406400000,
           "full": null,
           "agent": "Claude Code",
           "detail": "docs-site · idle · since T(2026-11-23T04:00:00.000Z)",
@@ -279,6 +295,7 @@
           "id": "ses_codex",
           "host": "codex",
           "label": "Fix the checkout tot…nd partial captures",
+          "used": 1795413600000,
           "full": "Fix the checkout total rounding on refunds and partial captures",
           "agent": "Codex",
           "detail": "storefront · idle · since T(2026-11-23T06:00:00.000Z)",
@@ -293,6 +310,7 @@
           "id": "ses_old",
           "host": "gemini",
           "label": "Gemini CLI",
+          "used": 1795402800000,
           "full": null,
           "agent": "Gemini CLI",
           "detail": "storefront · idle · since T(2026-11-23T03:00:00.000Z)",
@@ -334,7 +352,12 @@
             "session": "ses_cc2",
             "label": "Claude Code (another session)"
           }
-        ]
+        ],
+        "recipient_tag": {
+          "host": "claude-code",
+          "session": "ses_cc1",
+          "label": "Claude Code"
+        }
       }
     },
     {
@@ -426,6 +449,7 @@
           "id": "ses_a",
           "host": "claude-code",
           "label": "Fix login (Claude Code)",
+          "used": 1795428000000,
           "full": "Fix login (Claude Code)",
           "agent": "Claude Code",
           "detail": "api-server",
@@ -440,6 +464,7 @@
           "id": "ses_b",
           "host": "claude-code",
           "label": "Fix login (Claude Code 2)",
+          "used": 1795428000000,
           "full": "Fix login (Claude Code 2)",
           "agent": "Claude Code",
           "detail": "api-server",
@@ -454,6 +479,7 @@
           "id": "ses_c",
           "host": "pi",
           "label": "Pi",
+          "used": 1795428000000,
           "full": "Pi",
           "agent": "Pi",
           "detail": "api-server",
@@ -468,6 +494,7 @@
           "id": "ses_d",
           "host": "pi",
           "label": "Pi (another session)",
+          "used": 1795428000000,
           "full": null,
           "agent": "Pi",
           "detail": "api-server",
@@ -983,6 +1010,28 @@
       "line": {
         "state": "pending",
         "text": "You, T(2026-11-23T10:00:00.000Z) · goes to Pi in a few seconds"
+      }
+    },
+    {
+      "agent": "Pi",
+      "wakes": true,
+      "shipping": true,
+      "ack": {
+        "label": "Looks good",
+        "at": "2026-11-23T10:00:00.000Z",
+        "read_seq": 4,
+        "settled_seq": 9,
+        "settled_at": "2026-11-23T10:00:10.000Z",
+        "not_sent": "shipping",
+        "seen_at": null,
+        "reaction": {
+          "emoji": "🚢",
+          "label": "Ship it"
+        }
+      },
+      "line": {
+        "state": "not-sent",
+        "text": "Shipping"
       }
     }
   ],

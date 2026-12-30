@@ -28,6 +28,7 @@ import { INBOX_WAKE_INSTRUCTION, inboxContinuesLine } from "@plannotator/shared/
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { createInboxCompose } from "./inbox-compose";
 import type { InboxGitRunner } from "./inbox-project-root";
 
 /** git with no user or system config, for the worktree tests' own repositories. */
@@ -64,7 +65,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number) {
+async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number, coordinator = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-compose-")));
   roots.push(root);
   const ledger = join(root, "ledger");
@@ -72,7 +73,7 @@ async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number
   mkdirSync(ledger, { recursive: true });
   mkdirSync(billing, { recursive: true });
   const dataDir = join(root, "data");
-  const server = await startInboxServer({ dataDir, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
+  const server = await startInboxServer({ dataDir, coordinator, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
   servers.push(server);
   const client = new Client({ name: "inbox-compose-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -154,6 +155,53 @@ describe("the live sessions in every project", () => {
 });
 
 describe("a thread the person starts", () => {
+  test("welcome: a waiting session gets setup on the first goal, replaying the send makes no second coordinator", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-co" };
+    await poll(server, to.session, to.host, billing);
+    const goal = { to, body: "Organize the release.", idempotency_key: "first", coordinator: { welcome: { instructions: "Call this release Harbor.", workers: [] } } };
+    const send = (body: Record<string, unknown>) => post(server, "/api/inbox/messages", body, { Origin: base(server) });
+    expect((await post(server, "/api/inbox/messages", goal)).status).toBe(403);
+    expect((await send({ ...goal, coordinator: { welcome: { workers: "all" } } })).ok).toBe(false);
+    const next = bridge(server, INBOX_BRIDGE_POLL_PATH, { ...to, waitMs: 1500 });
+    const response = await send(goal);
+    const result = await response.json() as { thread_id: string; coordinator: { id: string } };
+    expect(result).toMatchObject({ coordinator: { welcome: "done", settings: { workers: [] }, instructions: { text: "Call this release Harbor." } } });
+    const commands = parseInboxBridgeCommands(await (await next).text());
+    expect(inboxWakeText(commands.find((one) => one.id === result.thread_id)!)).toContain("Call this release Harbor.");
+    expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
+  });
+
+  test("a coordinator started with no goal: its agent is told to wait, the window is given no words of the person's, a retry starts no second one", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-nogoal" };
+    await poll(server, to.session, to.host, billing);
+    const send = (extra: Record<string, unknown>) => post(server, "/api/inbox/messages", { to, body: "", idempotency_key: "empty", ...extra }, { Origin: base(server) });
+    expect((await send({})).ok).toBe(false);
+    const result = await (await send({ coordinator: {} })).json() as { thread_id: string };
+    expect(result).toMatchObject({ coordinator: { welcome: "pending" } });
+    expect(await (await send({ coordinator: {} })).json()).toMatchObject({ replayed: true, thread_id: result.thread_id });
+    const { thread } = await (await fetch(`${base(server)}/api/inbox/threads/${result.thread_id}`)).json() as { thread: { messages: { own_words?: string; body: string; subject: string }[]; thread_name: string } };
+    expect(thread.messages[0]).toMatchObject({ own_words: "", subject: "Coordinator" });
+    expect(thread.messages[0]!.body).not.toBe("");
+    expect(thread.thread_name).toBe("Coordinator");
+  });
+
+  test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-promoted" };
+    await poll(server, to.session, to.host, billing);
+    const response = await post(server, "/api/inbox/messages", { to, body: "Check the release.", idempotency_key: "original" });
+    const { thread_id } = await response.json() as { thread_id: string };
+    await poll(server, to.session, to.host, billing);
+    const made = await post(server, "/api/inbox/coordinators", { thread_id }, { Origin: base(server) });
+    expect(await made.json()).toMatchObject({ coordinator: { welcome: "pending" } });
+    const read = async () => (await fetch(`${base(server)}/api/inbox/coordinators`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "pending" }] });
+    expect((await post(server, `/api/inbox/messages/${thread_id}/reply`, { words: "Start with the docs.", idempotency_key: "promoted" })).ok).toBe(true);
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "done" }] });
+  });
+
   test("goes to the chosen session only, as a new-thread wake; its delivery and the agent's answer follow in the same thread", async () => {
     const { server, client, billing } = await setup();
     await poll(server, "ses-pi", "pi", billing);
@@ -258,7 +306,12 @@ describe("a thread the person starts", () => {
   test("a poll answered at once releases only its own hold: a held poll keeps the session live until it answers", async () => {
     let now = 1_000_000;
     const { server, billing } = await setup(undefined, () => now);
-    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at: Date.now(), busy: false });
+    // A connection's first poll is answered at once (it is asked for its subagents): the hold is its next one.
+    const started_at = Date.now();
+    expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false })).status).toBe(200);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
+    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false });
     // The held poll is noted before the second one starts.
     for (let tries = 0; tries < 200 && (await liveNow(server)).length === 0; tries += 1) await Bun.sleep(10);
     await poll(server, "ses-a", "claude-code", billing);
@@ -585,6 +638,19 @@ describe("uploads", () => {
 });
 
 describe("drafts", () => {
+  test("welcome: Begin can keep only setup, and turning off the coordinator chip discards it", async () => {
+    const { server } = await setup(undefined, undefined, true);
+    const url = `/api/inbox/drafts/${inboxId("drf")}`;
+    const welcome = { folded: true, instructions: "Keep this private.", workers: [], cloud: { providers: ["boat"], rule: "Long tests." } };
+    const first = await post(server, url, { body: "", coordinator: true, coordinator_welcome: welcome, base: null });
+    expect(first.status).toBe(200);
+    const list = await (await fetch(`${base(server)}/api/inbox/drafts`)).json() as { drafts: InboxDraft[] };
+    expect(list.drafts[0]?.coordinator_welcome).toEqual(welcome);
+    expect(JSON.stringify(server.store.changesSince(0))).not.toContain("Keep this private.");
+    const ordinary = await post(server, url, { body: "Start a normal thread.", coordinator_welcome: welcome, base: list.drafts[0]!.updated_at });
+    expect(((await ordinary.json()) as { draft: InboxDraft }).draft.coordinator_welcome).toBeUndefined();
+  });
+
   test("save with compare-and-set, list with their chip, delete; sending from one deletes it", async () => {
     const { server, billing } = await setup();
     const id = inboxId("drf");
@@ -622,6 +688,44 @@ describe("drafts", () => {
     expect(after.map((d) => d.id)).toEqual([ended]);
     expect(((await (await post(server, `/api/inbox/drafts/${ended}/delete`, {})).json()) as { deleted: boolean }).deleted).toBe(true);
     expect(((await (await fetch(`${base(server)}/api/inbox/drafts`)).json()) as { drafts: InboxDraft[] }).drafts).toEqual([]);
+  });
+
+  test("one whose Send went is no draft: not listed, and saved with other words it is a draft again", async () => {
+    const { server, billing } = await setup();
+    await poll(server, "ses-pi", "pi", billing);
+    const url = `/api/inbox/drafts/${inboxId("drf")}`;
+    const listed = async () => ((await (await fetch(`${base(server)}/api/inbox/drafts`)).json()) as { drafts: InboxDraft[] }).drafts.map((d) => [d.body, d.send?.key]);
+    expect((await post(server, "/api/inbox/messages", { to: { session: "ses-pi" }, body: "Split the export.", idempotency_key: "s1" })).status).toBe(200);
+    // The answer got lost: the window keeps the words, with the key they went under.
+    expect((await post(server, url, { body: "Split the export.", send: { key: "s1", to: "ses-pi" }, base: null })).status).toBe(200);
+    expect(await listed()).toEqual([]);
+    expect((await post(server, url, { body: "Split the export by month.", send: { key: "s2", to: "ses-pi" }, base: null })).status).toBe(200);
+    expect(await listed()).toEqual([["Split the export by month.", "s2"]]);
+  });
+
+  test("one whose Send waits for its linked computer is not listed; ended unsent, it is a draft again, and a new Send", async () => {
+    const { server } = await setup();
+    let state: "queued" | "delivered" | "refused" = "queued";
+    const compose = createInboxCompose({
+      store: server.store,
+      serverSession: "srv",
+      live: { isSessionLive: () => false } as never,
+      resolveProject: async () => null as never,
+      readBody: async (req) => (await req.json()) as Record<string, unknown>,
+      json: (body, status) => Response.json(body, { status: status ?? 200 }),
+      heldSend: (key) => (key === "far-1" ? { state } : null),
+    });
+    const ask = async (path: string, init?: RequestInit) => {
+      const url = new URL(`http://127.0.0.1${path}`);
+      return (await compose.route(new Request(url, init), url))!;
+    };
+    await ask(`/api/inbox/drafts/${inboxId("drf")}`, { method: "POST", body: JSON.stringify({ serverSession: "srv", body: "Count the retries.", send: { key: "far-1", to: "ses-far" }, base: null }) });
+    const listed = async () => ((await (await ask("/api/inbox/drafts")).json()) as { drafts: InboxDraft[] }).drafts.map((d) => [d.body, d.send]);
+    expect(await listed()).toEqual([]);
+    state = "delivered";
+    expect(await listed()).toEqual([]);
+    state = "refused";
+    expect(await listed()).toEqual([["Count the retries.", undefined]]);
   });
 
   test("a draft saved, deleted or sent tells every window's stream (event: drafts, compose); a refused save, a delete of nothing and the phone's stream hear nothing", async () => {

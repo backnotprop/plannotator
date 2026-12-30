@@ -13,7 +13,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { inboxSetFaceParts, isInboxSetFace, type InboxIconSet, type InboxIconSetListing, type InboxSetFace } from '@plannotator/core/inbox-types';
 import { get, inboxApi, InboxApiError } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import viewChoiceBlastoise from '../assets/view-choice/blastoise.png';
 
 export type SetFace = InboxSetFace;
 export const isSetFace = isInboxSetFace;
@@ -36,16 +35,8 @@ export const BUILT_IN_SET_LOOKS: Readonly<Record<string, SetLook>> = {
   dcss: { pixelated: true, size: 32 },
 };
 
-/**
- * Sets the window carries itself, never asked of the Inbox: the view choice's demo agent (components/viewChoiceDemo.ts)
- * wears Blastoise, the Pokémon set's #9, trimmed as the Inbox trims a fetched set's icons (its manifest's `trim: true`),
- * with that set's look. It is drawn as any set face is, without the set kept here and with no request.
- */
-const BUNDLED_SETS: Readonly<Record<string, { look: SetLook; icons: Readonly<Record<string, string>> }>> = {
-  'view-choice': { look: {}, icons: { blastoise: viewChoiceBlastoise } },
-};
-/** The demo's Blastoise as a set face (BUNDLED_SETS). */
-export const VIEW_CHOICE_BLASTOISE_FACE = 'set:view-choice/blastoise';
+/** Sets the window carries itself, never asked of the Inbox (none now: the retired view choice's demo had one). */
+const BUNDLED_SETS: Readonly<Record<string, { look: SetLook; icons: Readonly<Record<string, string>> }>> = {};
 
 export const setIconSrc = (set: string, icon: string) => BUNDLED_SETS[set]?.icons[icon] ?? inboxUrl(`/icon-sets/${encodeURIComponent(set)}/${encodeURIComponent(icon)}`);
 export const setCreditsHref = (set: string) => inboxUrl(`/icon-sets/${encodeURIComponent(set)}`, 'credits=1');

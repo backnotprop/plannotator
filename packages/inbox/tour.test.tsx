@@ -24,17 +24,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { savedConfig } from '../../tests/helpers/saved-config';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-const { __forgetTourFixtureForTests } = (hasDom ? await import('./tour/Tour') : {}) as typeof import('./tour/Tour');
+const { __forgetTourFixtureForTests } = (hasDom ? await import('./tour/tourShell') : {}) as typeof import('./tour/tourShell');
 const { __forgetTourAssetsForTests } = await import('./tour/assets');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let childOut: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -852,7 +851,7 @@ test.skipIf(!hasDom)('a tour decision that cannot be saved is tried again, then 
   const el = await openOnEntry();
   await walkTo(el, 2);
   await click($(el, '[data-tour-exit="exit"]'));
-  await until(() => document.querySelector('[data-inbox-toast] .ib-tlead')?.textContent === 'Not saved', 'the quiet failure', 200);
+  await until(() => document.querySelector('[data-inbox-toast] [data-toast-lead]')?.textContent === 'Not saved', 'the quiet failure', 200);
   // Three tries: the first and two more.
   expect(posts.filter((p) => p.path === '/api/inbox/settings' && (p.body.tour as Record<string, unknown> | undefined)?.skipped).length).toBe(3);
   expect(config().inboxTour?.skipped_at ?? null).toBeNull();

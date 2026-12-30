@@ -45,7 +45,7 @@ const SCRUBBED = {
 const CANARY = "PLANNOTATOR_CHILD_ENV_CANARY";
 
 /** Agent CLIs the review server looks for on PATH; each a stub that only logs. */
-const AGENT_STUBS = ["claude", "codex", "agent", "opencode", "pi", "copilot", "cursor-agent", "gh"];
+const AGENT_STUBS = ["claude", "codex", "agent", "opencode", "pi", "copilot", "cursor-agent", "agy", "gh"];
 
 beforeAll(() => {
   // The CLI imports the built HTML; API-only tests need just a stub.
@@ -204,6 +204,12 @@ describe("scrubbed variables never reach a child process", () => {
       expect(capabilities.status).toBe(200);
       await capabilities.json();
 
+      // Picking Antigravity starts `agy acp` (through the ACP client) to read its
+      // lists; the stub exits at once, so the read fails, but it ran and logged.
+      const choices = await fetch(`${base}/api/agents/engine-choices?engine=antigravity`, { method: "POST" });
+      expect(choices.status).toBe(502);
+      await choices.json();
+
       const exit = await fetch(`${base}/api/exit`, { method: "POST" });
       expect(exit.status).toBe(200);
     } catch (error) {
@@ -220,7 +226,7 @@ describe("scrubbed variables never reach a child process", () => {
     expect(children.filter((child) => child.argv.startsWith("git ")).length, stderr).toBeGreaterThan(5);
     // Cursor's CLI is `cursor-agent` (found first) or its own `agent`.
     expect(names.has("cursor-agent") || names.has("agent"), "Cursor's CLI was not run").toBe(true);
-    for (const name of ["opencode", "pi", "copilot"]) expect(names.has(name), `${name} was not run`).toBe(true);
+    for (const name of ["opencode", "pi", "copilot", "agy"]) expect(names.has(name), `${name} was not run`).toBe(true);
     expectNoLeaks(children);
   }, 60_000);
 

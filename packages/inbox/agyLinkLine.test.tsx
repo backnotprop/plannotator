@@ -117,11 +117,11 @@ async function render(value: InboxThread) {
 }
 
 /** The line's words end with the command, drawn as code, and its Copy is right there. */
-function expectLinkLine(line: Element | null) {
+function expectLinkLine(line: Element | null, name = 'Antigravity') {
   expect(line).not.toBeNull();
   expect(line!.getAttribute('data-delivery')).toBe('saved');
   const text = line!.querySelector('.ib-dl-text')!;
-  expect(text.textContent!.replace(/\s+/g, ' ')).toContain(`Saved for Antigravity. ${RUN}`);
+  expect(text.textContent!.replace(/\s+/g, ' ')).toContain(`Saved for ${name}. ${RUN}`);
   expect(text.querySelector('code')?.textContent).toBe(INBOX_ANTIGRAVITY_LINK_COMMAND);
   expect(line!.querySelector(`button[aria-label="${INBOX_LINK_COMMAND_COPY.label}"]`)).not.toBeNull();
 }
@@ -155,7 +155,9 @@ test.skipIf(!hasDom)('a reply that tags agents: the owner\'s line and a tagged a
   expect(el.querySelectorAll('[data-tag-lines] > li')).toHaveLength(2);
   expectLinkLine(el.querySelector('[data-tag-line][data-owner]'));
   expectTakeBackWithCopy(el.querySelector('[data-tag-line][data-owner]'));
-  expectLinkLine(el.querySelector(`[data-tag-line="${AGY_TAGGED}"]`));
+  // Two Antigravity sessions in the thread: the tagged one is the thread's second, as its "· tagged" head says.
+  expectLinkLine(el.querySelector(`[data-tag-line="${AGY_TAGGED}"]`), 'Antigravity 2');
+  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(' · tagged Antigravity 2');
 });
 
 test.skipIf(!hasDom)('linked (no command on the connection): no command and nothing to copy', async () => {

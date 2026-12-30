@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
+import { portalHost } from "../utils/portalHost";
 import { countToolbarAction } from "../utils/usageCount";
+import { openTyped } from "../utils/typedOpening";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -11,6 +13,7 @@ import { FloatingQuickLabelPicker } from "./FloatingQuickLabelPicker";
 import { FloatingSelectionActionsPicker } from "./SelectionActionsDropdown";
 import { buildSelectionActionContext, type SelectionAction, type SelectionActionContext } from "../utils/selectionActions";
 import { HostTitle } from './HostTitle';
+import { SideOffCard } from './SideOffCard';
 import { TOUCH_PRIMARY_QUERY } from "../utils/touchSelection";
 import {
   getTouchSelectionToolbar,
@@ -128,8 +131,16 @@ interface AnnotationToolbarProps {
    * glyph (absent → the package's two speech bubbles) and `label` its tooltip
    * and accessible name. Absent → the two bubbles and the word "Side", as
    * before. Ignored without `onSide`. Nothing about the press changes.
+   * `off`: the host can't take a side question now and says why: the button
+   * stays in its place, the same size, disabled (`aria-disabled`, still
+   * focusable), with `off` as its tooltip and accessible name; a press does
+   * nothing and the toolbar stays open. `offAction` with `off`: the host's way
+   * to find out why (the Inbox's Debug): the dimmed button then opens a hover
+   * card (`SideOffCard`) with `off` and that one button, in place of the tooltip.
+   * `offShown`: called when the bar shows the off button (the host may then
+   * read whether it has an `offAction`; the button stays the same element).
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void }; offShown?: () => void };
   /**
    * Whether the package's own quick labels are offered (default true).
    * `false` hides the Zap picker button and the Alt+digit label shortcuts on
@@ -408,7 +419,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       if (e.key === "Tab" || e.key === "Enter") return;
       if (e.key.length !== 1) return;
 
-      onRequestComment?.(e.key);
+      if (!onRequestComment) return;
+      // The comment starts with this letter, and its box takes the focus inside this key press: the key must not type
+      // the letter there again.
+      e.preventDefault();
+      openTyped(e.key, element, () => onRequestComment(e.key));
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -466,6 +481,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   return createPortal(
     <div
       ref={toolbarRef}
+      data-pn-portal=""
       data-pn-annotation-toolbar-centered={isCentered ? 'true' : undefined}
       // Touch placement (host opt-in, finger pointer): which side of the
       // selection it took. theme.css sizes the buttons for a thumb here.
@@ -602,7 +618,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           return (
             <>
               <div className="w-px h-5 bg-border mx-0.5" />
-              {sideButton ? (
+              {sideButton?.off ? (
+                // Off: the host's mark, inert, named by why, gray and dimmed as an ended agent's mark is (the Inbox's
+                // Agents view); one element whether or not the host's card action has arrived yet.
+                <SideOffCard icon={sideButton.icon ?? <MessagesSquareIcon />} off={sideButton.off} action={sideButton.offAction} onShown={sideButton.offShown} />
+              ) : sideButton ? (
                 // The host's own drawing (`sideButton`): icon-only, as its neighbours are, named by its tooltip.
                 <ToolbarButton
                   onClick={pressSide}
@@ -639,7 +659,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         />
       </div>
     </div>,
-    document.body
+    portalHost(element)
   );
 };
 

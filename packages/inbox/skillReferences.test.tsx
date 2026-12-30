@@ -29,12 +29,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const READBACK_BODY = '# Readback\n\nState what I am asking for, in clear words, so I can confirm.\n';
 
 type World = { project: string; stopped: string; waiting: string; filed: string; attachment: string };
@@ -230,8 +230,9 @@ test.skipIf(!hasDom)('the reply box: the picker, the underline and its line, Esc
 
   // A bare `/` at the start of a word opens the whole catalog, nothing active.
   await type(box, '/');
-  await until(() => menu() !== null, 'the picker');
-  expect(rows()).toEqual(['picture-it', 'canvas', 'diagram', 'bro', 'show-me', 'readback', 'write-better']);
+  // The Inbox's own `/ship` lists at once; the skills once the catalog is read.
+  await until(() => rows().includes('picture-it'), 'the picker');
+  expect(rows()).toEqual(['picture-it', 'canvas', 'diagram', 'bro', 'show-me', 'ship', 'readback', 'write-better']);
   expect(document.querySelector('[data-skill-item-active]')).toBeNull();
   // Not at the start of a word: no menu (`and/or`).
   await type(box, 'and/');

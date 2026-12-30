@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { InboxAgentRow, InboxAgentsModel, InboxNoteAgentId } from '@plannotator/core/inbox-types';
 import { INBOX_AGENT_LABELS } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi, type InboxNoteResult } from '../api';
 import { CURSOR_RULES_PLACE, defaultPicks, joinNames, noteCopiedByHand, notePrimaryAction, noteResultLabel, noteWithoutMarkers, sentence, splitPath, tidyReason, whoLabel } from '../agents';
 import { HostMark, Icon } from '../icons';
@@ -258,9 +259,9 @@ export function AgentNoteDialog({ rows, noteText, noteTexts, onModel, onClosed }
                 ),
               )}
             </ul>
-            <button type="button" className="ib-anote-fold" aria-expanded={preview} aria-controls={`${id}-note`} onClick={() => setPreview((open) => !open)}>
-              <Icon name="chevR" />
+            <button type="button" className="ib-anote-fold" aria-expanded={preview} aria-controls={`${id}-note`} onClick={() => setPreview((open) => !open)} data-fold-row="">
               {preview ? 'Hide the note' : 'Show the note'}
+              <FoldChev open={preview} />
             </button>
             {preview && (
               <div className="ib-anote-note" id={`${id}-note`}>

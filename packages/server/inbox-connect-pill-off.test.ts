@@ -11,9 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_SIDEBAR_DEFAULT, INBOX_SIDEBAR_PRESETS, inboxSidebarSetShown, type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { loadConfig } from "@plannotator/shared/config";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { savedConfig } from "../../tests/helpers/saved-config";
 import { CONNECT_PILL_OFF_AFTER_MS, connectPillOffDue, createConnectPillOff, firstAgentMessageAt, sidebarCustomizedByPerson } from "./inbox-connect-pill-off";
 import { inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 let dataDir = "";
 let savedEnv: string | undefined;
@@ -196,16 +198,39 @@ test("an older Inbox's stamp left in config.json still counts", () => {
 });
 
 test("the first agent is the store's oldest agent message, across threads; the person's own messages never count", () => {
-  const messages: Record<string, { author: { kind: string }; created_at: string }> = {
-    a1: { author: { kind: "person" }, created_at: "2026-11-01T00:00:00.000Z" },
-    a2: { author: { kind: "agent" }, created_at: "2026-11-05T00:00:00.000Z" },
-    b1: { author: { kind: "agent" }, created_at: "2026-11-03T00:00:00.000Z" },
-    b2: { author: { kind: "agent" }, created_at: "2026-11-04T00:00:00.000Z" },
-    c1: { author: { kind: "person" }, created_at: "2026-10-01T00:00:00.000Z" },
-  };
-  const threads: Record<string, string[]> = { a1: ["a1", "a2"], b1: ["b1", "b2"], c1: ["c1"] };
-  const store = (ids: string[]) => ({ threadIds: () => ids, threadMessageIds: (id: string) => threads[id] ?? [], message: (id: string) => messages[id] ?? null });
-  expect(firstAgentMessageAt(store(["a1", "b1", "c1"]))).toBe("2026-11-03T00:00:00.000Z");
-  expect(firstAgentMessageAt(store(["c1"]))).toBeNull();
-  expect(firstAgentMessageAt(store([]))).toBeNull();
+  const dir = mkdtempSync(join(tmpdir(), "pill-first-agent-"));
+  try {
+    let clock = Date.parse("2026-11-01T00:00:00.000Z");
+    const at = (iso: string) => (clock = Date.parse(iso));
+    const store = InboxStore.open(dir, { now: () => new Date(clock) });
+    const project = store.ensureProject({ name: "demo", root: join(dir, "demo") });
+    const agent = { kind: "agent" as const, host: "claude-code", session: "ses_pill000000000001", name: null };
+    expect(firstAgentMessageAt(store)).toBeNull();
+    at("2026-10-01T00:00:00.000Z");
+    store.startPersonThread({ project_id: project.id, body: "The person's own", to: { host: "codex", session: "ses_pill000000000002" }, idempotency_key: "c1" });
+    expect(firstAgentMessageAt(store)).toBeNull();
+    at("2026-11-05T00:00:00.000Z");
+    const b = store.sendMessage({ project_id: project.id, author: agent, subject: "B", body: "b1", reply_to: null, thread: null }).message;
+    at("2026-11-06T00:00:00.000Z");
+    store.sendMessage({ project_id: project.id, author: agent, subject: null, body: "b2", reply_to: b.id, thread: null });
+    expect(firstAgentMessageAt(store)).toBe("2026-11-05T00:00:00.000Z");
+    at("2026-11-03T00:00:00.000Z");
+    store.sendMessage({ project_id: project.id, author: agent, subject: "A", body: "a1", reply_to: null, thread: null });
+    expect(firstAgentMessageAt(store)).toBe("2026-11-03T00:00:00.000Z");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the first agent's time reads no thread: the same as the walk of every thread's messages", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = firstAgentMessageAt(unindexed(w.store));
+    expect(before).not.toBeNull();
+    expect(firstAgentMessageAt(w.store)).toBe(before);
+    const evicted = w.evicted();
+    expect(withReads(evicted, () => firstAgentMessageAt(evicted))).toEqual({ value: before, reads: 0 });
+  } finally {
+    w.remove();
+  }
 });

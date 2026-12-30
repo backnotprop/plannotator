@@ -20,6 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import type { InboxToastModel } from './components/Toast';
 import { createPickQueue } from './pickQueue';
 
@@ -211,6 +212,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  resetLoneInboxQueryClientForTests();
 });
 
 async function settle(ms = 0) {
@@ -518,6 +520,18 @@ test.skipIf(!hasDom)('a change after the press, both saves refused: the error sh
   expect(otherField(el).value).toBe('pin it');
 });
 
+test.skipIf(!hasDom)('a pick on a key the Inbox does not know never holds the Send: the toast says so and the reply goes', async () => {
+  const el = await render();
+  refusals = [{ status: 404, code: 'question_not_found', error: `No question ${FIRST} on message msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.` }];
+  type(el, 'pi');
+  await until(() => toasts.length === 1, 'the notice');
+  expect(toasts[0]!.lead).toBe(`Pick not saved: “${parsed[0]!.prompt}” is no longer there. Answer it with Reply instead.`);
+  type(el, 'pin it');
+  await press(el);
+  await until(() => replies.length === 1, 'the reply');
+  expect(el.textContent).not.toContain('Answer it with Reply instead.');
+});
+
 test.skipIf(!hasDom)('the error cleared while a refused save is read back: the stopped Send still says why', async () => {
   const el = await render();
   await answered(el);
@@ -653,7 +667,7 @@ test.skipIf(!hasDom)('a save refused after the pane closed: a notice says so, na
   await until(() => toasts.length === 1, 'the notice');
   expect(toasts[0]!.icon).toBe('warn');
   // Pinned on purpose: with the pane gone, this is the only word the person gets, and it names the thread (wording reported to the owner).
-  expect(toasts[0]!.lead).toBe('Pick not saved. Your answer in "Retry" did not reach the Inbox.');
+  expect(toasts[0]!.lead).toBe('Pick not saved yet. Your answer in "Retry" is kept, and saves when you reload the page.');
 });
 
 test.skipIf(!hasDom)('leaving the pane with words not saved: a notice says so as it closes', async () => {
@@ -666,7 +680,7 @@ test.skipIf(!hasDom)('leaving the pane with words not saved: a notice says so as
   act(() => root!.unmount());
   root = null;
   // Pinned on purpose: as above, the only word the person gets once the pane is gone.
-  expect(toasts.map((toast) => toast.lead)).toEqual(['Pick not saved. Your answer in "Retry" did not reach the Inbox.']);
+  expect(toasts.map((toast) => toast.lead)).toEqual(['Pick not saved yet. Your answer in "Retry" is kept, and saves when you reload the page.']);
 });
 
 test.skipIf(!hasDom)('replaced during the wait and the thread read after it failed: the stopped Send says why, never a silent stop', async () => {
@@ -1022,4 +1036,85 @@ test('the questions saving are reported as they change, and none once the last l
   b.finish(true);
   await Bun.sleep(0);
   expect(seen).toEqual([['a'], ['a', 'b'], ['b'], []]);
+});
+
+/** Words in the reply box too: Send is offered before any answer is saved. */
+async function sendWithWords(el: HTMLElement) {
+  act(() => [...el.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!.click());
+  await settle();
+  act(() => {
+    const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Go ahead.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  await act(async () => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
+  await settle();
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(1);
+}
+
+test.skipIf(!hasDom)('words that go on into "Other…" right after the press, the first save still running: the field takes them and the Send carries them', async () => {
+  gate = [];
+  const el = await render();
+  type(el, 'one');
+  await until(() => gate!.length === 1, 'the first save on its way');
+  await sendWithWords(el);
+  expect(otherField(el).disabled).toBe(false);
+  type(el, 'one two');
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(replies[0]!.saved[FIRST]).toBe('one two');
+});
+
+test.skipIf(!hasDom)('a pick whose note is open keeps the note after the press, and what is written in it then goes with the Send', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  act(() => [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Add note')!.click());
+  await settle();
+  await sendWithWords(el);
+  const note = () => el.querySelector<HTMLTextAreaElement>('textarea[placeholder="Context for the agent…"]');
+  expect(note()?.disabled).toBe(false);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note()!, 'Until the spring.');
+    note()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(saved.get(FIRST)!.answer?.note).toBe('Until the spring.');
+});
+
+test.skipIf(!hasDom)('"Other…" begun after the press on a plain pick, the pick still saving: its words go with the Send', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  type(el, 'both');
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(replies[0]!.saved[FIRST]).toBe('both');
+});
+
+test.skipIf(!hasDom)('a pick changed after the press, the first one still saving: the reply on its way shows the pick that goes', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  act(() => option(el, 'Loosen it').click());
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(saved.get(FIRST)!.answer?.selected).toEqual(['Loosen it']);
+  const bubble = el.querySelector('article[data-sending]')!.textContent!;
+  expect([bubble.includes('Loosen it'), bubble.includes('Pin it')]).toEqual([true, false]);
 });

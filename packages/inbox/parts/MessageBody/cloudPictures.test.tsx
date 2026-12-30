@@ -88,7 +88,7 @@ test.skipIf(!hasDom)('a cloud agent\'s picture named by a path: no img, no reque
   expect(el.textContent).toContain('The chart');
   expect(el.textContent).toContain('The table');
   // Plain text: no placeholder chip (the test page loads no picture, so only the sent one's shows), and nothing names the path.
-  expect([...el.querySelectorAll('[data-image-unavailable]')].map((chip) => chip.textContent).filter((words) => words !== 'Sent along')).toEqual([]);
+  expect([...el.querySelectorAll('[data-image-unavailable]')].map((chip) => chip.textContent).filter((words) => !words?.startsWith('Sent along'))).toEqual([]);
   expect(el.textContent).not.toContain('/tmp/fern-api');
   expect(el.textContent).not.toContain('blank.png');
 });
@@ -135,11 +135,13 @@ test.skipIf(!hasDom)('a cloud agent\'s Shows picture with alt text: the Shows la
   expect(row!.querySelector('img')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a sent Shows picture draws as before', async () => {
+test.skipIf(!hasDom)('a sent Shows picture draws as itself, never the held placeholder', async () => {
   const el = await renderMessage(CLOUD, showsQuestion('![Sent along](sent.png)'));
-  const row = el.querySelector('[data-question-shows]');
+  // Above the choices; the test page cannot load the picture, so it may have fallen back to its row under "Based on".
+  const row = el.querySelector('[data-question-seen], [data-question-group="based-on"] [data-question-look="picture"]');
   expect(row).not.toBeNull();
-  expect(row!.textContent).toBe('ShowsSent along');
+  expect(row!.textContent).toBe('Sent along');
+  // Never the held placeholder (the test page cannot load the picture itself, so it may show its tile).
   expect(row!.querySelector('[data-image-unavailable]')).toBeNull();
 });
 

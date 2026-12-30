@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   Client, StreamableHTTPClientTransport, UnauthorizedError,
   type OAuthClientProvider, type OAuthClientMetadata, type OAuthDiscoveryState,
@@ -18,7 +18,9 @@ export function connectionKey(endpoint: URL, thread = ""): string {
   return createHash("sha256").update(`${endpoint.href}\n${thread}`).digest("hex");
 }
 
+/** Write a private file atomically; its folder is made again if something removed it (a cleanup job). */
 export function privateWrite(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
   renameSync(temporary, path);

@@ -40,7 +40,9 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { graphemesOf } from "@plannotator/core/inbox-format";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxPaneNow } from "./inbox-herdr";
 import { connectRex, RexCallError, RexUnavailable, type RexConnection } from "./inbox-rex-socket";
+import { connectRexProgram } from "./inbox-rex-program";
 import { inboxRexSocketPick, type InboxRexSocket } from "./inbox-rex-where";
 
 /** The longest a background read (where agents live) may take, connecting included; past it nothing is shown. */
@@ -65,6 +67,11 @@ const IDLE_CLOSE_MS = 3_000;
 const NAME_MAX = 60;
 const TERMINAL_FLAVOR = "com.superlogical.terminal.shell";
 const SESSION_ID = /^session:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** How long Rex's word on which session holds a pane stands before it is asked again (a pane can be moved). */
+const INBOX_REX_HELD_MS = 30_000;
+/** The most panes whose session is remembered. */
+const HOLDERS_KEPT = 5_000;
 
 /** What closing a pane came to (`closePane`). */
 export type InboxRexClosed = "closed" | "gone" | "refused" | "no_answer";
@@ -177,6 +184,7 @@ export interface InboxRexOptions {
    * app, "Rex is here" means its server answers, and Show in Rex asks every app attached to it. Default false.
    */
   headless?: boolean;
+  program?: () => string | readonly string[] | null;
   /** This user's id: the socket and the app's connection must be this user's. Default: the process's own. */
   uid?: number | null;
   readTimeoutMs?: number;
@@ -246,9 +254,10 @@ export type InboxRex = ReturnType<typeof createInboxRex>;
 
 /**
  * Where the window a Show in Rex click came from is: `here`, this computer's own window; `away`, another computer's
- * (the tailnet, or a linked machine's window through the machine link).
+ * (the tailnet, or a linked machine's window through the machine link). `anywhere`: from another computer's, and with
+ * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Answer in Rex).
  */
-export type InboxRexReach = "here" | "away";
+export type InboxRexReach = "here" | "away" | "anywhere";
 
 /** The first block id in a Rex answer's `block_ids` (the pane a new window starts with), or null. */
 function firstBlock(ids: unknown): string | null {
@@ -259,7 +268,8 @@ function firstBlock(ids: unknown): string | null {
 export function createInboxRex(options: InboxRexOptions) {
   const now = options.now ?? Date.now;
   const uid = options.uid !== undefined ? options.uid : (process.getuid?.() ?? null);
-  const readTimeout = options.readTimeoutMs ?? INBOX_REX_READ_TIMEOUT_MS;
+  const program = options.program ?? null;
+  const readTimeout = options.readTimeoutMs ?? (program ? 3_000 : INBOX_REX_READ_TIMEOUT_MS);
   const openTimeout = options.openTimeoutMs ?? INBOX_REX_OPEN_TIMEOUT_MS;
   const showTimeout = options.showTimeoutMs ?? INBOX_REX_SHOW_TIMEOUT_MS;
   const showRefused = options.showRefusedMs ?? INBOX_REX_SHOW_REFUSED_MS;
@@ -271,14 +281,15 @@ export function createInboxRex(options: InboxRexOptions) {
   // A place the person named (`REX_SERVER`, such as a shared server's socket) may be another account's; one found by
   // convention is this user's own. This user's own comes first (`inboxRexSocketPick`): a shared server named in the
   // profile never hides the person's own personal server, where agents can start.
-  const socketPath = () => inboxRexSocketPick(sockets, inboxRexSocketOk, uid);
+  const socketPath = () => (program ? program() : inboxRexSocketPick(sockets, inboxRexSocketOk, uid));
+  const connect = (path: string | readonly string[], timeoutMs: number) => (program || typeof path !== "string" ? connectRexProgram(path, { timeoutMs }) : connectRex(path, { timeoutMs, version: options.version }));
   /**
    * The socket in use is this user's own (its owner, not who named it). Only there are agents started, and only
    * there is a tailnet login taken for this person's: another account's server (a shared one) is read, never more.
    */
   const socketOwn = () => {
     const path = socketPath();
-    return path !== null && inboxRexSocketOk(path, uid);
+    return path !== null && (program !== null || (typeof path === "string" && inboxRexSocketOk(path, uid)));
   };
 
   /** No asking before this (a Rex that did not answer in time). */
@@ -362,7 +373,7 @@ export function createInboxRex(options: InboxRexOptions) {
   const readConnection = (): Promise<RexConnection> => {
     const path = socketPath();
     if (!path) return Promise.reject(new RexUnavailable("no Rex here"));
-    reader ??= connectRex(path, { timeoutMs: readTimeout, version: options.version }).then(async (rex) => {
+    reader ??= connect(path, readTimeout).then(async (rex) => {
       try {
         await reachAll(rex);
         return rex;
@@ -395,7 +406,7 @@ export function createInboxRex(options: InboxRexOptions) {
   const read = async <T>(work: (rex: RexConnection) => Promise<T>, ownMs?: number): Promise<T | null> => {
     const own = ownMs !== undefined;
     if (!own) lastLate = false;
-    if (closed || sockets.length === 0) return null;
+    if (closed || (sockets.length === 0 && !program)) return null;
     if (!own && now() < quietUntil) {
       lastLate = true;
       return null;
@@ -434,7 +445,7 @@ export function createInboxRex(options: InboxRexOptions) {
     if (!path) return null;
     let rex: RexConnection | null = null;
     try {
-      rex = await connectRex(path, { timeoutMs, version: options.version });
+      rex = await connect(path, timeoutMs);
       return await work(rex);
     } catch {
       return null;
@@ -486,7 +497,7 @@ export function createInboxRex(options: InboxRexOptions) {
       // own, or one that came in by ssh as this account). A tailnet login is this person's only on a server that is
       // this user's own, which lets in only its owner unless they opened it wider; on another account's server it
       // may be anyone's. An app that is not this person's is never asked anything.
-      const mine = principal.kind === "peer" ? uid === null || principal.uid === uid : principal.kind === "tailscale" && own;
+      const mine = principal.kind === "peer" ? uid === null || principal.uid === uid : (principal.kind === "tailscale" || principal.kind === "windows_peer") && own;
       out.push({ id: c.client_id, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? pid : null, local, mine, label: cleanName(info.label) });
     }
     return out;
@@ -507,7 +518,8 @@ export function createInboxRex(options: InboxRexOptions) {
       const here = appHereOf(apps);
       return here ? [here] : [];
     }
-    return apps.filter((app) => !app.local && app.mine);
+    const far = apps.filter((app) => !app.local && app.mine);
+    return far.length === 0 && reach === "anywhere" ? showApps(apps, headless ? "away" : "here") : far;
   };
   /** One name for the apps a Show asks (what a refusal is kept under); null: none. */
   const showKey = (apps: readonly RexApp[]): string | null => (apps.length === 0 ? null : apps.map((app) => app.id).sort().join(","));
@@ -519,6 +531,41 @@ export function createInboxRex(options: InboxRexOptions) {
     const target = result?.status === "resolved" ? result.target : null;
     if (!target || target.kind !== "block" || target.block_id !== place.block || target.session_id !== place.session) return null;
     return text(target.window_id) || null;
+  };
+
+  /** The session Rex's answer about `block` places it in; "" when Rex has no such pane; null when it says neither. */
+  const heldIn = (result: Resolved | undefined, block: string): string | null => {
+    if (result?.status === "not_found") return "";
+    const session = result?.status === "resolved" && result.target?.block_id === block ? text(result.target.session_id) : "";
+    return SESSION_ID.test(session) ? session : null;
+  };
+  const sessionHolding = async (rex: RexConnection, block: string) => heldIn(resultsOf(await rex.call("target.resolve", { kinds: ["block"], queries: [block] }))[0], block);
+  /** Each block's session as Rex last said (`heldBy`), and the looks under way. */
+  const holders = new Map<string, { session: string | null; at: number }>();
+  const holding = new Set<string>();
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  const lookUpHolders = () => {
+    holdTimer = null;
+    const blocks = [...holding];
+    void read((rex) => rex.call("target.resolve", { kinds: ["block"], queries: blocks }))
+      .then((answer) => {
+        const results = answer ? resultsOf(answer) : [];
+        let moved = false;
+        blocks.forEach((block, i) => {
+          const was = holders.get(block)?.session ?? null;
+          // No answer (no Rex, a slow one): what it said last stands.
+          const next = answer ? (heldIn(results[i], block) ?? was) || null : was;
+          holders.delete(block);
+          holders.set(block, { session: next, at: now() });
+          if (next !== was) moved = true;
+        });
+        for (const block of holders.keys()) {
+          if (holders.size <= HOLDERS_KEPT) break;
+          holders.delete(block);
+        }
+        if (moved) changed();
+      })
+      .finally(() => blocks.forEach((block) => holding.delete(block)));
   };
 
   /** One read: the hinted places Rex confirms, with names, and the app attached here. */
@@ -633,7 +680,7 @@ export function createInboxRex(options: InboxRexOptions) {
         block: {
           flavor: TERMINAL_FLAVOR,
           // The person's own shell as a login shell reads their profile; the Inbox's PATH is added (the profile's comes first).
-          options: { command: ["/bin/sh", "-c", request.command], login: true, ...(request.pathPrepend?.length ? { path_prepend: [...request.pathPrepend] } : {}) },
+          options: { command: program ? ["powershell.exe", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", request.command] : ["/bin/sh", "-c", request.command], login: true, ...(request.pathPrepend?.length ? { path_prepend: [...request.pathPrepend] } : {}) },
         },
       };
       // The session the Inbox made for this project, by the id it kept (never one found by its name), while Rex
@@ -749,6 +796,9 @@ export function createInboxRex(options: InboxRexOptions) {
       return out;
     },
 
+    /** Whether the last read found any status for the session (`statuses` says nothing of it otherwise). */
+    hasStatus: (session: string): boolean => !!confirmed.get(session)?.status,
+
     /** Like `statuses`, but only those read in the last INBOX_REX_MARK_STALE_MS (an icon's mark is never stale). */
     freshStatuses(hints: ReadonlyMap<string, InboxPlace>): Map<string, InboxRexStatus> {
       const out = new Map<string, InboxRexStatus>();
@@ -855,7 +905,7 @@ export function createInboxRex(options: InboxRexOptions) {
      * refused a Show in the last minute. `reach`: where the window asking is.
      */
     offersShow(reach: InboxRexReach = "here"): boolean {
-      const key = reach === "here" ? appHere() : seen.away;
+      const key = reach === "here" ? appHere() : seen.away ?? (reach === "anywhere" ? appHere() : null);
       const refusedAt = key === null ? undefined : refusedShow.get(key);
       return key !== null && !(refusedAt !== undefined && now() - refusedAt < showRefused);
     },
@@ -890,6 +940,58 @@ export function createInboxRex(options: InboxRexOptions) {
         }
       });
       return closed ?? "no_answer";
+    },
+
+    /**
+     * The Rex session that holds `block` now, as Rex last said: a pane said by its block alone (Rex 0.1 gives its
+     * programs no session id). Null until it has answered, and when it has no such pane; an unknown or old answer
+     * starts the next look, never waited on.
+     */
+    heldBy(block: string): string | null {
+      const known = holders.get(block);
+      if (!holding.has(block) && (!known || now() - known.at >= INBOX_REX_HELD_MS)) {
+        holding.add(block);
+        // One call for every pane asked about in this pass, however many there are.
+        if (!holdTimer) holdTimer = setTimeout(lookUpHolders, 0);
+      }
+      return known?.session ?? null;
+    },
+
+    /**
+     * A pane as Rex sees it now, for a coordinator's `close` (inbox-agent-close.ts): its session, whether it is the
+     * focused pane of its session's active tab while one of this person's Rex apps is attached to that session (what
+     * they type there goes to it), and the processes in it (ids only; its contents are never read). "gone": Rex has no
+     * such pane. Null: no answer.
+     */
+    async paneNow(block: string): Promise<(InboxPaneNow & { session: string }) | "gone" | null> {
+      return act(showTimeout, (rex) =>
+        within(
+          showTimeout,
+          (async () => {
+            await reachAll(rex);
+            const session = await sessionHolding(rex, block);
+            if (session === null) return null;
+            if (!session) return "gone" as const;
+            const answer = await rex.call("session.view", { session_id: session });
+            const view = (answer.view && typeof answer.view === "object" ? answer.view : answer) as { active_window_id?: unknown; windows?: unknown };
+            const active = (Array.isArray(view.windows) ? (view.windows as Record<string, unknown>[]) : []).find((w) => w?.window_id === view.active_window_id);
+            const focused = !!active && active.focused_block_id === block;
+            const clients = focused ? await rex.call("client.list", { kinds: ["app"] }) : {};
+            const apps = Array.isArray(clients.clients) ? (clients.clients as Record<string, unknown>[]) : [];
+            // An older server names no sessions on a client: any app attached counts.
+            const inFront = apps.some((app) => (app.connection_state === undefined || app.connection_state === "connected") && (!Array.isArray(app.session_ids) || app.session_ids.includes(session)));
+            const ran = await rex.call("block.method", { session_id: session, block_id: block, method: "process" });
+            const pidIn = (value: unknown) => {
+              const pid = (value as { pid?: unknown } | null | undefined)?.pid;
+              return typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? [pid] : [];
+            };
+            const root = pidIn(ran.child)[0] ?? null;
+            const pids = [...new Set([...pidIn(ran.child), ...(Array.isArray(ran.ancestors) ? ran.ancestors.flatMap(pidIn) : []), ...pidIn(ran.foreground)])];
+            const status = inboxRexStatusOf(await rex.call("block.method", { session_id: session, block_id: block, method: "program_status" }).catch(() => null))?.state;
+            return { session, inFront: focused && inFront, status: status === "working" || status === "blocked" ? status : status === "idle" || status === "done" ? "idle" : null, pids, root };
+          })(),
+        ),
+      );
     },
 
     /** What the list's Rex part depends on (the delivery watch says `agents` when it moves). */
@@ -978,6 +1080,7 @@ export function createInboxRex(options: InboxRexOptions) {
     /** Close what is open (the Inbox stops). */
     close(): void {
       closed = true;
+      if (holdTimer) clearTimeout(holdTimer);
       dropReader();
       if (showBack) clearTimeout(showBack);
     },

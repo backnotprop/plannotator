@@ -24,6 +24,8 @@ import {
   qwenWakeToken,
   readQwenTrust,
 } from "./inbox-qwen-trust";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 

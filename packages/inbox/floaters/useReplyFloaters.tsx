@@ -27,7 +27,7 @@ import { inboxApi } from '../api';
 import { AskSparkle } from '../ask/AskChatMenu';
 import type { AskCorner } from '../ask/useInboxAsk';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R } from '../ask/scoop';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { Icon } from '../icons';
 import { keepsReplyDraft } from '../machineDrafts';
 import { FloaterBox } from './FloaterBox';
@@ -50,7 +50,7 @@ export interface ReplyFloatersOptions {
   openThread: (threadId: string) => void;
   openDrafts: () => void;
   refreshDrafts: () => void | Promise<void>;
-  toast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  toast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   dismissToast: () => void;
 }
 
@@ -95,7 +95,6 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
   const [openId, setOpenId] = useState<string | null>(null);
   const [wantsFocus, setWantsFocus] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
-  const room = useCornerRoom(!off, phone);
   useSyncExternalStore(ask.store.subscribe, ask.store.getVersion);
   const askMinimized = ask.store.minimized;
   const askOpen = ask.threadId !== null && !askMinimized;
@@ -293,7 +292,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
       else toast({
         icon: 'check',
         lead: `Sent to ${agent}`,
-        detail: `in ${row.project.name}`,
+        name: `in ${row.project.name}`,
         speech: `Sent to ${agent} in ${row.project.name}.`,
         action: {
           label: 'Open',
@@ -316,12 +315,11 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
         icon: 'check',
         lead: 'Reply discarded',
         onUndo: () => {
-          dismissToast();
           // The words, the files and the thread mentions come back together (the uploads are kept until the sweep;
           // the draft's mentions come back as its read brings them, `noteDraftMentions`).
           const add = [...files];
           const place = add.flatMap((file) => (file.pasted ? [{ upload_id: file.upload_id, pasted: file.pasted }] : []));
-          void inboxApi
+          return inboxApi
             .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place }, undefined, undefined, mentions)
             .then(() => {
               floatThread(row.thread_id);
@@ -369,6 +367,8 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
 
   // The foot keeps room for the corner while it has a draft, so the row never jumps.
   const something = drafts.length > 0;
+  // Only a draft uses the corner. Without one, scrolling a chat must not measure the foot as its menus mount.
+  const room = useCornerRoom(something, phone);
   const footRoom = !off && room.foot && !room.hidden && something && !(phone && room.boxOpen);
   const reserve = footRoom ? TILE + 12 : 0;
   useLayoutEffect(() => {
@@ -663,7 +663,7 @@ function useCornerRoom(on: boolean, phone: boolean): CornerRoom {
       if (foot && !foot.hidden) {
         const f = foot.getBoundingClientRect();
         const pad = parseFloat(getComputedStyle(foot).paddingLeft) || (phone ? 12 : 30);
-        const rrow = foot.querySelector<HTMLElement>('.ib-rbox .ib-rrow');
+        const rrow = foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) .ib-rrow');
         const footrow = foot.querySelector<HTMLElement>('.ib-footrow');
         const line = (rrow ?? footrow)?.getBoundingClientRect();
         const cy = line ? line.top + line.height / 2 : f.top + f.height / 2;

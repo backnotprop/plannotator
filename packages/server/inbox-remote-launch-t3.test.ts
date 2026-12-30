@@ -18,6 +18,8 @@ import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-cla
 import { makeFakeT3Home, type FakeT3Home } from "../../tests/helpers/fake-t3";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

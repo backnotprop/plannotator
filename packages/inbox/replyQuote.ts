@@ -8,6 +8,7 @@
  */
 
 import { agentWhenTime } from '@plannotator/core/inbox-format';
+import { inboxPlanShownBody } from '@plannotator/core/inbox-actions';
 import { inboxReplyQuoteExcerpt } from '@plannotator/core/inbox-reply-quote';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
 import { diagramPartQuoteShown } from './ask/diagramPartQuote';
@@ -22,6 +23,13 @@ export const REPLY_QUOTE_WORDS = {
   label: (who: string, time: string, words: boolean) => `Replying to ${words ? 'words in ' : ''}${who === 'You' ? 'your message' : `${who}'s message`}${time ? ` from ${time}` : ''}`,
   /** Said when the × takes the quote away. */
   removed: 'Quote removed.',
+  /** The link under the person's message down to a reply. */
+  goToReply: 'Go to the reply',
+  /** What a screen reader hears for that link: "Claude Code's reply from 10:06 AM". */
+  replyLabel: (who: string, time: string) => `${who}'s reply${time ? ` from ${time}` : ''}`,
+  /** Several replies: the line shows the newest, and this opens the others. */
+  moreReplies: (n: number) => `Show ${n} more ${n === 1 ? 'reply' : 'replies'}`,
+  fewerReplies: 'Hide earlier replies',
 } as const;
 
 /** The most characters of selected words a quote keeps (the Inbox refuses more: INBOX_MESSAGE_COMMENT_QUOTE_MAX). */
@@ -31,11 +39,11 @@ const SELECTED_MAX = 20_000;
  * The quote's text as its line shows it: a diagram's part as "Part · Drawing" (its words, ids and file, go to the
  * agent: ask/diagramPartQuote.ts), the selected words in quotes, else the message's first words.
  */
-export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body'>, words: string | undefined): string {
+export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body' | 'plan_result'>, words: string | undefined): string {
   const part = words === undefined ? null : diagramPartQuoteShown(words);
   if (part) return part;
   if (words !== undefined) return `“${words.replace(/\s+/g, ' ').trim()}”`;
-  return inboxReplyQuoteExcerpt(message);
+  return inboxReplyQuoteExcerpt({ author: message.author, body: inboxPlanShownBody(message) });
 }
 
 /**

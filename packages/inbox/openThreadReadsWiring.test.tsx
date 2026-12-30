@@ -18,12 +18,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; stopped: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -116,12 +115,13 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
-    if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET') reads.push(pathname);
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     let text = answer.text;
     // The thread's repo is known (as for a project with a git origin): another thread's record needs no thread read.
-    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
+    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
       const body = JSON.parse(text) as { thread: { project: { repo?: unknown } } };
       body.thread.project.repo = { display: 'acme/web', host: 'github.com' };
       text = JSON.stringify(body);

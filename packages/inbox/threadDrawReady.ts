@@ -1,16 +1,13 @@
 /**
- * A thread, an attachment or a diff is drawn once its code and math can be
- * drawn finished (#2593).
+ * A thread, an attachment or a diff is drawn once its math and diff lines can
+ * be drawn finished (#2593).
  *
  * The window's scripts are code-split (build/pack-inbox.ts): Pierre's
  * highlighter, each Shiki grammar and KaTeX are chunks the Inbox serves on
- * first use. Inlined, they were there before the first thread opened, so a
- * fence painted highlighted and math painted typeset at once. Split, ui's
- * CodeBlock and math components would paint plain code or TeX source first and
- * swap the finished markup in when the chunk lands, and Pierre's file and diff
- * views would paint their lines plain first. So a read waits for what it needs,
- * then draws: no plain frame, as before. Something with no code or math is not
- * held up, and a language or KaTeX already loaded costs nothing.
+ * first use. TeX source, or a diff or code file drawn plain, would jump when
+ * its chunk lands, so those reads wait for what they need, then draw. A code
+ * fence keeps its lines and size when its colours land, so it is not waited
+ * for: its grammar is only asked for with the read.
  *
  * A chunk that fails is asked for again on the next open (the Inbox may be
  * back), unless the Inbox answers 404 for it: the tab is older than the
@@ -159,7 +156,12 @@ function waitFor(langs: Iterable<string>, themes: readonly string[], math: boole
   return settle(loads);
 }
 
-/** Resolves when every fence of the thread can paint highlighted and its math typeset (or at the cap). Never rejects. */
+/** Asked for with the read and not waited for: a fence draws plain and gets its colours from the worker. */
+function fetchGrammars(langs: Iterable<string>): void {
+  for (const lang of langs) grammar(lang, [theme]);
+}
+
+/** Resolves when the thread's math can paint typeset (or at the cap). Never rejects. */
 export function threadDrawReady(thread: InboxThread): Promise<void> {
   const langs = new Set<string>();
   let math = false;
@@ -173,11 +175,14 @@ export function threadDrawReady(thread: InboxThread): Promise<void> {
     if (found.math) math = true;
   }
   parsed = next;
-  return waitFor(langs, [theme], math);
+  fetchGrammars(langs);
+  return waitFor([], [theme], math);
 }
 
-/** The needs of the last Markdown and text files read, by name, with the text they were read from. */
-const read = new Map<string, { text: string; needs: Needs }>();
+// A re-read can reuse a live file's parse, but closing its pane or evicting
+// it from FileStage must release the text even if no other file opens.
+type TextView = { readonly text: string };
+const read = new Map<string, { view: WeakRef<TextView>; needs: Needs }>();
 const READ_KEPT = 8;
 
 /**
@@ -185,7 +190,7 @@ const READ_KEPT = 8;
  * a code file through Pierre's file view (its language, in Pierre's own themes). `highlight` false: a code file
  * too long to highlight, drawn plain on purpose.
  */
-export function attachmentDrawReady(kind: string, name: string, text: string, highlight = true): Promise<void> {
+export function attachmentDrawReady(kind: string, name: string, view: TextView, highlight = true): Promise<void> {
   if (kind === 'code') {
     if (!highlight) return Promise.resolve();
     const lang = getFiletypeFromFileName(name);
@@ -194,13 +199,45 @@ export function attachmentDrawReady(kind: string, name: string, text: string, hi
   }
   if (kind === 'markdown' || kind === 'text') {
     const seen = read.get(name);
-    const found = seen && seen.text === text ? seen.needs : needs(text);
+    const found = seen?.view.deref()?.text === view.text ? seen.needs : needs(view.text);
     read.delete(name);
-    read.set(name, { text, needs: found });
+    read.set(name, { view: new WeakRef(view), needs: found });
     if (read.size > READ_KEPT) read.delete(read.keys().next().value!);
-    return waitFor(found.langs, [theme], found.math);
+    fetchGrammars(found.langs);
+    return waitFor([], [theme], found.math);
   }
   return Promise.resolve();
+}
+
+/**
+ * Lines that reach most of a language's rules. A grammar compiles a rule's patterns the first time a line reaches it,
+ * about 140 ms of a first TypeScript file on a fast computer, all of it between the click and the code.
+ */
+const REHEARSAL = [
+  'import { a } from "./b"; // note',
+  'export const x: Record<string, number> = { a: 1, b: call(`t${2}`, \'s\') };',
+  'export async function f(a: string, b = 1): Promise<void> { if (!a || b > 2) return; await g((c) => c.d?.[0]); }',
+  'for (const k of list) { this.m = k as T; } /** @param a words */',
+  'export class K<T> extends L implements M { private readonly n: T | null = null; get o() { return new P(/r+/g); } }',
+];
+const rehearsed = new Set<string>();
+
+/** Colours the lines above and throws them away, one per idle slot, so the language's first file draws at once. Once per language. */
+export function rehearseCode(name: string, idle: (run: () => void) => void): void {
+  const lang = getFiletypeFromFileName(name);
+  if (lang === 'text' || lang === 'ansi' || rehearsed.has(lang)) return;
+  const line = (i: number): void => {
+    const highlighter = getHighlighterIfLoaded();
+    if (i >= REHEARSAL.length || !highlighter || !areLanguagesAttached([lang]) || !areThemesAttached(DEFAULT_SYNTAX_THEME)) return;
+    rehearsed.add(lang);
+    try {
+      highlighter.codeToTokens(REHEARSAL[i]!, { lang, themes: DEFAULT_SYNTAX_THEME });
+    } catch {
+      return; // The file's own draw says what is wrong.
+    }
+    idle(() => line(i + 1));
+  };
+  idle(() => line(0));
 }
 
 /** A guided or code review's diff languages, as Pierre names them: each file's, before and after a rename. */

@@ -27,10 +27,14 @@ import { OPENCODE_INBOX_AGENT_NAME, OPENCODE_INBOX_HOST } from "../../opencode-p
 import { DSH_INBOX_AGENT_NAME, DSH_INBOX_HOST } from "../../dsh-plugin/inbox";
 import { CLINE_INBOX_AGENT_NAME, CLINE_INBOX_HOST } from "../../cline-plugin/inbox";
 import { detachedInboxEnv, inboxThreadRef } from "./inbox-command";
+import { INBOX_MCP_WINDOW_OPENED_FILE } from "./inbox-mcp-first-window";
+import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { fillInboxToolArguments, inboxCallHostSession, inboxHostSessionFromEnv, inboxQwenShimContext, INBOX_SESSION_HOST_NAMES, runInboxMcpShim } from "./inbox-mcp-shim";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -260,7 +264,7 @@ describe("plannotator inbox --background", () => {
 });
 
 describe("plannotator inbox mcp (the stdio shim)", () => {
-  test("starts a stopped Inbox with no browser tab, fills project_path and the session, and carries the answer back", async () => {
+  test("for an agent that is not a chat app, starts a stopped Inbox with no browser tab, fills project_path and the session, and carries the answer back", async () => {
     const box = sandbox();
     const project = gitProject(box);
     // An Inbox ran here once and stopped: the registry is stale.
@@ -335,6 +339,48 @@ describe("plannotator inbox mcp (the stdio shim)", () => {
     const mineNow = (await client.callTool({ name: "read_thread", arguments: {} })).structuredContent as { threads: { thread_id: string }[] };
     expect(mineNow.threads.map((t) => t.thread_id)).toContain(guide.thread_id);
   }, 90_000);
+
+  /**
+   * `plannotator inbox mcp` from `client` starts the stopped Inbox; answers the browser it opened (the fake browser's
+   * line, "" for none) once the shim's wait for a reconnecting tab is past, or once `done` holds. Then stops the Inbox.
+   */
+  async function shimStarts(box: Sandbox, client: string, done = () => existsSync(box.browserMarker)): Promise<{ opened: string; url: string }> {
+    const mcp = new Client({ name: client, version: "1.0.0" });
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: ["run", entry, "inbox", "mcp"], cwd: box.root, env: box.env, stderr: "pipe" }));
+    track(box);
+    const registry = readInboxRegistry(box.dataDir)!;
+    const deadline = Date.now() + 8_000;
+    while (!done() && Date.now() < deadline) await Bun.sleep(50);
+    const opened = existsSync(box.browserMarker) ? readFileSync(box.browserMarker, "utf8").trim() : "";
+    await mcp.close();
+    await mustSignalInbox(registry, box.root, "SIGKILL");
+    await waitDead(registry.pid);
+    return { opened, url: registry.url };
+  }
+
+  test("a chat app's start opens the window once ever; Claude Code's or an unknown client's never; under NO_BROWSER nothing opens", async () => {
+    const box = sandbox();
+    const old = (await background(box)).registry!;
+    await mustSignalInbox(old, box.root, "SIGKILL");
+    await waitDead(old.pid);
+    expect((await shimStarts(box, "claude-code")).opened).toBe("");
+    expect((await shimStarts(box, "shim-test")).opened).toBe("");
+    const first = await shimStarts(box, "claude-ai");
+    expect(first.opened).toBe(first.url);
+    rmSync(box.browserMarker);
+    expect((await shimStarts(box, "claude-ai")).opened).toBe("");
+
+    // Tests set NO_BROWSER: the open runs (its mark is written) and no browser opens.
+    const quiet = sandbox();
+    quiet.env.PLANNOTATOR_BROWSER = NO_BROWSER;
+    quiet.env.BROWSER = NO_BROWSER;
+    const stale = (await background(quiet)).registry!;
+    await mustSignalInbox(stale, quiet.root, "SIGKILL");
+    await waitDead(stale.pid);
+    const mark = join(quiet.dataDir, "inbox", INBOX_MCP_WINDOW_OPENED_FILE);
+    expect((await shimStarts(quiet, "claude-ai", () => existsSync(mark))).opened).toBe("");
+    expect(existsSync(mark)).toBe(true);
+  }, 120_000);
 });
 
 describe("plannotator inbox mcp inside an agent Ask AI started (PLANNOTATOR_ASK_AI_CHILD=1)", () => {
@@ -472,7 +518,7 @@ describe("plannotator inbox mcp inside an agent session", () => {
     expect(INBOX_SESSION_HOST_NAMES[piHost!]).toBe(piName!);
     // Codex, Qwen Code, T3 Code and Antigravity have no plannotator_inbox tool: the Inbox wakes them itself (`codex queue`,
     // Qwen's cross-session messaging, T3's MCP API, Antigravity's agentapi), and the shim sends as their session.
-    expect(Object.keys(INBOX_SESSION_HOST_NAMES).sort()).toEqual(["antigravity", "claude-code", "cline", "codex", "dsh", "hermes", "openclaw", "opencode", "pi", "qwen", "t3"]);
+    expect(Object.keys(INBOX_SESSION_HOST_NAMES).sort()).toEqual(["amp", "antigravity", "claude-code", "cline", "codex", "dsh", "hermes", "openclaw", "opencode", "pi", "qwen", "t3"]);
     expect(INBOX_SESSION_HOST_NAMES.codex).toBe("Codex");
     expect(INBOX_SESSION_HOST_NAMES.qwen).toBe("Qwen Code");
     // A Qwen session in the tag is a Qwen session id, never anything else.

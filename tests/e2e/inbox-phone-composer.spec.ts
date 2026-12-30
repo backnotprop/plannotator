@@ -1,5 +1,5 @@
 /**
- * The phone composer and its picker sheet (approval "inbox-phone-composer-picker"): the reply box and New message are
+ * The phone composer and its picker sheet (approval "inbox-phone-composer-picker"): the reply box and New thread are
  * one rounded card 8 px from the edges and from the keyboard, with one row (paperclip, Skills, who gets the words, the
  * mic, a round Send), and who gets the words opens a bottom sheet.
  *
@@ -12,7 +12,7 @@
  *   cut on one line, closed by Escape, the scrim and a drag down on its head; with reduced motion it does not slide.
  * - Reply, two agents: the pill is the recipient's mark and a chevron, named for a screen reader; a row picks one, a
  *   circle adds one, and Send reaches both. Two sessions of one agent: the same look, and the pill's name says which.
- * - New message: To in the foot's row, its sheet with the filter unfocused, the card 8 px over the keyboard with the
+ * - New thread: To in the foot's row, its sheet with the filter unfocused, the card 8 px over the keyboard with the
  *   title kept, the dialog's own ground under the keyboard. Chromium at 1440 x 900: none of it applies.
  *
  * What it cannot show. A keyboard cannot exist in automation, so it is a stand-in, as in
@@ -298,7 +298,7 @@ for (const engine of ENGINES) {
       }, [x, y]);
     }
 
-    test('reply, one agent: no recipient control; paperclip, Skills, the mic and a round Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
+    test('reply, one agent: no recipient control; paperclip, Skills, the mic and Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
       const page = await phone();
       await openBox(page, world.oneThread);
       const box = pane(page).locator('.ib-rbox');
@@ -326,7 +326,7 @@ for (const engine of ENGINES) {
       expect(row.centres, 'the row reads paperclip, Skills, mic, Send from the left').toEqual([...row.centres].sort((a, b) => a - b));
       expect(Math.abs(row.send.width - 36), 'Send is 36 px wide').toBeLessThanOrEqual(1);
       expect(Math.abs(row.send.height - 36), 'Send is 36 px tall').toBeLessThanOrEqual(1);
-      expect(row.send.radius, 'Send is round').toBeGreaterThanOrEqual(row.send.width / 2);
+      expect(row.send.radius, 'Send has the look\'s 8 px corners').toBe(8);
       expect(row.boxRight - row.send.right, 'Send is at the card\'s right end').toBeLessThanOrEqual(12);
       await expect(box.getByRole('button', { name: 'Send', exact: true }), 'Send lost its name').toHaveAttribute('data-reply-send', '');
       await floats(box, 'the window\'s bottom');
@@ -426,10 +426,10 @@ for (const engine of ENGINES) {
       await shot(page, `${engine.name}-reply-two`);
       await recipient(page).tap();
       await sheetOpen(sheet);
-      await expect(sheet.locator('[data-recipient-row]'), 'the sheet does not list both agents').toHaveCount(2);
-      await expect(sheet.locator('[data-recipient-row][aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])'), 'the sheet does not list both agents').toHaveCount(2);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
       await shot(page, `${engine.name}-sheet-two`);
-      const other = (await sheet.locator('[data-recipient-row][aria-selected="false"]').getAttribute('data-recipient-row'))!;
+      const other = (await sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="false"]').getAttribute('data-recipient-row'))!;
       await sheet.locator(`[data-recipient-row="${other}"] .ib-sheet-t`).tap();
       await expect(sheet, 'a tap on a row did not close the sheet').toHaveCount(0);
       await expect(recipient(page), 'the pill is not the agent tapped').toHaveAttribute('data-recipient-chosen', other);
@@ -471,7 +471,7 @@ for (const engine of ENGINES) {
       const card = dialog.locator('[data-compose-pcard]');
       const send = dialog.locator('.ib-cp-foot [data-compose-send]');
       const field = dialog.locator('[data-compose-text] textarea');
-      const title = dialog.getByRole('heading', { name: 'New message' });
+      const title = dialog.getByRole('heading', { name: 'New thread' });
       await expect(to).not.toHaveAttribute('data-loading', /.*/);
       await expect(to, 'To does not ask for an agent').toHaveText('Choose an agent');
       await expect(dialog.locator('.ib-cp-to'), 'the To line is still drawn under the title').toHaveCount(0);
@@ -510,7 +510,7 @@ for (const engine of ENGINES) {
       const words = `Rename the Quiet section to Done? (${engine.name})`;
       await field.fill(words);
       await send.tap();
-      await expect(dialog, 'Send did not close New message').toHaveCount(0);
+      await expect(dialog, 'Send did not close New thread').toHaveCount(0);
       await expect.poll(() => world.polls[ONE]!.got(words, null), { message: 'the session in To was not handed the message', timeout: 30_000 }).toBe(true);
       await page.context().close();
     });
@@ -586,6 +586,6 @@ test.describe('Chromium at 1440 x 900 (the desktop)', () => {
     const dialog = page.locator('dialog[data-compose]');
     await expect(dialog.locator('.ib-cp-to'), 'the desktop lost its To line').toBeVisible();
     await expect(dialog.locator('[data-compose-pcard]'), 'the phone card is drawn on the desktop').toHaveCount(0);
-    await expect(dialog.locator('[data-agent-pill], .ib-sheet'), 'a phone part is drawn in the desktop\'s New message').toHaveCount(0);
+    await expect(dialog.locator('[data-agent-pill], .ib-sheet'), 'a phone part is drawn in the desktop\'s New thread').toHaveCount(0);
   });
 });

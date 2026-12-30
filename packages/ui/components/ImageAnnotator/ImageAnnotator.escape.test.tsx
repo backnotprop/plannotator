@@ -39,7 +39,9 @@ afterEach(async () => {
   for (const restore of restores.splice(0).reverse()) restore();
 });
 
-async function open(props: Partial<React.ComponentProps<typeof ImageAnnotator>> = {}) {
+const loadPicture = () => act(async () => host!.querySelector('[data-pn-image-annotator-stage] img')!.dispatchEvent(new Event('load')));
+
+async function open(props: Partial<React.ComponentProps<typeof ImageAnnotator>> = {}, loaded = true) {
   const events: string[] = [];
   host = document.createElement('div');
   document.body.append(host);
@@ -55,8 +57,7 @@ async function open(props: Partial<React.ComponentProps<typeof ImageAnnotator>> 
       />,
     );
   });
-  const stage = host.querySelector('[data-pn-image-annotator-stage]')!;
-  await act(async () => stage.querySelector('img')!.dispatchEvent(new Event('load')));
+  if (loaded) await loadPicture();
   return events;
 }
 
@@ -112,4 +113,13 @@ test.skipIf(!hasDom)('with escapeCancels, a click outside keeps a drawing open a
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })));
   await clickOutside();
   expect(events).toEqual(['close']);
+});
+
+test.skipIf(!hasDom)('a drawing accepted before the picture has loaded is kept, and goes once it has', async () => {
+  const events = await open({ escapeCancels: true }, false);
+  await draw();
+  await press('Enter');
+  expect(events).toEqual([]);
+  await loadPicture();
+  expect(events).toEqual(['accept:drawn', 'close']);
 });

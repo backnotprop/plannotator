@@ -17,7 +17,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgentsGroup, InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { GridRoute } = (hasDom ? await import('./GridPage') : {}) as typeof import('./GridPage');
+const { GridRoute } = (hasDom ? await import('../app/hiddenPages') : {}) as typeof import('../app/hiddenPages');
+if (hasDom) await (await import('./gridPart')).GridPart.preload();
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { forgetGridSeen } = (hasDom ? await import('./gridSeen') : {}) as typeof import('./gridSeen');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
@@ -116,7 +117,7 @@ function mount(options: { phone?: boolean; opened?: string[] } = {}) {
   put(rows());
   setInboxAgents(agents);
   const toasts: { lead: string; onUndo?: () => void }[] = [];
-  const bulk = bulkWrites({ afterWrite: async () => {}, showToast: (t: { lead: string; onUndo?: () => void }) => void toasts.push(t), dismissToast: () => {}, say: () => {} } as never);
+  const bulk = bulkWrites({ afterWrite: async () => {}, showToast: (t: { lead: string; onUndo?: () => void }) => void toasts.push(t), say: () => {} } as never);
   const host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -197,7 +198,7 @@ test.skipIf(!hasDom)('Nudge on the picks: one write per line that offers its own
   expect(toasts.map((t) => t.lead)).toEqual(['Nudged 2 threads']);
   // The picks stay; nothing left to nudge, so no Nudge on the bar.
   expect(host.querySelector('[data-grid-pick-bar] [data-bulk-action="nudge"]')).toBeNull();
-  act(() => toasts[0]!.onUndo!());
+  act(() => void toasts[0]!.onUndo!());
   await settle(20);
   expect(posts.filter((p) => p.url.endsWith('/take-back')).map((p) => p.url).sort()).toEqual(['/api/inbox/messages/msg_n_1/take-back', '/api/inbox/messages/msg_n_2/take-back'].sort());
   expect(line('msg_retry').querySelector('[data-grid-nudged]')).toBeNull();

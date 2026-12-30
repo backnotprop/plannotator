@@ -18,6 +18,8 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, startInbox, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

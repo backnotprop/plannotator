@@ -17,11 +17,12 @@
  * projects apart). A linked machine from before tiles keeps its agents' own marks (`useProjectDefault`).
  */
 import { useEffect, useState, type ReactNode } from 'react';
+import { projectNameParts } from '@plannotator/core/inbox-project-labels';
 import { HostMark as UiHostMark } from '@plannotator/ui/components/inbox-thread/icons';
 import type { AgentFace } from './faceChoices';
 import { LetterMark, hueOf, projectLetters, useRowMarks, type Letters } from '../letterMarks';
 import { useAgentFace, useAgentTakesTiles } from './agentFaces';
-import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
+import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet, withPastCap } from '../agentsList';
 import { onSessionProjects, sessionProjectOf } from '../projectPictures';
 
 /** The picker's words for the face (its accessible name and tooltip). */
@@ -88,7 +89,7 @@ function agentProjects(): Map<string, Project> {
   watch();
   if (byAgent) return byAgent;
   byAgent = new Map();
-  for (const agent of inboxAgentsFlat(inboxAgentsNow())) {
+  for (const agent of inboxAgentsFlat(withPastCap(inboxAgentsNow()))) {
     if (!agent.project) continue;
     for (const id of [agent.id, agent.session, ...(agent.continues ?? [])]) if (!byAgent.has(id)) byAgent.set(id, agent.project);
   }
@@ -105,11 +106,11 @@ export function agentProjectLabel(agent: string | null | undefined): string | nu
 
 /**
  * The hue's key: the project's own name (its folder's or repository's), spaces folded, NFC, lowercased the same way
- * everywhere. Never what is added after " · " to tell it apart: the Inbox names a project "api · work" only while
+ * everywhere. Never what is added to tell it apart: the Inbox names a project "work/api" only while
  * another folder is also named "api" (shared/inbox/project-name.ts), and a window adds " · <machine>" for a linked
  * machine's; so the colour is the same on every machine, whatever else is there.
  */
-export const projectSeed = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').split(' · ')[0]!.trim().toLocaleLowerCase('en-US');
+export const projectSeed = (name: string) => projectNameParts(name.normalize('NFC').trim().replace(/\s+/g, ' ')).own.trim().toLocaleLowerCase('en-US');
 
 const tiles = new Map<string, ProjectTileLook | null>();
 
@@ -120,7 +121,7 @@ const tiles = new Map<string, ProjectTileLook | null>();
  * to draw.
  */
 export function projectTileOf(name: string): ProjectTileLook | null {
-  // Letters take the name before " · " too (letterMarks.tsx `projectLetters`).
+  // Letters take the folder's own name too (letterMarks.tsx `projectLetters`).
   const held = tiles.get(name);
   if (held !== undefined) return held;
   const letters = projectLetters(name);

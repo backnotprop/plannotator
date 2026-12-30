@@ -5,16 +5,18 @@
  * - Words in a ghost thread (another member's `swarm say`, or the person's from the ghost pane): a notice
  *   (`moved` with its own first line, `notice`), so it never reads as the person's reply and asks for no answer in
  *   the thread (`SWARM_WORDS.wake`: answer in the ghost thread only when asked or needed, never only to acknowledge).
+ *   The person's files are named after the words, as a reply's are.
  * - The person's message that started a swarm (its skills block names `/swarm`), or a later one of theirs that names it
  *   in a swarm's thread (Add an agent): the words, then the join line with the thread's id (`swarmJoinLine`), so each
  *   agent can run it as it is.
  */
 
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { describeAuthorForAgent, isAgentAuthor, isPersonAuthor, type InboxMessage } from "@plannotator/core/inbox-types";
 import { swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
+import { inboxBodyForAgent } from "@plannotator/shared/inbox/uploads";
 import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 
 /** A notice is one line of at most this many characters. */
@@ -23,16 +25,17 @@ const NOTICE_MAX = 300;
 /** The notice line words in a ghost thread are handed with (`SWARM_WORDS.wake`, or the person's); null outside one. */
 export function swarmNoticeOf(store: InboxStore, message: InboxMessage): string | null {
   if (!store.ghostParentOf(message.thread_id)) return null;
+  const wake = (from: string, to?: string | null) => SWARM_WORDS.wake(from, to);
   const author = message.author;
-  if (author.kind !== "agent") return SWARM_WORDS.wakePerson;
+  if (!isAgentAuthor(author)) return isPersonAuthor(author) ? SWARM_WORDS.wakePerson : wake(describeAuthorForAgent(author), null);
   const name = author.name ?? "An agent";
-  const notice = SWARM_WORDS.wake(name);
+  const notice = wake(name);
   if (notice.length <= NOTICE_MAX) return notice;
   // A name too long for the line is shortened, never read as the person's words; `--to` then takes the member's
   // session, which `swarm say` takes as it takes a name.
   const to = author.session && author.session.length <= 80 ? author.session : undefined;
   const chars = [...name];
-  const line = () => SWARM_WORDS.wake(`${chars.join("")}…`, to ?? `${chars.join("")}…`);
+  const line = () => wake(`${chars.join("")}…`, to ?? `${chars.join("")}…`);
   while (chars.length > 1 && line().length > NOTICE_MAX) chars.pop();
   return line();
 }
@@ -49,7 +52,7 @@ export function swarmWakeOf(store: InboxStore, reply: InboxMessage, command: Inb
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject: `Ghost thread${subject ? ` · ${subject}` : ""}`,
-      body: reply.body,
+      body: inboxBodyForAgent(reply),
       url: command.url,
       moved: true,
       notice,

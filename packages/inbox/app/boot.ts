@@ -1,11 +1,10 @@
-/** Addresses settled before the window reads them: old links, a tour's ended entry, a stray `msg=`. */
+/** Addresses settled before the window reads them: old links and a tour's ended entry. */
 
 import { tourStepOf } from '../tour/model';
 import { withoutClickSignal } from '../history';
 import { movedSettingsHash, parseSettingsHash, settingsHash } from '../settingsRoute';
 import { reviewsAlias } from '../reviewsRoute';
-import { readRoute, routeOf } from './route';
-import { hashOf } from './writeRoute';
+import { routeOf } from './route';
 
 /** The history-entry mark an ended tour leaves on its own entry: the hash it went back to (approval "inbox-onboarding-tour"). */
 export const TOUR_ENDED_STATE = 'ibTourEnded';
@@ -48,14 +47,6 @@ export function settleOldExperimental(): boolean {
 export function settleMovedSettings(): void {
   const moved = movedSettingsHash(window.location.hash.replace(/^#/, ''));
   if (moved) window.history.replaceState(window.history.state, '', `#${moved}`);
-}
-
-/** A `msg=` with no thread to land in (a hand-edited or truncated link) leaves the address bar; the route already ignores it. */
-export function stripStrayMsg(): void {
-  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  if (!params.has('msg') || params.get('thread')) return;
-  const hash = hashOf(readRoute());
-  window.history.replaceState(window.history.state, '', hash || window.location.pathname + window.location.search);
 }
 
 /** A notification click's `click=` come back from the browser's own history (history.ts) leaves the address bar. */

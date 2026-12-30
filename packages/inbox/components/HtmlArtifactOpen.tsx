@@ -10,21 +10,18 @@
  * (it may load from the web); a block is never saved as a file.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlBlockHash, readInboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
-import { HtmlEmbedBlock, type HtmlEmbedHost, type HtmlEmbedOpen } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import { isHtmlEmbedLanguage } from '@plannotator/ui/components/html-embed/languages';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { Annotation, Block } from '@plannotator/ui/types';
-import { inboxEmbedPageUrl, inboxEmbedUrl } from '../data/actions/embed';
-import { agentName } from '../format';
-import { useCommentPictures } from '../commentPictures';
-import { closeHtmlArtifact, dropHtmlArtifact, useHtmlArtifactOpen } from '../htmlArtifactOpen';
+import { dropHtmlArtifact, useHtmlArtifactOpen } from '../htmlArtifactOpen';
+import { pressPart } from '../lazyParts';
 import type { MessageActsRef } from '../parts/messageActs';
 
-const OPEN: HtmlEmbedOpen = { onClose: closeHtmlArtifact };
+const OpenBlock = pressPart(() => import('./HtmlArtifactBlock').then((mod) => ({ default: mod.HtmlArtifactBlock })));
 
 /**
  * The message's block with this hash, as its text draws it: the parsed block and its place among the text's html
@@ -64,33 +61,4 @@ export function HtmlArtifactOpen({
   }, [missing, threadId]);
   if (!request || !message || !found) return null;
   return <OpenBlock key={request.key} message={message} block={found.block} index={found.index} comments={commentsOf(message)} acts={acts} />;
-}
-
-function OpenBlock({ message, block, index, comments, acts }: { message: InboxMessageWire; block: Block; index: number; comments: readonly Annotation[] | null; acts: MessageActsRef }) {
-  const pictures = useCommentPictures();
-  // A marker's press shows its comment selected here (the comment list is under the popout).
-  const [selected, setSelected] = useState<string | null>(null);
-  const author = message.author.kind === 'agent' ? agentName(message.author) : undefined;
-  const annotations = useMemo(() => (comments ?? []).filter((comment) => comment.htmlBlockAnchor != null), [comments]);
-  const takes = comments !== null && index > 0;
-  const host = useMemo<HtmlEmbedHost>(
-    () => ({
-      frameUrl: inboxEmbedUrl,
-      author,
-      annotate: takes
-        ? {
-            frameUrl: inboxEmbedPageUrl,
-            indexOf: (b) => (b.id === block.id ? index : 0),
-            annotations,
-            onAdd: (annotation) => acts.current.saveMessageComment(message.id, annotation),
-            selectedId: selected,
-            onSelect: setSelected,
-            onRestoreReport: (report) => acts.current.noteUnanchored(report),
-            allowImages: pictures,
-          }
-        : undefined,
-    }),
-    [author, takes, block.id, index, annotations, acts, message.id, selected, pictures],
-  );
-  return <HtmlEmbedBlock block={block} host={host} open={OPEN} />;
 }

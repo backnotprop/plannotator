@@ -10,6 +10,8 @@ import { inboxUrl } from '../packages/inbox/inboxUrl';
 
 const root = resolve(import.meta.dir, '..');
 const WINDOW = join(root, 'packages/inbox');
+// The build loads this one in Node (apps/inbox/vite.config.ts), so it can import nothing, inboxUrl included.
+const EARLY_LIST = join(WINDOW, 'earlyList.ts');
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -31,11 +33,16 @@ describe('the Inbox window writes server URLs through inboxUrl', () => {
   test('no raw /api/inbox string outside the helper and tests', () => {
     const offenders: string[] = [];
     for (const file of sourceFiles(WINDOW)) {
+      if (file === EARLY_LIST) continue;
       withoutComments(readFileSync(file, 'utf8')).split('\n').forEach((line, index) => {
         if (line.includes('/api/inbox')) offenders.push(`${relative(root, file)}:${index + 1}: ${line.trim()}`);
       });
     }
     expect(offenders).toEqual([]);
+  });
+
+  test('the early list read imports nothing: an import there stops the Inbox build in Node', () => {
+    expect(withoutComments(readFileSync(EARLY_LIST, 'utf8'))).not.toMatch(/^\s*(import|export .* from)\b/m);
   });
 
   test('builds the path under /api/inbox, with an optional query', () => {

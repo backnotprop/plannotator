@@ -10,23 +10,16 @@
  * check on main and in its nightly run, not by a pull request's path filter.
  */
 import { generateDoor } from './door';
-import { generateLedger } from './ledger';
 import type { Output } from './lib';
 import { generateSchema } from './schema';
-import { generateSurface } from './surface';
-import { generateSwift } from './swift';
 import { generateTokens } from './tokens';
 import { generateVectors } from './vectors';
 import { generateWords } from './words';
 
-/** In order: swift reads the schema and door.json as written. */
 export const GENERATORS: readonly (readonly [string, () => Output[] | Promise<Output[]>])[] = [
   ['door', generateDoor],
   ['schema', generateSchema],
-  ['swift', generateSwift],
   ['tokens', generateTokens],
   ['words', generateWords],
-  ['surface', generateSurface],
-  ['ledger', generateLedger],
   ['vectors', generateVectors],
 ];

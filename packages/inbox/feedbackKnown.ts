@@ -8,9 +8,10 @@
  * list's ⋮ menu → View → Simple list (listView.ts); `settings-<section>` opens that Settings section;
  * `settings-experimental` opens Capabilities on its Experimental group. A link opens real release notes or docs.
  *
- * Code review, Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
+ * Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
  * `SYSTEM_SETTINGS_ROW_VISIBLE`): its switch is hidden, so nothing may offer either. Code review's switch shows to
- * everyone since the owner's call of 2026-11-17, but it has no answer here yet.
+ * everyone since the owner's call of 2026-11-17; its one answer (approved word for word, 2026-12-09) is reviewing
+ * code without an agent.
  *
  * Matching is whole words and whole phrases, no stems: "moves" never finds "remove". An entry matches on one of its
  * `phrases`, or when every `near` group has a word that is not negated ("doesn't move" is praise) and they sit
@@ -56,7 +57,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     faq: {
       question: 'The list moves while I’m reading it',
       answer:
-        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is. Want no groups at all? Use Simple list: one list, newest first.',
+        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is.',
     },
     match: {
       phrases: ['list moves', 'list jumps', 'rows jump', 'threads jump', 'keeps reordering'],
@@ -71,8 +72,8 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     answer: 'Simple list: one list, newest first',
     action: { kind: 'simple-list', label: 'Use Simple list' },
     faq: {
-      question: 'Can I have one plain list instead of groups?',
-      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first. Smart groups stay one click away.',
+      question: 'Can I have one plain list, newest first?',
+      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first.',
     },
     match: {
       phrases: ['simple list', 'plain list', 'flat list', 'chronological', 'sort by date', 'sort by newest', 'newest first', 'sort by time', 'like email', 'like gmail', 'like an email'],
@@ -102,13 +103,13 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'done',
-    answer: 'Archive a thread from its ⋯ menu',
+    answer: 'Point at a thread and press Done',
     link: { label: 'Inbox docs', href: `${DOCS}#what-you-see` },
     faq: {
       question: 'How do I mark a thread done?',
-      answer: 'Archive it from the thread’s ⋯ menu. It comes back by itself if the agent writes again, and Unarchive reopens it.',
+      answer: 'Point at it in the list and press the check mark, or choose Done in its ⋯ menu. It moves to Done and comes back with the next message there, the agent’s or yours. Not done brings it back now.',
     },
-    feature: 'Archive',
+    feature: 'Done',
     match: {
       phrases: ['mark done', 'mark as done', 'mark it done', 'done button', 'archive'],
       near: [
@@ -131,8 +132,20 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     },
   },
   {
+    id: 'review-without-agent',
+    answer: 'Turn on Code review in Settings, then choose New review and "Open the diff"',
+    action: { kind: 'settings-capabilities', label: 'Open Settings' },
+    faq: {
+      question: 'Can I review code without an agent?',
+      answer: 'Yes. Turn on Code review in Settings, then choose New review and "Open the diff".',
+    },
+    match: {
+      phrases: ['review code without an agent', 'review code without agents', 'review without an agent', 'review without agents', 'review code myself', 'review the diff myself', 'see the diff without an agent'],
+    },
+  },
+  {
     id: 'start-agents',
-    answer: 'New message can start Claude Code or Pi for you',
+    answer: 'New thread can start Claude Code or Pi for you',
     action: { kind: 'settings-agents', label: 'Open Settings → Agents' },
     link: { label: 'What changed in 0.28.52', href: `${RELEASE}v0.28.52` },
     match: {
@@ -141,7 +154,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
         'start an agent', 'start agents', 'start a new agent', 'start new agents', 'launch an agent', 'launch agents', 'launch a new agent', 'spawn an agent', 'spawn agents',
         'start a session', 'start a new session', 'start sessions', 'start claude', 'launch claude', 'start pi', 'kick off an agent', 'start themselves', 'start by themselves',
       ],
-      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'compose', 'own']],
+      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'new thread', 'compose', 'own']],
     },
   },
   {

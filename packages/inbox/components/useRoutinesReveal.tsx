@@ -24,6 +24,7 @@ export interface RoutinesRevealInput<S extends Settings> extends Omit<RevealTurn
  * line's gap from any other dialog): the shared calm moment (a thread read 5 s and left, or the page idle, 60 s into the page), held
  * while Routines are on or not offered. "Turn on" turns them on as Settings does and opens `#routines`; "No thanks",
  * Escape and a click outside are the line's Not now and change nothing else.
+ * Unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it.
  */
 export function useRoutinesReveal<S extends Settings>(input: RoutinesRevealInput<S>) {
   const reveal = useLineReveal({

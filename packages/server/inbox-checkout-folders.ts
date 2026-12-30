@@ -35,6 +35,7 @@
 import { lstat, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inboxProjectDisplayName, type InboxProject } from "@plannotator/core/inbox-types";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { checkoutsHolderOf, inboxProjectRootHome, resolveCheckoutsFolder, type InboxGitRunner } from "./inbox-project-root";
 
@@ -116,6 +117,10 @@ export async function foldCheckoutFolderProjects(input: {
   let pending = false;
   for (const project of store.allProjects()) {
     if (Date.parse(project.created_at) > since) continue;
+    if (await askFolders([project.root])) {
+      pending = true;
+      continue;
+    }
     // Cheap first, no git: a plain folder (no `.git` of its own) that has, or is near, a checkouts folder.
     if ((await hasGitEntry(project.root)) || (await checkoutsHolderOf(project.root, home)) === null) continue;
     let resolved: { root: string | null; settled: boolean };

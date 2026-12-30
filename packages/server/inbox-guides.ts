@@ -60,6 +60,7 @@ import { inboxBlobPath, writeBlob } from "@plannotator/shared/inbox/attachments"
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxFirstSendText } from "@plannotator/shared/inbox/send-same";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import { readGuideInstructions } from "@plannotator/shared/guide-instructions-store";
@@ -71,8 +72,8 @@ import { mediaNotShownText } from "./inbox-media-not-shown";
 import { linksNotFoundText } from "./inbox-links-not-found";
 import { pagesNotShownText, questionMediaNotShownText } from "./inbox-send-warnings";
 import { composeGuideMethodology } from "./guide/guide-review";
-import { SEND_ROUTING_FIELDS, antigravityHandsOver, replyNextStepText, senderWakes, t3WokenOnlyWhileRunning, guarded, imagesNotShownText, noStakesText, recommendedInLabelText,
-  callerWorkingFolder, namingLine, ok, removedFromThreadText, sendAgentMessage, sendProject, type InboxMcpContext } from "./inbox-mcp";
+import { SEND_ROUTING_FIELDS, antigravityHandsOver, noticeMissed, replyNextStepText, senderWakes, t3WokenOnlyWhileRunning, guarded, imagesNotShownText, noStakesText, recommendedInLabelText,
+  callerSubagent, callerWorkingFolder, namingLine, ok, removedFromThreadText, sendAgentMessage, sendProject, type InboxMcpContext } from "./inbox-mcp";
 
 /** How to read the diff to send as `patch` (Workspaces' local-diff steps, for this machine). */
 export const GUIDE_DIFF_STEPS =
@@ -201,6 +202,29 @@ export function checkInboxGuide(input: { snapshot?: unknown; guide?: unknown; pa
   const withDiagrams = withAuthoredChapterDiagrams(withOverview.snapshot, raw);
   if (!withDiagrams.ok) return withDiagrams;
   return keepNotes ? withAuthoredNotes(withDiagrams.snapshot, raw) : withDiagrams;
+}
+
+/** Whether a guide or snapshot, as the agent sent it, carries a note on lines. */
+function sentGuideNotes(input: { snapshot?: unknown; guide?: unknown }): boolean {
+  let raw = input.snapshot ?? input.guide;
+  if (typeof raw === "string") {
+    if (!raw.includes('"notes"')) return false;
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+  }
+  const sections = ((input.snapshot === undefined ? raw : (raw as { guide?: unknown } | null)?.guide) as { sections?: unknown } | null | undefined)?.sections;
+  return Array.isArray(sections) && sections.some((section) => Array.isArray(section?.diffs) && section.diffs.some((ref: { notes?: unknown } | null) => Array.isArray(ref?.notes) && ref.notes.length > 0));
+}
+
+/** submit_guide's words when a guide was sent without a review and its notes on lines were left out; else "". */
+export function guideNotesLeftOutText(input: { snapshot?: unknown; guide?: unknown }, review: boolean, codeReviewOn: boolean): string {
+  if (review || !sentGuideNotes(input)) return "";
+  return codeReviewOn
+    ? " The person does not see your `notes` on the lines: they show only on a guide sent with `review: true`."
+    : " The person does not see your `notes` on the lines: they show only while Code review is on in this Inbox (Settings → Capabilities), and it is off.";
 }
 
 /** A snapshot with its notes left out, at the version it has without them (unchanged when it has none); null if that fails its parse. */
@@ -698,44 +722,50 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
     async (input, ctx) =>
       guarded(async () => {
         const project = await sendProject(context, input);
-        // A walkthrough: asked for here, or any guide in a thread the New review box started as one, so a real agent's
-        // own patch (or an empty one) can't turn it back into a diff, and the verdict stays away. Only while Code review
-        // is on (the owner: a walkthrough is part of code review): off, the field means nothing and no text names it.
-        const codeReviewOn = !!context.codeReviewOn?.();
-        const replyThread = input.reply_to ? context.store.message(input.reply_to)?.thread_id : null;
-        const walkthrough = codeReviewOn && ((input as { walkthrough?: boolean }).walkthrough === true || (!!replyThread && !!context.walkthroughThread?.(replyThread)));
-        let submitted: { snapshot?: unknown; guide?: unknown; patch?: string } = input;
-        if (walkthrough && input.snapshot === undefined && input.guide !== undefined) {
-          // A cloud agent's: inside the project only (its project_path names one), never a hidden folder, and nothing
-          // when the project is the home folder or above it.
-          const folders = context.noLocalReads ? (walkthroughRootTooWide(project.root) ? [] : [project.root]) : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
-          const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
-          if (!read.ok) throw new InboxError("invalid_guide", read.error);
-          submitted = { guide: read.guide, patch: read.patch };
-        }
-        const review = (input as { review?: boolean }).review === true || walkthrough;
-        // Notes ride only a review: a plain guided review's are left out (only the review draws them).
-        const checked = checkInboxGuide(submitted, project.root, { codeReview: context.codeReviewOn?.() ?? false, review });
-        if (!checked.ok) throw new InboxError("invalid_guide", checked.error);
-        // `review` exists only while Code review is on (the schema above); a session that listed it before the
-        // switch went off is refused here rather than sending a review the window would not draw.
-        if (review && !context.codeReviewOn?.()) throw new InboxError("code_review_off", "Code review is off in this Inbox (Settings → Capabilities): send the guide without `review`.");
-        const described = describeInboxGuide(checked.snapshot, inboxGuideInputHash(input), review, walkthrough);
-        const body = input.body?.trim() ? input.body : checked.snapshot.guide.intent;
+        // The same guide sent again under its key: the first message answers, and no file of it is read (they may be gone).
+        const earlier = input.idempotency_key ? context.store.agentMessageByKey(project.id, input.idempotency_key) : null;
+        const read = (): { text: string; ref: InboxGuideRef; intent: string } => {
+          // A walkthrough: asked for here, or any guide in a thread the New review box started as one, so a real agent's
+          // own patch (or an empty one) can't turn it back into a diff, and the verdict stays away. Only while Code review
+          // is on (the owner: a walkthrough is part of code review): off, the field means nothing and no text names it.
+          const codeReviewOn = !!context.codeReviewOn?.();
+          const replyThread = input.reply_to ? context.store.message(input.reply_to)?.thread_id : null;
+          const walkthrough = codeReviewOn && ((input as { walkthrough?: boolean }).walkthrough === true || (!!replyThread && !!context.walkthroughThread?.(replyThread)));
+          let submitted: { snapshot?: unknown; guide?: unknown; patch?: string } = input;
+          if (walkthrough && input.snapshot === undefined && input.guide !== undefined) {
+            // A cloud agent's: inside the project only (its project_path names one), never a hidden folder, and nothing
+            // when the project is the home folder or above it.
+            const folders = context.noLocalReads ? (walkthroughRootTooWide(project.root) ? [] : [project.root]) : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
+            const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
+            if (!read.ok) throw new InboxError("invalid_guide", read.error);
+            submitted = { guide: read.guide, patch: read.patch };
+          }
+          const review = (input as { review?: boolean }).review === true || walkthrough;
+          // Notes ride only a review: a plain guided review's are left out (only the review draws them).
+          const checked = checkInboxGuide(submitted, project.root, { codeReview: context.codeReviewOn?.() ?? false, review });
+          if (!checked.ok) throw new InboxError("invalid_guide", checked.error);
+          // `review` exists only while Code review is on (the schema above); a session that listed it before the
+          // switch went off is refused here rather than sending a review the window would not draw.
+          if (review && !context.codeReviewOn?.()) throw new InboxError("code_review_off", "Code review is off in this Inbox (Settings → Capabilities): send the guide without `review`.");
+          return { ...describeInboxGuide(checked.snapshot, inboxGuideInputHash(input), review, walkthrough), intent: checked.snapshot.guide.intent };
+        };
+        const described = earlier?.guide && earlier.guide.input_sha256 === inboxGuideInputHash(input) ? { text: "", ref: earlier.guide, intent: earlier.body } : read();
+        const body = input.body?.trim() ? input.body : described.intent;
         // A reply never gets the default: its only subject is one the agent gives (it may name a thread the person started).
         // The default is made one line here (displayInboxSubject), so the guide's own title can never fail the subject check.
         const subject =
           input.subject ??
           (input.body?.trim() || input.reply_to ? undefined : (displayInboxSubject(`Guided review: ${described.ref.title}`) ?? undefined));
         const wakes = await senderWakes(context, ctx, input);
-        const sent = await sendAgentMessage(context, project, { ...input, body, subject, working_folder: callerWorkingFolder(ctx) }, described.ref, wakes);
+        const sent = await sendAgentMessage(context, project, { ...input, body, subject, working_folder: callerWorkingFolder(ctx), subagent: context.subagentsOn?.() ? callerSubagent(ctx) : undefined }, described.ref, wakes);
         // The blob is written once the message has landed, in the same turn (nothing can ask for it
         // in between); a refused send writes none, and a retry answers the first message's guide.
         if (!sent.replayed) writeBlob(context.store.dir, described.ref.sha256, Buffer.from(described.text, "utf8"));
         const guide = context.store.message(String(sent.structured.message_id))?.guide ?? described.ref;
+        const firstSend = sent.replayed ? inboxFirstSendText(input) : "";
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
+          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${sent.priorityText}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${guideNotesLeftOutText(input, guide.review === true, !!context.codeReviewOn?.())}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
           { ...sent.structured, guide },
         );
       }),

@@ -17,6 +17,8 @@ import { makeFakeOrca } from "../../tests/helpers/fake-orca";
 import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { createInboxRex, INBOX_REX_FRESH_MS } from "./inbox-rex";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -28,7 +30,7 @@ function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
-  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(options.rexKnown !== undefined ? { rexKnown: options.rexKnown } : {}), ...(options.inboxTool ? { inboxTool: options.inboxTool } : {}), ...(orca ? { pathFirst: orca.binDir } : {}) });
+  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, omp: true, ...(options.rexKnown !== undefined ? { rexKnown: options.rexKnown } : {}), ...(options.inboxTool ? { inboxTool: options.inboxTool } : {}), ...(orca ? { pathFirst: orca.binDir } : {}) });
   /** What compose sends for a new session in the project, with this message's "Starts in" when there is one. */
   const prepare = (agent: InboxLaunchAgent, startIn: unknown, body: string) => {
     const target = t.launch.target({ launch: { agent, project_id: t.project.id, ...(startIn === undefined ? {} : { start_in: startIn }) } })!;
@@ -134,6 +136,15 @@ describe("New message's Starts in", () => {
     // Turned on, they are Orca's too.
     const on = setup("orca", { inboxTool: { opencode: true, pi: true } });
     expect([...(await on.launch.composeBlock())!.start_in!.places.find((p) => p.id === "orca")!.agents].sort()).toEqual(["claude-code", "codex", "oh-my-pi", "opencode", "pi"]);
+  });
+
+  test("the coordinator's local choice keeps Orca for agents with their Inbox tool enabled", () => {
+    const off = setup("orca");
+    expect(off.launch.startsIn("orca", "pi")).toBe(false);
+    expect(off.launch.localStartIn("pi")).toBe("inbox");
+    const on = setup("orca", { inboxTool: { pi: true } });
+    expect(on.launch.startsIn("orca", "pi")).toBe(true);
+    expect(on.launch.localStartIn("pi")).toBe("orca");
   });
 
   test("Rex is here for New message as its last read said, and opening New message starts no read of Rex", async () => {

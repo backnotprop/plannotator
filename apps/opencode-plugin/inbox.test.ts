@@ -13,6 +13,8 @@ import { tool } from "@opencode-ai/plugin";
 import { INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_WAKE_NOTE } from "@plannotator/shared/inbox/connection";
 import PlannotatorPlugin from "./index";
 import { createInboxWorld, destroyInboxWorld, QUESTION, startInbox, removeStubbedHtml, stubBuiltHtml, thread, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let stubs: string[] = [];
 const worlds: InboxWorld[] = [];

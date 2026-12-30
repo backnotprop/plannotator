@@ -30,3 +30,15 @@
 .ib-pdet-b { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .ib-pdet-b:hover { color: var(--foreground); }
 .ib-pdet-t { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--muted-foreground); }
+
+/* Other people's threads on the diff (LineThreads.tsx): the line that folds one again is all one button, its chevron
+   (FoldChev) after its first word. */
+button.ib-lt-top { width: 100%; text-align: left; cursor: pointer; }
+button.ib-lt-top:hover .ib-lt-refold { color: var(--foreground); }
+/* A folded thread, on a line or in a whole file's band: the first words take only their own width, so the count and the
+   chevron sit right after them, and why it is folded or the time keeps the end. On a phone the words have the second row, from the band's own left edge. */
+.ib-lt-fold:not(.ib-ft-phone) .ib-lt-line { flex: 0 1000 auto; }
+.ib-ft.ib-lt-fold .ib-lt-at, .ib-lt-fold:not(.ib-ft) [data-pull-thread-why] { margin-left: auto; }
+.ib-ft.ib-ft-phone .ib-lt-line { padding-left: 0; }
+/* No hover: a closed thread shows its chevron only while a keyboard is on it, so it keeps no room for it otherwise. */
+@media (hover: none) { .pn-inbox .ib-lt-fold:not(:focus-visible) .ib-fold-chev { display: none; } }

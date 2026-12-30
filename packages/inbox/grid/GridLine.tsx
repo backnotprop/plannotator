@@ -17,6 +17,7 @@
  */
 import { memo, useId, useRef, type ReactNode } from 'react';
 import { GRID_GROUPS, GRID_PIECE_NAMES, gridExact, gridRounded, gridSpoken, gridWaited, type GridLine as Line, type GridPiece } from '../../shared/inbox/grid';
+import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { PullsMarkIcon } from '../threadPulls/ThreadPulls';
@@ -218,7 +219,7 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
   const who = line.agent && (
     <span className="ib-grid-who">
       <span className="ib-grid-mk">
-        <HostMark host={line.agent.host} />
+        <HostMark host={line.agent.host} place={placeOf(line.agent)} />
       </span>
       <span className="ib-grid-nm" dir="auto">
         {line.agent.name}

@@ -12,6 +12,7 @@
  * by `inbox-types`.
  */
 
+import { isPersonAuthor } from "./inbox-author";
 import { INBOX_T3_HOST, isPlainT3ThreadId, isT3ThreadId } from "./inbox-t3";
 
 /** The person wrote last and the session has not written since, for at least this long. */
@@ -120,7 +121,7 @@ export function inboxTidyMcpLine(id: string, label = "Tidy"): string {
 
 /** Whether a message is one of the Inbox's Tidy notes. */
 export function isInboxTidyNote(message: { author: { kind: string }; tidy?: unknown }): boolean {
-  return message.author.kind === "person" && typeof message.tidy === "object" && message.tidy !== null;
+  return isPersonAuthor(message.author) && typeof message.tidy === "object" && message.tidy !== null;
 }
 
 /** On a Tidy note (`InboxMessage.tidy`): its run, and whether it carries the session's wake. */

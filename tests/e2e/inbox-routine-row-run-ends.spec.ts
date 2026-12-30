@@ -7,7 +7,7 @@
  *
  * The only fakes are the programs launch runs, on a PATH of their own (tests/helpers/fake-claude/), with `hold` so
  * the run's turn keeps working until the spec lets it answer. Temp HOME and PLANNOTATOR_DATA_DIR, the test sandbox
- * (the start-at-login item is written under the data dir, run by nothing), PLANNOTATOR_INBOX_CONNECT=0, NO_BROWSER;
+ * (nothing is added at login), PLANNOTATOR_INBOX_CONNECT=0, NO_BROWSER;
  * the real Claude Code, the real home and the person's Inbox are never touched.
  *
  * Build the binary first (see inbox.spec.ts), then
@@ -86,7 +86,7 @@ test.beforeAll(async () => {
   writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { hold: true, workMs: 300 } });
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxLaunch: { enabled: true, fullPermissions: false }, inboxScheduledThreads: true }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxRows: ['smallNames', 'agentDoing'], inboxLaunch: { enabled: true, fullPermissions: false }, inboxScheduledThreads: true }));
   const env: Record<string, string> = {
     // Only the fakes and the system's own tools: never the agents installed on the machine running the spec.
     PATH: `${bin}:/usr/bin:/bin`,

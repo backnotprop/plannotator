@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { inboxApi } from '../api';
 import { playCodeReviewArt } from '../codeReviewOfferArt';
-import { useReducedMotion } from '../tour/Tour';
+import { useReducedMotion } from '../tour/tourShell';
 import { Modal } from './Updates';
 
 /**
@@ -99,7 +99,8 @@ export function useFirstFocusOnDialog(testId = 'code-review-offer') {
     dialog.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || document.activeElement !== dialog) return;
-      const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
+      // A picture's buttons (inert, as the Work and decisions offer draws the pane's own rows) take no focus.
+      const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])')].filter((b) => !b.closest('[inert]'));
       const to = event.shiftKey ? buttons[buttons.length - 1] : buttons[0];
       if (!to) return;
       event.preventDefault();

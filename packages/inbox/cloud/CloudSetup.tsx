@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InboxCloudAgentView, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { Icon } from '../icons';
 import { CloudStatus } from './CloudStatus';
 
-function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
+export function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="ib-cl-box" data-cloud-copy-block={data}>
@@ -14,7 +14,8 @@ function CopyBox({ text, data, label, primary }: { text: string; data: string; l
           <Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="ib-cl-block">{text}</pre>
+      {/* A list in a command breaks after a comma, never inside a word. */}
+      <pre className="ib-cl-block">{text.split(',').map((part, i) => (i === 0 ? part : <Fragment key={i}>,<wbr />{part}</Fragment>))}</pre>
     </div>
   );
 }
@@ -40,9 +41,10 @@ export function CloudSetup({ agent, setup, busy, onRetry, onDone }: { agent: Inb
       ) : (
         <>
           <p className="ib-cl-step-t">Add these to {agent.name}’s routine</p>
-          <p className="ib-cl-p">In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.</p>
+          <p className="ib-cl-p">In the routine: Edit → Cloud environment (or Advanced settings → General) → point at the environment → its settings icon. Then Save changes.</p>
           <CopyBox text={setup.variable} data="variable" label="Environment variables · shown only now" />
           <CopyBox text={setup.domains} data="domains" label="Network access: Limited. Allowed domains" />
+          <CopyBox text={setup.script} data="script" label="Setup script" />
           <CopyBox text={setup.instructions} data="instructions" label="Add to the routine’s instructions" />
         </>
       )}

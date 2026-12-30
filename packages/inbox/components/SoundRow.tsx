@@ -3,8 +3,22 @@ import { INBOX_SOUND_MAX_VOLUME, INBOX_SOUND_MIN_VOLUME, type InboxSoundWhen } f
 import type { InboxSound } from '../sound';
 import { Icon } from '../icons';
 
-export function Switch({ on, labelledBy, label, disabled, onClick }: { on: boolean; labelledBy?: string; label?: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" role="switch" className="ib-sw" aria-checked={on} aria-labelledby={labelledBy} aria-label={label} disabled={disabled} onClick={onClick} />;
+/** `busy`: a change is waiting on an answer (the browser's notification prompt): aria-busy, not disabled, so focus stays. */
+export function Switch({ on, labelledBy, label, disabled, busy, onClick }: { on: boolean; labelledBy?: string; label?: string; disabled?: boolean; busy?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="ib-sw"
+      aria-checked={on}
+      aria-labelledby={labelledBy}
+      aria-label={label}
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      disabled={disabled}
+      onClick={onClick}
+    />
+  );
 }
 
 /**
@@ -12,8 +26,8 @@ export function Switch({ on, labelledBy, label, disabled, onClick }: { on: boole
  * 2026-11-18 and 2026-11-19; the second is the default), each with what it rings for under the choice.
  */
 export const SOUND_WHEN_CHOICES: readonly { id: InboxSoundWhen; label: string; desc: string }[] = [
-  { id: 'asks', label: 'questions and new threads', desc: 'While no Inbox tab is in front' },
-  { id: 'messages', label: 'every agent message', desc: 'A reply, a new thread or a question, while no Inbox tab is in front' },
+  { id: 'asks', label: 'questions and new threads', desc: 'Replies in a thread you have stay quiet' },
+  { id: 'messages', label: 'every agent message', desc: 'Replies only while no Inbox tab is in front' },
 ];
 
 export function SoundRow({ sound }: { sound: InboxSound }) {

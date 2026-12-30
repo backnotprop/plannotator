@@ -63,6 +63,18 @@ test.skipIf(!hasDom)('Reload shows with the line, from the start, and not withou
   expect(button()).toBeNull();
 });
 
+test.skipIf(!hasDom)('the list\'s column says the line is there (the mark the window\'s sheet keys on) exactly while it is', () => {
+  const deps: PageReloadDeps = { reloadOntoInbox: async () => true, reloadNow: () => {} };
+  draw(false, deps, []);
+  host!.className = 'ib-listcol';
+  for (const dead of [true, false, true]) {
+    draw(dead, deps, []);
+    expect([dead, host!.hasAttribute('data-ib-relink')]).toEqual([dead, dead]);
+  }
+  act(() => root!.unmount());
+  expect(host!.hasAttribute('data-ib-relink')).toBe(false);
+});
+
 test.skipIf(!hasDom)('a press saves first and reloads once; presses while the saves run do nothing', async () => {
   let saves = 0;
   let land: (reloaded: boolean) => void = () => {};
@@ -168,8 +180,8 @@ test.skipIf(!hasDom)('keyboard focus on Reload as the line goes under the list m
     return (
       <section className="ib-listcol">
         <button type="button" className="ib-row" data-thread-id="msg_1">Retry worker</button>
-        <button type="button" className="ib-row" data-thread-id="msg_2" aria-current={selected ? 'true' : undefined}>Ledger export</button>
-        <button type="button" className="ib-row" data-thread-id="msg_3">Fern docs</button>
+        <button type="button" className="ib-nrow" data-thread-id="msg_2" aria-current={selected ? 'true' : undefined}>Ledger export</button>
+        <button type="button" className="ib-nrow" data-thread-id="msg_3">Fern docs</button>
         {dead ? <ReconnectingLine busy={false} onReload={() => {}} /> : null}
       </section>
     );

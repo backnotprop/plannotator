@@ -1,5 +1,6 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import { getItem, setItem } from '../utils/storage';
+import { keptFirstRunSeen, keepFirstRunSeen } from '../utils/firstRunSeen';
 import type { UpdateAction, UpdateAdvert, UpdateCheckFailingAdvert } from '../utils/updateNotice';
 
 declare const __APP_VERSION__: string;
@@ -30,11 +31,18 @@ export interface UpdateInfo {
 }
 
 const DISMISSED_VERSION_KEY = 'update-dismissed-version';
+/** The server's copy of the dismissal (#1052, utils/firstRunSeen.ts), keyed like every other kept dialog. */
+const DISMISSED_SEEN_KEY = 'plannotator-update-dismissed-version';
+
+function sameVersion(a: string, b: string): boolean {
+  return a.replace(/^v/, '') === b.replace(/^v/, '');
+}
 
 function isDismissedVersion(latestVersion: string): boolean {
   const dismissed = getItem(DISMISSED_VERSION_KEY);
-  if (!dismissed) return false;
-  return latestVersion.replace(/^v/, '') === dismissed.replace(/^v/, '');
+  if (dismissed && sameVersion(latestVersion, dismissed)) return true;
+  const kept = keptFirstRunSeen(DISMISSED_SEEN_KEY);
+  return kept !== undefined && sameVersion(latestVersion, kept);
 }
 
 /**
@@ -58,7 +66,16 @@ export function useUpdateCheck(advert?: UpdateAdvert | null, failing?: UpdateChe
   const dismiss = useCallback(() => {
     if (!latestVersion) return;
     setItem(DISMISSED_VERSION_KEY, latestVersion);
+    keepFirstRunSeen(DISMISSED_SEEN_KEY, latestVersion);
     setDismissedVersion(latestVersion);
+  }, [latestVersion]);
+
+  // A dismissal from before the server kept it (cookie only): send it up once the version it names is the
+  // advert's, so a browser that keeps no cookies does not bring the dot back (#1052).
+  useEffect(() => {
+    if (!latestVersion) return;
+    const dismissed = getItem(DISMISSED_VERSION_KEY);
+    if (dismissed && sameVersion(latestVersion, dismissed)) keepFirstRunSeen(DISMISSED_SEEN_KEY, latestVersion);
   }, [latestVersion]);
 
   if (!latestVersion) {

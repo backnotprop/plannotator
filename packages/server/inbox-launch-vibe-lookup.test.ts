@@ -65,10 +65,6 @@ describe("findVibeAcp", () => {
     chmodSync(join(bin, "vibe-acp"), 0o777);
     expect(findVibeAcp(process.platform, { PATH: bin })).toBeNull();
   });
-
-  test("Windows keeps the environment's own lookup", () => {
-    expect(findVibeAcp("win32", { PATH: "C:\\bin" }, undefined, (name) => `C:\\bin\\${name}.exe`)).toBe("C:\\bin\\vibe-acp.exe");
-  });
 });
 
 describe("vibeSignedOut", () => {

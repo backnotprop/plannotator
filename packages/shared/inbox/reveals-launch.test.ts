@@ -13,7 +13,7 @@ const state = (launchDue: boolean): RevealState => ({
   release: true,
   firstUseAt: new Date(now.getTime() - 10 * DAY).toISOString(),
   threads: 20,
-  open: { tab_icon: true, board: true, view_choice: true, star: true },
+  open: { theme_chooser: true, board: true, view_choice: true, star: true },
   launchDue,
 });
 
@@ -23,7 +23,7 @@ describe("the launch dialog holds the line while it is due", () => {
     expect(revealNext(due, now)).toBeNull();
     expect(revealAhead(due, now)).toEqual([]);
     expect(revealAsideNow(due, now)).toEqual([]);
-    expect(revealMayClaim("tab_icon", due, now)).toBe(false);
+    expect(revealMayClaim("theme_chooser", due, now)).toBe(false);
     expect(revealMayClaim("star", due, now)).toBe(false);
     expect(revealLineFree("setup", due, now)).toBe(false);
     // A dev build keeps no line, but the launch dialog still goes first.
@@ -32,8 +32,8 @@ describe("the launch dialog holds the line while it is due", () => {
 
   test("not due: the line as before", () => {
     const free = state(false);
-    expect(revealNext(free, now)).toBe("tab_icon");
-    expect(revealMayClaim("tab_icon", free, now)).toBe(true);
+    expect(revealNext(free, now)).toBe("theme_chooser");
+    expect(revealMayClaim("theme_chooser", free, now)).toBe(true);
     expect(revealLineFree("setup", free, now)).toBe(true);
   });
 });

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SkillCatalogEntry } from '../utils/skillReferences';
 
-/** Which skill root a row came from, shown as the right-aligned source column. */
-const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
+/** Which skill root a row came from, shown as the right-aligned source column (and the review skill tags). */
+export const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
   claude: 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',
@@ -47,8 +47,8 @@ interface SkillReferenceMenuProps {
 
 /** Vertical gap between the composer wrapper and the menu (mb-1.5 / mt-1.5 = 6px). */
 const MENU_GAP = 6;
-/** Breathing room kept between the menu and the viewport edge. */
-const MENU_VIEWPORT_MARGIN = 8;
+/** Breathing room kept between the menu and the viewport edge (OptionPicker's menu keeps the same). */
+export const MENU_VIEWPORT_MARGIN = 8;
 /** Upper bound on the scrollable list height — the former fixed `max-h-64`. */
 const MAX_LIST_HEIGHT = 256;
 
@@ -313,7 +313,7 @@ export const HumanOnlySkillNotice: React.FC<HumanOnlySkillNoticeProps> = ({ skil
   const names = skills.map((s) => s.name).join(', ');
   return (
     <details data-skill-human-only-notice="true" className="group mt-1 px-1">
-      <summary className="list-none [&::-webkit-details-marker]:hidden inline-flex cursor-pointer select-none items-center gap-1 rounded text-[10px] text-muted-foreground/80 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+      <summary data-fold-row="" className="list-none [&::-webkit-details-marker]:hidden inline-flex cursor-pointer select-none items-center gap-1 rounded text-[10px] text-muted-foreground/80 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
         <DisclosureChevron />
         Includes skill instructions
       </summary>
@@ -334,9 +334,10 @@ export const HumanOnlySkillNotice: React.FC<HumanOnlySkillNoticeProps> = ({ skil
   );
 };
 
+/** In the Inbox, `ib-fold-chev` puts it after the words, shown on hover (inbox.css), as every fold there. */
 const DisclosureChevron: React.FC = () => (
   <svg
-    className="w-2.5 h-2.5 shrink-0 transition-transform group-open:rotate-90"
+    className="ib-fold-chev w-2.5 h-2.5 shrink-0 transition-transform group-open:rotate-90"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

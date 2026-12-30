@@ -234,3 +234,9 @@ test('an agent\'s html blocks are artifacts in its text, after its picture and f
   // The person's own text holds none.
   expect(threadArtifacts([{ ...person(M2, '2026-10-10T09:40:00.000Z'), body: pageBody(TIDES) } as InboxMessageWire], [], []).length).toBe(0);
 });
+
+test('a tile and the file\'s "from" name the sender as its thread does ("Claude Code 2"), the person as You', () => {
+  const named = (m: InboxMessageWire) => (m.author.kind === 'agent' && m.id === M4 ? 'Claude Code 2' : null);
+  const bySender = threadArtifacts(messages, [spec, sketch, sql], [], named).filter((a) => a.type === 'file').map((a) => [artifactKey(a), a.sender]);
+  expect(bySender).toEqual([[spec.id, 'Claude Code'], [sketch.id, 'You'], [sql.id, 'Claude Code 2']]);
+});

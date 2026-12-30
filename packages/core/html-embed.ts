@@ -23,6 +23,7 @@
  *   the host, which opens a link only while the person is using the frame.
  */
 import { afterLeadingComments } from "./leading-comments";
+import { ACTION_GUARD_SCRIPT_TAG } from "./frame-guard";
 
 /** The embed frame's sandbox. Exactly this: never `allow-same-origin` (pinned by html-embed.test.ts). */
 export const EMBED_SANDBOX = "allow-scripts allow-forms";
@@ -219,6 +220,16 @@ export function buildEmbedDocument(html: string, options: EmbedDocumentOptions =
     (options.closeHead ? "</head>" : "") +
     page
   );
+}
+
+/**
+ * An embed document (`buildEmbedDocument`'s) with the frame guard first, actions on (frame-guard.ts): the page may
+ * send a person's clicks to a host that framed it with a key (`__pnk` in its address). The Inbox serves this only
+ * while its experimental switch `views` is on and the address carries a key; otherwise the document as it is.
+ */
+export function withEmbedActions(document: string): string {
+  const head = '<!doctype html><html><head><meta charset="utf-8">';
+  return document.startsWith(head) ? head + ACTION_GUARD_SCRIPT_TAG + document.slice(head.length) : document;
 }
 
 export interface EmbedDocumentOptions {

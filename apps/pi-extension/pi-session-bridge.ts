@@ -309,6 +309,13 @@ export function createPiSessionBridgeHub(
 						sink.error("busy", "Another Plannotator question is still running in this session.");
 						return;
 					}
+					// "ready" reached the asker a moment ago, not now: a session switch (/new, /resume) or a run that
+					// started since then refuses the question, so it never enters another session or a running turn.
+					const now = status();
+					if (now !== "ready") {
+						sink.error(now === "gone" ? "gone" : "busy");
+						return;
+					}
 					const ask: ActiveAsk = {
 						askId: req.askId,
 						sink,

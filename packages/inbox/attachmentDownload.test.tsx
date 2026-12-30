@@ -300,15 +300,16 @@ function pane(attachment: InboxAttachmentState, version: 'current' | 'sent' = 'c
     />
   );
 }
-const barDownload = () => host!.querySelector<HTMLAnchorElement>('.ib-vhead [data-attachment-download]');
+const barDownload = () => document.querySelector<HTMLAnchorElement>('[data-full-view-menu] [data-attachment-download]');
 
 test.skipIf(!hasDom)('the viewer’s bar has Download for an image, a Markdown file and an HTML page, saved as the file', async () => {
   for (const attachment of [shot, plan, page]) {
     await render(pane(attachment));
+    await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
     await until(() => barDownload() !== null, `${attachment.name}'s bar`);
     expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${attachment.id}/download`);
     expect(barDownload()!.getAttribute('download')).toBe(attachment.name);
-    expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${attachment.name}`);
+    expect(barDownload()!.textContent).toBe('Download');
     act(() => root!.unmount());
     host!.remove();
   }
@@ -318,12 +319,13 @@ test.skipIf(!hasDom)('the viewer’s bar has Download for an image, a Markdown f
 
 test.skipIf(!hasDom)('a file edited after it was sent: the bar downloads the version on screen, and says when that is the sent one', async () => {
   await render(pane(edited));
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
   await until(() => barDownload() !== null, 'the bar');
   expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${edited.id}/download`);
-  expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${edited.name}`);
+  expect(barDownload()!.textContent).toBe('Download');
   await act(async () => root!.render(pane(edited, 'sent')));
   await until(() => barDownload()!.getAttribute('href')!.endsWith('?version=sent'), 'the sent version');
   expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${edited.id}/download?version=sent`);
   expect(barDownload()!.getAttribute('download')).toBe(edited.name);
-  expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${edited.name} (the version it sent)`);
+  expect(barDownload()!.textContent).toBe('Download the sent version');
 });

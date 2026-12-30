@@ -17,8 +17,6 @@ export interface VersionLineFacts {
   unavailable: string | null;
   /** Which version is on screen. */
   version: 'current' | 'sent';
-  /** The file changed on disk since it was sent (or first opened). */
-  changed: boolean;
   /** Its copy was taken the first time the thread was read, not when it was sent. */
   onOpen: boolean;
   /** The person's own message holds the file. */
@@ -29,11 +27,9 @@ export interface VersionLineFacts {
   sentAt: string;
   /** When the copy was taken on first open. */
   firstOpened: string;
-  /** When the current file was last edited; null when unknown. */
-  editedAt: string | null;
 }
 
-/** The line's words, or null when there is nothing to say (the current file, unchanged). */
+/** The line's words, or null when there is nothing to say (the current file). */
 export function versionLineWords(f: VersionLineFacts): VersionLineWords | null {
   const sender = f.fromPerson ? 'you' : f.agent;
   if (f.unavailable !== null) {
@@ -48,13 +44,5 @@ export function versionLineWords(f: VersionLineFacts): VersionLineWords | null {
       link: { label: 'View current file', to: 'current' },
     };
   }
-  if (!f.changed) return null;
-  const edited = f.editedAt ? ` (edited ${f.editedAt})` : '';
-  const earlier = f.onOpen
-    ? `You first opened an earlier version at ${f.firstOpened}.`
-    : `${f.fromPerson ? 'You' : f.agent} sent an earlier version at ${f.sentAt}.`;
-  return {
-    sentence: `Viewing the current file${edited}. ${earlier}`,
-    link: { label: f.onOpen ? 'View the version you first saw' : 'View sent version', to: 'sent' },
-  };
+  return null;
 }

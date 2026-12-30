@@ -25,12 +25,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; stopped: string; waiting: string; mixed: string; filed: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -344,7 +343,7 @@ test.skipIf(!hasDom)("an agent's reply into an archived thread brings it back to
     host?.remove();
     const list = await renderApp('#');
     await until(() => listRow(list, world.filed) !== null, 'the row back in the list');
-    expect(listRow(list, world.filed)!.closest('[data-section-id]')?.getAttribute('data-section-id')).toBe('waiting');
+    expect(listRow(list, world.filed)!.closest('[data-section-id]')?.getAttribute('data-section-id')).toBe('list');
     await go('#settings/archived');
     await until(() => list.querySelector('[data-settings-archived]')?.getAttribute('data-settings-archived') === '0', 'the Archived block without it');
     expect(archivedRow(list, world.filed)).toBeNull();

@@ -121,7 +121,7 @@ headed `— Feedback · 2 comments.` under `Files: notes.md, mock.html`, and
 
 ### OpenCode 2: sessions the Inbox starts
 
-In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
+In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). On the Inbox's shared server (`PLANNOTATOR_INBOX_LAUNCHED_WATCH`) it follows the Inbox's watch list (`follow` in `apps/opencode-plugin/inbox.ts`): each listed session watched, one taken off disposed, and what it watches written back to `<list>.seen`. The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
 
 ### OpenCode 2: a prompt waiting in the terminal (Inbox)
 
@@ -140,10 +140,15 @@ deleted: `endOpenCodePrompts`), and nothing is said for a session it does not
 think is running. The Inbox's 45 s expiry does not bound a stale word: it
 guards only against a plugin that stops polling, so the plugin itself must stop
 saying it. Only the kind leaves the plugin, never the action, patterns or the
-question's words. Which question events a real OpenCode 2 raises is not yet
-proved on one. The Inbox side: "Status marks for every agent" in
-[inbox-notifications-and-agents.md](inbox-notifications-and-agents.md). Tests:
-`apps/opencode-plugin/inbox-blocked.test.ts`.
+question's words. OpenCode 2.3 raises `form.created` with the form nested
+(`{ form: { id, sessionID, title, metadata: { kind }, fields } }`) and
+`form.replied` / `form.cancelled` flat (`{ id, sessionID }`); every event is
+read through `openCodeEventData` (`packages/shared/inbox/opencode-launch.ts`),
+which flattens `form.created` only. The Inbox side: "Status marks for every
+agent" in [inbox-notifications-and-agents.md](inbox-notifications-and-agents.md).
+Tests: `apps/opencode-plugin/inbox-blocked.test.ts`; on the real OpenCode 2,
+"OpenCode's own question waits on the person" in
+`apps/opencode-plugin/inbox-v2.test.ts`.
 
 ### OpenCode 2: the installer updates a running service's plugin
 
@@ -240,8 +245,7 @@ On the machine that runs T3 no grant is needed: the Inbox sends a reply into
 a T3 thread, Claude or Codex, with T3's own `t3 thread send`, and a Codex
 thread T3 runs is never `codex queue`d ("A thread T3 Code runs" and "T3 Code"
 in `inbox-notifications-and-agents.md`). The grant is for a T3 on another
-machine. Not on Windows yet: there the local route is off, and a reply goes
-in under a grant or waits for the agent's next read.
+machine. Windows is the same.
 
 Where Claude Code runs hooks modules, the Claude Code mod runs in a T3
 thread's Claude by itself (T3 0.1.7 and later; "A T3 Code thread" in
@@ -339,7 +343,7 @@ lease. With no tab open it still ends as any local review does, draft kept
 
 ### T3 Code: agents the Inbox starts there
 
-Settings → Agents' "Start new agents in" T3 Code starts the person's Claude Code, Codex, OpenCode or Pi as a new T3 thread (`inbox-launch-t3.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in T3 Code"). The thread is T3's: its prompts wait in T3's app, it has no Stop from the Inbox, and replies go in through the T3 wake below (`t3 thread send`). It runs in exactly the Inbox's folder (`t3 project add` first). The model is the person's pick in New message, as Rex starts it; none picked, the newest thread T3 ran that agent on in the project, else T3's first listed model for it, read once with a read-only `mcp-client` session T3 issues for a minute (`t3 auth session issue`) and revoked after. That session never reaches disk, a log, a command line or any address but T3's own loopback `/mcp`, and its scope (`orchestration:read`) gives nothing a local process could not already ask that T3 for. T3 Code not running, too old for that command, or refusing: the agent starts in the background and its line says why.
+Settings → Agents' "Start new agents in" T3 Code starts the person's Claude Code, Codex, OpenCode or Pi as a new T3 thread (`inbox-launch-t3.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in T3 Code"). The thread is T3's: its prompts wait in T3's app, it has no Stop from the Inbox, and replies go in through the T3 wake below (`t3 thread send`). It runs in exactly the Inbox's folder (`t3 project add` first). The model is the person's pick in New thread, as Rex starts it; none picked, the newest thread T3 ran that agent on in the project, else T3's first listed model for it, read once with a read-only `mcp-client` session T3 issues for a minute (`t3 auth session issue`) and revoked after. That session never reaches disk, a log, a command line or any address but T3's own loopback `/mcp`, and its scope (`orchestration:read`) gives nothing a local process could not already ask that T3 for. T3 Code not running, too old for that command, or refusing: the agent starts in the background and its line says why.
 
 ### Orca: agents the Inbox starts there
 

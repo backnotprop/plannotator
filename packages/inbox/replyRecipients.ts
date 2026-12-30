@@ -13,10 +13,11 @@
  * `aimable`, `canAddRecipient`) are in ui with the recipient chip (inbox-thread/reply/types.ts, recipients/
  * recipientRules.ts); the rules that read the window's live list and threads stay here.
  */
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TaggableModel } from './api';
-import { agentName } from './tags';
+import { agentName, messageTags } from './tags';
 
 export type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
 export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from '@plannotator/ui/components/inbox-thread/reply';
@@ -35,7 +36,8 @@ export function latestBy(thread: InboxThread, session: string): InboxMessageWire
 
 /**
  * The folder (its project's name) a session works in, as the window knows it: from the live list while it is
- * live, else from what it wrote (its own project, kept on the message, or the thread's), else unknown.
+ * live, else from what it wrote (its own project, kept on the message, or the thread's) or the tag that asked it
+ * (another computer's session), else unknown.
  */
 export function sessionFolder(session: string, thread: InboxThread, model: TaggableModel | null): string | null {
   const found = model?.sessions.find((s) => s.session === session);
@@ -44,6 +46,9 @@ export function sessionFolder(session: string, thread: InboxThread, model: Tagga
     return here ? thread.project.name : found.project.name;
   }
   const wrote = latestBy(thread, session);
+  const author = wrote && isAgentAuthor(wrote.author) ? wrote.author : null;
+  const there = author?.machine_project ?? thread.messages.flatMap(messageTags).findLast((tag) => tag.session === session)?.machine_project;
+  if (there) return there;
   if (wrote) return wrote.from_project?.name ?? thread.project.name;
   return null;
 }
@@ -53,12 +58,12 @@ export function sessionFolder(session: string, thread: InboxThread, model: Tagga
  * message, or, for a message from before that was kept, read from the live list), else the thread's.
  */
 export function headFolder(message: InboxMessageWire, thread: InboxThread, model: TaggableModel | null): string {
-  if (message.author.kind !== 'agent') return thread.project.name;
+  if (!isAgentAuthor(message.author)) return thread.project.name;
   // A session tagged in from another computer: its computer after the folder, as the list names another machine's project.
   const author = message.author;
   if (author.machine) {
     const found = author.session ? (model?.sessions.find((s) => s.session === author.session) ?? null) : null;
-    const folder = found?.project?.name ?? null;
+    const folder = found?.project?.name ?? author.machine_project ?? null;
     const computer = author.machine_name ?? null;
     if (computer) return folder ? `${folder} · ${computer}` : computer;
   }
@@ -81,17 +86,23 @@ export function recipientState(session: string, model: TaggableModel | null, end
   return found.taggable ? 'live' : 'old';
 }
 
-interface Named extends RecipientPerson {
+export interface Named extends RecipientPerson {
   agent: string;
   folder: string | null;
   given: string | null;
+}
+
+/** A row's name in full and short ("Claude Code (harbor) 2", "harbor 2"). */
+export interface RowName {
+  label: string;
+  short: string;
 }
 
 /**
  * The fallback names of `list`, by session: the agent's name, with the folder when its sessions are in more than one,
  * numbered by order in the same folder ("Claude Code 2"). `taken`: names a number skips (names given to other rows).
  */
-function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new Set()): Map<string, { label: string; short: string }> {
+export function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new Set()): Map<string, RowName> {
   const used = new Map<string, number>();
   const out = new Map<string, { label: string; short: string }>();
   for (const p of list) {
@@ -116,18 +127,20 @@ function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new 
  * the person renamed in the Inbox (`givenNameOf`, agents/agentNames.ts) is that name alone, in full and short: no
  * folder, no number. The others are named among themselves, so the numbering counts only them, and skips a name
  * given to another row. Every row keeps its `fallback`, named over all rows as if none were renamed, which tells two
- * rows apart when their names collide (thread/recipientNames.ts).
+ * rows apart when their names collide (thread/recipientNames.ts). `names`: every row's numbered name, fixed by the
+ * caller (a thread's, thread/threadNames.ts): a rename then renumbers nothing, and the row keeps it as its `fallback`.
  */
 export function recipientRows(
   people: readonly RecipientPerson[],
   folderOf: (session: string) => string | null,
   stateOf: (session: string) => RecipientState,
   givenNameOf: (session: string) => string | null = () => null,
+  names?: ReadonlyMap<string, RowName>,
 ): RecipientRow[] {
   const named: Named[] = people.map((p) => ({ ...p, agent: agentName(p.host, p.name ?? null), folder: folderOf(p.session), given: givenNameOf(p.session) || null }));
-  const fallbacks = fallbackNames(named);
+  const fallbacks = names ?? fallbackNames(named);
   const givenNames = new Set(named.flatMap((p) => (p.given ? [p.given] : [])));
-  const own = fallbackNames(named.filter((p) => !p.given), givenNames);
+  const own = names ?? fallbackNames(named.filter((p) => !p.given), givenNames);
   const rows = named.map((p): RecipientRow => {
     const fallback = fallbacks.get(p.session)!.label;
     const name = p.given ? { label: p.given, short: p.given } : own.get(p.session)!;

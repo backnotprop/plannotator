@@ -50,7 +50,7 @@ h1{font:700 56px/1.05 Georgia,serif;margin:0 0 26px}footer{position:fixed;left:0
 </style><header>Fernway</header><main><div><h1>Almost yours.</h1><div class="card">Shipping address</div></div><div class="card">Order summary · $104.00</div></main>
 <footer>Continue to review →</footer>`;
 
-// Two questions: Decision mode's way in ("Decide these 2") shows from two.
+// Two questions: Decision mode's way in reads "Decide these 2".
 const BODY = [
   'The checkout on a phone, as a screenshot and as the page itself.',
   '',

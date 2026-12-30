@@ -1,3 +1,4 @@
+import { beforeDrafts } from '../data/apply/draft';
 import type { RefObject } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { Route } from '../app/route';
@@ -47,11 +48,20 @@ export function withPaneClose(host: ThreadSlotHost, id: PaneId, closePane: (id: 
 export function quietDigest(host: ThreadSlotHost, paneId: PaneId, thread: string | null): readonly unknown[] {
   const { route } = host;
   return [
-    thread, route.project, route.machine, route.agent, route.tag, host.openThreadRow, host.rowPatches.get(thread ?? ''), host.paired, host.full, host.stack.thread,
-    host.phone, host.covered, host.rowsPending, host.settings, host.machines, host.outbox, host.pinnedIds, host.pinsOn, host.snoozeOn, host.soundOn,
-    host.boardEnabled, host.cards, host.pullsShown, host.reviewView, host.threadAgentContext, host.listTitle, host.fullSidebar,
+    thread, route.project, route.machine, route.agent, route.tag, host.openThreadRow && beforeDrafts(host.openThreadRow), host.openThreadRow?.unread, host.rowPatches.get(thread ?? ''), host.paired, host.full, host.stack.thread,
+    host.phone, host.covered, host.rowsPending, host.settings, host.machines, host.outbox, thread && host.pinnedIds.has(thread), host.pinsOn, host.snoozeOn, host.soundOn,
+    host.boardEnabled, host.cards, host.pullsShown, host.reviewView, host.threadAgentContext?.source ?? host.threadAgentContext, host.listTitle, host.fullSidebar,
     host.paneReads.view(paneId), thread ? drawnSection(host.shown, thread) : null, host.replyFor === thread, host.notifyAgainIn === thread,
     host.askReply?.threadId === thread ? host.askReply : null,
+  ];
+}
+
+/** Only used across a draft patch. Also check the active pane's navigation, overlays and pending actions. */
+export function activeDigest(host: ThreadSlotHost, paneId: PaneId, thread: string): readonly unknown[] {
+  return [
+    ...quietDigest(host, paneId, thread), host.route, host.stack.file, host.chatPage, host.fileOpen, host.fromCard,
+    host.staleNotice, host.reconnectLine, host.notifications.ask, host.snoozeBack, host.canvasReply, host.searchLanding.current,
+    host.decideLanding.current, host.decideInThread(thread)?.count, !!host.pullReviewOf, !!host.ask.side, !!host.ask.sideWords,
   ];
 }
 

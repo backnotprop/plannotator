@@ -6,6 +6,8 @@ import { setPiHost } from "./pi-host.ts";
 import { INBOX_ON_AGENT_TEXT } from "../../packages/shared/inbox/connection.ts";
 import { clearInboxSessionsOff } from "../../packages/shared/inbox/session-off.ts";
 import { createInboxWorld, destroyInboxWorld, removeStubbedHtml, startInbox, stubBuiltHtml, type InboxWorld } from "../../tests/helpers/inbox-world.ts";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 const START_OFF = Symbol.for("plannotator.inbox.startOff");
 let stubs: string[] = [];

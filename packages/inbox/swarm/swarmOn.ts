@@ -1,6 +1,6 @@
 /**
- * Swarm's switch in the window (docs/agent-guides/inbox-swarm.md): experimental, off by default; Settings → Capabilities
- * → Experimental turns it (one set across linked computers), as do config.json `experimental.swarm` and
+ * Swarm's switch in the window (docs/agent-guides/inbox-swarm.md): off by default; Settings → Capabilities turns it
+ * (one set across linked computers), as do config.json `experimental.swarm` (a historical name) and
  * PLANNOTATOR_EXPERIMENTAL=swarm. The settings read says it (`experimental.swarm`); App adopts it here and every swarm
  * piece reads it: New message's other agents and Swarm badge, a swarm thread's summary row, its Ghost button, its ghost
  * pane and its plan card. Off, none of them draws, and the window is as it was. A turn reads the skill catalog again,

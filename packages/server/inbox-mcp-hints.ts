@@ -104,7 +104,7 @@ export function storePullKeys(store: InboxStore, projectId: string): ReadonlySet
   if (!projects) linkedByStore.set(store, (projects = new Map()));
   let linked = projects.get(projectId);
   if (!linked) projects.set(projectId, (linked = { read: new Set(), keys: new Set() }));
-  for (const thread of store.threadsOf(projectId)) {
+  for (const thread of store.threadsOf(projectId, "all")) {
     for (const pull of store.threadPullsRemoved(thread.thread_id, "")) linked.keys.add(pull.pull);
     for (const id of store.threadMessageIds(thread.thread_id)) {
       if (linked.read.has(id)) continue;

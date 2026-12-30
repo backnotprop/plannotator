@@ -14,6 +14,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -91,7 +92,7 @@ test('a link to an attached file opens it beside the thread; an unattached one o
 
     // HTML opens full screen (approval "inbox-one-fullscreen"): Side by side puts it beside the thread, with its header.
     await expect(pane).toHaveAttribute('data-full-view', '');
-    await page.getByRole('button', { name: 'Side by side' }).click();
+    await chooseSideBySide(page);
     await expect(pane).not.toHaveAttribute('data-full-view', '');
     // Close it, then Enter on the focused link opens it again: side by side, the view just chosen.
     await page.getByRole('button', { name: 'Close mock.html' }).click();

@@ -68,7 +68,8 @@ test('Send from Compose lights the new thread\'s row (data-lit), does not open i
     const lit = page.locator('.ib-listcol [data-thread-id][data-lit]');
     await expect(lit).toHaveCount(1);
     const id = (await lit.first().getAttribute('data-thread-id'))!;
-    await expect(lit.first()).toContainText('To Claude Code');
+    // No "To Claude Code" on the row: its agent's icon says it (the owner, 2026-12-16).
+    await expect(lit.first()).not.toContainText('To Claude Code');
     // Not opened: the list is the page, no thread pane, the hash names no thread.
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
     expect(new URL(page.url()).hash).not.toContain(id);

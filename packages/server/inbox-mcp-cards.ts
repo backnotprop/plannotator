@@ -63,7 +63,7 @@ function columnInput(value: unknown): unknown {
   return inboxCardColumnOf(value) ?? value;
 }
 
-function agentCard({ priority: _priority, priority_at: _priorityAt, ...card }: InboxCardWire): InboxCardWire {
+function agentCard({ priority: _priority, priority_at: _priorityAt, route: _route, ...card }: InboxCardWire): InboxCardWire {
   return card;
 }
 
@@ -92,7 +92,7 @@ export function cardLineText(card: InboxCardWire, initiativeName: (id: string) =
 /** Each initiative's cards as the person sees them on the Board: a cancelled one left out. */
 function initiativeCardCounts(store: InboxStore): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const card of store.listCards()) {
+  for (const card of store.listCards({ inbox: "all" })) {
     if (card.column === "dropped") continue;
     const id = store.cardWire(card).initiative;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -107,7 +107,7 @@ function initiativeCardCounts(store: InboxStore): Map<string, number> {
  * (INBOX_CARD_INITIATIVE_RULE: "list shows them"). Empty when there are none.
  */
 export function cardInitiativesSummary(store: InboxStore): { line: string; initiatives: { id: string; name: string; cards: number }[] } {
-  const live = store.initiatives().filter((initiative) => initiative.deleted_at === null);
+  const live = store.shownTags();
   if (live.length === 0) return { line: "", initiatives: [] };
   const counts = initiativeCardCounts(store);
   const initiatives = live.map((initiative) => ({ id: initiative.id, name: initiative.name, cards: counts.get(initiative.id) ?? 0 }));
@@ -146,13 +146,14 @@ function passProject(context: InboxMcpContext, project: InboxProject | null, fal
   return `pass project_path ${project?.root ?? "<its folder>"}`;
 }
 
-/** The card `id`, in the caller's project scope, or a refusal naming where it is. */
-function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null) {
+/** The card `id`, in the caller's project scope or sent to it by the person (from any project), or a refusal naming where it is. */
+function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null, session: string | null) {
   const { store } = context;
   if (!id?.trim()) throw new InboxError("validation_error", "card_id: the card to change (list shows yours).", { field: "card_id" });
   const card = store.card(id.trim());
   if (!card) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
-  if (projectIds && !projectIds.has(card.project_id)) {
+  const own = session !== null && card.sent?.to.kind === "agent" && card.sent.to.session === session;
+  if (projectIds && !own && !projectIds.has(card.project_id)) {
     const project = store.project(card.project_id);
     throw new InboxError("card_other_project", `Card ${card.id} is in project ${project?.name ?? card.project_id}, not this one: ${passProject(context, project, card.project_id)} to change it.`);
   }
@@ -208,7 +209,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // An initiative crosses projects, so deleting one needs no project of the caller's.
   if (input.op === "initiative_delete") {
     if (!input.initiative?.trim()) throw new InboxError("validation_error", "initiative: the one to delete, by name or id (list shows them).", { field: "initiative" });
-    const named = store.initiativeToDelete(input.initiative);
+    const named = store.initiativeToDelete(input.initiative, input.agent_session?.trim() || null);
     if (!named) throw new InboxError("initiative_not_found", `No initiative ${input.initiative.trim()}.`, { field: "initiative" });
     const cards = initiativeCardCounts(store).get(named.id) ?? 0;
     const gone = store.deleteInitiative(named.id);
@@ -230,7 +231,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // A title that reads like a sentence gets a hint after the card line (approved 2026-10-27; never refused).
   const initiativeName = (id: string) => store.initiative(id)?.name ?? null;
   // Every initiative before this call, deleted ones too: one the answered card is in that is not among them, this call made.
-  const knownInitiatives = new Set(store.initiatives().map((initiative) => initiative.id));
+  const knownInitiatives = new Set(store.initiatives("all").map((initiative) => initiative.id));
   const answer = (verb: string, wire: InboxCardWire, extra: Record<string, unknown> = {}, titled: string | null = null, tagDecided = false) => {
     const hint = titled === null ? null : inboxCardTitleHint(titled);
     const inName = wire.initiative ? initiativeName(wire.initiative) : null;
@@ -281,7 +282,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     return answer(replayed ? "Already made (the same idempotency_key)" : "Made a card on the person's Board; keep it current with move or say as the work moves", store.cardWire(card), { replayed }, card.title, tag_decided === true);
   }
 
-  const card = cardInScope(context, input.card_id, every ? null : projectIds);
+  const card = cardInScope(context, input.card_id, every ? null : projectIds, session);
   if (input.op === "move" && !input.column) throw new InboxError("validation_error", "column: where the card goes (move).", { field: "column" });
   if (input.op === "say" && !input.say && !input.you && !input.title && input.initiative === undefined) {
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });
@@ -319,7 +320,7 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
+  const cards = store.listCards({ inbox: "all", projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")

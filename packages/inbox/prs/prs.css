@@ -4,9 +4,9 @@
  * left-border cards, no uppercase tracked labels, no outline row highlights, no gradients or glows.
  */
 .ib-prs {
-  --ib-prt-fill: color-mix(in oklch, var(--foreground) 6%, transparent);
-  --ib-prt-hover: color-mix(in oklch, var(--foreground) 11%, transparent);
-  --ib-prt-quiet: color-mix(in oklch, var(--muted-foreground) 72%, transparent);
+  --ib-prt-fill: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --ib-prt-hover: color-mix(in oklab, var(--foreground) 11%, transparent);
+  --ib-prt-quiet: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
   --ib-prs-ease: cubic-bezier(0.23, 1, 0.32, 1);
   flex: 1;
   min-width: 0;
@@ -40,7 +40,7 @@
 .ib-prs-seg .ib-seg-o { border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); }
 /* The board sits on the card colour, so in dark a selected option painted with it showed as the page through the well
    (Open / Merged, Grid / Table): it is raised above the well there, as the Guide tabs' marks are. Light keeps the card. */
-.ib-prs-seg .ib-seg-o[data-on] { background: color-mix(in oklch, var(--foreground) 20%, var(--card)); }
+.ib-prs-seg .ib-seg-o[data-on] { background: color-mix(in var(--pn-mix, oklab), var(--foreground) 20%, var(--card)); }
 :root.light .ib-prs-seg .ib-seg-o[data-on], .ib-lightscope.light .ib-prs-seg .ib-seg-o[data-on] { background: var(--card); }
 .ib-prs-seg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-prs-closed { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); text-decoration: none; border-radius: 6px; padding: 4px 6px; }
@@ -49,7 +49,7 @@
 .ib-prs-notices { margin: 10px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-prs-notices p { margin: 2px 0; }
 .ib-prs-notices a,
-.ib-prs-note a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 40%, transparent); text-underline-offset: 2px; }
+.ib-prs-note a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 40%, transparent); text-underline-offset: 2px; }
 .ib-prs-note { margin: 14px 0 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 
 /* A repository's section. */
@@ -76,7 +76,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms var(--ib-prs-ease), opacity 160ms var(--ib-prs-ease);
+  transition: opacity 160ms var(--ib-prs-ease);
 }
 .ib-prt:hover { background: var(--ib-prt-hover); }
 .ib-prt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -91,24 +91,24 @@
 .ib-prt .ib-prck[data-checks='success'],
 .ib-prt .ib-prck[data-checks='pending'] { color: var(--ib-prt-quiet); }
 .ib-prt[data-you] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prt[data-you]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prt[data-you]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 .ib-prt[data-you] .ib-prck[data-checks='success'],
-.ib-prt[data-you] .ib-prck[data-checks='pending'] { color: color-mix(in oklch, var(--primary-foreground) 75%, transparent); }
+.ib-prt[data-you] .ib-prck[data-checks='pending'] { color: color-mix(in oklab, var(--primary-foreground) 75%, transparent); }
 /* A draft: hollow, a 1 px rim (no dash: dash means leaving). */
-.ib-prt[data-state='draft']:not([data-you]) { background: transparent; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 90%, transparent); }
-.ib-prt[data-state='draft'][data-you] { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary-foreground) 45%, transparent); }
+.ib-prt[data-state='draft']:not([data-you]) { background: transparent; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 90%, transparent); }
+.ib-prt[data-state='draft'][data-you] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary-foreground) 45%, transparent); }
 /* Merged: green = landed. */
 .ib-prt[data-state='merged'],
-.ib-prt[data-state='closed'] { background: transparent; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent); }
+.ib-prt[data-state='closed'] { background: transparent; color: var(--muted-foreground); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent); }
 .ib-prt[data-state='merged'] svg { color: var(--success, oklch(0.62 0.15 150)); }
 .ib-prt[data-state='closed'] .ib-prt-n { text-decoration: line-through; }
 .ib-prt[data-dim],
 .ib-prs-strip[data-dim] { opacity: 0.4; }
 
 /* A stack: its tiles joined in a pod, the stack mark first. */
-.ib-prs-stack { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 4px; padding: 2px; border-radius: 6px; background: color-mix(in oklch, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 55%, transparent); }
+.ib-prs-stack { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 4px; padding: 2px; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 55%, transparent); }
 .ib-prs-join { display: inline-flex; align-items: center; }
-.ib-prs-link { display: block; width: 8px; height: 1px; background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+.ib-prs-link { display: block; width: 8px; height: 1px; background: color-mix(in oklab, var(--muted-foreground) 55%, transparent); }
 /* A stack's chips take a lone chip's fill (.ib-prt), over the pod's fainter one: on the board's surface (the list
    panel's card) a card-coloured chip would vanish into the pod. */
 .ib-prs-stack .ib-prt[data-you] { background: var(--primary); }
@@ -119,17 +119,17 @@
 .ib-prs-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* A stack of more than 8: one strip. */
-.ib-prs-strip { display: inline-flex; align-items: center; gap: 8px; height: 30px; max-width: 100%; padding: 0 10px; border: 0; border-radius: 6px; background: color-mix(in oklch, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 55%, transparent); color: var(--foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; min-width: 0; }
+.ib-prs-strip { display: inline-flex; align-items: center; gap: 8px; height: 30px; max-width: 100%; padding: 0 10px; border: 0; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 3%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 55%, transparent); color: var(--foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; min-width: 0; }
 .ib-prs-strip:hover { background: var(--ib-prt-hover); }
 .ib-prs-strip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-prs-strip > svg { flex: none; color: var(--muted-foreground); }
 .ib-prs-strip-t { font-variant-numeric: tabular-nums; }
 .ib-prs-strip-marks { display: inline-flex; gap: 2px; align-items: center; width: min(calc(var(--n, 12) * 10px), 240px); min-width: 60px; flex: 0 1 auto; }
-.ib-prs-strip-marks i { flex: 1 1 0; max-width: 8px; min-width: 2px; height: 12px; border-radius: 1.5px; background: color-mix(in oklch, var(--muted-foreground) 35%, transparent); }
+.ib-prs-strip-marks i { flex: 1 1 0; max-width: 8px; min-width: 2px; height: 12px; border-radius: 1.5px; background: color-mix(in oklab, var(--muted-foreground) 35%, transparent); }
 .ib-prs-strip-marks[data-many] { gap: 1px; width: 120px; }
 .ib-prs-strip-marks[data-many] i { min-width: 1px; border-radius: 0.5px; }
 .ib-prs-strip-marks i[data-state='merged'] { background: none; box-shadow: inset 0 0 0 1px var(--success, oklch(0.62 0.15 150)); }
-.ib-prs-strip-marks i[data-state='draft'] { background: none; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+.ib-prs-strip-marks i[data-state='draft'] { background: none; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--muted-foreground) 55%, transparent); }
 .ib-prs-strip-marks i[data-you] { background: var(--primary); box-shadow: none; }
 .ib-prs-strip-marks i[data-fail] { background: var(--destructive); box-shadow: none; }
 
@@ -163,7 +163,7 @@
 .ib-prpop-title { margin: 6px 0 2px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; text-align: start; }
 .ib-prpop-meta { display: flex; flex-wrap: wrap; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-prpop-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.ib-prpop-meta > span + span::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
+.ib-prpop-meta > span:not(:first-child)::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
 .ib-prpop-diff { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .ib-prpop-status { margin: 8px 0 0; }
 .ib-prpop-status[data-tone='you'] { color: var(--primary); }
@@ -179,7 +179,7 @@
 .ib-prpop-btn:hover { background: var(--ib-prt-hover); }
 .ib-prpop-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-prpop-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prpop-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prpop-btn[data-primary]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 /* The second click: green, the colour of landed. */
 .ib-prpop-btn[data-merge='confirm'] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
 .ib-prpop-btn:disabled { opacity: 0.6; cursor: default; }
@@ -192,7 +192,7 @@
 .ib-prpop-err { margin: 8px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); overflow-wrap: anywhere; }
 .ib-prpop-x { margin-left: 4px; }
 /* A phone: a bottom sheet over a scrim, 44 px targets. */
-.ib-prpop-scrim { position: fixed; inset: 0; z-index: 59; background: color-mix(in oklch, oklch(0 0 0) 28%, transparent); }
+.ib-prpop-scrim { position: fixed; inset: 0; z-index: 59; background: color-mix(in oklab, oklch(0 0 0) 28%, transparent); }
 .ib-prpop[data-phone] { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; padding: 14px 16px calc(16px + var(--pn-safe-bottom, 0px)); border-radius: 12px 12px 0 0; animation: ib-prpop-up 120ms var(--ib-prs-ease); }
 @keyframes ib-prpop-up { from { transform: translateY(16px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ib-prpop[data-phone] { animation: none; } }
@@ -236,19 +236,19 @@
 .ib-prst-row { cursor: pointer; }
 .ib-prst-row:hover { background: var(--ib-prt-fill); }
 .ib-prst-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-prst-row[data-lands] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
-.ib-prst-row[data-lands]:hover { background: color-mix(in oklch, var(--primary) 14%, transparent); }
+.ib-prst-row[data-lands] { background: color-mix(in oklab, var(--primary) 9%, transparent); }
+.ib-prst-row[data-lands]:hover { background: color-mix(in oklab, var(--primary) 14%, transparent); }
 .ib-prst-row[data-state='merged'],
 .ib-prst-row[data-state='closed'] { color: var(--muted-foreground); }
 .ib-prst-at { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted-foreground); text-align: end; font-size: var(--ib-fs-12, 12px); }
 /* The rail: one line through the nodes, down to the base branch. */
 .ib-prst-node { position: relative; justify-self: center; width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); background: var(--card); z-index: 1; }
-.ib-prst-li::before { content: ''; position: absolute; left: calc(8px + 28px + 10px + 9px - 0.5px); top: 0; bottom: 0; width: 1px; background: color-mix(in oklch, var(--muted-foreground) 45%, transparent); }
+.ib-prst-li::before { content: ''; position: absolute; left: calc(8px + 28px + 10px + 9px - 0.5px); top: 0; bottom: 0; width: 1px; background: color-mix(in oklab, var(--muted-foreground) 45%, transparent); }
 .ib-prst-li:first-child::before { top: 50%; }
 .ib-prst-base::before { bottom: 50%; }
 .ib-prst-row[data-you] .ib-prst-node { background: var(--primary); box-shadow: none; }
 .ib-prst-row[data-fail] .ib-prst-node { background: var(--destructive); box-shadow: none; }
-.ib-prst-row[data-state='draft'] .ib-prst-node { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 60%, transparent); }
+.ib-prst-row[data-state='draft'] .ib-prst-node { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 60%, transparent); }
 .ib-prst-row[data-state='merged'] .ib-prst-node { box-shadow: none; background: var(--success, oklch(0.62 0.15 150)); }
 .ib-prst-node[data-base] { border-radius: 2px; background: var(--muted-foreground); box-shadow: none; }
 .ib-prst-n { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -312,7 +312,7 @@
 .ib-prtb-gl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-prtb-gn { font-weight: 400; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 /* A PR's row. */
-.ib-prtb-r td { height: 40px; border-bottom: 1px solid color-mix(in oklch, var(--border) 40%, transparent); cursor: pointer; transition: background-color 120ms var(--ib-prs-ease); }
+.ib-prtb-r td { height: 40px; border-bottom: 1px solid color-mix(in oklab, var(--border) 40%, transparent); cursor: pointer; }
 .ib-prtb-r:hover td { background: var(--ib-hover); }
 .ib-prtb-r[data-dim] td { opacity: 0.4; }
 .ib-prtb-nin { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -399,7 +399,7 @@ td.ib-prtb-size { font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px
 .ib-prs-closedline .ib-prs-cn { font-variant-numeric: tabular-nums; }
 .ib-prs-closedline .ib-prs-ct { color: var(--ib-prt-quiet); }
 .ib-prs-rn { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-.ib-prs-undo { flex: none; padding: 0; border: 0; background: none; font: inherit; color: var(--foreground); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 40%, transparent); text-underline-offset: 2px; cursor: pointer; border-radius: 3px; }
+.ib-prs-undo { flex: none; padding: 0; border: 0; background: none; font: inherit; color: var(--foreground); text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 40%, transparent); text-underline-offset: 2px; cursor: pointer; border-radius: 3px; }
 .ib-prs-undo:hover { text-decoration-color: currentColor; }
 .ib-prs-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* A finger: each line is 44 px tall and so is its Undo, so stacked lines' Undos never share a tap. */
@@ -409,7 +409,7 @@ td.ib-prtb-size { font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px
   .ib-prs-undo { position: relative; min-height: 44px; }
   .ib-prs-undo::after { content: ''; position: absolute; inset: 0 -10px; }
 }
-.ib-prs-box { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 60%, transparent); color: transparent; cursor: pointer; }
+.ib-prs-box { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 60%, transparent); color: transparent; cursor: pointer; }
 .ib-prs-box svg { stroke-width: 2.6; }
 .ib-prs-box[data-on] { background: var(--primary); box-shadow: none; color: var(--primary-foreground); }
 button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -419,7 +419,7 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prs[data-selecting] .ib-prt[data-you] { color: var(--primary); font-weight: 600; box-shadow: none; }
 .ib-prs[data-selecting] .ib-prt[data-you]:not([data-picked]) { background: var(--ib-prt-fill); }
 .ib-prs[data-selecting] .ib-prt[data-you]:not([data-picked]):hover { background: var(--ib-prt-hover); }
-.ib-prs[data-selecting] .ib-prt[data-you][data-state='draft']:not([data-picked]) { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 90%, transparent); }
+.ib-prs[data-selecting] .ib-prt[data-you][data-state='draft']:not([data-picked]) { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 90%, transparent); }
 .ib-prs[data-selecting] .ib-prt[data-you] .ib-prck:is([data-checks='success'], [data-checks='pending']) { color: var(--ib-prt-quiet); }
 .ib-prs[data-selecting] .ib-prt[data-picked] { background: var(--ib-cur-bg); box-shadow: none; }
 .ib-prs[data-selecting] .ib-prt[data-picked]:not([data-you]),
@@ -435,7 +435,7 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 /* Bulk Merge (approval "inbox-pr-board-bulk"): Merge N, its second click green as the popover's, the hint beside it,
    and under the bar the confirm's list (what merges, what stays and why) or the report. */
 .ib-prs-btn[data-merge='confirm'] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
-.ib-prs-btn[data-merge='confirm']:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
+.ib-prs-btn[data-merge='confirm']:hover { background: color-mix(in oklab, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
 .ib-prs-mnote { min-width: 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-prs-merging { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-prs-mlist { flex: 1 0 100%; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--ib-fs-13, 13px); }
@@ -463,8 +463,6 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prs-picksheet .ib-prs-mlist { font-size: var(--ib-fs-14, 14px); }
 /* Narrow enough for Merge's "Confirm" · Review · Hide 12 · Close 12 in one row on a 360 px phone, words whole. */
 .ib-prs-picksheet .ib-prs-btn { height: 44px; padding: 0 10px; font-size: var(--ib-fs-15, 15px); }
-/* The window's toast (Close's count with Undo) sits above the phone's pick sheet, never over its buttons (SheetPage's useToastAbove). */
-.pn-inbox[data-prs-sheet] .ib-toast { bottom: calc(var(--ib-prs-sheet-h, 0px) + 8px); }
 .ib-prs[data-phone] .ib-prs-bar .ib-prs-btn { height: 36px; padding: 0 14px; }
 .ib-prs[data-phone][data-picking] .ib-prs-scroll { padding-bottom: 96px; }
 
@@ -499,7 +497,7 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prst-range-name { font-weight: 600; font-variant-numeric: tabular-nums; }
 .ib-prst-range-end { display: inline-flex; gap: 8px; margin-left: auto; }
 .ib-prs-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prs-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prs-btn[data-primary]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 /* Picked layers take the list's selected-row fill (picks.css), never the sidebar's current-page card: under Soft that
    card is the page's own surface, so a picked layer read as unpicked in dark. */
 .ib-prst-row[data-picked] { background: var(--ib-sel); }

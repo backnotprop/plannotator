@@ -1,3 +1,4 @@
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,7 +76,7 @@ export function createInboxLiveReview(options: {
     };
   };
 
-  const tagsOf = (value: unknown): InboxTag[] | undefined => (value === undefined || value === null ? undefined : live.tagTargets(value));
+  const tagsOf = (value: unknown, keepEnded: boolean): InboxTag[] | undefined => (value === undefined || value === null ? undefined : live.tagTargets(value, keepEnded));
 
   /** `sentFrom`: where the person wrote these comments, as the server told it from the request (inbox-sent-from.ts). */
   const send = async (body: Record<string, unknown>, sentFrom: InboxSentFrom | null = null): Promise<Response> => {
@@ -85,7 +86,6 @@ export function createInboxLiveReview(options: {
     const review: InboxReviewLive = checked(() => checkReviewLive(body.review));
     const comments = commentsOf(body.comments);
     const words = typeof body.words === "string" ? body.words.trim() : "";
-    const tags = tagsOf(body.tags);
     const batch = comments.length > 1 ? `rb_${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48)}` : null;
     const replayed = store.personThreadByKey(`${key}:root`);
     if (replayed) {
@@ -93,6 +93,8 @@ export function createInboxLiveReview(options: {
       return json({ ...answer(replayed), sent: [replayed.id, ...siblings], replayed: true });
     }
     let root = await threadOf(body.project_path, review.key);
+    // With no thread yet, the first tag is who it goes to: that one has to run.
+    const tags = tagsOf(body.tags, root !== null);
     const written: InboxMessage[] = [];
     if (!root) {
       const target = live.composeTarget(body.to) ?? (tags?.[0]?.host ? { host: tags[0].host, session: tags[0].session, root: null } : null);
@@ -104,6 +106,7 @@ export function createInboxLiveReview(options: {
           project_id: project.id,
           body: single ? single.words : words || reviewLeadWords(comments.length),
           to: { host: target.host, session: target.session },
+          recipient_tag: tags?.find((tag) => tag.session === target.session),
           idempotency_key: `${key}:root`,
           ...named,
           review_live: review,
@@ -149,6 +152,11 @@ export function createInboxLiveReview(options: {
   const openReview = (threadId: string): Promise<{ url: string }> => {
     const root = store.message(threadId);
     if (!root || root.thread_id !== threadId || !root.review_live) throw new InboxError("message_not_found", `No live review ${threadId}.`);
+    // A patch review's diff came from the caller, so a plain `plannotator review` here would key unrelated code on it.
+    // The window offers no Open review on such a thread (parts/ThreadMeta.tsx); this answers a direct call.
+    if (root.review_live.key.startsWith("patch:")) {
+      throw new InboxError("review_unavailable", "A patch review opens again only with plannotator review --patch-file and the same PLANNOTATOR_REVIEW_LIVE_KEY.");
+    }
     const project = store.project(root.project_id);
     if (!project || !existsSync(project.root)) throw new InboxError("project_not_found", "That review's folder is gone from this computer.");
     const command = options.reviewCommand?.();
@@ -196,7 +204,7 @@ export function createInboxLiveReview(options: {
 
   const takeBackComment = (messageId: string): string[] => {
     const message = store.message(messageId);
-    if (!message || message.author.kind !== "person") throw new InboxError("message_not_found", `No message ${messageId}.`);
+    if (!message || !isPersonAuthor(message.author)) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const batch = message.review_batch;
     if (!batch) {
       store.takeBack(messageId);

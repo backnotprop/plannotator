@@ -161,6 +161,7 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
 
   const preview = (
     <div
+      data-pn-portal=""
       ref={(element) => {
         windowRef.current = element;
         if (typeof hostWindowRef === 'function') hostWindowRef(element);
@@ -219,7 +220,7 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[9998] bg-black/30" data-code-snippet-scrim="" onClick={onDismiss} />
+        <div className="fixed inset-0 z-[9998] bg-black/30" data-code-snippet-scrim="" data-pn-portal="" onClick={onDismiss} />
         {preview}
       </>
     ) : (

@@ -10,10 +10,9 @@
  * Proved in Chromium against the compiled binary, Swarm on (`PLANNOTATOR_EXPERIMENTAL=swarm`), with eight live
  * sessions (the bridge's real long-poll), each with its own label: four Claude Code sessions in one project, a Codex
  * session in another, and three more elsewhere. At 1440 × 900 and 1024 × 768 (the dialog is 680 px wide at both),
- * with four agents and with eight, the badge at rest and pressed and the draft's saved line showing: what each item of
- * the To row paints meets no other item's, the row is one line tall, and the Swarm badge and the saved line sit on
- * that line. With a new session in To and another agent, To is one line too: the saved line gives way, shown whole or
- * not at all.
+ * with four agents and with eight, the badge at rest and pressed: what each item of the To row paints meets no other
+ * item's, the row is one line tall, and the Swarm badge sits on that line. With a new session in To, another agent and the model, more than one line holds: the row wraps, nothing
+ * cut or drawn over anything.
  *
  * Nothing is mocked: `plannotator inbox --background` under a temp HOME and PLANNOTATOR_DATA_DIR. Build the binary
  * first (see inbox.spec.ts).
@@ -28,6 +27,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { timesShown } from './picker-time-shown';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -93,9 +93,9 @@ const LIVE: Record<string, { host: string; project: string; label: string; ago: 
 /**
  * A world: the Inbox, a message from Claude Code in each of `messages`' projects, and `sessions` live.
  * `starting`: a fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home, launching
- * on, so New message offers "New Claude Code session". To's list then comes in parts (Running, Start new) and shows
- * four running sessions, the rest under "N more running" (packages/inbox/compose/toMachines.ts `RUNNING_SHOWN`): the
- * four-and-eight tests pick from the plain list of every session, in a world without it.
+ * on, so New message offers "New Claude Code session". To's list then comes in parts (Agents, Start new), every
+ * running session listed (packages/inbox/compose/toMachines.ts): the four-and-eight tests pick from the plain list of
+ * every session, in a world without it.
  */
 async function openWorld(options: { starting: boolean; messages: readonly string[]; sessions: readonly string[] }): Promise<World> {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -168,13 +168,13 @@ interface RowRead {
   lines: { name: string; top: number; bottom: number; middle: number }[];
   /** The stacked button's box: To's line. */
   stack: { top: number; bottom: number; middle: number };
-  /** The draft's saved line: its words all shown in its box, all clipped away (no room), or cut (neither). */
-  saved: 'whole' | 'hidden' | 'cut' | 'none';
   /** To's own buttons in the row (one, whatever the count), and the stacked button's marks and words. */
   toButtons: number;
   marks: number;
   words: string;
   chips: number;
+  /** Add an agent's `+` in the row, pressable (the owner, 2026-12-08: it must stay however many agents are in To). */
+  adds: number;
 }
 
 /** What the To row paints, item by item. */
@@ -219,53 +219,37 @@ function readRow(page: Page): Promise<RowRead> {
     const sr = stack!.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     const dr = dialog.getBoundingClientRect();
-    let saved: RowRead['saved'] = 'none';
-    const savedEl = row.querySelector('.ib-cp-dsaved');
-    if (savedEl) {
-      const box = savedEl.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(savedEl);
-      const words = range.getBoundingClientRect();
-      const inside = words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5;
-      const away = getComputedStyle(savedEl).overflow !== 'visible' && (box.width < 0.5 || words.top >= box.bottom - 0.5 || words.right <= box.left + 0.5 || words.left >= box.right - 0.5);
-      saved = inside ? 'whole' : away ? 'hidden' : 'cut';
-    }
     return {
       overlaps,
       row: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, height: rr.height },
       dialog: { left: dr.left, right: dr.right, width: dr.width },
       stack: { top: sr.top, bottom: sr.bottom, middle: (sr.top + sr.bottom) / 2 },
-      saved,
       lines: painted.map(({ el, box }) => ({ name: name(el), top: box.top, bottom: box.bottom, middle: (box.top + box.bottom) / 2 })),
       toButtons: row.querySelectorAll('[data-compose-to]').length,
       marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
       words: stack?.querySelector('[data-swarm-to-count]')?.textContent ?? '',
-      // A `+`, or an agent's mark anywhere in the row but the stack (a chip per agent).
-      chips: row.querySelectorAll('[data-compose-add-agent]').length + [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
+      // An agent's mark anywhere in the row but the stack (a chip per agent).
+      chips: [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
+      adds: [...row.querySelectorAll<HTMLButtonElement>('[data-compose-add-agent]')].filter((add) => add.getAttribute('aria-disabled') !== 'true' && !add.disabled && add.offsetWidth > 0).length,
     };
   });
 }
 
 /**
  * One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. The row's
- * items are compared with each other (the stack, the Swarm badge, "in <project>", the saved line); the marks inside the
- * stack are one item, each meant to sit a little over the one before. Where the saved line has no room it gives way
- * (`savedMayHide`): its words shown whole or not at all, never cut nor on a line of their own.
+ * items are compared with each other (the stack, the Swarm badge, "in <project>"); the marks inside the
+ * stack are one item, each meant to sit a little over the one before.
  */
-function expectOneLine(read: RowRead, what: string, savedMayHide = false): void {
+function expectOneLine(read: RowRead, what: string): void {
   expect(read.overlaps, what).toEqual([]);
   expect(read.row.height, `${what}: one line tall`).toBeLessThanOrEqual(50);
   for (const line of read.lines) {
     expect(line.top, `${what}: ${line.name} inside the row`).toBeGreaterThanOrEqual(read.row.top - 0.5);
     expect(line.bottom, `${what}: ${line.name} inside the row`).toBeLessThanOrEqual(read.row.bottom + 0.5);
   }
-  expect(savedMayHide ? ['whole', 'hidden'] : ['whole'], `${what}: the saved line ${read.saved}`).toContain(read.saved);
-  // The Swarm badge and the draft's saved line (where shown) are on To's line.
-  for (const end of ['ib-swarm-end', ...(read.saved === 'whole' ? ['ib-cp-dsaved'] : [])]) {
-    const line = read.lines.find((l) => l.name.split(' ').includes(end));
-    expect(line, `${what}: ${end} in the row`).toBeTruthy();
-    expect(Math.abs(line!.middle - read.stack.middle), `${what}: ${end} on To's line`).toBeLessThanOrEqual(4);
-  }
+  const badge = read.lines.find((l) => l.name.split(' ').includes('ib-swarm-end'));
+  expect(badge, `${what}: the Swarm badge in the row`).toBeTruthy();
+  expect(Math.abs(badge!.middle - read.stack.middle), `${what}: the Swarm badge on To's line`).toBeLessThanOrEqual(4);
   expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
   expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
 }
@@ -292,21 +276,21 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
           after: option.querySelector('.ib-cp-om')?.textContent ?? '',
           checked: !!option.querySelector('.ib-cp-check svg'),
           cut: (['.ib-cp-oa', '.ib-cp-om', '.ib-cp-os'] as const).filter((part) => !whole(option.querySelector<HTMLElement>(part))),
-          // The room between the agent-and-project box and the time: the column gap, never an empty column.
-          gap: option.querySelector('.ib-cp-os')!.getBoundingClientRect().left - option.querySelector('.ib-cp-om')!.getBoundingClientRect().right,
         };
       }),
     };
   }, SESSIONS);
+  // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("7:").
+  const times = await timesShown(dialog.locator('[role="option"][data-compose-session]'));
   expect(rows.under, "the list opens under To's line").toBe(true);
   for (const row of rows.rows) {
     expect(row.lead, `${row.session} leads with its name`).toBe(labelOf(row.session));
     expect(row.after, `${row.session}: its agent and project after`).toMatch(/^(Claude Code|Codex) · (harbor|fern-api|quill-docs|ledger)$/);
     expect(row.checked, `${row.session} checked`).toBe(picked.includes(row.session));
-    // Short names, so nothing is cut: the name's column is its longest name, and "Claude Code · harbor" has the room up
-    // to the time (it once had only a column of its own, cut to "Claude Code · ha…" beside an empty one).
+    // Names to 20 characters ("Nightly sync retries"), so nothing is cut: the name's column is its longest name (the
+    // owner, 2026-12-08: "I can't see the full names"), and "Claude Code · harbor" has the room up to the time.
     expect(row.cut, `${row.session}: its name, agent and project, and time are whole`).toEqual([]);
-    expect(row.gap, `${row.session}: its agent and project reach the time's column`).toBeLessThanOrEqual(10.5);
+    expect(times[row.session], `${row.session}: its time whole`).toBe('whole');
   }
   await page.keyboard.press('Escape');
   await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
@@ -324,6 +308,50 @@ test.describe('four agents, then eight', () => {
     [1024, 768],
   ] as const)
     fourThenEight(width, height);
+
+  // The owner, 2026-12-25: "I don't like where the draft saved shows up". In the To row it pushed the Swarm badge aside, or
+  // made the row taller.
+  test('the first save landing moves nothing in New message, and the trash beside it still has its Undo', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.goto(live().url);
+    const drafted = () => page.evaluate(async () => ((await (await fetch('/api/inbox/drafts')).json()) as { drafts: { body: string }[] }).drafts.map((draft) => draft.body));
+    const words = 'Write down which berths the scheduler skips.';
+    await page.locator('.ib-side [data-open-compose]').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+    await to.click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[0]}"]`).click();
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route('**/api/inbox/drafts/*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    const saving = page.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/api/inbox/drafts/'));
+    await dialog.getByRole('textbox', { name: 'Message' }).fill(words);
+    await saving;
+    await expect(dialog.locator('.ib-cp-tname-in')).not.toHaveValue('');
+    const places = () =>
+      dialog.evaluate((el) =>
+        ['.ib-cp-to', '.ib-cp-tobtn', '[data-swarm-badge]', '.ib-cp-thread', '.ib-cp-tname', '[data-compose-text]', '.ib-cp-foot', '.ib-cp-clip', '[data-compose-send]'].map((selector) => {
+          const { x, y, width, height } = el.querySelector(selector)!.getBoundingClientRect();
+          return [selector, x, y, width, height];
+        }),
+      );
+    const before = await places();
+    await expect(dialog.locator('.ib-cp-dsaved')).toHaveCount(0);
+    answer();
+    await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible();
+    expect(await places()).toEqual(before);
+
+    await dialog.getByRole('button', { name: 'Delete draft' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(drafted).not.toContain(words);
+    await page.locator('[data-toast-undo]').click();
+    await expect.poll(drafted).toContain(words);
+  });
 });
 
 function fourThenEight(width: number, height: number): void {
@@ -351,8 +379,6 @@ function fourThenEight(width: number, height: number): void {
     await expect(stack.locator('[data-swarm-to-count]')).toHaveText('4 agents');
     const field = dialog.getByRole('textbox', { name: 'Message' });
     await field.fill('Split the berth scheduler work between you.');
-    // The quiet save's line is in the row too, at its end.
-    await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 10_000 });
     await field.blur();
     expect((await readRow(page)).dialog.width).toBeLessThanOrEqual(680.5);
 
@@ -364,7 +390,7 @@ function fourThenEight(width: number, height: number): void {
       }
       const read = await readRow(page);
       expectOneLine(read, `four, badge ${pressed ? 'pressed' : 'at rest'}`);
-      expect([read.toButtons, read.marks, read.words, read.chips]).toEqual([1, 4, '4 agents', 0]);
+      expect([read.toButtons, read.marks, read.words, read.chips, read.adds]).toEqual([1, 4, '4 agents', 0, 1]);
     }
     // Hovering the stack names every agent in a Tip.
     await stack.hover();
@@ -373,66 +399,145 @@ function fourThenEight(width: number, height: number): void {
     await page.mouse.move(0, 0);
     await expectListNamesFirst(page, dialog, SESSIONS.slice(0, 4));
 
-    // Eight: still one line, five marks, the count says the rest.
-    for (const session of SESSIONS.slice(4)) {
-      await stack.click();
+    // Eight (Swarm on): the fifth from the stack's own list, the rest with the `+`, which stays pressable while another
+    // agent is running. Still one line, five marks, the count says the rest.
+    await stack.click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[4]}"]`).click();
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('5 agents');
+    for (const session of SESSIONS.slice(5)) {
+      expect((await readRow(page)).adds, `the + pressable before ${session}`).toBe(1);
+      await dialog.locator('[data-compose-add-agent]').click();
       await dialog.locator(`[data-compose-session="${session}"]`).click();
     }
     await expect(stack.locator('[data-swarm-to-count]')).toHaveText('8 agents');
     const eight = await readRow(page);
     expectOneLine(eight, 'eight');
-    expect([eight.toButtons, eight.marks, eight.words, eight.chips]).toEqual([1, 5, '8 agents', 0]);
+    // Every running agent is in To: the `+` stays beside it, disabled (focusable, `aria-disabled`), and says why.
+    expect([eight.toButtons, eight.marks, eight.words, eight.chips, eight.adds]).toEqual([1, 5, '8 agents', 0, 0]);
+    const add = dialog.locator('[data-compose-add-agent]');
+    await expect(add).toBeVisible();
+    await expect(add).toHaveAttribute('aria-disabled', 'true');
+    await expect(add).toHaveAccessibleName('Add an agent. No other agent is running.');
     await expectListNamesFirst(page, dialog, SESSIONS);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
 }
 
-// A new session in To with another agent, Swarm on: the name field, the stack, the badge and "in harbor" fill the
-// dialog's width. To stays one line; the draft's saved line is what gives way (it used to wrap under To). Its own
-// world: starting agents on, harbor the one project with a message, two sessions there.
+// A new session in To with another agent, Swarm on, the owner's case (2026-12-17: "Creating a swarm is completely
+// busted"): the name field, the stack, its `+`, the badge, "in harbor" and the model are more than the dialog's 680 px
+// hold. They were crushed onto one line: the name cut to "Ne…", the stack's marks clipped under its edge, the `+`
+// pressed against it. Now the row wraps: "in harbor" and the model go to the next line, To and its `+` stay together,
+// and nothing is cut; "in" starts under the agent's icon. Its own world: starting agents on, harbor the one project with a message, two sessions there.
 test.describe('a new session in To', () => {
   test.beforeAll(async () => {
     world = await openWorld({ starting: true, messages: ['harbor'], sessions: SESSIONS.slice(0, 2) });
   });
   test.afterAll(closeWorld);
 
-  test('1440 × 900: a new session and another agent in To, Swarm on: one line, the saved line gives way', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto(live().url);
-    await page.locator('.ib-side [data-open-compose]').first().click();
-    const dialog = page.locator('dialog[data-compose]');
-    const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
-    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
-    await to.click();
-    const start = dialog.locator('[data-compose-start="claude-code"]').first();
-    await expect(start).toBeVisible({ timeout: 20_000 });
-    await start.click();
-    await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
-    await dialog.locator('.ib-cp-to input').first().fill('Crane telemetry follow-up');
-    await dialog.locator('[data-compose-add-agent]').click();
-    await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
-    const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
-    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
-    const field = dialog.getByRole('textbox', { name: 'Message' });
-    await field.fill('Split the berth scheduler work between you.');
-    await expect(dialog.locator('.ib-cp-dsaved')).toBeAttached({ timeout: 10_000 });
-    await field.blur();
-    const badge = dialog.locator('[data-swarm-badge]');
-    for (const pressed of [false, true]) {
-      if (pressed) {
-        await badge.click();
-        await expect(badge).toHaveAttribute('aria-pressed', 'true');
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+  ] as const)
+    test(`${width} × ${height}: a new session and another agent in To, Swarm on: nothing crushed, the row wraps instead`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await page.goto(live().url);
+      await page.locator('.ib-side [data-open-compose]').first().click();
+      const dialog = page.locator('dialog[data-compose]');
+      const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+      await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+      await to.click();
+      const start = dialog.locator('[data-compose-start="claude-code"]').first();
+      await expect(start).toBeVisible({ timeout: 20_000 });
+      await start.click();
+      await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
+      await dialog.locator('[data-compose-add-agent]').click();
+      await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
+      const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
+      await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
+      const badge = dialog.locator('[data-swarm-badge]');
+      for (const pressed of [false, true]) {
+        if (pressed) {
+          await badge.click();
+          await expect(badge).toHaveAttribute('aria-pressed', 'true');
+        }
+        const what = `badge ${pressed ? 'pressed' : 'at rest'}`;
+        const read = await readCrowd(page);
+        // The unnamed field shows its placeholder whole ("New Claude Code session"), never "Ne…".
+        expect(read.name.shown, `${what}: the name's width`).toBeGreaterThanOrEqual(read.name.needs - 1);
+        expect(read.overlaps, `${what}: nothing drawn over anything`).toEqual([]);
+        expect(read.clippedMarks, `${what}: every mark in the stack whole`).toBe(0);
+        expect(read.stackWords, `${what}: the stack's words whole`).toBe(true);
+        expect(Math.min(read.add.width, read.add.height), `${what}: the + a real target`).toBeGreaterThanOrEqual(28);
+        expect(Math.abs(read.add.middle - read.stack.middle), `${what}: the + beside the stack`).toBeLessThanOrEqual(2);
+        expect(read.startin.top, `${what}: "in harbor" on the next line`).toBeGreaterThanOrEqual(read.stack.bottom - 0.5);
+        // The owner, on two lines: "Sure but align it". Line 2's first word starts under line 1's agent's icon.
+        expect(Math.abs(read.lineTwo - read.lineOne), `${what}: "in" under the agent's icon`).toBeLessThanOrEqual(0.5);
+        expect(read.inside, `${what}: everything inside the dialog`).toBe(true);
       }
-      const read = await readRow(page);
-      expectOneLine(read, `a new session and another, badge ${pressed ? 'pressed' : 'at rest'}`, true);
-      expect(read.lines.map((line) => line.name.split(' ')[0])).toEqual(expect.arrayContaining(['ib-cp-toname', 'ib-swarm-end', 'ib-cp-startin']));
-    }
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-  });
+      // The `+` opens its list under the row's last line, inside the window.
+      await dialog.locator('[data-compose-add-agent]').click();
+      const list = dialog.locator('[data-compose-picker]');
+      await expect(list).toBeVisible();
+      const placed = await dialog.evaluate((el) => {
+        const row = el.querySelector('.ib-cp-to')!.getBoundingClientRect();
+        const box = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
+        const d = el.getBoundingClientRect();
+        return { under: box.top >= row.bottom - 4, inside: box.left >= d.left && box.right <= d.right && box.bottom <= window.innerHeight };
+      });
+      expect(placed).toEqual({ under: true, inside: true });
+      await page.keyboard.press('Escape');
+      await expect(list).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    });
 });
+
+/** The To row's pieces as painted: the name field, the stack and its marks, the `+`, the badge, "in <project>". */
+function readCrowd(page: Page) {
+  return page.locator('dialog[data-compose]').evaluate((dialog) => {
+    const row = dialog.querySelector('.ib-cp-to')!;
+    const one = (selector: string) => row.querySelector<HTMLElement>(selector)!;
+    const box = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, middle: (r.top + r.bottom) / 2 };
+    };
+    const input = one('input[data-compose-start-name]');
+    const font = getComputedStyle(input);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+    const pad = parseFloat(font.paddingLeft) + parseFloat(font.paddingRight);
+    const parts = { name: one('.ib-cp-namebox'), stack: one('[data-compose-to-several]'), add: one('[data-compose-add-agent]'), badge: one('[data-swarm-badge]'), startin: one('.ib-cp-startin') };
+    const boxes = Object.entries(parts).map(([name, el]) => ({ name, b: box(el) }));
+    const overlaps: string[] = [];
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!.b;
+        const c = boxes[j]!.b;
+        if (a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) overlaps.push(`${boxes[i]!.name} / ${boxes[j]!.name}`);
+      }
+    const stack = box(parts.stack);
+    const clippedMarks = [...parts.stack.querySelectorAll('.ib-atile')].filter((t) => {
+      const m = box(t);
+      return m.left < stack.left - 0.5 || m.right > stack.right + 0.5;
+    }).length;
+    const words = parts.stack.querySelector<HTMLElement>('[data-swarm-to-count]')!;
+    const d = box(dialog);
+    return {
+      name: { shown: box(input).width, needs: Math.min(ctx.measureText(input.placeholder).width + pad, parseFloat(getComputedStyle(parts.name).maxWidth)) },
+      overlaps,
+      clippedMarks,
+      stackWords: words.scrollWidth <= words.clientWidth + 0.5,
+      add: box(parts.add),
+      stack,
+      startin: box(parts.startin),
+      lineOne: box(one('.ib-cp-tomark')).left,
+      lineTwo: box(one('.ib-cp-in')).left,
+      inside: boxes.every(({ b }) => b.left >= d.left - 0.5 && b.right <= d.right + 0.5),
+    };
+  });
+}
 
 // Three sessions with one name, one agent and one project, each in its own linked git worktree of harbor: the Inbox
 // files all three under harbor, so only the worktree's folder name tells them apart (packages/inbox/compose/

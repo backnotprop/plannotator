@@ -332,7 +332,7 @@ test('a Merge that takes every pick ends picking: each row shows merged (its ico
   expect($('[data-reviews-pick-bar]')).toBeNull();
   // Answered a beat after #8, #7 keeps its ticked box until its turn.
   await act(() => new Promise((done) => setTimeout(done, MERGED_TIMING.staggerMs + 20)));
-  expect($$('.ib-pick-mark')).toEqual([]);
+  expect($$('.ib-pick-mark')).toHaveLength(0);
   expect([7, 8].map(mergedLook).every((words) => words?.startsWith('Merged '))).toBe(true);
   expect(mergedLook(5)).toBeNull();
   expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #7' });
@@ -524,7 +524,7 @@ test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reo
   });
   const ranBefore = ran;
 
-  act(() => toast.onUndo!());
+  act(() => void toast.onUndo!());
   await settle();
   expect(sent.slice(2).map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/reopen', key(8)]]);
   await act(async () => sent[2]!.answer(200, { ok: true, key: key(8), url: '' }));

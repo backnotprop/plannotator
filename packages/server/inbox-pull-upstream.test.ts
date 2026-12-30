@@ -22,6 +22,8 @@ import { chosenPullKeys, createForkUpstreams, forkParentReader, FORK_RECHECK_MS 
 import { createInboxPulls } from "./inbox-pulls";
 import { GH_BY_NUMBER_MAX, readGithubPullsByNumber } from "./inbox-pulls-github-pages";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const HOST = "github.com";
 /** The upstream the fork clone's gh default points at. */

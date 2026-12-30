@@ -130,6 +130,7 @@ export async function inboxSkillsBlock(
 ): Promise<string> {
   const written = texts.filter((t) => t.trim() !== '');
   if (written.length === 0) return '';
+  if (!written.some((t) => t.includes('/') || t.includes('$'))) return '';
   let catalog: SkillCatalogEntry[];
   try {
     catalog = (await sources.catalog()).filter(filter);

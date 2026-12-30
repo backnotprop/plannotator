@@ -149,7 +149,7 @@ describe.skipIf(!hasDom)('Open in its own tab', () => {
 
 describe.skipIf(!hasDom)("the tab's title", () => {
   function Title({ count, name }: { count: number; name: string | null }) {
-    useTabCount(count, null, null, name);
+    useTabCount(count, name);
     return null;
   }
 

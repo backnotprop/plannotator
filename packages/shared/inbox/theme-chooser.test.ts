@@ -54,12 +54,8 @@ describe("its place in the line", () => {
   const now = new Date("2026-11-10T15:00:00.000");
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
 
-  test("right after the tab icon dialog (the owner: \"The favicon one should come first\"), ahead of every offer behind it", () => {
-    const ids = INBOX_REVEALS.map((entry) => entry.id);
-    expect(ids.indexOf("theme_chooser")).toBe(ids.indexOf("tab_icon") + 1);
-    expect(revealNext(state({ open: only("tab_icon", "theme_chooser", "snooze", "board") }), now)).toBe("tab_icon");
-    expect(revealMayClaim("theme_chooser", state({ open: only("tab_icon", "theme_chooser") }), now)).toBe(false);
-    // The tab icon dialog done (or never theirs): it is next, ahead of Snooze, the Board and the rest.
+  test("ahead of every offer behind it", () => {
+    // Next, ahead of Snooze, the Board and the rest.
     expect(revealNext(state({ open: only("theme_chooser", "snooze", "bro", "board", "view_choice") }), now)).toBe("theme_chooser");
     // Not for them (another theme): the line is as it was.
     expect(revealNext(state({ open: only("snooze", "board") }), now)).toBe("snooze");

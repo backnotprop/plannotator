@@ -70,7 +70,8 @@ describe('every shipping build pins its own viewer', () => {
     // only on a tag, after the version is already burned.
     for (const id of ['build', 'npm-package']) {
       const job = release[id]!;
-      expect(job.outputs, `release.yml job ${id} must expose the viewer it pinned`).toEqual({
+      // Other outputs (the build job's macos-signing flag) are not this guard's concern.
+      expect(job.outputs, `release.yml job ${id} must expose the viewer it pinned`).toMatchObject({
         'viewer-js': '${{ steps.viewer-pin.outputs.js }}',
         'viewer-css': '${{ steps.viewer-pin.outputs.css }}',
       });

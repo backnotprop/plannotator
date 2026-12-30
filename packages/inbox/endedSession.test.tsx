@@ -17,10 +17,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import { whenTime } from './format';
-import { INBOX_OFF_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
+import { INBOX_OFF_REPLY_TEXT, INBOX_SCRIPT_SAVED_TEXT } from '@plannotator/core/inbox-delivery-line';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
+const { resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-10-11T10:00:00.000Z' };
@@ -126,6 +127,9 @@ let launchBlock: Record<string, unknown> | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Reusing an id must not reopen the previous case's unsent reply.
+  resetReplyDraftPageForTests();
+  localStorage.clear();
   savedFetch = globalThis.fetch;
   posted = [];
   sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
@@ -174,7 +178,7 @@ async function settle() {
   });
 }
 
-async function render(thread: InboxThread, sent: { at: string; checked_at: string | null; read_by?: string } | null = null, run?: InboxRun | null, options: { phone?: boolean } = {}) {
+async function render(thread: InboxThread, sent: { at: string; checked_at: string | null; read_by?: string } | null = null, run?: InboxRun | null, options: { phone?: boolean; onDone?: (done: boolean) => void } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -186,6 +190,7 @@ async function render(thread: InboxThread, sent: { at: string; checked_at: strin
           sent={sent}
           {...(run === undefined ? {} : { run })}
           phone={options.phone === true}
+          onDone={options.onDone}
           onQuestions={() => {}}
           onChanged={async () => {}}
           onClose={() => {}}
@@ -753,19 +758,18 @@ test.skipIf(!hasDom)('a comment only, Send from the foot with the list of commen
 
 const inFoot = (el: HTMLElement, text: string) => [...el.querySelectorAll('[data-foot-buttons] button')].some((b) => b.textContent?.trim() === text);
 
-test.skipIf(!hasDom)('ended, another live: Send to another session and Archive sit with Reply; the first opens the box with the list, the second archives', async () => {
+test.skipIf(!hasDom)('ended, another live: Send to another session and Done sit with Reply; the first opens the box with the list, the second moves it to Done', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()));
   expect(inFoot(el, 'Reply')).toBe(true);
   expect(inFoot(el, 'Send to another session')).toBe(true);
-  expect(inFoot(el, 'Archive')).toBe(true);
-  // The actions first, then what is open, right after them (the owner, 2026-11-08: "I want them next to the button").
+  expect(inFoot(el, 'Done')).toBe(true);
+  // What is open sits right after Reply, in its group (the owner, 2026-11-08: "I want them next to the button";
+  // "Uniform A"); the ended pair is the next group.
   const order = [...el.querySelectorAll('[data-foot-buttons] button')];
-  const archiveAt = order.findIndex((b) => b.hasAttribute('data-ended-archive'));
-  expect(archiveAt).toBeGreaterThan(order.findIndex((b) => b.hasAttribute('data-reply-button')));
-  expect(order.findIndex((b) => b.hasAttribute('data-open-questions'))).toBe(archiveAt + 1);
-  // The open questions are the ended pair's next neighbour in the row: nothing sits between them to push them away.
-  expect(el.querySelector('[data-foot-buttons] > [data-foot-ended]')!.nextElementSibling!.hasAttribute('data-open-questions')).toBe(true);
+  const replyAt = order.findIndex((b) => b.hasAttribute('data-reply-button'));
+  expect(order.findIndex((b) => b.hasAttribute('data-open-questions'))).toBe(replyAt + 1);
+  expect(el.querySelector('[data-foot-buttons] > [data-open-questions]')!.nextElementSibling!.hasAttribute('data-foot-ended')).toBe(true);
 
   act(() => button(el, 'Send to another session').click());
   await settle();
@@ -775,24 +779,24 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
 
   act(() => root?.unmount());
   host?.remove();
-  const again = await render(threadOf(asking()));
-  act(() => button(again, 'Archive').click());
-  await settle();
-  expect(posted.some((p) => p.path.endsWith(`/messages/${M1}/resolve`) && p.body.resolved === true)).toBe(true);
+  const moved: boolean[] = [];
+  const again = await render(threadOf(asking()), null, undefined, { onDone: (done) => moved.push(done) });
+  act(() => button(again, 'Done').click());
+  expect(moved).toEqual([true]);
 });
 
-// A phone draws the pair on a line of its own under Reply and the open questions: it comes last in the markup too, so
-// Tab and a screen reader go in the order on screen (Reply, the open questions, then the pair).
-test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive come after the open questions, last in the row; the first opens the box with the sheet of who gets the reply', async () => {
+// A phone keeps the pair on the row's one line, as a computer does (phoneFootOneRow.test.tsx: no second row of
+// buttons): after Reply and the open questions, in the markup too, so Tab goes in the order on screen.
+test.skipIf(!hasDom)('ended, on a phone: Send to another session and Done sit after Reply and the open questions; the first opens the box with the sheet of who gets the reply', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()), null, undefined, { phone: true });
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
   const at = (sel: string) => parts.findIndex((p) => p.matches(sel));
   expect(at('[data-reply-button]')).toBeGreaterThanOrEqual(0);
   expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
-  expect(at('[data-foot-ended]')).toBe(parts.length - 1);
-  const pair = [...parts[parts.length - 1]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
-  expect(pair).toEqual(['Send to another session', 'Archive']);
+  expect(at('[data-foot-ended]')).toBe(at('[data-open-questions]') + 1);
+  const pair = [...parts[at('[data-foot-ended]')]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(pair).toEqual(['Send to another session', 'Done']);
   // The first opens the box with who gets the reply open: on a phone that is the bottom sheet (approval
   // "inbox-phone-composer-picker"), the live session first and the asker, ended, last.
   act(() => button(el, 'Send to another session').click());
@@ -815,11 +819,11 @@ test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive com
   expect(pill(el)?.getAttribute('aria-label')).toBe('Reply goes to Claude Code 2. Change');
 });
 
-test.skipIf(!hasDom)('ended, nothing live: only Archive, since nothing could take the reply', async () => {
+test.skipIf(!hasDom)('ended, nothing live: only Done, since nothing could take the reply', async () => {
   sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()));
   expect(inFoot(el, 'Send to another session')).toBe(false);
-  expect(inFoot(el, 'Archive')).toBe(true);
+  expect(inFoot(el, 'Done')).toBe(true);
 });
 
 test.skipIf(!hasDom)('the session is live, or the host cannot tell: no note and neither button', async () => {
@@ -925,7 +929,7 @@ test.skipIf(!hasDom)('a reply the session itself already read is not offered', a
   expect(!!el.querySelector('[data-readdress-open]')).toBe(false);
 });
 
-test.skipIf(!hasDom)('the session came back as the person moved the reply: the form closes, with no refusal to read', async () => {
+test.skipIf(!hasDom)('the session came back as the person moved the reply: the form says so', async () => {
   sessions = { sessions: [live('ses_other', 'pi')], asker: { session: 'ses_asker', live: false } };
   moveRefusal = 'session_still_live';
   const el = await render(threadOf(asking(), personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
@@ -933,8 +937,7 @@ test.skipIf(!hasDom)('the session came back as the person moved the reply: the f
   await settle();
   act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
   await settle();
-  expect(!!el.querySelector('[data-readdress-choice]')).toBe(false);
-  expect(!!el.querySelector('.ib-route-error')).toBe(false);
+  expect(el.querySelector('[data-readdress-choice] .ib-route-error')?.textContent).toBe('Refused.');
 });
 
 test.skipIf(!hasDom)('an older linked machine refuses a plain move: the form stays open and says so', async () => {
@@ -1243,7 +1246,8 @@ test.skipIf(!hasDom)('picked, the start\'s POST never answers: Send ends with th
   const base = globalThis.fetch;
   let hang = true;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // A thread's first read may ask for its owner (`?machines=1`): matched by pathname.
+    const path = String(input).replace('?machines=1', '');
     // The read back by key: the thread as the Inbox holds it (the hung reply not in it).
     if (!init?.method && path.endsWith(`/threads/${M1}`)) return Response.json({ serverSession: 's', thread });
     if (path.endsWith('/reply') && hang) {
@@ -1433,7 +1437,7 @@ test.skipIf(!hasDom)('a thread only a script wrote in: the reply is the script\'
   act(() => root?.unmount());
   host?.remove();
   const after = await render(threadOf(only, personReply({ body: WORDS })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
-  expect(after.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
+  expect(after.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe(INBOX_SCRIPT_SAVED_TEXT);
 });
 
 test.skipIf(!hasDom)('the script\'s own question answered after the session that wrote ended: the sent line is the script\'s, never "That session has ended"', async () => {
@@ -1441,5 +1445,5 @@ test.skipIf(!hasDom)('the script\'s own question answered after the session that
   liveness = { ses_asker: false };
   const answered = scripted({ body: BODY, questions: questions(false, SCRIPT_ID).map((q) => ({ ...q, state: 'sent' as const, revision: 1, sent_revision: 1 })) });
   const el = await render(threadOf(asking(), answered, personReply({ reply_to: SCRIPT_ID })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
-  expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
+  expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe(INBOX_SCRIPT_SAVED_TEXT);
 });

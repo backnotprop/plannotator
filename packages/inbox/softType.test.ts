@@ -41,8 +41,15 @@ function mediaMask(code: string): boolean[] {
   return mask;
 }
 
+/** The token a size token stands for, when it is defined as another one (12.5 px is 13, 13.5 px is 14). */
+function aliasOf(token: string): string | undefined {
+  return new RegExp(`${token}:\\s*var\\((--ib-fs-[\\d-]+)\\);`).exec(CODE)?.[1];
+}
+
 /** A token's definition worked out at body size `type`, in px (the `max(Apx, calc(Bpx * var(--ib-type) / 14))` shape only). */
 function sizeAt(token: string, type: number): number {
+  const alias = aliasOf(token);
+  if (alias) return sizeAt(alias, type);
   const def = new RegExp(`${token}:\\s*max\\(([\\d.]+)px,\\s*calc\\(([\\d.]+)px \\* var\\(--ib-type\\) / 14\\)\\);`).exec(CODE);
   if (!def) throw new Error(`${token} is not a scale token`);
   return Math.max(Number(def[1]), (Number(def[2]) * type) / 14);
@@ -73,13 +80,15 @@ test('each scale token is its own size at 14, scales with the body size, and nev
   const used = new Set([...CODE.matchAll(/var\(--ib-fs-([\d]+(?:-\d+)?),/g)].map((m) => m[1]!));
   expect(used.size).toBeGreaterThan(15);
   for (const name of used) {
-    const size = Number(name.replace('-', '.'));
+    const size = Number((aliasOf(`--ib-fs-${name}`) ?? name).replace('--ib-fs-', '').replace('-', '.'));
     expect(sizeAt(`--ib-fs-${name}`, 14)).toBe(size);
     expect(sizeAt(`--ib-fs-${name}`, 15)).toBeCloseTo((size * 15) / 14, 6);
     for (const type of [12, 13]) {
       expect(sizeAt(`--ib-fs-${name}`, type)).toBeCloseTo(Math.max(Math.min(size, 11), (size * type) / 14), 6);
     }
   }
+  // Three neighbouring sizes, not five: 12.5 px draws at 13 and 13.5 px at 14.
+  expect([sizeAt('--ib-fs-12-5', 14), sizeAt('--ib-fs-13-5', 14)]).toEqual([13, 14]);
   // A timestamp's 12 px is 11 at 12 (floored), 13 px is 12 at 13 (scaled).
   expect(sizeAt('--ib-fs-12', 12)).toBe(11);
   expect(sizeAt('--ib-fs-13', 13)).toBeCloseTo(12.07, 2);

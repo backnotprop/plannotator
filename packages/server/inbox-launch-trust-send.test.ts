@@ -14,8 +14,11 @@ import type { InboxComposeLaunch } from "@plannotator/core/inbox-types";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { scriptedTailscale, TAILNET_MAGIC, TAILNET_OWNER } from "../../tests/helpers/scripted-tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import type { LaunchTrustReading } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const CLEAN: LaunchTrustReading = { warning: null, facts: [], warns: false };
 const HOOKS: LaunchTrustReading = { warning: "This folder has 2 hooks that will run once you trust it.", facts: ["Runs 2 hooks"], warns: true };
@@ -538,7 +541,7 @@ describe("a launched session and a reply going elsewhere", () => {
     expect(await w.move(saved.id, "ses_c")).toMatchObject({ status: 422, code: "session_still_live" });
 
     const launchId = w.store.message(w.rootId)!.launch!.id;
-    await fetch(`${w.base}/api/inbox/launch/${launchId}/delete`, { method: "POST", headers: { Origin: w.base, "Content-Type": "application/json" }, body: "{}" });
+    await fetch(`${w.base}/api/inbox/launch/${launchId}/delete`, windowPress(w.base, w.server.serverSession));
     for (let tries = 0; tries < 200 && !w.store.message(w.rootId)!.launch!.deleted_at; tries++) await Bun.sleep(10);
     expect((await w.reply(asked.id, "k4", w.to("ses_c"))).took_over).toBe(true);
     expect(w.owner()).toBe("ses_c");
@@ -575,7 +578,7 @@ describe("a launched session and a reply going elsewhere", () => {
       return list.sections.flatMap((section) => section.threads).find((row) => row.thread_id === w.rootId)!.session_ended;
     };
     expect(await mark()).toBeUndefined();
-    await fetch(`${w.base}/api/inbox/launch/${w.store.message(w.rootId)!.launch!.id}/delete`, { method: "POST", headers: { Origin: w.base, "Content-Type": "application/json" }, body: "{}" });
+    await fetch(`${w.base}/api/inbox/launch/${w.store.message(w.rootId)!.launch!.id}/delete`, windowPress(w.base, w.server.serverSession));
     for (let tries = 0; tries < 200 && !w.store.message(w.rootId)!.launch!.deleted_at; tries++) await Bun.sleep(10);
     expect(await mark()).toBe(true);
   });

@@ -5,15 +5,15 @@
  * focus that was on its Remove goes back to the reply's words. A plain function of its host, made per render.
  */
 import { InboxApiError, InboxHeldError } from '../api';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { postRemoveAgent, postUndoRemoveAgent } from '../data/actions/removeAgent';
-import type { RecipientRow } from '../replyRecipients';
+import { aimable, type RecipientRow } from '../replyRecipients';
 import type { SessionLabels } from '../sessionLabels';
 import { recipientNames } from './recipientNames';
 
 export interface RemoveAgentHost {
   threadId: string;
-  onToast?: (toast: Omit<InboxToastModel, 'id'>) => void;
+  onToast?: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   /** Read the thread again: it shows the agent gone, or back. */
   changed: () => Promise<void>;
   /** Each session's title and folder, which name a row as the list does (thread/recipientNames.ts). */
@@ -33,8 +33,9 @@ export function removeAgentAction(host: RemoveAgentHost) {
     try {
       await postUndoRemoveAgent(host.threadId, session);
     } catch (cause) {
-      if (!(cause instanceof InboxHeldError)) host.onToast?.({ icon: 'warn', lead: cause instanceof Error ? cause.message : String(cause), wrap: true });
-      return void (await host.changed());
+      const told = cause instanceof InboxHeldError ? undefined : host.onToast?.({ icon: 'warn', lead: cause instanceof Error ? cause.message : String(cause), wrap: true });
+      await host.changed();
+      return told;
     }
     await host.changed();
     if (pick) host.aim(pick);
@@ -43,8 +44,9 @@ export function removeAgentAction(host: RemoveAgentHost) {
     const name = recipientNames(host.rows, host.labels, host.folderOf).get(row.session)?.name ?? row.label;
     /** Its Remove had focus (Tab, then Enter): it is gone after, so focus goes back to the words. */
     const focused = !!(document.activeElement as Element | null)?.matches?.('[data-recipient-remove]');
+    let calledOff = false;
     try {
-      await postRemoveAgent(host.threadId, row.session);
+      calledOff = (await postRemoveAgent(host.threadId, row.session)).called_off === true;
     } catch (cause) {
       // Held for a linked machine that is away: the thread's held writes say so, and it goes when that machine is back.
       if (cause instanceof InboxHeldError) return void (await host.changed());
@@ -57,8 +59,10 @@ export function removeAgentAction(host: RemoveAgentHost) {
     let changedPick = false;
     if (before?.includes(row.session)) {
       const rest = before.filter((id) => id !== row.session);
-      const others = host.rows.filter((r) => r.session !== row.session && r.alone !== false && !r.start);
-      const next = rest.length > 0 ? rest : [...others.filter((r) => r.state === 'live'), ...others].map((r) => r.session).slice(0, 1);
+      const alone = (id: string) => host.rows.find((r) => r.session === id)?.alone !== false;
+      const others = host.rows.filter((r) => r.session !== row.session && r.alone !== false && !r.start && !r.adds);
+      // Led by one that can take the reply alone (Thread.tsx's Send opens the list for any other lead).
+      const next = aimable(rest, alone) ?? [...[...others.filter((r) => r.state === 'live'), ...others].map((r) => r.session).slice(0, 1), ...rest];
       if (next.length > 0) {
         host.aim(next);
         changedPick = true;
@@ -66,10 +70,10 @@ export function removeAgentAction(host: RemoveAgentHost) {
     }
     host.onToast?.({
       icon: 'check',
-      lead: `Removed ${name}`,
-      phoneLead: 'Removed',
-      speech: `Removed ${name} from this thread. Undo brings it back for a few seconds.`,
-      onUndo: () => void undo(row.session, changedPick ? before : null),
+      lead: 'Removed',
+      name,
+      speech: `Removed ${name} from this thread.${calledOff ? '' : ' Undo brings it back for a few seconds.'}`,
+      onUndo: calledOff ? undefined : () => undo(row.session, changedPick ? before : null),
     });
     await host.changed();
     // Its Remove had focus and is gone (or the whole list, with one agent left): back to the words.

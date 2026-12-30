@@ -53,6 +53,15 @@ function markedRead() {
 
 const questionStates = (store: InboxStore, threadId: string) => store.questionsOf(threadId).map((q) => q.state);
 
+test("a reply undone is no look: opening the thread marks it read again", () => {
+  const { store, first, update } = setup();
+  const { reply } = store.sendReply(update.id, { words: "Looks good.", idempotency_key: "k1", questions: [] });
+  store.takeBack(reply.id);
+  expect(rowOf(store, first.id)).toMatchObject({ unread: true });
+  store.markSeen(first.id);
+  expect(rowOf(store, first.id)).toMatchObject({ unread: false, unseen: 0 });
+});
+
 describe("Mark unread", () => {
   test("a thread read by opening it goes back to New, bold, with only its latest agent message new; a replay keeps it", () => {
     const { store, dir, first } = setup();
@@ -384,7 +393,7 @@ describe("Mark unread", () => {
     store.markSeen(first.id);
     // An older Inbox's Mark unread left the Mark read standing with its look taken back.
     store.takeLookBack(asked.id);
-    const batch = markProjectRead(store, project.id);
+    const batch = markProjectRead(store, project.id, "all");
     expect(batch).toEqual({ read: [], looked: [asked.id] });
     expect(rowOf(store, asked.id)).toMatchObject({ section: "quiet", unread: false });
     unmarkProjectRead(store, project.id, batch.read, batch.looked);

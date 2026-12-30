@@ -45,7 +45,7 @@ const running = new WeakMap<HTMLElement, Animation[]>();
 
 const isGhost = (el: Element) => el.hasAttribute(GHOST);
 
-/** The rows and bands of the list in view (`.ib-lbody > .ib-group > *`), top to bottom, at most `CAP`. */
+/** The rows and bands of the list in view (a group's own children, and the rows of its list), top to bottom, at most `CAP`. */
 function unitsInView(body: HTMLElement, view: DOMRect): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (const group of body.children) {
@@ -53,7 +53,8 @@ function unitsInView(body: HTMLElement, view: DOMRect): HTMLElement[] {
     const box = group.getBoundingClientRect();
     if (box.bottom <= view.top) continue;
     if (box.top >= view.bottom) break;
-    const kids = group.children;
+    const list = group.querySelector(':scope > [role="list"]');
+    const kids = list ? [...group.children].flatMap((kid) => (kid === list ? [...list.children] : [kid])) : group.children;
     // The first child whose bottom is past the view's top (a group's children run down the page).
     let lo = 0;
     let hi = kids.length;
@@ -81,7 +82,7 @@ export function shootList(body: HTMLElement | null | undefined): ListShot | null
   if (box.height === 0) return null;
   const units = new Map<HTMLElement, Seen>();
   for (const el of unitsInView(body, box)) {
-    units.set(el, { rect: el.getBoundingClientRect(), group: el.parentElement as HTMLElement, count: el.querySelector('.ib-n')?.textContent ?? null });
+    units.set(el, { rect: el.getBoundingClientRect(), group: el.closest<HTMLElement>('.ib-group')!, count: el.querySelector('.ib-n')?.textContent ?? null });
   }
   return units.size > 0 ? { body, box, units } : null;
 }

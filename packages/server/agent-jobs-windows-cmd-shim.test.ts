@@ -17,6 +17,8 @@ import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { fakePiCmdPath, HOSTILE_MODEL, HOSTILE_PROMPT, writeFakeCmdShim, writeFakePiCmd, type FakePiCmd } from "../../tests/helpers/fake-pi-cmd";
 import { buildMarkerCommand, MARKER_ENGINES } from "./marker-review";
 import { createAgentJobHandler } from "./agent-jobs";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SANDBOX_KEYS = ["PATH", "HOME", "USERPROFILE", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_CONNECT", "NO_BROWSER"];
 

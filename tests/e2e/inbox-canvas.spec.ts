@@ -7,7 +7,7 @@
  *
  * What regresses if this fails:
  *  1. A Canvas row back in Settings; a header canvas button on a thread with no canvas; the reply box's + not holding
- *     Attach a file then Canvas; the agent's tool gaining a canvas action.
+ *     Attach a file, Canvas, Send later in that order; the agent's tool gaining a canvas action.
  *  2. + → Canvas on a thread with no canvas: the canvas not opening over the window, not keeping a shape drawn on
  *     it, or not showing the agent's change as it lands; the header button not there once the thread has a canvas.
  *  3. + → Canvas on a thread with a canvas: not a clear spot, or a Send that carries the whole board instead of only
@@ -147,7 +147,7 @@ test.afterAll(async () => {
   }
 });
 
-test("on from the start, with no row in Settings: no header button yet, the reply box's + holds Attach a file then Canvas, the tool has no canvas", async () => {
+test("on from the start, with no row in Settings: no header button yet, the reply box's + holds Attach a file, Canvas, Send later, the tool has no canvas", async () => {
   const { page } = world;
   await page.goto(`${world.url}#settings/capabilities`);
   await expect(page.locator('[data-settings-capabilities]')).toBeVisible();
@@ -163,7 +163,7 @@ test("on from the start, with no row in Settings: no header button yet, the repl
   await page.locator('[data-reply-plus]').click();
   const menu = page.locator('[data-reply-plus-menu]');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Attach a file', 'Canvas']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Attach a file', 'Canvas', 'Send later']);
   await shot(page, '02-plus-menu');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -284,7 +284,7 @@ test('a phone at 390 px: the + menu rises from its button, and the header button
     await replyBox(page);
     await page.locator('[data-reply-plus]').click();
     const menu = page.locator('[data-reply-plus-menu]');
-    await expect(menu.getByRole('menuitem')).toHaveText(['Attach a file', 'Canvas']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Attach a file', 'Canvas', 'Send later']);
     // It rises from the button (not the phone's bottom sheet): its foot sits over the button.
     const plus = (await page.locator('[data-reply-plus]').boundingBox())!;
     const box = (await menu.boundingBox())!;

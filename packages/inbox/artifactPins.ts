@@ -15,6 +15,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxArtifactPin } from '@plannotator/core/inbox-artifact-pins';
 import { InboxHeldError, inboxApi } from './api';
+export { sayArtifactMarks } from './data/artifactMarks';
 import { linkedMachineFacts, machineOf, selfMachineId } from './inboxUrl';
 
 /** The mark a linked machine's list carries when it keeps its threads' artifact pins (`INBOX_LINKED_MARKS`). */
@@ -105,13 +106,12 @@ function withMachinePins(machine: string | null, pins: readonly InboxArtifactPin
   return machine ? [...others, ...theirs] : [...theirs, ...others];
 }
 
-/** What says that a pin waits for its machine (App's toast, as a held star's); null before App set it. */
-let sayHeld: ((cause: InboxHeldError) => void) | null = null;
-/** App: how a held pin is told (the clock toast). Answers the cleanup for an effect. */
-export function sayArtifactPinHeld(say: (cause: InboxHeldError) => void): () => void {
-  sayHeld = say;
+/** App's toast for a pin held for its machine (the clock, as a held star's) or refused (already taken back; it says why). */
+let sayPin: ((cause: unknown) => void) | null = null;
+export function sayArtifactPin(say: (cause: unknown) => void): () => void {
+  sayPin = say;
   return () => {
-    if (sayHeld === say) sayHeld = null;
+    if (sayPin === say) sayPin = null;
   };
 }
 
@@ -145,11 +145,8 @@ export async function setArtifactPinned(threadId: string, key: string, pinned: b
     return true;
   } catch (cause) {
     if (at === changes) publish(before);
-    if (cause instanceof InboxHeldError) {
-      sayHeld?.(cause);
-      return true;
-    }
-    return false;
+    sayPin?.(cause);
+    return cause instanceof InboxHeldError;
   }
 }
 

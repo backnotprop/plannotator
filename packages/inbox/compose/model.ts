@@ -6,7 +6,7 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftStart, type InboxDraftTo, type InboxReplyMention } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
@@ -29,9 +29,9 @@ export interface ComposeGroup {
 export const hostLabel = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /**
- * A project's name in its two parts: the folder's own name, and the parent
- * folders the Inbox adds when two projects share it ("main · workspaces/worktrees",
- * `inboxProjectLabels`), or null. To keeps the first whole and cuts the parents.
+ * A project's name in its two parts: its path ("work/api"), and what follows it, a
+ * checkout ("appnotes · agent-1") or an older Inbox's parents ("api · work"), or null.
+ * To cuts the second first.
  */
 export function splitProjectName(name: string): { folder: string; parents: string | null } {
   const at = name.indexOf(' · ');
@@ -127,7 +127,8 @@ export function pickerRows(shown: readonly ComposeGroup[], all: readonly Compose
  * A draft saved with nobody in To opens the same way as a plain one.
  */
 export function composeOpening(request: { draft?: Pick<InboxDraft, 'to'> | null; session?: string | null; start?: unknown; launch?: unknown }): { chosen: string | null; focus: 'to' | 'message' } {
-  const chosen = request.draft ? (request.draft.to?.session ?? null) : (request.session ?? null);
+  // A draft to the Inbox assistant names no session: it opens with the assistant picked (assistant/assistantStore.ts).
+  const chosen = request.draft ? (request.draft.to && request.draft.to.host !== INBOX_ASSISTANT_WAITING_HOST ? request.draft.to.session : null) : (request.session ?? null);
   // "+" on a project row (F3), and Agents' Add agent: To is filled, so the cursor starts in the message.
   return { chosen, focus: chosen || request.start || request.launch ? 'message' : 'to' };
 }
@@ -187,6 +188,24 @@ export function suggestThreadName(body: string, files: readonly string[] = []): 
   return suggestPersonThreadName(body, { files });
 }
 
+/**
+ * The words a name is suggested from: each mentioned thread cut out, a comma in its place (which ends a name) and in its
+ * `'s`, or the new thread would take the name of the thread it points to.
+ */
+export function topicWords(body: string, mentions: readonly InboxReplyMention[] = []): string {
+  let words = body;
+  for (const { at, label } of [...mentions].sort((a, b) => b.at - a.at)) if (words.startsWith(label, at)) words = `${words.slice(0, at)},${words.slice(at + label.length).replace(/^['’]s\b/, '')}`;
+  return words;
+}
+
+/** `change` made to the words around the mentions: no title in them is read or cut (one can hold `/swarm`). */
+export function aroundMentions(text: string, mentions: readonly InboxReplyMention[], change: (words: string) => string): string {
+  const held = [...mentions].sort((a, b) => b.at - a.at).filter(({ at, label }) => text.startsWith(label, at));
+  const place = (i: number) => String.fromCodePoint(0xf0000 + i);
+  const hidden = held.reduce((words, { at, label }, i) => `${words.slice(0, at)}${place(i)}${words.slice(at + label.length)}`, text);
+  return held.reduce((words, { label }, i) => words.replace(place(i), () => label), change(hidden));
+}
+
 /** What the chip shows: the typed name, else the suggestion. */
 export function shownThreadName(state: ThreadNameState, suggested: string): string {
   return state.edited ? state.typed : suggested;
@@ -240,9 +259,14 @@ export interface ComposeSnapshot {
   startIn?: string | null;
   /** New coordinator's chip is kept with the draft (`InboxDraft.coordinator`); absent counts as not. */
   coordinator?: boolean;
+  /** The threads the words mention (`mentionsKey`); absent counts as none. */
+  mentions?: string;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
+/** Which threads the words mention and where, as one string: another set is something new to save and to send. */
+export const mentionsKey = (mentions: InboxDraft['mentions'] | readonly { thread_id: string; at: number }[]): string => (mentions ?? []).map((m) => `${m.thread_id}@${m.at}`).join(',');
+
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place' | 'mentions'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
@@ -251,6 +275,7 @@ export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 
     board: draft?.board_request === true,
     startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
     coordinator: draft?.coordinator === true,
+    mentions: mentionsKey(draft?.mentions),
   };
 }
 
@@ -292,6 +317,7 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
     (now.board === true) !== (saved.board === true) ||
     (now.coordinator === true) !== (saved.coordinator === true) ||
+    (now.mentions ?? '') !== (saved.mentions ?? '') ||
     (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }
@@ -316,7 +342,7 @@ export function statusLine(input: {
 }
 
 /** What ⌘↵ says when nothing can be sent. */
-export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. Save it as a draft.';
+export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. It is kept as a draft.';
 
 /** A draft over the Inbox's limit, said plainly (the server's own words name a field). */
 export const DRAFT_TOO_LONG = `Too long to save as a draft: a draft holds at most ${INBOX_DRAFT_BODY_MAX.toLocaleString('en-US')} characters.`;
@@ -328,8 +354,8 @@ export function draftChip(draft: Pick<InboxDraft, 'to'> & { status: 'live' | 'en
   return 'No agent chosen';
 }
 
-/** The words that open "New message…" from the palette (the brief's list). */
-const ACTION_WORDS = ['new', 'message', 'idea', 'ask', 'send'];
+/** The words that open "New thread…" from the palette (the brief's list). */
+const ACTION_WORDS = ['new', 'thread', 'message', 'idea', 'ask', 'send'];
 
 /** A typed word that calls an action: the whole word, or 3 letters or more of its start ("mes", not "me"). */
 const callsAction = (word: string): boolean => ACTION_WORDS.some((action) => action === word || (word.length >= 3 && action.startsWith(word)));
@@ -348,15 +374,18 @@ export function namesActionWord(query: string): boolean {
     .some((word) => ACTION_WORDS.includes(word));
 }
 
-export type ComposeAction = { kind: 'new' } | { kind: 'review' } | { kind: 'message'; target: ComposeTarget };
+/** `machine_name`: the linked computer the session runs on; absent for this one. */
+export type ActionTarget = ComposeTarget & { machine_name?: string };
+
+export type ComposeAction = { kind: 'new' } | { kind: 'review' } | { kind: 'message'; target: ActionTarget };
 
 /**
- * The palette's Actions group. An empty query: "New message…" and the session
- * the person last sent to, while it is live. Typed words: "New message…" when
+ * The palette's Actions group. An empty query: "New thread…" and the session
+ * the person last sent to, while it is live. Typed words: "New thread…" when
  * a word is one of the action words or 3 letters or more of one's start, and
- * each live session whose host or project matches every word (at most 4).
+ * each live session whose host, project or linked computer matches every word (at most 4).
  */
-export function composeActions(query: string, targets: readonly ComposeTarget[], last: string | null, reviews = false): ComposeAction[] {
+export function composeActions(query: string, targets: readonly ActionTarget[], last: string | null, reviews = false): ComposeAction[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) {
     const lastTarget = last ? targets.find((t) => t.session === last) : undefined;
@@ -364,10 +393,10 @@ export function composeActions(query: string, targets: readonly ComposeTarget[],
   }
   const out: ComposeAction[] = [];
   if (words.some(callsAction) && !(reviews && words.some(callsReview))) out.push({ kind: 'new' });
-  // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New message's own.
+  // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New thread's own.
   if (reviews && words.some((word) => callsReview(word) || word === 'new')) out.push({ kind: 'review' });
   const named = targets.filter((target) => {
-    const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name}`.toLowerCase();
+    const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name} ${target.machine_name ?? ''}`.toLowerCase();
     return words.every((word) => hay.includes(word) || callsAction(word));
   });
   // Only when a word names the session (not the action words alone).
@@ -378,10 +407,10 @@ export function composeActions(query: string, targets: readonly ComposeTarget[],
 
 export const actionLabel = (action: ComposeAction): string =>
   action.kind === 'new'
-    ? 'New message…'
+    ? 'New thread…'
     : action.kind === 'review'
       ? 'New review…'
-      : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}`;
+      : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}${action.target.machine_name ? ` · ${action.target.machine_name}` : ''}`;
 
 // ── Launch: start a new session from To (behind `inboxLaunch.enabled`, on unless false; docs/agent-guides/inbox-launch.md) ──
 
@@ -417,7 +446,7 @@ export interface ComposeClone {
 }
 
 /**
- * A failed clone's Change the URL (E5): the run line asks the window for New message with the URL in the folder
+ * A failed clone's Change the URL (E5): the run line asks the window for New thread with the URL in the folder
  * menu's filter, To the same agent and machine, and the same words (`ComposeRequest.clone`).
  */
 export const COMPOSE_CLONE_EVENT = 'plannotator-inbox:compose-clone';
@@ -498,6 +527,19 @@ export function filterLaunchProjects(projects: readonly LaunchProject[], query: 
   return projects.filter((p) => all.every((w) => `${p.name} ${p.root}`.toLowerCase().includes(w)));
 }
 
+/** A folder picked in To that is no project yet (Another folder…, Create a folder), as a draft keeps it (D8): the pick itself. */
+export function keptStart(start: (ComposeStart & { machine: string | null }) | null): InboxDraftStart | null {
+  if (!start?.folder) return null;
+  return {
+    agent: start.agent,
+    machine: start.machine,
+    folder: start.folder,
+    name: start.project.name,
+    ...(start.create ? { create: true as const } : {}),
+    ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
+  };
+}
+
 /** The status line beside Send for a start: none, as for a message to a live session, unless the folder is gone (screen 13). */
 export function startStatusLine(start: ComposeStart, held: InboxLaunchHeld | null = null): string {
   // Too old for Plannotator's plugin (heldStart.ts): Start is held, and the note above says why.
@@ -559,7 +601,7 @@ export type LaunchHistory = ReadonlyMap<string, { at: string; project: string }>
  * Where the person last started an agent on each machine, from the list's rows: a launched thread's row carries
  * `run` (its key, even when null), and the merged list names its `machine`. Each machine keeps its newest.
  */
-/** The agent the person started last from New message (a launched row's addressee), for "+" on a project row (F3); null: none yet. */
+/** The agent the person started last from New thread (a launched row's addressee), for "+" on a project row (F3); null: none yet. */
 export function lastLaunchAgent(rows: readonly { created_at: string; run?: unknown; addressee?: { host: string } | null }[]): string | null {
   let last: { at: string; host: string } | null = null;
   for (const row of rows) {
@@ -576,17 +618,17 @@ export function newSessionTip(name: string, machineName: string | null, asleep: 
   return `New session in ${named}${asleep ? ", starts when it's back" : ''}`;
 }
 
-/** "+" on project rows at all (F1-F7): while agents can be started from New message here. */
+/** "+" on project rows at all (F1-F7): while agents can be started from New thread here. */
 export function projectPlusOn(launchEnabled: boolean | undefined): boolean {
   return launchEnabled === true;
 }
 
 /**
- * "+" on one project row: hidden where it can't start anything, so a press never opens New message with an empty To
+ * "+" on one project row: hidden where it can't start anything, so a press never opens New thread with an empty To
  * or a folder to pick again. That machine's launch block (this computer's, or a linked machine's last read): no
  * agent to start there, or the project's folder isn't there any more. A linked machine with launch off has none
  * either: its last read says so when there is one (a read with no launch block), else its health (`launch: false`,
- * as of the link's last connect). Not read yet: shown while awake (New message reads it), not while asleep, since
+ * as of the link's last connect). Not read yet: shown while awake (New thread reads it), not while asleep, since
  * nothing says what could start there. Asleep and read: shown (F4: it starts when the machine is back).
  */
 export function projectCanStart(

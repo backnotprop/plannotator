@@ -1,0 +1,32 @@
+import type { InboxExperimentalSettings } from '../api';
+import type { ExperimentalSwitch } from '../capabilities';
+import { Switch } from '../components/SoundRow';
+
+/**
+ * Settings → Capabilities → Experimental → Super threads (docs/agent-guides/inbox-super-threads.md), after Inbox
+ * assistant. Off by default; locked while PLANNOTATOR_EXPERIMENTAL decides it, which its words then say. On, the
+ * sidebar's Super threads group and every super thread piece draw at once (superOn.ts, from the settings the save answers).
+ */
+export function SuperSwitchRow({
+  experimental,
+  onToggleExperimental,
+}: {
+  experimental: InboxExperimentalSettings | null;
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
+}) {
+  const value = experimental?.super;
+  if (!value || !onToggleExperimental) return null;
+  return (
+    <div className="ib-prow" data-settings-super-switch="">
+      <span className="ib-txt">
+        <span className="ib-l" id="ib-super-switch-label">Super threads</span>
+        <span className="ib-desc">
+          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Events from GitHub and your apps come into the Inbox: all of them, or only what an agent picks for you.'}
+        </span>
+      </span>
+      <span className="ib-ctl">
+        <Switch on={value.on} labelledBy="ib-super-switch-label" disabled={value.env !== null} onClick={() => onToggleExperimental(!value.on, 'super')} />
+      </span>
+    </div>
+  );
+}

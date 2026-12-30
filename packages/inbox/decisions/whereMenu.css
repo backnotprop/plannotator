@@ -1,0 +1,13 @@
+.pn-inbox .ib-decide-act { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-decide-act:hover, .pn-inbox .ib-decide-act[data-popup-open] { background: var(--muted); }
+.ib-decide-where { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-decide-list { width: min(440px, 100vw - 24px); max-height: min(70vh, 640px); overflow-y: auto; overscroll-behavior: contain; }
+.ib-decide-group { padding: 10px 8px 4px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--muted-foreground); }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row[data-here] { background: color-mix(in oklab, var(--primary) 22%, transparent); box-shadow: inset 3px 0 0 var(--primary); }
+.ib-decide-row b { grid-column: 2; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-decide-row[data-here] b { font-weight: 650; }
+.ib-decide-row small { grid-column: 2; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row > svg.ib-ic { grid-column: 3; grid-row: 1 / span 2; width: 17px; height: 17px; color: var(--primary); stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ib-decide-row[data-done]:not([data-here]) b { color: var(--muted-foreground); font-weight: 450; }
+.ib-decide-where .ib-dm-dots { margin-right: 4px; }

@@ -67,6 +67,9 @@ const isRemote = remote === "1";
 if (mode === "ready") {
   const { handleServerReady } = await import(${JSON.stringify(join(import.meta.dir, "shared-handlers.ts"))});
   await handleServerReady(url, isRemote, 4321);
+} else if (mode === "detached") {
+  const { openBrowserDetached } = await import(${JSON.stringify(join(import.meta.dir, "browser.ts"))});
+  process.stdout.write(JSON.stringify(await openBrowserDetached(url, { isRemote })));
 } else {
   const { openBrowser } = await import(${JSON.stringify(join(import.meta.dir, "browser.ts"))});
   const opened = await openBrowser(url, { isRemote, useGlimpse: true });
@@ -82,7 +85,7 @@ afterAll(() => {
 });
 
 async function run(
-  mode: "ready" | "open",
+  mode: "ready" | "open" | "detached",
   remote: boolean,
   browserEnv: Record<string, string>,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
@@ -161,5 +164,36 @@ describe.if(posix)("PLANNOTATOR_BROWSER=none on the Bun runtime", () => { // no-
     expect(JSON.parse(result.stdout)).toEqual({ opened: true });
     expect(ipcHits).toEqual(["/open"]);
     expect(launches()).toBe("");
+  }, 30_000);
+
+  test("a local Claude Code panel opens in its registered VS Code window", async () => {
+    const result = await run("open", false, { CLAUDE_CODE_ENTRYPOINT: "claude-vscode" });
+    expect(JSON.parse(result.stdout)).toEqual({ opened: true });
+    expect(ipcHits).toEqual(["/open"]);
+    expect(launches()).toBe("");
+  }, 30_000);
+
+  test("a ready review opens in the panel through the normal launcher", async () => {
+    const result = await run("ready", false, { CLAUDE_CODE_ENTRYPOINT: "claude-vscode" });
+    expect(result.exitCode).toBe(0);
+    expect(ipcHits).toEqual(["/open"]);
+    expect(launches()).toBe("");
+  }, 30_000);
+
+  test("a detached open from the panel reaches the registered VS Code window", async () => {
+    const result = await run("detached", false, { CLAUDE_CODE_ENTRYPOINT: "claude-vscode" });
+    expect(JSON.parse(result.stdout)).toBe("opened");
+    expect(ipcHits).toEqual(["/open"]);
+    expect(launches()).toBe("");
+  }, 30_000);
+
+  test("an explicit browser remains the choice in a Claude Code panel", async () => {
+    const result = await run("open", false, {
+      CLAUDE_CODE_ENTRYPOINT: "claude-vscode",
+      PLANNOTATOR_BROWSER: recordingBrowser,
+    });
+    expect(JSON.parse(result.stdout)).toEqual({ opened: true });
+    expect(ipcHits).toEqual([]);
+    expect(launches()).toContain(`recording-browser ${URL}\n`);
   }, 30_000);
 });

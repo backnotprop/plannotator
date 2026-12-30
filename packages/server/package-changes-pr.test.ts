@@ -32,6 +32,8 @@ import { setPRCommandRuntimeForTests as setBunPRRuntime } from './pr';
 import { startReviewServer as startPiReviewServer } from '../../apps/pi-extension/server/serverReview';
 import { setPRCommandRuntimeForTests as setPiPRRuntime } from '../../apps/pi-extension/server/pr';
 import { createFakePRRuntime, type FakePRCommand } from '../../tests/helpers/fake-pr-runtime';
+import { realProcessTimeout } from '../../tests/helpers/real-process-timeout';
+realProcessTimeout();
 
 const SAVED_ENV = ['PLANNOTATOR_AI', 'PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_PORT', 'PLANNOTATOR_REMOTE', 'PLANNOTATOR_BROWSER', 'HOME', 'XDG_CONFIG_HOME', 'npm_config_globalconfig', 'npm_config_userconfig', 'npm_config_registry', 'NPM_CONFIG_REGISTRY'] as const;
 const original = Object.fromEntries(SAVED_ENV.map((k) => [k, process.env[k]]));

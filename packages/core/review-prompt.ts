@@ -12,7 +12,9 @@ import {
   jjCommitRevset,
   jjLineBaseRevset,
   parseCommitDiffType,
+  parseCommitRangeDiffType,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseWorktreeDiffType,
   type DiffType,
 } from "./diff-type";
@@ -93,6 +95,26 @@ export function getLocalDiffInstruction(
       // presentation renders a different (often empty) changeset — the agent
       // must inspect exactly what the reviewer is looking at.
       inspect: `This is a historical commit, not the working tree. Run \`git diff ${commitRef.sha}^ ${commitRef.sha}\` — the commit against its first parent — to inspect exactly the changeset under review (do not use \`git show\`; its merge-commit presentation differs). For a root commit with no parent, use \`git show ${commitRef.sha}\` instead.`,
+    };
+  }
+
+  // commits:<oldest>..<newest> — a run of commits as one diff, both ends included.
+  const range = parseCommitRangeDiffType(effectiveDiffType);
+  if (range) {
+    return {
+      target: `the combined changes of commits ${range.oldest.slice(0, 7)} through ${range.newest.slice(0, 7)} (both included)`,
+      inspect: `These are historical commits, not the working tree. Run \`git diff ${range.oldest}^ ${range.newest}\` — the newest commit against the first parent of the oldest one — to inspect exactly the changeset under review. If ${range.oldest.slice(0, 7)} is a root commit with no parent, use \`git diff $(git hash-object -t tree /dev/null) ${range.newest}\` instead.`,
+    };
+  }
+
+  // jj-commits:<oldest>..<newest> — the jj counterpart.
+  const jjRange = parseJjCommitRangeDiffType(effectiveDiffType);
+  if (jjRange) {
+    const oldest = jjCommitRevset(jjRange.oldest);
+    const newest = jjCommitRevset(jjRange.newest);
+    return {
+      target: `the combined changes of JJ revisions ${jjRange.oldest.slice(0, 12)} through ${jjRange.newest.slice(0, 12)} (both included)`,
+      inspect: `These are historical revisions, not the working copy. Run \`jj diff --git --from ${shellQuote(`first_parent(${oldest})`)} --to ${shellQuote(newest)}\` — the newest revision against the first parent of the oldest one — to inspect exactly the changeset under review.`,
     };
   }
 

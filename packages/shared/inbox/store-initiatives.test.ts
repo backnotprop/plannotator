@@ -138,7 +138,6 @@ describe("initiatives: the store", () => {
     const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Changelog" });
     expect(refusal(() => store.setCardInitiative(card.id, release.id, AGENT))).toBe("initiative_person_only");
     expect(refusal(() => store.createCard({ project_id: project.id, by: AGENT, title: "x", initiative: release.id }))).toBe("initiative_person_only");
-    expect(refusal(() => store.createInitiative({ name: "Mine", by: AGENT }))).toBe("initiative_person_only");
     expect(refusal(() => store.setCardInitiative(card.id, "ini_01JX0000000000000000000000", PERSON))).toBe("initiative_not_found");
 
     const set = store.setCardInitiative(card.id, release.id, PERSON);
@@ -305,11 +304,11 @@ describe("initiatives: an agent's card names one", () => {
     expect(refusal(() => store.restoreInitiative("ini_01JX0000000000000000000000"))).toBe("initiative_not_found");
   });
 
-  test("an agent still cannot make one directly or set one through the person's doors", () => {
+  test("an agent makes one only as its own (by command), and never sets one through the person's doors", () => {
     const { store, project } = world();
     const shape = store.createInitiative({ name: "Shape", by: PERSON });
     const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Tokens", initiative_name: "shape" });
-    expect(refusal(() => store.createInitiative({ name: "Mine", by: AGENT }))).toBe("initiative_person_only");
+    expect(store.createInitiative({ name: "Mine", by: AGENT }).created_by).toEqual(AGENT);
     expect(refusal(() => store.setCardInitiative(card.id, null, AGENT))).toBe("initiative_person_only");
     expect(refusal(() => store.createCard({ project_id: project.id, by: AGENT, title: "x", initiative: shape.id }))).toBe("initiative_person_only");
     // A name in other case joins the initiative; it never renames it.

@@ -130,12 +130,12 @@ export function skipWords(run: InboxScheduledRun, now: Date = new Date()): strin
   return reason ? `Skipped ${when} · ${reason}` : `Skipped ${when}`;
 }
 
-/** The thread's fold over earlier runs: "6 earlier runs, Nov 2 to Nov 9". */
-export function earlierRunsWords(dueTimes: readonly string[]): string {
+/** The thread's fold over earlier runs: "6 earlier runs" and ", Nov 2 to Nov 9", apart so a narrow fold cuts the range first. */
+export function earlierRunsWords(dueTimes: readonly string[]): [count: string, range: string] {
   const sorted = [...dueTimes].sort();
   const from = MONTH_DAY.format(new Date(sorted[0]!));
   const to = MONTH_DAY.format(new Date(sorted[sorted.length - 1]!));
-  return `${plural(sorted.length, 'earlier run')}, ${from === to ? from : `${from} to ${to}`}`;
+  return [plural(sorted.length, 'earlier run'), `, ${from === to ? from : `${from} to ${to}`}`];
 }
 
 /** The foot: "next Mon 9:00 AM" ("next 9:00 AM" today). */

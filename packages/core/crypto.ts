@@ -76,6 +76,9 @@ export async function decrypt(
   return new TextDecoder().decode(decrypted);
 }
 
+/** The key `encryptWithKey` imported last: a phone's catch-up seals every line under one key. */
+let lastSealKey: { key: string; cryptoKey: Promise<CryptoKey> } | null = null;
+
 /**
  * The Inbox relay's envelope (adr/implementation/inbox-mobile.md, section 4):
  * the same byte layout as `encrypt`, `base64url(IV || ciphertext || tag)`
@@ -83,13 +86,10 @@ export async function decrypt(
  * The plaintext is UTF-8 text, JSON in practice.
  */
 export async function encryptWithKey(plaintext: string, key: string): Promise<string> {
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    base64urlToBytes(key).buffer as ArrayBuffer,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt']
-  );
+  if (lastSealKey?.key !== key) {
+    lastSealKey = { key, cryptoKey: crypto.subtle.importKey('raw', base64urlToBytes(key).buffer as ArrayBuffer, { name: 'AES-GCM', length: 256 }, false, ['encrypt']) };
+  }
+  const cryptoKey = await lastSealKey.cryptoKey;
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, new TextEncoder().encode(plaintext));
   const combined = new Uint8Array(iv.length + encrypted.byteLength);
@@ -138,7 +138,11 @@ export async function deriveRelaySignalToken(pairingSecret: string, deviceId: st
 
 // --- Helpers ---
 
+/** Bun and Node's Buffer where there is one (the Inbox server); a browser takes the loops below. */
+const NodeBuffer = (globalThis as { Buffer?: { from(data: ArrayBufferLike | string, offsetOrEncoding?: number | string, length?: number): Uint8Array & { toString(encoding: string): string } } }).Buffer;
+
 function bytesToBase64url(bytes: Uint8Array): string {
+  if (NodeBuffer) return NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64url');
   // Loop to avoid RangeError on large payloads (same approach as compress.ts)
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
@@ -151,6 +155,7 @@ function bytesToBase64url(bytes: Uint8Array): string {
 }
 
 function base64urlToBytes(b64: string): Uint8Array {
+  if (NodeBuffer) return new Uint8Array(NodeBuffer.from(b64, 'base64url'));
   const base64 = b64.replace(/-/g, '+').replace(/_/g, '/');
   const binary = atob(base64);
   return Uint8Array.from(binary, c => c.charCodeAt(0));

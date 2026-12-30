@@ -114,6 +114,9 @@ const keycaps = () => host!.querySelectorAll('.ib-attachments .ib-att-kbd').leng
 
 test.skipIf(!hasDom)('the O keycap: on the newest tile with no file open, gone while one is open beside or full screen, back once it closes', async () => {
   stubFetch();
+  const prefs = await import('./shortcuts/prefs');
+  prefs.setKeyHints(true); // Show keys on buttons (off by default)
+  restores.push(() => prefs.setKeyHints(false));
   const view = await mountThread(null);
   expect(tiles().map((t) => t.getAttribute('data-attachment-name'))).toEqual(['notes.md', 'plan.md', 'risks.md']);
   expect(keycaps()).toBe(1);

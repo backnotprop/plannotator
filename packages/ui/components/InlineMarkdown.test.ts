@@ -116,6 +116,56 @@ describe('InlineMarkdown angle autolinks', () => {
   });
 });
 
+describe('InlineMarkdown link and image titles', () => {
+  test('a link title is not part of the href', () => {
+    const html = renderInline('See [the docs](https://a.com/docs "Read the docs") and [b](https://b.com \'B\').');
+
+    expect(html).toContain('href="https://a.com/docs"');
+    expect(html).toContain('title="Read the docs"');
+    expect(html).toContain('href="https://b.com"');
+    expect(html).not.toContain('&quot;');
+  });
+
+  test('a titled link to a local doc still opens in the viewer', () => {
+    const html = renderToStaticMarkup(createElement(InlineMarkdown, {
+      text: 'Read [the plan](./plan.md "Plan").',
+      onOpenLinkedDoc: () => {},
+    }));
+
+    expect(html).toContain('href="./plan.md"');
+    expect(html).toContain('title="Open: ./plan.md"');
+  });
+
+  test('an angle-bracket destination drops its brackets', () => {
+    const html = renderInline('[notes](<https://a.com/my notes>)');
+
+    expect(html).toContain('href="https://a.com/my notes"');
+  });
+
+  test('an image title is not part of the src', () => {
+    const html = renderInline('![chart](https://a.com/chart.png "Weekly chart")');
+
+    expect(html).toContain('src="https://a.com/chart.png"');
+    expect(html).toContain('title="Weekly chart"');
+  });
+
+  test('parentheses in an image url nest, as in a link url', () => {
+    const html = renderInline('![chart](https://a.com/chart_(1).png "Weekly") and (![b](https://a.com/b.png)) end');
+
+    expect(html).toContain('src="https://a.com/chart_(1).png"');
+    expect(html).toContain('title="Weekly"');
+    expect(html).toContain('src="https://a.com/b.png"');
+    expect(html).toContain(') end');
+  });
+
+  test('an image url with an unclosed parenthesis ends at the first closing one', () => {
+    const html = renderInline('![chart](https://a.com/a(1.png) end');
+
+    expect(html).toContain('src="https://a.com/a(1.png"');
+    expect(html).toContain(' end');
+  });
+});
+
 // The hrefs of every <a> in the rendered HTML, in order.
 function linkHrefs(html: string): string[] {
   return [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
@@ -197,6 +247,43 @@ describe('bare URL autolinks keep underscores (Workspaces ids: ws_, doc_, prj_)'
 
   test('a scheme glued to a word is not linked', () => {
     expect(linkHrefs(renderInline('foohttps://a.com/x_y'))).toEqual([]);
+  });
+});
+
+describe('a single asterisk next to a space is not italic', () => {
+  // As on GitHub: `*` opens only before a non-space and closes only after one,
+  // and a `*` inside a code span never closes it.
+  test('globs and products stay literal', () => {
+    expect(renderInline('files like *.log and *.tmp')).toBe('files like *.log and *.tmp');
+    expect(renderInline('rm -rf build/* dist/*')).toBe('rm -rf build/* dist/*');
+    expect(renderInline('run a * b then c * d')).toBe('run a * b then c * d');
+  });
+
+  test('a code span keeps its asterisks', () => {
+    const bare = (html: string) => html.replace(/<code[^>]*>/g, '<code>');
+    expect(bare(renderInline('Clean *.log and *.tmp, not `*.tar.gz`'))).toBe(
+      'Clean *.log and *.tmp, not <code>*.tar.gz</code>',
+    );
+    expect(bare(renderInline('*see `a*b` here*'))).toBe('<em>see <code>a*b</code> here</em>');
+  });
+
+  test('a space-led closer is skipped for a later one', () => {
+    expect(renderInline('*a * b*')).toBe('<em>a * b</em>');
+  });
+
+  test('a bold inside an italic stays bold', () => {
+    expect(renderInline('*a **b** c*')).toBe('<em>a <strong class="font-semibold">b</strong> c</em>');
+    expect(renderInline('*italic***bold**')).toBe('<em>italic</em><strong class="font-semibold">bold</strong>');
+  });
+
+  test('bold keeps its looser pairing, so a stray space stays bold', () => {
+    expect(renderInline('** Note:** read this')).toBe('<strong class="font-semibold"> Note:</strong> read this');
+    expect(renderInline('**Note:** text')).toBe('<strong class="font-semibold">Note:</strong> text');
+  });
+
+  test('ordinary italics are unchanged', () => {
+    expect(renderInline('*a* and **b**')).toBe('<em>a</em> and <strong class="font-semibold">b</strong>');
+    expect(renderInline('foo*bar*baz')).toBe('foo<em>bar</em>baz');
   });
 });
 
@@ -340,6 +427,19 @@ describe('issue and mention refs (#1596)', () => {
     expect(html).not.toContain('<a');
     expect(html).toContain('#123</span>');
     expect(html).toContain('@alice</span>');
+  });
+
+  test('a handle never ends mid-word: a name with an accent stays plain, an ASCII handle still links', () => {
+    const at = (text: string) =>
+      renderToStaticMarkup(createElement(InlineMarkdown, { text, githubRepo: 'harbor/fern-api' }));
+    for (const name of ['René', 'René', 'Zoë', 'Adā']) {
+      const html = at(`thanks @${name} for it`);
+      expect(html).not.toContain('<a');
+      expect(html).not.toContain('text-primary');
+    }
+    const html = at('thanks @charlie-dunn, and @bob_t.');
+    expect(html).toMatch(/href="https:\/\/github\.com\/charlie-dunn"[^>]*>@charlie-dunn<\/a>/);
+    expect(html).toMatch(/href="https:\/\/github\.com\/bob_t"[^>]*>@bob_t<\/a>/);
   });
 });
 
@@ -512,7 +612,7 @@ describe('cross-repo refs where the caller names no repo (crossRepoRefsWithoutRe
 
 describe('code spans: a run of N backticks closes at the next run of exactly N', () => {
   test('a double-backtick span holds a single backtick', () => {
-    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">use `x` here</code>');
+    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono [unicode-bidi:isolate]" dir="ltr">use `x` here</code>');
   });
 
   test('one space comes off each side, so a span can start and end with a backtick', () => {

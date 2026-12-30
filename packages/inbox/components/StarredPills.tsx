@@ -393,7 +393,7 @@ function PillTip({ pill }: { pill: StarredPill }) {
         </span>
       )}
       <span className="ib-tip-sub ib-star-tipag" data-pill-tip-agent="">
-        <AuthorMark author={rowWho(pill.row, agent)} />
+        <AuthorMark author={rowWho(pill.row, agent)} tip={false} />
         <span>
           {rowAgentName(pill.row, agent)} in <bdi>{pill.project}</bdi>
         </span>

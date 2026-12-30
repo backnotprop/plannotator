@@ -97,7 +97,7 @@ function sections(rows: InboxListRow[]): InboxListSection[] {
 function Shown({ listed, sort, open, on = true, covered = false, phone = false }: { listed: InboxListSection[]; sort: ListSort; open: string | null; on?: boolean; covered?: boolean; phone?: boolean }) {
   const recent = useRecentActivity(on, sort, open, () => covered);
   const kept = filterListSections(listed, NO_LIST_FILTER, Date.now());
-  const drawn = recent.held ? recentViewSections(listed, kept, recent.held, recent.at) : kept;
+  const drawn = recent.held ? recentViewSections(listed, kept, recent.held, Date.now()) : kept;
   return (
     <SidebarProvider>
       <InboxList
@@ -130,7 +130,11 @@ function draw(listed: InboxListSection[], sort: ListSort, open: string | null = 
 
 const rowIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => node.getAttribute('data-thread-id'));
 /** The time each drawn row shows, top to bottom. */
-const rowTimes = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => node.querySelector('.ib-t')?.textContent ?? null);
+const rowTimes = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => {
+  const time = node.querySelector('.ib-t')?.cloneNode(true) as HTMLElement | undefined;
+  time?.querySelector('.ib-sr')?.remove();
+  return time?.textContent ?? null;
+});
 
 describe.skipIf(!hasDom)('Recent activity while the list holds', () => {
   test('the opened row stays put through its look and its read; a thread acted in elsewhere waits; both come to the top when the thread closes', () => {
@@ -170,7 +174,7 @@ describe.skipIf(!hasDom)('Recent activity while the list holds', () => {
       expect(rowIds()).toEqual(['charlie', 'bob', 'ada']);
       expect(rowTimes()).toEqual([ago(20), ago(40), ago(60)].map((at) => shortTime(at)));
       draw(listed, { epoch: 1, keep: null }, null, { phone, on: false });
-      // Smart groups again (Quiet folded): every row drawn shows its own time.
+      // The list again: every row drawn shows its own time.
       expect(rowTimes().length).toBeGreaterThan(0);
       expect(new Set(rowTimes())).toEqual(new Set([shortTime(LAST)]));
     }

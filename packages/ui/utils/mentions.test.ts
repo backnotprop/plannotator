@@ -16,6 +16,7 @@ import {
   survivingMentions,
   type MentionPerson,
 } from './mentions';
+import { mentionTokenRanges } from './composerTokens';
 
 const person = (over: Partial<MentionPerson> & { id: string; label: string }): MentionPerson => ({
   kind: 'user',
@@ -47,6 +48,25 @@ describe('mentionTrigger', () => {
     expect(mentionTrigger('hey @Mar cus and more', 'hey @Mar'.length)?.query).toBe('mar');
     expect(mentionTrigger('مرحباً @مُحَمَّد', 'مرحباً @مُحَمَّد'.length)?.query).toBe('مُحَمَّد');
     expect(mentionTrigger('bonjour @Élodie', 'bonjour @Élodie'.length)?.query).toBe('élodie');
+  });
+
+  test('a name typed with a decomposed accent finds the stored name, and the offsets stay in the typed text', () => {
+    const typed = 'thanks @René';
+    const found = mentionTrigger(typed, typed.length)!;
+    expect(found.query).toBe('rené');
+    expect(found.from).toBe('thanks '.length);
+    expect(found.to).toBe(typed.length);
+    const rene = person({ id: 'user_3', label: 'René Vidal' });
+    expect(mentionMatches([marcus, rene], found, new Set()).map((p) => p.id)).toEqual(['user_3']);
+    // The pick replaces exactly what was typed, accent and all.
+    expect(applyMentionPick(typed, found, rene)).toEqual({ text: 'thanks @René Vidal ', caret: 'thanks @René Vidal '.length });
+  });
+  test('with `names`, a name with one space keeps the query and a second space ends it', () => {
+    expect(mentionTrigger('ask @Dana Ru', 'ask @Dana Ru'.length, true)?.query).toBe('dana ru');
+    expect(mentionTrigger('@claude please', '@claude please'.length, true)?.query).toBe('claude please');
+    expect(mentionTrigger('@claude please ', '@claude please '.length, true)).toBeNull();
+    expect(mentionTrigger('@claude please fix this', '@claude please fix this'.length, true)).toBeNull();
+    expect(mentionTrigger('write to a@b.com', 'write to a@b.com'.length, true)).toBeNull();
   });
 });
 
@@ -87,6 +107,20 @@ describe('mentionMatches', () => {
     expect(mentionName(pi)).toBe('Rollback helper');
     expect(mentionName(bot)).toBe('Reviewer Agent');
     expect(mentionToken(pi)).toBe('@Pi');
+  });
+
+  test('a stored name in decomposed form is found by a precomposed query, on label, other name and detail', () => {
+    const zoe = person({ id: 'user_4', label: 'Zoë Hart', detail: 'zoë@example.com', alsoKnownAs: ['Amélie'] });
+    expect(mentionMatches([marcus, zoe], trigger('zoë'), new Set()).map((p) => p.id)).toEqual(['user_4']);
+    expect(mentionMatches([marcus, zoe], trigger('amélie'), new Set(), ['user'], false).map((p) => p.id)).toEqual(['user_4']);
+    expect(mentionMatches([marcus, zoe], trigger('zoë@'), new Set()).map((p) => p.id)).toEqual(['user_4']);
+  });
+
+  test('with `names`, a user is found from the start of any word of their name; an agent label anywhere', () => {
+    expect(mentionMatches([marcus, dana], trigger('ruiz'), new Set(), ['user'], false, true).map((p) => p.id)).toEqual(['user_2']);
+    expect(mentionMatches([marcus, dana], trigger('dana r'), new Set(), ['user'], false, true).map((p) => p.id)).toEqual(['user_2']);
+    expect(mentionMatches([marcus, dana], trigger('uiz'), new Set(), ['user'], false, true)).toEqual([]);
+    expect(mentionMatches([bot], trigger('view'), new Set(), ['agent'], false, true).map((p) => p.id)).toEqual(['cred_1']);
   });
 
   test('someone already tagged in this draft is not offered again', () => {
@@ -141,4 +175,57 @@ describe('survivingMentions', () => {
     expect(survivingMentions('@Ann你好', [ann]).map((p) => p.id)).toEqual(['ann']);
     expect(survivingMentions('@Review (Claude Code)x', [paren]).map((p) => p.id)).toEqual(['p']);
   });
+});
+
+describe('a picked name the words make longer', () => {
+  const one = person({ id: 'one', label: 'Claude Code' });
+  const names = new Set(['Claude Code', 'Claude Code 2', 'Claude Code (spaces)']);
+  const ids = (text: string) => survivingMentions(text, [one], names).map((p) => p.id);
+
+  test('that says another agent tags nobody; any other words keep the tag', () => {
+    for (const text of ['@Claude Code 2 stop', '@Claude Code 2', '@Claude Code 2, stop', '@Claude Code (spaces) stop']) {
+      expect(ids(text), text).toEqual([]);
+      expect(mentionTokenRanges(text, [one], names), text).toEqual([]);
+    }
+    for (const text of ['@Claude Code stop', '@Claude Code 20 files', '@Claude Code 2nd try', '@Claude Code 3 files', '@Claude Code 2 and @Claude Code stop']) expect(ids(text), text).toEqual(['one']);
+  });
+});
+
+/** origin/main's trigger and matching before `names`, kept here to prove a host that passes nothing sees no change. */
+function triggerBefore(text: string, caret: number) {
+  const before = text.slice(0, caret);
+  const match = /@[\p{L}\p{M}\p{N}_ .-]*$/u.exec(before);
+  if (match === null) return null;
+  if (match.index > 0 && !/\s/u.test(before.charAt(match.index - 1))) return null;
+  return { query: match[0].slice(1).trim().toLowerCase().normalize('NFC'), from: match.index, to: caret };
+}
+function matchesBefore(people: readonly MentionPerson[], query: string, kinds: readonly MentionPerson['kind'][], matchDetail: boolean) {
+  const q = query.toLowerCase().normalize('NFC');
+  const has = (name: string) => name.toLowerCase().normalize('NFC').includes(q);
+  return people.filter((p) => kinds.includes(p.kind) && (q === '' || has(p.label) || (p.alsoKnownAs ?? []).some(has) || (matchDetail && has(p.detail ?? '')))).map((p) => p.id);
+}
+
+describe('a host that passes no `names` sees the same trigger and rows as before', () => {
+  const agents = [
+    person({ id: 'a1', label: 'Oh My Pi', detail: 'infra · idle', kind: 'agent' }),
+    person({ id: 'a2', label: 'Claude Code (Opus)', detail: 'billing-api · working', kind: 'agent' }),
+    person({ id: 'a3', label: 'Codex', detail: 'docs', kind: 'agent', alsoKnownAs: ['Inbox polish round two'] }),
+  ];
+  const everyone = [...agents, marcus, dana];
+  const inputs = [
+    '@', 'ping @oh my p', '@inbox polish round t', '@claude code (o', '@claude please fix this', 'write to a@b.com',
+    `@${'x'.repeat(60)}`, '@ma', '@dana r', 'hey @Codex ', '@Oh My Pi and more words here',
+  ];
+  for (const text of inputs) {
+    test(JSON.stringify(text), () => {
+      const now = mentionTrigger(text, text.length);
+      expect(now).toEqual(triggerBefore(text, text.length));
+      if (now === null) return;
+      for (const kinds of [['agent'], ['user'], ['user', 'agent']] as const) {
+        for (const matchDetail of [true, false]) {
+          expect(mentionMatches(everyone, now, new Set(), kinds, matchDetail).map((p) => p.id)).toEqual(matchesBefore(everyone, now.query, kinds, matchDetail));
+        }
+      }
+    });
+  }
 });

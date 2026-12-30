@@ -42,9 +42,7 @@ describe('where the session lives, on the poll', () => {
     for (const poll of await pollsOf(async () => inboxPlaceFromEnv(env))) expect(poll[INBOX_PLACE_POLL_FIELD]).toEqual({ kind: 'rex', session: SESSION, block: BLOCK })
   })
 
-  test('tmux inside Rex, no Rex, a host that cannot tell, or no place option: no such field', async () => {
-    const tmux = { TERM_PROGRAM: 'tmux', REX_SESSION: SESSION, REX_BLOCK: BLOCK }
-    for (const poll of await pollsOf(async () => inboxPlaceFromEnv(tmux))) expect(INBOX_PLACE_POLL_FIELD in poll).toBe(false)
+  test('no terminal named, a host that cannot tell, or no place option: no such field', async () => {
     for (const poll of await pollsOf(async () => inboxPlaceFromEnv({}))) expect(INBOX_PLACE_POLL_FIELD in poll).toBe(false)
     for (const poll of await pollsOf(async () => Promise.reject(new Error('no env')))) expect(INBOX_PLACE_POLL_FIELD in poll).toBe(false)
     for (const poll of await pollsOf()) expect(INBOX_PLACE_POLL_FIELD in poll).toBe(false)

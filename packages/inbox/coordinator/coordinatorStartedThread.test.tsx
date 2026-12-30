@@ -73,6 +73,24 @@ test.skipIf(!hasDom)("a thread a coordinator started names the coordinator at it
   expect(line('person')).toBe('You started Claude Code in ledger');
 });
 
+test.skipIf(!hasDom)('a Codex thread started with full permissions says so at its top, as a Claude Code one does; one without says nothing', async () => {
+  const { StartedBy } = await import('../components/StartedBy');
+  const codex = { ...launched, agent: 'codex' } as InboxLaunchRecord;
+  const host = await render(
+    <>
+      <div data-case="full">
+        <StartedBy launched={{ ...codex, full_permissions: true }} root={message({})} project="ledger" />
+      </div>
+      <div data-case="asks">
+        <StartedBy launched={codex} root={message({})} project="ledger" />
+      </div>
+    </>,
+  );
+  expect(host.querySelector('[data-case="full"] [data-launch-full]')?.textContent).toBe('Full permissions');
+  expect(host.querySelector('[data-case="full"] [data-started-by] > span')?.textContent).toBe('You started Codex in ledger');
+  expect(host.querySelector('[data-case="asks"] [data-launch-full]')).toBeNull();
+});
+
 test.skipIf(!hasDom)("a coordinator's message carries the coordinator's face, never the person's reply mark", async () => {
   const { HeadMark } = await import('../parts/MessageHead');
   setInboxAgents([{ agents: [chatAgent], total: 1, ended_today: 0 }]);

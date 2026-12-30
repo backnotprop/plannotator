@@ -29,6 +29,15 @@ export const COMPOSER_TEXT_CLASSES = 'w-full bg-transparent text-sm px-1 py-0.5'
  */
 const KEEP_TEXT_CHILD_EMPTY = '';
 
+/**
+ * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
+ * letter (a Hebrew or Arabic line from the right, an English line from the left), and both boxes lay the words out
+ * the same way, so a token's highlight stays on its word. English text lays out as before. A class, not a style
+ * attribute: the mirror's `style` is left to its visibility (hidden while the textarea draws the words) and the
+ * gutter sync below.
+ */
+const LINE_DIRECTION = '[unicode-bidi:plaintext]';
+
 /** Per-composer memo for the overlay gutter sync below. */
 interface OverlayGutterState {
   /** The overlay the applied value belongs to (a remount invalidates it). */
@@ -170,6 +179,8 @@ export interface ComposerMentionChips {
   readonly people: readonly MentionPerson[];
   /** Host class appended to each chip (see `MentionSource.tokenClassName`). */
   readonly tokenClassName?: string;
+  /** `MentionSource.fullNames`: a name the words make longer is no chip. */
+  fullNames?: ReadonlySet<string>;
 }
 
 /** A host's extra classes, appended after a space; nothing at all when absent (the default markup is unchanged). */
@@ -239,9 +250,10 @@ export interface ComposerMirrorPaint {
  * font/padding/wrapping metrics and mirrors scroll position, and token spans
  * obey the metric rule on `renderTokenSpan` (paint only, never layout), so
  * the glyphs the browser lays out in the textarea and the glyphs the overlay
- * paints coincide. During IME composition the overlay hides and the textarea
- * text becomes visible again (`.pn-ref-composing`), keeping native
- * composition rendering (underlines, candidate highlights) intact.
+ * paints coincide. During IME composition, and whenever there is nothing to
+ * paint, the overlay hides and the textarea text becomes visible again
+ * (`.pn-ref-composing`), keeping native composition rendering (underlines,
+ * candidate highlights) intact.
  */
 export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   value,
@@ -299,6 +311,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   // on for the whole life of a mention composer, not only once somebody is
   // tagged, so a pick never swaps the textarea element under the caret.
   const mentionPeople = mentionChips?.people;
+  const mentionNames = mentionChips?.fullNames;
   const highlight = skillReferences || mentionChips !== null;
 
   // The one list of spans the overlay paints, from every active source.
@@ -307,10 +320,14 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
     () =>
       mergeTokenRanges(value, [
         skillReferences ? skillTokenRanges(tokens) : [],
-        mentionPeople ? mentionTokenRanges(value, mentionPeople) : [],
+        mentionPeople ? mentionTokenRanges(value, mentionPeople, mentionNames) : [],
       ]),
-    [value, tokens, skillReferences, mentionPeople],
+    [value, tokens, skillReferences, mentionPeople, mentionNames],
   );
+  // With nothing to paint, the textarea draws its own words (as during composition) and the mirror only lays out:
+  // the words then sit exactly where the caret does, even where an engine lays a textarea out a little differently
+  // from a div (iOS insets a textarea's text, so the two could wrap a line apart).
+  const ownGlyphs = composing || (ranges.length === 0 && mirrorPaint === undefined);
 
   // Keep the mirror aligned when the value changes without a scroll event
   // (e.g. programmatic insertion moving the caret into a scrolled region).
@@ -372,7 +389,8 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
         placeholder={placeholder}
-        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${sizeClassName}${extra(inputClassName)}`}
+        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     );
@@ -429,8 +447,10 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         // mentions-only overlay is found by its mirror attribute below.
         data-skill-ref-overlay={skillReferences ? 'true' : undefined}
         data-pn-mobile-editable-mirror="true"
-        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words${extra(mirrorClassName)}`}
-        style={composing ? { visibility: 'hidden' } : undefined}
+        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${LINE_DIRECTION}${extra(mirrorClassName)}`}
+        // The same direction rules as the textarea's, so a highlight stays on its word in a Hebrew or Arabic line.
+        dir="auto"
+        style={ownGlyphs ? { visibility: 'hidden' } : undefined}
       >
         {segments}
         {'\n'}
@@ -455,8 +475,9 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         onCompositionEnd={() => setComposing(false)}
         placeholder={placeholder}
         className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none relative pn-ref-input ${
-          composing ? 'pn-ref-composing' : ''
-        } ${sizeClassName}${extra(inputClassName)}`}
+          ownGlyphs ? 'pn-ref-composing' : ''
+        } ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     </div>

@@ -16,7 +16,8 @@
  * Behaviour: open on hover after the delay, or on keyboard focus (Enter on
  * the link still follows it). Tab from the focused link moves into the card;
  * Shift+Tab from its first control goes back. A press inside the card pins it
- * (it then stays when the pointer leaves, and scrolls); Escape, Close or a
+ * (it then stays when the pointer leaves, and scrolls). The pinned card grows
+ * only after the press ends and its click fires. Escape, Close or a
  * press outside close it, focus back on the link when it was in the card.
  * One card at a time. On a touch screen a tap on the link shows the card as a
  * sheet from the bottom edge instead of following it; the sheet's "Open on
@@ -57,6 +58,7 @@ import { cardProblem, refUnsupportedLine } from '@plannotator/core/problem-words
 import { loadRefCard, peekRefCard, refCardKnownMissing, refCardTarget } from '../utils/refCard';
 import { refCardActionFor, useRefCardActionVersion, type RefCardActionLink } from '../utils/refCardAction';
 import { REF_CARD_PROSE_ATTR, refCardClickOn, refCardClickPins, refUrlIsWhole } from '../utils/refCardClick';
+import { CopyLinkButton } from './CopyLinkButton';
 import { ProblemNotice } from './ProblemNotice';
 import { providedRefCardLabel, providedRefCardOnlyWithData, providedRefCardView } from '../utils/refCardProviders';
 import { RenderedMarkdown } from './RenderedMarkdown';
@@ -540,12 +542,28 @@ function SheetRow({ children }: { children: (closeIcon: boolean) => React.ReactN
   );
 }
 
+/**
+ * Copy link, at the right end of the card's first line, in the same place while it loads and when it failed. Drawn last
+ * in the card, so its first stop by the keyboard stays the description.
+ */
+function CopyRefLink({ url, of }: { url: string; of: string }) {
+  return (
+    <CopyLinkButton
+      url={url}
+      of={of}
+      className="absolute right-2.5 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md bg-popover text-muted-foreground hover:bg-muted hover:text-foreground [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5 [@media(pointer:coarse)]:after:content-['']"
+    />
+  );
+}
+
 export function RefCardView({ target, href, result, pinned, onClose, sheet, tight, action, recap }: RefCardViewProps) {
   // A provider's own card (utils/refCardProviders.ts).
   const Provided = providedRefCardView(target);
   if (Provided) return <Provided target={target} href={href} result={result} pinned={pinned} onClose={onClose} sheet={sheet} tight={tight} />;
   const repoName = `${target.owner}/${target.repo}`;
   const forge = forgeName(target.platform);
+  const url = result?.ok ? result.data.url : href;
+  const copy = <CopyRefLink url={url} of={forgeRefLabel(result?.ok ? result.data : target)} />;
   // A narrow phone: less padding, never a shorter word.
   const btn = sheet ? 'min-h-11 px-3 max-[379px]:px-2' : 'h-7 px-2.5';
   const buttons = (closeIcon: boolean) => (
@@ -580,7 +598,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
         </button>
       ) : null}
       <a
-        href={result?.ok ? result.data.url : href}
+        href={url}
         target="_blank"
         rel="noopener noreferrer"
         className={`${btn} inline-flex flex-none items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 font-medium text-primary hover:bg-primary/15`}
@@ -606,9 +624,9 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
 
   if (result === undefined) {
     return (
-      <div aria-busy="true" data-ref-card-loading="">
+      <div className="relative" aria-busy="true" data-ref-card-loading="">
         <div className="px-3.5 pb-3 pt-3">
-          <div className="text-[11.5px] text-muted-foreground">
+          <div className="pr-7 text-[11.5px] text-muted-foreground">
             {repoName} · {forgeRefLabel(target)}
           </div>
           <div className="mt-2 h-4 w-4/5 animate-pulse rounded bg-muted" />
@@ -617,6 +635,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           <div className="mt-1.5 h-3 w-11/12 animate-pulse rounded bg-muted/70" />
         </div>
         {footer()}
+        {copy}
       </div>
     );
   }
@@ -627,9 +646,9 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
     // requests page say. No answer at all (the route failed) claims nothing about the tool: a neutral line.
     const problem = result ? cardProblem(result, target) : null;
     return (
-      <div>
+      <div className="relative">
         <div className="px-3.5 pt-3">
-          <div className="text-[11.5px] text-muted-foreground">{repoName}</div>
+          <div className="pr-7 text-[11.5px] text-muted-foreground">{repoName}</div>
           <div className="mt-1 text-[13.5px] font-semibold text-foreground">
             {refKindName(target)} {forgeRefLabel(target)}
           </div>
@@ -640,10 +659,16 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           </div>
         ) : (
           <p className="px-3.5 pb-3 pt-1.5 text-[12px] leading-relaxed text-muted-foreground" data-ref-card-error={error}>
-            {!result || target.platform === 'bitbucket' ? BITBUCKET_FAILURE_TEXT[error] : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
+            {/* A Forgejo or Gitea card names no tool and no forge: its one line is the generic one. */}
+            {!result || target.platform === 'bitbucket'
+              ? BITBUCKET_FAILURE_TEXT[error]
+              : target.platform === 'forgejo'
+                ? BITBUCKET_FAILURE_TEXT.unavailable
+                : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
           </p>
         )}
         {footer()}
+        {copy}
       </div>
     );
   }
@@ -656,13 +681,13 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
   const together = !!tight && !sheet;
   const scroller = { 'data-ref-card-scroll': '', tabIndex: 0 };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         className={together ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'flex min-h-0 flex-1 flex-col'}
         {...(together ? { ...scroller, 'aria-label': `${refKindName(ref)} details` } : {})}
       >
         <div className="flex-none px-3.5 pt-3" data-ref-card-head="">
-          <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 pr-7 text-[11.5px] text-muted-foreground">
             <span className="truncate">{d.repo || repoName}</span>
             <span aria-hidden="true">·</span>
             <span className="flex-none">opened {timeAgo(d.createdAt)}</span>
@@ -774,6 +799,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
         </div>
       </div>
       {footer(commentForms(d.comments, !!pinned && !sheet))}
+      {copy}
     </div>
   );
 }
@@ -873,6 +899,10 @@ export function useRefHoverCards(
   const dataOnly = useRef(onlyWithData);
   dataOnly.current = onlyWithData;
   const [pos, setPos] = useState<Pos | null>(null);
+  /** A press that pinned the card is still down: the card keeps its unpinned size until it ends. */
+  const [pressing, setPressing] = useState(false);
+  const pressingRef = useRef(false);
+  pressingRef.current = pressing;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const current = useRef<OpenCard | null>(null);
   current.current = card;
@@ -1017,6 +1047,9 @@ export function useRefHoverCards(
     };
     const onPointerDown = (e: PointerEvent) => {
       lastPointer.current = e.pointerType;
+      // A press ends the wait of a hover too.
+      if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+      openTimer.current = null;
       // A press on a ref a click opens: its answer is asked now, so the click it ends in more often knows it (a ref
       // with no card then follows its link at once).
       const a = linkOf(e.target);
@@ -1024,7 +1057,8 @@ export function useRefHoverCards(
       if (a && target) void loadRefCard(a.href, target);
     };
     const onOver = (e: PointerEvent) => {
-      if (e.pointerType === 'touch' || touchOnly()) return;
+      // `buttons`: a drag that selects words passes over the link, and rests on nothing.
+      if (e.pointerType === 'touch' || e.buttons || touchOnly()) return;
       const a = linkOf(e.target);
       const target = targetOf(a);
       if (!a || !target) return;
@@ -1143,7 +1177,7 @@ export function useRefHoverCards(
   const reposition = useCallback(() => {
     const c = current.current;
     if (!c || !cardRef.current || c.via === 'tap') return;
-    setPos(place(c.anchor, cardRef.current, c.pinned));
+    setPos(place(c.anchor, cardRef.current, c.pinned && !pressingRef.current));
   }, []);
 
   // While open: Escape, a press outside, scrolling and resizing.
@@ -1188,9 +1222,32 @@ export function useRefHoverCards(
   );
 
   useLayoutEffect(() => {
-    if (!card) setPos(null);
-    else reposition();
-  }, [card?.anchor, card?.href, card?.result, card?.pinned, reposition]);
+    if (!card) {
+      setPos(null);
+      // A release lost while the card was open (the window lost focus first) must not shrink the next card.
+      setPressing(false);
+    } else reposition();
+  }, [card?.anchor, card?.href, card?.result, card?.pinned, pressing, reposition]);
+
+  useEffect(() => {
+    if (!pressing) return;
+    let timer: number | null = null;
+    // After the click that follows the release: the browser sends that click to the pressed element only if it has not moved.
+    const end = () => {
+      timer = window.setTimeout(() => setPressing(false), 0);
+    };
+    // A window that loses focus mid-press (Cmd-Tab) may never see its release.
+    const lost = () => setPressing(false);
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', lost);
+    return () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', lost);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [pressing]);
 
   // A pin by the keyboard, or a ref in the description replaced the card with the focus in it: the focus goes into
   // the card (and stays there until its answer drew).
@@ -1216,6 +1273,7 @@ export function useRefHoverCards(
   const body = (
     <div
       ref={cardRef}
+      data-pn-portal=""
       id={cardId}
       role="dialog"
       aria-label={label}
@@ -1231,7 +1289,9 @@ export function useRefHoverCards(
         if (e.pointerType !== 'touch' && !card.pinned) scheduleClose();
       }}
       onPointerDown={() => {
-        if (!card.pinned) setCard((c) => (c ? { ...c, pinned: true } : c));
+        if (card.pinned) return;
+        setPressing(true);
+        setCard((c) => (c ? { ...c, pinned: true } : c));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Tab' && e.shiftKey && document.activeElement === firstControl(cardRef.current)) {
@@ -1256,7 +1316,7 @@ export function useRefHoverCards(
           target={card.target}
           href={card.href}
           result={card.result}
-          pinned={card.pinned}
+          pinned={card.pinned && !pressing}
           sheet={sheet}
           tight={!sheet && !!pos?.tight}
           onClose={() => close(true)}
@@ -1279,7 +1339,7 @@ export function useRefHoverCards(
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" onClick={() => close(true)} />
+        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" data-pn-portal="" onClick={() => close(true)} />
         {body}
       </>
     ) : (
@@ -1307,4 +1367,4 @@ export function RefHoverCards({
 }
 
 // The card's parts, for a provider's own card (utils/refCardProviders.ts).
-export { Avatar as RefCardAvatar, SafeMarkdown as RefCardMarkdown, StateIcon as RefCardStateIcon, timeAgo as refCardTimeAgo };
+export { Avatar as RefCardAvatar, SafeMarkdown as RefCardMarkdown, CopyRefLink as RefCardCopyLink, StateIcon as RefCardStateIcon, timeAgo as refCardTimeAgo };

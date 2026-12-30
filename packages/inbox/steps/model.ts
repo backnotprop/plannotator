@@ -10,7 +10,7 @@
  * list (no steps) shows nothing. Done of total counts every step but dropped
  * ones (`inboxStepsProgress`). A row's right side: a done step's time, a
  * doing, todo or dropped step's note, and for a waiting step "Waiting on
- * you ›", which goes to that session's open question (or action item).
+ * you ›", which goes to the open ask the step names, else that session's open question (or action item).
  */
 
 import { inboxStepsProgress, type InboxStep, type InboxStepStatus, type InboxStepsPresence, type InboxStepsWire } from '@plannotator/core/inbox-types';
@@ -22,9 +22,19 @@ export function shownStepLists(lists: readonly InboxStepsWire[]): InboxStepsWire
   return lists.filter((list) => list.steps.length > 0);
 }
 
-/** The Board card the checklist head's Board icon opens: the first card (the Board's order) that links the thread, not a cancelled one. */
-export function threadBoardCard<T extends { threads: readonly string[]; column: string }>(cards: readonly T[], threadId: string): T | null {
-  return cards.find((card) => card.column !== 'dropped' && card.threads.includes(threadId)) ?? null;
+type BoardCardLike = { threads: readonly string[]; column: string; heard_at: string; agent: { kind: string; session?: string | null } | null };
+
+/**
+ * The Board card the checklist head's Board icon opens: of the cards that link the thread (not a cancelled one), the
+ * card of the session that keeps the checklist (`session`), the one it wrote to last when it has several. A thread can
+ * link several cards (#3113); with no card of that session, the only card that links the thread, else none: the icon
+ * never opens another task's card.
+ */
+export function threadBoardCard<T extends BoardCardLike>(cards: readonly T[], threadId: string, session: string | null): T | null {
+  const linked = cards.filter((card) => card.column !== 'dropped' && card.threads.includes(threadId));
+  const own = session ? linked.filter((card) => card.agent?.kind === 'agent' && card.agent.session === session) : [];
+  if (own.length > 0) return own.reduce((best, card) => (card.heard_at > best.heard_at ? card : best));
+  return linked.length === 1 ? linked[0]! : null;
 }
 
 /**
@@ -88,15 +98,26 @@ export function stepsListFolds(list: Pick<InboxStepsWire, 'presence'>, lists: re
   return list.presence === 'ended' && lists.some((other) => other.presence !== 'ended');
 }
 
-/** Where "Waiting on you ›" goes: an open question, or else an open action item, of that session first. */
+/**
+ * Where a waiting step's "Waiting on you ›" goes: the open question or action item the step names (its `question`,
+ * `<message id>/<key>`) while that one is still open; else an open question, or else an open action item, of that
+ * session first.
+ */
 export type StepsWaitTarget = { kind: 'question' | 'action'; messageId: string; key: string };
 
 export function stepsWaitTarget(
+  step: Pick<InboxStep, 'question'> | null | undefined,
   session: string | null,
   questions: readonly OpenQuestion[],
   actions: readonly OpenActionItem[],
   sessionOf: (messageId: string) => string | null,
 ): StepsWaitTarget | null {
+  if (step?.question) {
+    const named = questions.find((q) => q.id === step.question);
+    if (named) return { kind: 'question', messageId: named.messageId, key: named.key };
+    const action = actions.find((a) => a.id === step.question);
+    if (action) return { kind: 'action', messageId: action.messageId, key: action.key };
+  }
   const mine = <T extends { messageId: string }>(items: readonly T[]) => (session ? items.find((item) => sessionOf(item.messageId) === session) : undefined);
   const question = mine(questions);
   if (question) return { kind: 'question', messageId: question.messageId, key: question.key };
@@ -108,27 +129,18 @@ export function stepsWaitTarget(
   return null;
 }
 
+/** The list of the session the thread says is stopped draws as ended: the Inbox can still wake that session, so its presence never says so. */
+export function stepsAfterStop(lists: InboxStepsWire[], stopped: string | null): InboxStepsWire[] {
+  return stopped ? lists.map((list) => (list.agent.session === stopped ? { ...list, presence: 'ended' } : list)) : lists;
+}
+
+/** Work left on it, and a session to do it. */
+export const stepsUnderWay = (list: Pick<InboxStepsWire, 'steps' | 'presence'>): boolean =>
+  list.presence !== 'ended' && list.steps.some((step) => step.status !== 'done' && step.status !== 'dropped');
+
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {
   return `ib-st-${presence}`;
-}
-
-/**
- * The plan's mark (Linear's project progress): a ring, and the done share as a wedge inside it. On the foot's button
- * when no step is worked on or waits (fresh, all done), and on each list's head. `path` is null for none done; `full`
- * for all.
- */
-export function pieGeometry(done: number, total: number, size: number): { c: number; r: number; ri: number; path: string | null; full: boolean } {
-  const c = size / 2;
-  const r = c - 0.9;
-  const ri = r - 2;
-  const share = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
-  if (share >= 1) return { c, r, ri, path: null, full: true };
-  if (share <= 0) return { c, r, ri, path: null, full: false };
-  const angle = share * 2 * Math.PI;
-  const x = c + ri * Math.sin(angle);
-  const y = c - ri * Math.cos(angle);
-  return { c, r, ri, path: `M${c} ${c}V${c - ri}A${ri} ${ri} 0 ${share > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`, full: false };
 }
 
 /**
@@ -171,10 +183,4 @@ export function stepsButtonSig(lists: readonly InboxStepsWire[], answeredSince: 
   const shown = stepsButtonList(lists, answeredSince);
   if (!shown) return '';
   return [shown.id, stepsCount(shown).text, stepsButtonMark(shown, answeredSince) ?? 'pie', shown.presence === 'ended' ? 'asof' : '', lists.length].join(':');
-}
-
-/** The waiting step the button's name adds ("; waiting on you: Pick the window"), while its list waits; else "". */
-export function stepsWaitingNameTail(list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>, answeredSince: StepsAnsweredSince = nobodyAnswered): string {
-  const step = stepsListWaits(list, answeredSince) ? list.steps.find((one) => one.status === 'waiting') : undefined;
-  return step ? `; waiting on you: ${step.step}` : '';
 }

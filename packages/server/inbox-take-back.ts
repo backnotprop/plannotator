@@ -49,6 +49,11 @@ const filesOf = (taken: string, uploads: readonly InboxUpload[], kept: InboxRepl
 
 export function createInboxTakeBack(options: {
   store: InboxStore;
+  /**
+   * What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer, the reply
+   * itself where its agent runs). Its answer undoes that, for a take-back refused here after all.
+   */
+  first?: (message: InboxMessage) => Promise<() => void>;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -57,16 +62,27 @@ export function createInboxTakeBack(options: {
   const { store, json } = options;
   const now = options.now ?? (() => new Date());
 
-  const uploadsOf = async (message: InboxMessage): Promise<InboxUpload[]> => {
-    const made = await Promise.all((message.attachments ?? []).map((attachment) => inboxUploadFromAttachment(store.dir, attachment, "sent", { at: now().toISOString() }).catch(() => null)));
-    return made.filter((upload): upload is InboxUpload => upload !== null);
+  /**
+   * The reply's files as pending uploads again. One an answer named (a picture pasted into a question card) goes back
+   * into that answer, not into the box, so the next Send attaches it again; the rest go into the box.
+   */
+  const uploadsOf = async (message: InboxMessage, answerFiles: ReadonlySet<string>): Promise<InboxUpload[]> => {
+    const attachments = message.attachments ?? [];
+    const made = await Promise.all(attachments.map((attachment) => inboxUploadFromAttachment(store.dir, attachment, "sent", { at: now().toISOString() }).catch(() => null)));
+    const answers = new Map(attachments.flatMap((attachment, i) => (made[i] && answerFiles.has(attachment.id) ? [[attachment.id, made[i]!] as const] : [])));
+    store.answerFilesTakenBack(answers);
+    return made.filter((upload, i): upload is InboxUpload => upload !== null && !answerFiles.has(attachments[i]!.id));
   };
+
+  /** The attachments the answers this reply sent name (read before the take-back writes them unsent). */
+  const answerFilesOf = (message: InboxMessage): Set<string> =>
+    new Set(store.threadMessageIds(message.thread_id).flatMap((id) => store.questionsOf(id).filter((q) => q.sent_reply_id === message.id).flatMap((q) => (q.answer?.images ?? []).map((file) => file.path.split("/")[0]!))));
 
   /** Whether the reply sent marks on action items (read before the take-back writes them unsent). */
   const sentActions = (message: InboxMessage): boolean =>
     store.threadMessageIds(message.thread_id).some((id) => store.questionsOf(id).some((q) => q.kind === "action" && q.sent_reply_id === message.id));
 
-  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean): InboxReplyDraft | null => {
+  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean, starts: readonly InboxMessage[]): InboxReplyDraft | null => {
     const kept = store.replyDraft(message.thread_id);
     const recipients = [store.recipientOf(message)?.session, ...(message.tags ?? []).map((t) => t.session)].filter((s): s is string => !!s);
     // The words as the person wrote them: each thread mention its title again, kept as a mention (the list goes).
@@ -79,6 +95,7 @@ export function createInboxTakeBack(options: {
       files: filesOf(taken.body, uploads, kept),
       mentions: [...taken.mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
       all_files: true,
+      ...(starts.length > 0 ? { tags: [...starts.flatMap(({ started_with: s }) => (s?.id ? [{ session: s.id, label: s.label }] : [])), ...(kept?.tags ?? [])] } : {}),
       ...(kept ? {} : { recipients, ...(message.quote ? { quote: message.quote } : {}) }),
     });
   };
@@ -86,16 +103,18 @@ export function createInboxTakeBack(options: {
   const composeDraft = (message: InboxMessage, uploads: readonly InboxUpload[]): InboxDraft => {
     const kept = store.replyDraft(message.thread_id);
     const project = store.project(message.project_id);
-    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message)).body;
+    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message));
+    const shift = shiftOf(taken.body, kept);
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
     const draft = saveInboxDraft(
       store.dir,
       inboxId("drf"),
       {
-        body: joined(taken, kept),
+        body: joined(taken.body, kept),
+        mentions: [...taken.mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
         to: message.to ? { host: message.to.host, session: message.to.session, project_root: where?.root ?? null, project_name: where?.name ?? null, started_at: null } : null,
         project: where,
-        files: filesOf(taken, uploads, kept),
+        files: filesOf(taken.body, uploads, kept),
         ...(message.thread_name ? { thread_name: message.thread_name } : {}),
       },
       now().toISOString(),
@@ -111,14 +130,24 @@ export function createInboxTakeBack(options: {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      const asked = store.message(match[1]!);
+      const undo = asked ? await options.first?.(asked) : undefined;
       const before = store.message(match[1]!);
       const already = before?.taken_back_at;
       const actions = !!before && !already && sentActions(before);
-      const message = store.takeBack(match[1]!);
+      const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
+      const starts = before && !already ? store.startedBy(before.id) : [];
+      let message: InboxMessage;
+      try {
+        message = store.takeBack(match[1]!);
+      } catch (error) {
+        undo?.();
+        throw error;
+      }
       if (already) return json({ message, draft: null, compose: null });
-      const uploads = await uploadsOf(message);
+      const uploads = await uploadsOf(message, answerFiles);
       const lone = message.id === message.thread_id;
-      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
+      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions, starts), compose: lone ? composeDraft(message, uploads) : null });
     },
   };
 }

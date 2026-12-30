@@ -19,14 +19,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -224,7 +223,8 @@ test.skipIf(!hasDom)('⋯ is a real button beside the row, named for the project
   expect(more.getAttribute('aria-expanded')).toBe('true');
   expect(row.hasAttribute('data-menu')).toBe(true);
   const items = [...menu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim());
-  expect(items).toEqual(['Mark all as read', 'Archive all', 'Add tag', 'Rename…']);
+  // No tag used yet in this Inbox: Add tag waits in a thread's ⋯ (tagsHiddenUntilUsed.test.tsx).
+  expect(items).toEqual(['Mark all as read', 'Archive all', 'Rename…']);
   expect(item('read')!.hasAttribute('data-disabled')).toBe(false);
 });
 
@@ -235,7 +235,7 @@ test.skipIf(!hasDom)('a right-click on the row opens the same menu', async () =>
     row.querySelector('.ib-proj')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 200 }));
   });
   await until(() => !!menu(), 'the context menu');
-  expect([...menu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['Mark all as read', 'Archive all', 'Add tag', 'Rename…']);
+  expect([...menu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['Mark all as read', 'Archive all', 'Rename…']);
 });
 
 test.skipIf(!hasDom)('Mark all as read: one batch, the warning toast, and one Undo (Z) puts every thread back', async () => {
@@ -250,7 +250,7 @@ test.skipIf(!hasDom)('Mark all as read: one batch, the warning toast, and one Un
   // An agent was stopped on one of them: the warning, and no Reply (several threads).
   expect(toast()!.textContent).toContain('Marked 6 threads read');
   // The warning is the whole detail (one line); the project rides only the live region.
-  expect(toast()!.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
+  expect(toast()!.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
   await until(() => (document.querySelector('[data-inbox-live]')?.textContent ?? '').startsWith(`Marked 6 threads read in ${name}. Claude Code was stopped.`), 'the live region names the project');
   expect(toast()!.querySelector('[data-toast-reply]')).toBeNull();
   const after = await serverSections();

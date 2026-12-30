@@ -15,6 +15,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxT3Wake, type InboxT3Wake } from "./inbox-t3-wake";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT, replyNextStepText, t3WokenOnlyWhileRunning } from "./inbox-mcp";
 import { type FakeT3, startFakeT3, type T3Access, type T3RuntimeMode, t3ScopeOf } from "../../tests/helpers/fake-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
 const ELSEWHERE = "00000000-0000-4000-8000-000000000009";
@@ -192,13 +194,13 @@ describe("the send's result line for a T3 thread", () => {
     // The words as they were before the T3 sentence existed, written out: a change to them fails here.
     const ARRIVES = "The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn, or go on with other work.";
     const LOOK = "If it has not arrived when you next work, call read_thread with this thread_id.";
-    const LATER = "The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+    const LATER = "The person's reply won't arrive in this session by itself. If the person is in this chat, tell them in your reply now: that you put this in their Plannotator Inbox, this link, what you are waiting for, and to tell you here when they have answered. When they next write here, call read_thread with this thread_id before you answer. With no one in the chat, go on with your work and call read_thread with this thread_id later.";
     // The T3 wake cannot reach anything: only a sender filed as a T3 thread is asked at all.
     const noSignIn = { t3WakeReaches: async () => false };
     const line = async (wakes: boolean, host: string | undefined, session = "ses_1", context: Parameters<typeof t3WokenOnlyWhileRunning>[0] = noSignIn) =>
       replyNextStepText(wakes, host, await t3WokenOnlyWhileRunning(context, wakes, { agent_host: host, agent_session: session }));
     // An interactive Claude Code session (the mod wakes it), Pi, OpenCode 2 and the other plugin hosts.
-    for (const host of ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes"]) expect([host, await line(true, host)]).toEqual([host, ARRIVES]);
+    for (const host of ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes", "amp"]) expect([host, await line(true, host)]).toEqual([host, ARRIVES]);
     // `claude -p` and other SDK sessions not under T3: the mod sends without the wake.
     expect(await line(false, "claude-code")).toBe(LATER);
     // Codex and Qwen Code, woken by the Inbox; and not woken (codex exec, no queue).

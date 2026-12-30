@@ -7,7 +7,7 @@
  * "Pi") becoming the same `@` token; a label too long for the reply route's tag
  * or for a phone's line; a row's agents that never say the name; a message whose
  * author drops the agent's name or never adds the session's (owner's decision,
- * "Claude Code · Fix login redirect"), or that keeps a name the list no longer
+ * "Fix login redirect · Claude Code"), or that keeps a name the list no longer
  * gives; and a window that never reads the list again
  * when only a label changed.
  *
@@ -222,23 +222,20 @@ async function draw(node: ReactNode) {
 
 describe('drawn', () => {
   test.skipIf(!hasDom)("several sessions: a named session's message leads with its name, its agent heard after it; the unnamed one is untouched; a cleared name goes", async () => {
-    // A thread of several sessions names each by its session; a thread of one keeps "Claude Code · <label>" (the
-    // next tests).
     const { ThreadPane } = await import('./components/Thread');
     const long = 'Fix the login redirect loop for SSO users on the admin console';
     setSessionLabels({ 'ses-login': 'Fix login redirect', 'ses-docs': long, 'ses-other': 'Not in this thread' });
     const el = await draw(<ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
     const nameOf = (id: string) => el.querySelector(`[data-message-article="${id}"] .ib-fl-nm`)!;
-    // The session's name alone, whole (the line's end cuts it with "…"); no label part.
-    expect(nameOf('msg_1').textContent).toBe('Fix login redirect');
-    expect(nameOf('msg_1').hasAttribute('data-session-name')).toBe(true);
-    expect(nameOf('msg_1').querySelector('.ib-fl-lbl')).toBeNull();
-    expect(nameOf('msg_2').textContent).toBe(long);
-    // Unnamed: the same element and words as before.
-    expect(nameOf('msg_3').textContent).toBe('Claude Code');
+    // The session's name, whole (the line's end cuts it with "…"), then its tool.
+    expect(nameOf('msg_1').textContent).toBe('Fix login redirect · Claude Code');
+    expect(nameOf('msg_1').querySelector('.ib-fl-lbl')!.textContent).toContain('Claude Code');
+    expect(nameOf('msg_2').textContent).toBe(`${long} · Claude Code`);
+    // Unnamed: its agent's name as the reply's "to" list numbers it (the third Claude Code here), no label part.
+    expect(nameOf('msg_3').textContent).toBe('Claude Code 3');
     expect(nameOf('msg_3').hasAttribute('data-session-name')).toBe(false);
     expect(nameOf('msg_3').querySelector('.ib-fl-lbl')).toBeNull();
-    expect(el.querySelector('[data-message-article="msg_3"] [data-fold-head]')!.getAttribute('aria-label')).toStartWith('Claude Code, ');
+    expect(el.querySelector('[data-message-article="msg_3"] [data-fold-head]')!.getAttribute('aria-label')).toStartWith('Claude Code 3, ');
     // A screen reader hears the session's name, then its agent, on the fold button (folded and open heads alike).
     for (const id of ['msg_1', 'msg_2']) {
       const want = id === 'msg_1' ? 'Fix login redirect, Claude Code, ' : `${long}, Claude Code, `;
@@ -246,6 +243,7 @@ describe('drawn', () => {
     }
 
     act(() => setSessionLabels({}));
+    // The first Claude Code in the thread: its agent's name alone.
     expect(nameOf('msg_1').textContent).toBe('Claude Code');
     expect(nameOf('msg_1').hasAttribute('data-session-name')).toBe(false);
     expect(el.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(false);
@@ -259,10 +257,10 @@ describe('drawn', () => {
     const el = await draw(<ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
     const name = el.querySelector('[data-message-article="msg_1"] .ib-fl-nm.ib-who')!;
     expect(name.hasAttribute('aria-hidden')).toBe(false);
-    // What is drawn (the cut label) is hidden; what is heard has both names and the whole label.
+    // What is drawn (cut) is hidden; what is heard has the whole name, then the tool.
     expect(name.querySelector('[data-author-agent]')!.getAttribute('aria-hidden')).toBe('true');
     expect(name.querySelector('.ib-fl-lbl')!.getAttribute('aria-hidden')).toBe('true');
-    expect(name.querySelector('.ib-sr')!.textContent).toBe(`Claude Code (${long})`);
+    expect(name.querySelector('.ib-sr')!.textContent).toBe(`${long} (Claude Code)`);
   });
 
   test.skipIf(!hasDom)("a row's agents say the names in their accessible name", async () => {
@@ -348,7 +346,8 @@ describe('a session id that is a name Object has', () => {
       </>,
     );
     expect([...el.querySelectorAll('[role="img"][data-row-agents]')].map((node) => node.getAttribute('aria-label'))).toEqual(['2 Claude Code sessions', 'Claude Code']);
-    expect([...el.querySelectorAll('.ib-fl-nm')].map((node) => node.textContent)).toEqual(['Claude Code', 'Claude Code']);
+    // Two unnamed sessions of one agent: numbered as the reply's "to" list names them, never a prototype's name.
+    expect([...el.querySelectorAll('.ib-fl-nm')].map((node) => node.textContent)).toEqual(['Claude Code', 'Claude Code 2']);
     expect(el.querySelector('[data-session-label]')).toBeNull();
     expect(el.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(false);
     expect(el.textContent).not.toContain('native code');

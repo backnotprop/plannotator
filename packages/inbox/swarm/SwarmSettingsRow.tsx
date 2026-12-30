@@ -2,8 +2,8 @@ import type { InboxExperimentalSettings } from '../api';
 import { Switch } from '../components/SoundRow';
 
 /**
- * Settings → Capabilities → Experimental → Swarm (docs/agent-guides/inbox-swarm.md), after Grid: one set across linked
- * computers, like every switch there. Locked while PLANNOTATOR_EXPERIMENTAL decides it, which its words then say.
+ * Settings → Capabilities → Swarm (docs/agent-guides/inbox-swarm.md), in the main list after Routines: one set across
+ * linked computers, like every switch there. Locked while PLANNOTATOR_EXPERIMENTAL decides it, which its words then say.
  * The words are the owner's, approved 2026-11-25 (`.product/approved/inbox-swarm-settings-row`).
  * Nothing while the Inbox reports no Swarm or Settings has no switch to give it (as Grid's row beside it).
  */

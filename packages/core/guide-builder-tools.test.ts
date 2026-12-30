@@ -56,9 +56,10 @@ describe("prompt pieces", () => {
     for (const passage of GUIDE_BUILDER_METHODOLOGY_SOURCE_PASSAGES) expect(GUIDE_REVIEW_PROMPT).toContain(passage);
   });
 
-  test("the source prompt is untouched: current in-app jobs send the same bytes", () => {
+  test("the source prompt keeps what the builder drops, and never asks to split a file", () => {
     expect(GUIDE_REVIEW_PROMPT).toContain("## Speed");
-    expect(GUIDE_REVIEW_PROMPT).toContain("If one file has two unrelated changes, split it into two sections.");
+    // A file in two sections loses its second placement (validateGuideOutput), and the builder refuses it.
+    expect(GUIDE_REVIEW_PROMPT).not.toMatch(/split it into two sections/);
     expect(GUIDE_REVIEW_PROMPT).toContain("8. Return structured JSON matching the schema.");
   });
 

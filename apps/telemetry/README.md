@@ -1,6 +1,6 @@
 # Plannotator daily ping
 
-A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day, each Plannotator tool a computer uses sends `POST /ping` with `{"version":"X.Y.Z","age_week":N,"tool":"plan","first":0|1,"favicon":"glass"}`. The Worker adds 1 to that day's total for that version, age bucket and tool, and, when `first` is 1 (the computer's first ping of the day), to the day's user total and to the day's count for that favicon. Releases before the `favicon` field send the same body without it; the Worker accepts that body for ever and counts no favicon for it. The client is `packages/shared/daily-ping.ts`.
+A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day, each Plannotator tool a computer uses sends `POST /ping` with `{"version":"X.Y.Z","age_week":N,"tool":"plan","first":0|1}`. The Worker adds 1 to that day's total for that version, age bucket and tool, and, when `first` is 1 (the computer's first ping of the day), to the day's user total. The releases that had a favicon picker send a fifth key, `favicon`; the Worker accepts that body for ever and counts it the same, but no longer records the favicon (there is one favicon now, so the stat was dropped). The client is `packages/shared/daily-ping.ts`.
 
 ## What it stores
 
@@ -11,21 +11,26 @@ A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day,
 
 `migrations/0002_daily_favicon.sql`:
 
-- `daily_favicon(day, favicon, n)`: one row per UTC day and favicon, and `n`, how many computers had that favicon set that day (counted on the `first: 1` ping only). It is kept on its own, never next to the version, age bucket or tool.
+- `daily_favicon(day, favicon, n)`: one row per UTC day and favicon, and `n`, how many computers had that favicon set that day (counted on the `first: 1` ping only), kept on its own, never next to the version, age bucket or tool. No longer written: the Worker stopped recording the favicon. The table and its rows stay (dropping it would be a migration on the production database, the owner's call).
 
 Nothing else: no IP address, no header, no `request.cf` field (country, city, network), no time finer than the day, no row per request, and no ID. The Worker never reads a request header and never logs. `wrangler.toml` turns off Workers Logs, observability and Logpush, and serves only the custom domain (`workers_dev = false`, `preview_urls = false`). Never run `wrangler tail` against production.
 
-`age_week` is the Fedora countme bucket: 1 the computer's first week, 2 weeks 2 to 4, 3 weeks 5 to 24, 4 older. `tool` is one of `inbox`, `plan`, `review`, `annotate`, `last`. `favicon` is the favicon set in Settings (config.json `favicon`): `glass`, `yellow`, `face` (the `totman` setting), or `none` when it was never picked (or holds anything else).
+`age_week` is the Fedora countme bucket: 1 the computer's first week, 2 weeks 2 to 4, 3 weeks 5 to 24, 4 older. `tool` is one of `inbox`, `plan`, `review`, `annotate`, `last`. `favicon`, sent only by older releases, is the favicon they had set in Settings: `glass`, `yellow`, `face` or `none`. It is validated and dropped.
 
 ## Routes
 
 - `POST /ping`: a body over 160 bytes gets `413`, by its Content-Length before any byte is read, or once the read passes 160 bytes; a body that is not exactly those four keys (`version` X.Y.Z, `age_week` 1-4, `tool` one of the five, `first` 0 or 1), or those four and `favicon` (one of `glass`, `yellow`, `face`, `none`), gets `400`; otherwise the upserts and `204`.
-- `GET /totals`: `{"days":[{"day","users","age_week":{"1":..},"versions":{"0.28.46":..},"tools":{"plan":..},"favicon":{"glass":..}}]}` for the last 90 days, public (`access-control-allow-origin: *`). Served from the Cache API (`caches.default`) for 5 minutes, so repeated GETs do not read D1. `users`, `age_week` and `versions` count computers (from `daily_total`); `tools` counts computers per tool (from `daily`); `favicon` counts computers per favicon (from `daily_favicon`), only from releases that send it, so it adds up to less than `users` while older releases still ping.
-- Anything else: `404`; a wrong method: `405`.
+- Anything else, `/totals` included: `404`; a wrong method: `405`.
+
+Nothing reads the tables back over HTTP. The owner reads all totals with a read-only D1 query, as for the usage totals (below, "Reading the usage totals"), for example users per day:
+
+```sh
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, SUM(n) AS users FROM daily_total GROUP BY day ORDER BY day"
+```
 
 ## Usage reports (`POST /usage`)
 
-Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 2; `test/fixtures/usage-report-v1.json` is a version-1 report as releases before version 2 send it). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
+Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 5; `test/fixtures/usage-report-v1.json` to `usage-report-v4.json` are a version-1 to version-4 report as releases before versions 2 to 5 send them). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
 
 `migrations/0003_daily_usage.sql`:
 
@@ -54,7 +59,7 @@ bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, value,
 bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
 ```
 
-A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`) stores its `0` too, so its rows alone add up to the reports that carried it:
+A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`, every `inbox.list.*` and `inbox.person.*`, and every version-4 fact, its `few` included) stores its `0` too, so its rows alone add up to the reports that carried it:
 
 ```sh
 # Per day, how many Inbox reports had each experimental switch on (1) and off (0); older releases' reports are not in these rows.
@@ -67,20 +72,21 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
+- Version 3: adds the Inbox list's view (`inbox.list.view_smart`, `view_simple`, `view_agents`), a switch of view (`view_switched`), its orders (`sort_recent`, `sort_sent`), and the person's own use that day: whether they used the Inbox window (`inbox.person.used`), how many Sends they made (`inbox.person.sends`) and how many times they opened a thread (`inbox.person.threads_opened`). Again only the `inbox` group changed.
+- Version 4: adds thirteen Inbox facts on how the person keeps up (`USAGE_KEEPING_UP_FACTS`; their rules and buckets: `docs/agent-guides/server-and-storage.md`, "Keeping up"): `inbox.threads.open`, `inbox.threads.waiting` and `inbox.threads.idle_7d` (buckets `0`, `1-5`, `6-20`, `21-100`, `101-500`, `501+`), `inbox.answer_time.{under_5m,under_1h,under_1d,longer}`, `inbox.answered_how.{recommended,other_choice,own_words}` and `inbox.questions.withdrawn` (the usual buckets), `inbox.messages.ask_nothing` (`few`, `0-25%`, `25-50%`, `50-75%`, `75-100%`) and `inbox.answer_hours` (`0`, `1-3`, `4-8`, `9-12`, `13+`). A version-4 fact holds only a value from its own list (another fact's bucket, a number or any other text is `400`). Its rows are keyed by the fact's text like every other: no migration. They are not published (below, "Why there is no public endpoint yet"). `test/fixtures/usage-report-v3.json` is a version-3 report as releases before version 4 send it (`usage-report-v2.json` the same for version 2).
+- Version 5: adds five Inbox facts on whether people open a thread's earlier messages (`USAGE_EARLIER_FACTS`; rules: `docs/agent-guides/server-and-storage.md`, "Earlier messages"): `inbox.earlier.opens`, `row_opened`, `show_pressed` and `opens_looked_back` (the usual buckets) and `looked_back_share` (`few`, `0%`, `0-5%`, `5-15%`, `15-40%`, `40-100%`). `test/fixtures/usage-report-v4.json` is a version-4 report as releases before version 5 send it.
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 
-The order matters. A newer report is refused by a Worker that does not know its version, and a client drops a refused report (a `400` is not tried again, unlike a `404` or an error). So deploy the Worker before the release that sends a new version. If a release reaches users first, that release's Inbox reports are lost until the Worker is deployed: only the `inbox` group, because the other groups are still version 1. The Worker is safe to deploy at any time: it accepts every report released clients send today.
+The order matters. A newer report is refused with `400` by a Worker that does not know its version (`parseUsageReport` returns null for an unknown `v` or an unknown key, and `/usage` answers `400` before any write). From the release that sends version 3, a client keeps a report answered `400` and tries it again at its next daily check, until the report is 7 days old (then it is dropped; any other refusal except `404`, `408` and `429` drops it at once). Releases before that drop a report answered `400`. From the release that sends version 4, a `400` first gets the same report once more at the version before (`fallback` in `packages/shared/usage-report.ts`): a Worker that knows only version 3 counts that one, so only the version-4 facts are missing for those days; if the fallback is answered `400` too, the report is kept and tried again the next day, as above. So deploy the Worker before the release that sends a new version. Only the `inbox` group is affected, because the other groups are still version 1. The Worker is safe to deploy at any time: it accepts every report released clients send today.
 
 To add a fact: give it `since` (the new version) in `packages/core/usage-metrics.ts`, add the version to `USAGE_SCHEMA_VERSIONS`, keep a fixture of the previous version's report under `test/fixtures/`, and deploy the Worker (steps 0, 1, 3 to 5, then 10 and 11 below; no migration) before the release.
 
 Why there is no public endpoint yet: anyone can send reports. A day takes reports for 7 days after it ends, so someone could send forged reports into a day that is still open, for example 5 reports for every value of every fact. Once the day is published, every count is then at least 5, so a rule that hides counts from 1 to 4 shows them all, and subtracting the forged 5 gives back the real counts. On a day with one real report, that is that person's whole report. Some facts are also tied to each other (the Inbox's count of agents started is `0` exactly when the count for each place it can start them is `0`), so published counts can be combined to give a small count. Until both are solved, the totals are not published.
 
-`GET /totals` is unchanged.
-
 ### To deploy (the owner or the ops orchestrator runs these; never CI)
 
-Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
+Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` answers exactly as before; its tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
 
 Run every step in order. Run steps 0 and 1 from the repository root, and every later step from `apps/telemetry` (`cd apps/telemetry`). Every D1 command names the database, `plannotator-ping`.
 
@@ -129,9 +135,9 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
 
 6. Before: note today's ping totals, to compare after.
    ```sh
-   curl -s https://ping.plannotator.ai/totals | head -c 300
+   bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, SUM(n) AS users FROM daily_total GROUP BY day ORDER BY day DESC LIMIT 2"
    ```
-   Expected: `{"days":[{"day":"…","users":…` (the live totals).
+   Expected: today's and yesterday's `users`.
 
 7. See the pending migration.
    ```sh
@@ -157,7 +163,7 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
     ```
     Expected: `Uploaded plannotator-ping`, `Deployed plannotator-ping triggers`, `ping.plannotator.ai (custom domain)`.
 
-11. Check, after deploying. Each request below is refused before any write, so these add nothing to the totals. (`GET /totals` is answered from a 5-minute cache that may have been filled before the deploy, so it alone proves nothing: the POSTs below reach the new Worker directly.)
+11. Check, after deploying. Each request below is refused before any write, so these add nothing to the totals.
     ```sh
     # The ping still works: an invalid ping body is refused by the ping route.
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/ping
@@ -167,14 +173,13 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: text/plain' -d '{}' https://ping.plannotator.ai/usage
     # The usage totals are not public.
     curl -s -o /dev/null -w '%{http_code}\n' https://ping.plannotator.ai/usage-totals
+    # Neither are the ping totals.
+    curl -s -o /dev/null -w '%{http_code}\n' https://ping.plannotator.ai/totals
     ```
-    Expected, line by line: `400`, `400`, `415`, `404`. A `404` on the second or third line means the old Worker is still serving: wait a minute and run them again.
+    Expected, line by line: `400`, `400`, `415`, `404`, `404`. A `404` on the second or third line, or a `200` on the last, means the old Worker is still serving: wait a minute and run them again.
 
-12. After the cache window (5 minutes after step 11), check the ping totals again.
-    ```sh
-    curl -s https://ping.plannotator.ai/totals | head -c 300
-    ```
-    Expected: the same shape as in step 6, with today's `users` the same or higher.
+12. A few minutes later, run step 6's query again.
+    Expected: today's `users` the same or higher.
 
 Rollback, if any check fails (from `apps/telemetry`):
 ```sh
@@ -183,7 +188,7 @@ bunx wrangler rollback                # asks to confirm, then serves the previou
 ```
 Expected: `Successfully rolled back` and the previous version id; then step 11's first line still prints `400`, and the second and third print `404` (the old Worker has no `/usage`). The two new tables can stay (nothing else reads them; no migration needs undoing). Clients that already send get the `404`, say nothing, and keep their counts for up to 7 days.
 
-Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 88 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
+Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 110 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
 
 ## Abuse
 
@@ -191,7 +196,7 @@ The Worker keeps no per-isolate rate limit, for `/ping` or `/usage`: isolates ar
 
 - Only `Content-Type: application/json` is read (else `415`, before the body). A web page cannot make a visitor's browser post that without a CORS preflight, and the Worker answers a preflight (`OPTIONS`) with `405` and no `Access-Control-Allow-*` header, so the browser never sends it.
 - A body over 8 KB is refused unread (`413`, by its Content-Length or once the read passes 8 KB).
-- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 113 rows, 4 + 109, for a report carrying every group).
+- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 135 rows, 4 + 131, for a report carrying every group).
 - Only the listed facts and values, only days 1 to 7 back: a forged report can only add 1 to counters that already exist for real days; it cannot add a new key, a larger number, or text.
 - Nothing is published from these tables (above, "Reading the usage totals"), because forged reports could be used to reveal a real report from published totals.
 

@@ -1,4 +1,5 @@
 import {
+  type DiffFingerprint,
   type DiffResult,
   type DiffSide,
   type DiffType,
@@ -18,6 +19,8 @@ import {
   gitAddFile,
   isP4DiffType,
   parseJjCommitDiffType,
+  parseCommitRangeDiffType,
+  parseJjCommitRangeDiffType,
   gitResetFile,
   parseWorktreeDiffType,
   runGitDiff,
@@ -205,7 +208,7 @@ export interface PreparedLocalReviewDiff {
   gitRef: string;
   error?: string;
   /** Provider freshness token captured atomically with the initial patch. */
-  fingerprint?: string;
+  fingerprint?: DiffFingerprint;
 }
 
 // Exported so review-args can pin REVIEW_OPEN_DIFF_TYPES (the flat ids
@@ -267,7 +270,8 @@ export function createGitProvider(runtime: ReviewGitRuntime): VcsProvider {
       return (
         GIT_DIFF_TYPES.has(diffType) ||
         diffType.startsWith("worktree:") ||
-        diffType.startsWith("commit:")
+        diffType.startsWith("commit:") ||
+        diffType.startsWith("commits:")
       );
     },
 
@@ -343,7 +347,9 @@ export function createJjProvider(runtime: ReviewJjRuntime, gitRuntime: ReviewGit
     },
 
     ownsDiffType(diffType: string): boolean {
-      return JJ_DIFF_TYPES.has(diffType) || parseJjCommitDiffType(diffType) !== null;
+      return JJ_DIFF_TYPES.has(diffType)
+        || parseJjCommitDiffType(diffType) !== null
+        || parseJjCommitRangeDiffType(diffType) !== null;
     },
 
     getContext(cwd?: string): Promise<GitContext> {
@@ -854,6 +860,7 @@ function supportsGitSnapshot(diffType: string): boolean {
     || effective === "merge-base"
     || effective === "last-commit"
     || effective.startsWith("commit:")
+    || parseCommitRangeDiffType(effective) !== null
   );
 }
 
@@ -877,6 +884,12 @@ async function materializeGitSnapshot(
   if (commit) {
     const to = await resolveCommit(runtime, cwd, commit);
     return { cwd, from: await firstParent(runtime, cwd, to), to, cleanup: () => {} };
+  }
+  const range = parseCommitRangeDiffType(diffType);
+  if (range) {
+    const oldest = await resolveCommit(runtime, cwd, range.oldest);
+    const to = await resolveCommit(runtime, cwd, range.newest);
+    return { cwd, from: await firstParent(runtime, cwd, oldest), to, cleanup: () => {} };
   }
   if (diffType === "last-commit") {
     const to = await resolveCommit(runtime, cwd, "HEAD");

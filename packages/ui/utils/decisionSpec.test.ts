@@ -106,25 +106,6 @@ describe('buildDecisionSpec state matrix', () => {
     expect(itemIds(gateNoCap)).toEqual(['note-with-feedback', 'discard-and-finish']);
   });
 
-  // M1 ruling fact-guard: in the agent-terminal delivered state the Done
-  // transport still posts the FULL payload, so the copy must never claim
-  // "no feedback" — while the primary label itself stays the frozen 'Done'.
-  it('feedbackDelivered keeps the Done primary but drops the "no feedback" claim', () => {
-    const base = {
-      app: 'annotate' as const, gate: false, count: 0,
-      hasFeedback: false, approvalNotesSupported: false,
-    };
-    const plain = buildDecisionSpec(base);
-    const delivered = buildDecisionSpec({ ...base, feedbackDelivered: true });
-
-    expect(delivered.primary.label).toBe('Done'); // frozen copy, maintainer-approved
-    expect(delivered.primary.title).not.toContain('no feedback');
-    // The two states must actually differ — a regression that ignores the
-    // flag would silently restore the lying tooltip.
-    expect(delivered.primary.title).not.toBe(plain.primary.title);
-    expect(delivered.items.map((item) => item.id)).toEqual(plain.items.map((item) => item.id));
-  });
-
   it('review, no feedback → Approve; phase-1 menu is Request changes only', () => {
     const phase1 = buildDecisionSpec({
       app: 'review', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: false,
@@ -213,7 +194,6 @@ describe('buildDecisionSpec invariants', () => {
             approvalNotesSupported: false,
             platform: { label: 'GitHub', mrLabel: 'PR', selfAuthored, requestChangesSupported },
           })))),
-      ...allInputs().map((input) => ({ ...input, feedbackDelivered: true })),
     ];
     for (const input of inputs) {
       const spec = buildDecisionSpec(input);
@@ -442,6 +422,30 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
       app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ agentName: 'Pi' }),
     });
     expect(itemIds(pi)).toEqual(['note-with-approval', 'request-changes']);
+  });
+
+  // "Decide in Claude Code instead": not an approval, so a plain last row
+  // (no green; the hand-over arrow, not a check); with comments it raises the close warning.
+  it('a host dialog: a plain last row that never approves, with the close warning when there is feedback', () => {
+    const empty = buildDecisionSpec({
+      app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ hostDialogApproval: true }),
+    });
+    expect(itemIds(empty)).toEqual(['note-with-approval', 'request-changes', 'decide-in-host']);
+    const row = empty.items[2];
+    expect(row).toMatchObject({ label: 'Decide in Claude Code instead', tone: 'primary', dividerBefore: true });
+    expect(row.icon).toBe('handover');
+    expect(row.confirm).toBeUndefined();
+    expect(empty.primary).toMatchObject({ label: 'Approve', tone: 'success' });
+
+    const feedback = buildDecisionSpec({
+      app: 'plan', gate: true, count: 2, hasFeedback: true, approvalNotesSupported: false, plan: plan({ hostDialogApproval: true }),
+    });
+    const last = feedback.items[feedback.items.length - 1];
+    expect(last.id).toBe('decide-in-host');
+    expect(last.confirm?.confirmText).toBe('Close Anyway');
+    expect(last.confirm?.message).toContain('2 annotations');
+
+    expect(itemIds(buildDecisionSpec({ app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan() }))).not.toContain('decide-in-host');
   });
 
   // OpenCode: the primary names the agent approval hands off to; a long name

@@ -87,7 +87,7 @@ const filed = store.sendMessage({ project_id: project.id, author: { kind: "agent
 
 const filedToo = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_vg", name: "Claude Code" }, subject: "Another screenshot", body: "The cart, attached.", attachments }).message;
 
-console.log(JSON.stringify({ url: server.url, threads, filed: { thread: filed.thread_id, attachment: filed.attachments?.[0]?.id ?? null }, filedToo: { thread: filedToo.thread_id, attachment: filedToo.attachments?.[0]?.id ?? null } }));
+console.log(JSON.stringify({ url: server.url, upstream: upstream.port, threads, filed: { thread: filed.thread_id, attachment: filed.attachments?.[0]?.id ?? null }, filedToo: { thread: filedToo.thread_id, attachment: filedToo.attachments?.[0]?.id ?? null } }));
 
 let buffer = "";
 process.stdin.setEncoding("utf8");

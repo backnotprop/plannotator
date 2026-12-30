@@ -71,7 +71,7 @@ afterEach(() => {
   document.documentElement.className = savedClass;
 });
 
-/** The list in the window's own wrapper, Quiet unfolded. */
+/** The list in the window's own wrapper. */
 function render(narrow: boolean, mode: 'light' | 'dark'): HTMLElement {
   document.documentElement.className = mode === 'light' ? 'light' : '';
   host = document.createElement('div');
@@ -85,11 +85,6 @@ function render(narrow: boolean, mode: 'light' | 'dark'): HTMLElement {
       </SidebarProvider>,
     );
   });
-  // Quiet starts closed; once opened it stays open for the page (listGroups.ts), so only a closed one is clicked.
-  const band = host.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band');
-  expect(band).not.toBeNull();
-  if (band!.getAttribute('aria-expanded') === 'false') act(() => band!.click());
-  expect(band!.getAttribute('aria-expanded')).toBe('true');
   return host;
 }
 

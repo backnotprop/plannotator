@@ -1,16 +1,16 @@
 /**
- * The thread's message rail shown or hidden (config.json `inboxThreadTicks`; hidden from the rail's right-click menu,
- * the thread's ⋯ menu or its one-time tip): the settings read carries `thread_ticks: { on }`, shown unless the key is
- * exactly false, read from the file on every request; POST /api/inbox/settings `{ thread_ticks: { on } }` writes it.
- * What regresses: a rail hidden for nobody's choice (a missing key read as hidden); a hide not reaching config.json
- * (so it came back on the next load), or taking a value that is not a boolean; the change not reaching every window.
+ * The thread's message rail shown or hidden (config.json `inboxThreadTicks`; shown from the thread's ⋯ menu, hidden
+ * from there or the rail's right-click menu): the settings read carries `thread_ticks: { on }`, off unless the key is
+ * exactly true, read from the file on every request; POST /api/inbox/settings `{ thread_ticks: { on } }` writes it.
+ * What regresses: a rail shown for nobody's choice (a missing key read as shown), or a person's saved choice lost; a
+ * change not reaching config.json (so it was undone on the next load), or taking a value that is not a boolean; the
+ * change not reaching every window.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { savedConfig } from "../../tests/helpers/saved-config";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -39,15 +39,15 @@ async function world(config: Record<string, unknown> | null) {
   return { base, read, save, saved, write: (next: Record<string, unknown>) => writeFileSync(file, JSON.stringify(next)) };
 }
 
-test("shown unless config.json says exactly false, and the read follows the file without a restart", async () => {
-  for (const config of [null, { inboxThreadTicks: true }, { inboxThreadTicks: "false" }]) {
+test("off unless config.json says exactly true (a person who never chose gets it off; a saved choice stays), and the read follows the file without a restart", async () => {
+  for (const config of [null, { inboxMarkReadWarning: false }, { inboxThreadTicks: false }, { inboxThreadTicks: "true" }]) {
     const { read } = await world(config);
-    expect((await read()).thread_ticks).toEqual({ on: true });
+    expect((await read()).thread_ticks).toEqual({ on: false });
   }
-  const { read, write } = await world({ inboxThreadTicks: false });
-  expect((await read()).thread_ticks).toEqual({ on: false });
-  write({ inboxThreadTicks: true });
+  const { read, write } = await world({ inboxThreadTicks: true });
   expect((await read()).thread_ticks).toEqual({ on: true });
+  write({ inboxThreadTicks: false });
+  expect((await read()).thread_ticks).toEqual({ on: false });
 });
 
 test("hide and show write config.json's key, answer with it, and refuse anything but a boolean", async () => {
@@ -64,23 +64,6 @@ test("hide and show write config.json's key, answer with it, and refuse anything
     expect((await save({ thread_ticks: bad })).status).toBe(422);
   }
   expect(saved()).toBe(true);
-});
-
-test("a hide before the rail's tip ever showed marks the tip for good (hiddenAt, kept once); a hide after it showed leaves its stamp alone", async () => {
-  const before = await world({ inboxMarkReadWarning: false });
-  // The tip's records are machine state (state.json beside config.json): read both, as loadConfig does.
-  const tip = () => savedConfig(process.env.PLANNOTATOR_DATA_DIR!).inboxReveals?.ticks_tip as Record<string, string> | undefined;
-  expect((await before.save({ thread_ticks: { on: false } })).status).toBe(200);
-  const first = tip();
-  expect(first).toEqual({ hiddenAt: expect.stringMatching(/^\d{4}-/) });
-  expect((await before.save({ thread_ticks: { on: true } })).status).toBe(200);
-  expect((await before.save({ thread_ticks: { on: false } })).status).toBe(200);
-  expect(tip()).toEqual(first);
-
-  const shown = { shownAt: "2026-11-02T09:00:00.000Z", key: "page-key-1" };
-  const after = await world({ inboxReveals: { ticks_tip: shown } });
-  expect((await after.save({ thread_ticks: { on: false } })).status).toBe(200);
-  expect(tip()).toEqual(shown);
 });
 
 test("a change reaches every window's stream as `event: capabilities` naming thread_ticks; another switch's frame leaves it out", async () => {
@@ -115,9 +98,9 @@ test("a change reaches every window's stream as `event: capabilities` naming thr
     }
   };
   await until(() => hello);
-  expect((await save({ thread_ticks: { on: false } })).status).toBe(200);
+  expect((await save({ thread_ticks: { on: true } })).status).toBe(200);
   await until(() => frames.length >= 1);
-  expect(frames[0]!.thread_ticks).toEqual({ on: false });
+  expect(frames[0]!.thread_ticks).toEqual({ on: true });
   // A change (the Checklist is on unless turned off), so the windows are told.
   expect((await save({ steps: { on: false } })).status).toBe(200);
   await until(() => frames.length >= 2);

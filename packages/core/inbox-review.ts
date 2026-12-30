@@ -14,6 +14,7 @@
  * Browser-safe, no dependencies outside core: the server and the window both read it.
  */
 
+import { isAgentAuthor, isPersonAuthor } from './inbox-author';
 import { checkShapeDrawnView, parseShapeCodeTarget, shapeHtmlDataCodes, SHAPE_LIMITS, type ShapeDrawnView } from './shape';
 
 /** One built-in review skill: its name in the "/" list, the list's description, and the instructions it sends. */
@@ -150,6 +151,8 @@ export const INBOX_OWN_MESSAGE_FEEDBACK_TITLE = 'Feedback on my messages';
 export const INBOX_ATTACHMENT_FEEDBACK_TITLE = 'Feedback on the attached files';
 /** The heading the window's Send opens the comments on a question's running prototypes with (`# …`). */
 export const INBOX_LIVE_SITE_FEEDBACK_TITLE = 'Feedback on your running app';
+/** The heading the window's Send opens the person's notes on web pages they marked in Desktop's browser panel with (`# …`). */
+export const INBOX_BROWSER_FEEDBACK_TITLE = 'Feedback on web pages';
 /** The heading a pull request review's Send opens its diff comments with (`# Feedback on pull request #12`; packages/inbox pulls/model.ts). */
 export const INBOX_PULL_FEEDBACK_TITLE_LINE = /^# Feedback on (?:pull|merge) request \S+$/;
 
@@ -175,7 +178,7 @@ export function inboxThreadHadReview(messages: readonly InboxReviewThreadMessage
   if (reviews.size === 0) return false;
   return messages.some(
     (message) =>
-      message.author.kind === 'person' &&
+      isPersonAuthor(message.author) &&
       (!!message.review_verdict || (message.review_comments_of ?? []).some((id) => reviews.has(id))),
   );
 }
@@ -229,6 +232,133 @@ export function inboxReviewVerdictWords(verdict: InboxReviewVerdict, title: stri
   return comments > 0
     ? `I reviewed ${name} and I am asking for changes: ${comments === 1 ? 'my comment is' : `my ${comments} comments are`} below.`
     : `I reviewed ${name} and I am asking for changes.`;
+}
+
+// ───────────────────────────── A file the agent asked to approve ─────────────────────────────
+//
+// send_message's `approval` names one file of its `attachments` (`InboxAttachment.needs_approval`). The person
+// answers it in the file's header with the review's own control: Approve, or Send Feedback once they commented. The
+// verdict is their reply (`attachment_verdict`), its words made here as a review's are.
+
+/** What a person's verdict on a file records (on the reply: `attachment_verdict`), shaped like `review_verdict`. */
+export interface InboxAttachmentVerdictRecord {
+  /** The file's attachment id (on the message the reply answers). */
+  attachment_id: string;
+  /** The sha256 of the bytes the person read and answered. */
+  sha256: string;
+  verdict: InboxReviewVerdict;
+  /** How many of the person's comments on the file rode the reply. */
+  comments: number;
+}
+
+/** The window's reply field for a verdict on a file (the Inbox checks the bytes, then records `attachment_verdict`). */
+export interface InboxAttachmentVerdictReply {
+  /** The person's verdict on a file the agent asked to approve (its header's Approve / Send Feedback): the bytes they read. */
+  attachment_verdict?: Pick<InboxAttachmentVerdictRecord, 'attachment_id' | 'sha256' | 'verdict'>;
+}
+
+/** A text file's view (`/view`) with the digest a verdict on the file names. */
+export interface InboxAttachmentViewDigest {
+  /** The digest of exactly these bytes (a verdict on the file names them). Absent from an older Inbox. */
+  content_sha256?: string;
+}
+
+/**
+ * The first words of the person's verdict on a file, before their note and their comments (which follow as a
+ * reply's file comments do). The agent reads this; the window shows it as the reply.
+ */
+export function inboxAttachmentVerdictWords(verdict: InboxReviewVerdict, name: string, comments: number): string {
+  const file = inboxReviewTitleLine(name);
+  if (verdict === 'approved') {
+    return comments > 0
+      ? `I approved ${file}, with ${comments === 1 ? 'a comment' : `${comments} comments`} below. Nothing in it blocks the change.`
+      : `I approved ${file}.`;
+  }
+  return comments > 0
+    ? `I reviewed ${file} and I am asking for changes: ${comments === 1 ? 'my comment is' : `my ${comments} comments are`} below.`
+    : `I reviewed ${file} and I am asking for changes.`;
+}
+
+/** The parts of a thread's message the approval rules read. */
+export interface InboxApprovalThreadMessage {
+  id: string;
+  author: { kind: string };
+  attachments?: readonly { id: string; path: string; name: string; needs_approval?: true }[] | null;
+  attachment_verdict?: InboxAttachmentVerdictRecord;
+  supersedes?: readonly string[];
+}
+
+/** One file an agent asked to approve, with the person's latest verdict on it and whether a newer version was sent since. */
+export interface InboxApprovalFact {
+  message_id: string;
+  attachment_id: string;
+  name: string;
+  path: string;
+  verdict: InboxAttachmentVerdictRecord | null;
+  /** The agent sent the same file again with `approval` in a later message: this one no longer waits. */
+  newer: boolean;
+  /** The later message that took the request back: its `supersedes` names this file's message whole. */
+  withdrawn_by: string | null;
+}
+
+/** Every file of the thread an agent asked to approve, in thread order (`messages` in thread order). */
+export function inboxApprovalFacts(messages: readonly InboxApprovalThreadMessage[]): InboxApprovalFact[] {
+  const out: InboxApprovalFact[] = [];
+  messages.forEach((message, index) => {
+    if (!isAgentAuthor(message.author)) return;
+    for (const file of message.attachments ?? []) {
+      if (file.needs_approval !== true) continue;
+      const later = messages.slice(index + 1);
+      const verdicts = later.filter((m) => isPersonAuthor(m.author) && m.attachment_verdict?.attachment_id === file.id);
+      out.push({
+        message_id: message.id,
+        attachment_id: file.id,
+        name: file.name,
+        path: file.path,
+        verdict: verdicts.at(-1)?.attachment_verdict ?? null,
+        newer: later.some((m) => m.author.kind === 'agent' && (m.attachments ?? []).some((a) => a.needs_approval === true && a.path === file.path)),
+        withdrawn_by: later.find((m) => isAgentAuthor(m.author) && m.supersedes?.includes(message.id))?.id ?? null,
+      });
+    }
+  });
+  return out;
+}
+
+/** A file waits on the person: no verdict on it, no newer version sent, and not taken back. */
+export function inboxApprovalWaits(fact: InboxApprovalFact): boolean {
+  return fact.verdict === null && !fact.newer && fact.withdrawn_by === null;
+}
+
+/**
+ * Where a file stands for the window (its tile and header). `currentSha`: the file's bytes now (null: unknown), so an
+ * approved file that changed since reads "Approved an earlier version". A verdict of changes, or a version a newer one
+ * replaced before any yes: nothing (the tile reads as any file's).
+ */
+export function inboxAttachmentApprovalOf(fact: InboxApprovalFact, currentSha: string | null): 'waiting' | 'approved' | 'approved_earlier' | undefined {
+  if (inboxApprovalWaits(fact)) return 'waiting';
+  if (fact.verdict?.verdict !== 'approved') return undefined;
+  return fact.newer || (currentSha !== null && currentSha !== fact.verdict.sha256) ? 'approved_earlier' : 'approved';
+}
+
+/**
+ * What the person reads when their verdict answers bytes that are no longer the file's: it changed since they opened
+ * it, or the agent sent a newer version meanwhile (WORDS iii; the refusal is `attachment_version_changed`, 409).
+ */
+export const INBOX_APPROVAL_CHANGED_TEXT = 'The file changed since you opened it. Read this version, then approve.';
+
+/** The send result's line when the agent sends a newer version of a file the person approved before. */
+export function inboxApprovalEarlierSendLine(name: string): string {
+  return `The person approved an earlier version of ${name}; this one waits for their yes.`;
+}
+
+/** The send result's line when the message took back what its `supersedes` named (`withdrawn_by`). */
+export function inboxApprovalWithdrawnLine(name: string): string {
+  return `${name} no longer waits for approval.`;
+}
+
+/** read_thread's line for a file that waits for approval, or one whose approval is out of date. */
+export function inboxApprovalReadLine(name: string, state: 'waiting' | 'approved_earlier', messageId: string): string {
+  return state === 'waiting' ? `${name} waits for approval (${messageId})` : `${name}: approved an earlier version`;
 }
 
 // ───────────────────────────── An older Inbox's Show me, as stored ─────────────────────────────

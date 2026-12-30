@@ -1,11 +1,9 @@
 /**
  * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * With two or more machines To opens on one machine at a time: its running agents ("Running", four, then "N more
- * running"), then what can start there ("Start new", one row per agent kind in its default project). Typing looks
- * across every machine. With one machine there is no switch, and with nothing to start (the Board's New card) the
- * list is the running sessions alone, as it always was.
+ * To opens on one machine at a time. Agents and its count leave coordinator workers for search.
+ * Typing searches all machines. The Board's New card still lists every session.
  */
-import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
+import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { defaultStartProject, filterGroups, pickerRows, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
 
@@ -30,19 +28,24 @@ export interface ToMachine {
   launch: { agents: InboxComposeLaunch['agents']; projects: readonly MachineLaunchProject[] } | null;
   /** Why nothing starts there, in the folder menu's words ("Starting agents is off on Atlas"). */
   notice: string | null;
+  /** The project to start in there (a Board card's), when it is not the one this window looks at. */
+  current?: { id: string | null; root: string | null } | null;
 }
 
 export type ToItem =
   | { type: 'cap'; key: string; words: string }
   | { type: 'head'; key: string; machine: ToMachine }
   | { type: 'session'; key: string; row: PickerRow; machine: ToMachine }
-  | { type: 'more'; key: string; machine: ToMachine; count: number }
-  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine }
+  /** `another`: one of its kind is picked already (`withPickedStarts`). */
+  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; another?: true }
   | { type: 'missing'; key: string; agent: string; name: string; machine: ToMachine }
   | { type: 'notice'; key: string; words: string };
 
-/** The items ↓ ↑ and Enter walk: a running agent that can take a message now, a start row, "N more running". */
-export const pickable = (item: ToItem): boolean => (item.type === 'session' && !item.machine.asleep) || item.type === 'start' || item.type === 'more';
+/** A machine whose running agents can be picked now (an asleep one's are shown, never picked). */
+export const agentsPickable = (machine: ToMachine): boolean => !machine.asleep;
+
+/** The items ↓ ↑ and Enter walk: a running agent that can take a message now, a start row. */
+export const pickable = (item: ToItem): boolean => (item.type === 'session' && agentsPickable(item.machine)) || item.type === 'start';
 
 /** Whether a row is the one To names: a session by its id; a start row by its key, or (browsing) by its machine and agent, whatever folder To moved it to. */
 export function toItemOn(item: ToItem, selected: string | null, typing: boolean): boolean {
@@ -52,16 +55,35 @@ export function toItemOn(item: ToItem, selected: string | null, typing: boolean)
   return item.key === selected || (!typing && selected.startsWith(`start:${item.machine.key}:${item.start.agent}:`));
 }
 
-/** Running agents a machine shows before "N more running". */
-export const RUNNING_SHOWN = 4;
+const listed = (session: InboxComposeSession) => !session.coordinator_started;
 
-export const liveCount = (m: ToMachine): number => m.groups.reduce((n, g) => n + g.sessions.length, 0);
+export function liveCount(m: ToMachine): number {
+  let count = 0;
+  for (const group of m.groups) for (const session of group.sessions) if (listed(session)) count++;
+  return count;
+}
 
 /** A start row's key: the machine, the agent and the project, so a search's rows for two projects stay apart. */
 export const toStartKey = (machine: string | null, agent: string, project: string): string => `start:${machine ?? HERE}:${agent}:${project}`;
 
 /** "Atlas asleep since 9:10 AM" and the "N more" list's "asleep since 9:10 AM". */
 export const asleepSince = (m: Pick<ToMachine, 'since'>): string => (m.since ? `asleep since ${whenTime(m.since)}` : 'asleep');
+
+/** New thread's other new agents (swarm/useSwarmPicks.tsx): which one of its kind a start is, on its row's key. */
+export const nthStartKey = (key: string, nth: number): string => (nth > 1 ? `${key}#${nth}` : key);
+
+/** Add an agent's list: a start row for each new agent picked already, and one more of its kind to pick. */
+export function withPickedStarts(items: readonly ToItem[], picked: ReadonlySet<string>): ToItem[] {
+  return items.flatMap((item) => {
+    if (item.type !== 'start') return [item];
+    const out: ToItem[] = [item];
+    for (let n = 1; picked.has(nthStartKey(item.key, n)); n++) {
+      const key = nthStartKey(item.key, n + 1);
+      out.push({ ...item, key, ...(picked.has(key) ? {} : { another: true as const }) });
+    }
+    return out;
+  });
+}
 
 /** What the "N more" list says under a machine's name. */
 export function machineSub(m: ToMachine): string {
@@ -82,6 +104,8 @@ export function openingMachine(machines: readonly ToMachine[], pickedOn: string 
   return machines.find((m) => m.key === pickedOn)?.key ?? machines[0]?.key ?? HERE;
 }
 
+const startsIn = (m: ToMachine, current: ToMachine['current']) => (m.current !== undefined ? m.current : m.self ? current : null) ?? null;
+
 const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 function startRow(m: ToMachine, agent: { agent: string; name: string }, project: MachineLaunchProject): ToItem {
@@ -93,7 +117,7 @@ function startRows(m: ToMachine, kinds: readonly { agent: string; name: string }
   const launch = m.launch;
   if (!launch || launch.agents.length === 0) return [];
   // A linked machine's projects are its own: the project this window looks at is never one of them.
-  const project = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const project = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   if (!project) return [];
   return kinds.map((k) =>
     launch.agents.some((a) => a.agent === k.agent) ? startRow(m, k, project) : { type: 'missing' as const, key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m },
@@ -112,7 +136,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
     return typed.every((w) => hay.includes(w));
   };
   const machineWords = many ? m.name : '';
-  const fallback = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const fallback = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   const out: ToItem[] = [];
   for (const k of kinds) {
     if (!launch.agents.some((a) => a.agent === k.agent)) {
@@ -131,7 +155,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
 /** Whether a machine has a "Start new" part: something starts there, or a line says why nothing does. */
 const startsThere = (m: ToMachine) => (!!m.launch && m.launch.agents.length > 0) || !!m.notice;
 
-/** The list comes in parts ("Running", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
+/** The list comes in parts ("Agents", "Start new"): there is a switch, or something to start. Otherwise the plain list of sessions. */
 export const inParts = (machines: readonly ToMachine[]): boolean => machines.length > 1 || machines.some(startsThere);
 
 /**
@@ -142,11 +166,10 @@ export function toItems(input: {
   machines: readonly ToMachine[];
   chosen: string;
   query: string;
-  /** Machines whose "N more running" was pressed. */
-  expanded: ReadonlySet<string>;
+  includeWorkers?: boolean;
   current: { id: string | null; root: string | null } | null;
 }): ToItem[] {
-  const { machines, query, expanded, current } = input;
+  const { machines, query, current } = input;
   const many = machines.length > 1;
   const parts = inParts(machines);
   const kinds = toKinds(machines);
@@ -160,7 +183,7 @@ export function toItems(input: {
       if (rows.length === 0 && starts.length === 0) continue;
       if (many) out.push({ type: 'head', key: `head:${m.key}`, machine: m });
       if (rows.length) {
-        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
+        if (parts) out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
         for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
       }
       if (starts.length) {
@@ -172,17 +195,16 @@ export function toItems(input: {
   }
   const m = machines.find((x) => x.key === input.chosen) ?? machines[0];
   if (!m) return [];
-  const rows = pickerRows(m.groups);
+  const groups = input.includeWorkers ? m.groups : m.groups.map((g) => ({ ...g, sessions: g.sessions.filter(listed) }));
+  const rows = pickerRows(groups);
   // Sessions only, one machine (the Board's New card, or starting agents off): the plain list, as it always was.
   if (!parts) return rows.map((row) => ({ type: 'session' as const, key: row.target.session, row, machine: m }));
   const out: ToItem[] = [];
   if (m.asleep) out.push({ type: 'cap', key: `cap:asleep:${m.key}`, words: `${m.name} ${asleepSince(m)}` });
   else if (rows.length === 0) out.push({ type: 'cap', key: `cap:none:${m.key}`, words: 'Nothing running' });
   if (rows.length) {
-    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
-    const open = expanded.has(m.key);
-    for (const row of open ? rows : rows.slice(0, RUNNING_SHOWN)) out.push({ type: 'session', key: row.target.session, row, machine: m });
-    if (!open && rows.length > RUNNING_SHOWN) out.push({ type: 'more', key: `more:${m.key}`, machine: m, count: rows.length - RUNNING_SHOWN });
+    out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Agents' });
+    for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
   }
   if (startsThere(m)) {
     out.push({ type: 'cap', key: `cap:start:${m.key}`, words: 'Start new' });

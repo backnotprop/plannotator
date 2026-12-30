@@ -139,7 +139,7 @@ describe("an agent answering from another folder keeps its project", () => {
 });
 
 describe("the writer's repository rides on the window's reads", () => {
-  test("the first read after a restart already carries the writer's repo, on the thread and its decision; an agent's read never does", async () => {
+  test("after a restart the reads carry the writer's repo once it is found, on the thread and its decision; an agent's read never does", async () => {
     const envBefore = { data: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
     try {
       const first = await setup();
@@ -164,7 +164,11 @@ describe("the writer's repository rides on the window's reads", () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
       clients.push(client);
 
-      const read = await thread(server, started.thread_id);
+      let read = await thread(server, started.thread_id);
+      for (let i = 0; i < 100 && read.repos_pending; i++) {
+        await Bun.sleep(30);
+        read = await thread(server, started.thread_id);
+      }
       expect(read.messages.find((m) => m.id === fromThere.message_id)?.from_project?.repo).toEqual(writerRepo);
       expect(read.messages.find((m) => m.id === started.message_id)?.from_project).toBeUndefined();
 

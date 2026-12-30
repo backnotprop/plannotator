@@ -1,7 +1,7 @@
 import { generateId } from '@plannotator/ui/utils/generateId';
 import type { DecisionActionId, DecisionMenuItem, DecisionPrimary } from '@plannotator/ui/utils/decisionSpec';
-import type { CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
-import type { PRReviewAction } from '@plannotator/shared/pr-types';
+import type { CodeAnnotation, GuideProseAnchor, ImageAttachment } from '@plannotator/ui/types';
+import { readPRNoteLists, type PRNoteLists, type PRReviewAction } from '@plannotator/shared/pr-types';
 import type { CompactReviewAction } from './components/ReviewHeaderMenu';
 
 /**
@@ -118,6 +118,8 @@ export interface ReviewApprovalBodyInput {
   /** The same export Send Feedback posts — what the agent reads as guidance. */
   feedbackMarkdown: string;
   annotations: CodeAnnotation[];
+  /** PR description and PR comment notes: ride with `annotations`. */
+  prNotes?: PRNoteLists;
 }
 
 /**
@@ -137,7 +139,7 @@ export function buildReviewApprovalBody(input: ReviewApprovalBodyInput): {
   approved: true;
   feedback: string;
   annotations: unknown[];
-} {
+} & PRNoteLists {
   const note = input.note?.trim() ?? '';
   if (input.withAnnotations) {
     return {
@@ -149,6 +151,7 @@ export function buildReviewApprovalBody(input: ReviewApprovalBodyInput): {
       // composer, so note is normally empty here.
       feedback: note ? `${note}\n\n${input.feedbackMarkdown}` : input.feedbackMarkdown,
       annotations: input.annotations,
+      ...readPRNoteLists(input.prNotes ?? {}),
     };
   }
   return {
@@ -177,6 +180,7 @@ export function compactRowIdForReviewDecisionItem(
     case 'approve-with-notes':
       return 'approve';
     case 'discard-and-finish':
+    case 'decide-in-host': // plan review only; a review spec never has it
       return 'discard-finish';
   }
 }
@@ -216,15 +220,15 @@ export function compactPrimaryIdForReviewDecision(
  * same millisecond would collide and the deferred-submit effect keys on the
  * id (spec §9).
  *
- * Returns null for a whitespace-only note: the composers never commit an
- * empty comment.
+ * Returns null for a comment with neither words nor pictures: the composers
+ * never commit an empty comment.
  *
  * `prose`: a comment on words of the guide's prose (`CodeAnnotation.guideProse`),
  * keeping the id the text highlighter gave its mark.
  */
-export function createGeneralReviewComment(text: string, author?: string, prose?: GuideProseComment): CodeAnnotation | null {
+export function createGeneralReviewComment(text: string, author?: string, prose?: GuideProseComment, images?: ImageAttachment[]): CodeAnnotation | null {
   const trimmed = text.trim();
-  if (!trimmed) return null;
+  if (!trimmed && !images?.length) return null;
   return {
     id: prose?.id ?? generateId('review-note'),
     type: 'comment',
@@ -234,6 +238,7 @@ export function createGeneralReviewComment(text: string, author?: string, prose?
     lineEnd: 0,
     side: 'new',
     text: trimmed,
+    ...(images?.length ? { images } : {}),
     createdAt: Date.now(),
     ...(author ? { author } : {}),
     ...(prose ? { guideProse: prose.guideProse } : {}),

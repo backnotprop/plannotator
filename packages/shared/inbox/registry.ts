@@ -17,7 +17,8 @@
  *    request but does not answer in time; callers wait, never start a second
  *    writer on the store. Out of reach (`inboxOutOfReach`): stopped with a
  *    live pid, read by a process that cannot reach loopback (an agent's
- *    sandbox); callers refuse to start one.
+ *    sandbox), or a record it may not read (`inboxUnreachable`); callers
+ *    refuse to start one.
  *
  * The Inbox never registers in `sessions/`, so it never holds auto-update back
  * (auto-update skips while another live pid is registered there).
@@ -48,6 +49,12 @@ export interface InboxRegistryEntry {
   token: string;
   serverSession: string;
   startedAt: string;
+  /**
+   * The port this Inbox wanted (additive, #4148): the person's `inboxPort` / PLANNOTATOR_INBOX_PORT, else the one the
+   * runs before kept. It differs from `port` only for a run that found it busy; the next start tries it first again,
+   * so one busy start never makes the stand-in port the lasting one.
+   */
+  home_port?: number;
   /**
    * "Reach from my tailnet" is on (adr/implementation/inbox-mobile.md,
    * section 1): the tailnet HTTPS port and the door-only listener's loopback
@@ -150,6 +157,12 @@ function isEntry(value: unknown): value is InboxRegistryEntry {
     typeof v.serverSession === "string" &&
     typeof v.startedAt === "string"
   );
+}
+
+/** The line a start prints when this run is not on the port it wanted, else null. */
+export function inboxPortMovedLine(entry: Pick<InboxRegistryEntry, "port" | "home_port">): string | null {
+  if (!entry.home_port || entry.home_port === entry.port) return null;
+  return `The Inbox could not take its port ${entry.home_port} (in use), so it runs on ${entry.port} this time; it tries ${entry.home_port} again at its next start.`;
 }
 
 /** The registry entry, or null when there is none or it does not parse. */
@@ -387,12 +400,31 @@ function defaultLoopback(): Promise<boolean> {
   return loopbackReachable();
 }
 
-/** A start or restart refused because the running Inbox is out of this process's reach (`inboxOutOfReach`). */
+/** Refused because the Inbox is out of this process's reach (`inboxUnreachable`). */
 export class InboxUnreachableError extends Error {
-  constructor(readonly detail: string) {
-    super(`Could not reach the running Inbox: ${detail}`);
+  constructor(readonly detail: string, what = "the running Inbox") {
+    super(`Could not reach ${what}: ${detail} (if you are in a sandbox, it blocks this: run this command outside the sandbox)`);
     this.name = "InboxUnreachableError";
   }
+}
+
+/** The error when `path` is there but this process may not read it (an agent's sandbox, file modes), else null. */
+export function readBlocked(path: string): InboxUnreachableError | null {
+  try {
+    readFileSync(path);
+    return null;
+  } catch (error) {
+    const code = errnoOf(error);
+    return code === "EPERM" || code === "EACCES" ? new InboxUnreachableError((error as Error).message, "the Inbox") : null;
+  }
+}
+
+/** Why the Inbox `status` was read for is out of this process's reach: its record may not be read, or `inboxOutOfReach`. Null when it is not. */
+export async function inboxUnreachable(dataDir: string, status: InboxStatus): Promise<InboxUnreachableError | null> {
+  if (status.state === "missing") return readBlocked(inboxRegistryPath(dataDir));
+  if (status.state !== "stopped" || status.reason !== "no_answer") return null;
+  const detail = await inboxOutOfReach(status.entry);
+  return detail === null ? null : new InboxUnreachableError(detail);
 }
 
 /** What a command says when the Inbox it needs could not be had (its `ensureRunning` threw). */
@@ -472,6 +504,11 @@ export function inboxStartLockStale(dataDir: string): boolean {
   if (Date.now() - statSync(lock).mtimeMs > INBOX_START_LOCK_STALE_MS) return true;
   const pids = startLockHolders(dataDir);
   return pids !== null && pids.length > 0 && !pids.some(isPidAlive);
+}
+
+/** Whether `pid` is still named in the start lock (another start that took a stale lock writes its own). */
+export function holdsInboxStartLock(dataDir: string, pid: number = process.pid): boolean {
+  return (startLockHolders(dataDir) ?? []).includes(pid);
 }
 
 function startLockHolders(dataDir: string): number[] | null {

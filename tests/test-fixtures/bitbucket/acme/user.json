@@ -1,0 +1,24 @@
+{
+  "display_name": "Charlie Dunn",
+  "links": {
+    "self": {
+      "href": "https://api.bitbucket.org/2.0/users/%7B00000000-0000-4000-8000-00000000c0c0%7D"
+    },
+    "avatar": {
+      "href": "https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000c0c0/128"
+    },
+    "html": {
+      "href": "https://bitbucket.org/%7B00000000-0000-4000-8000-00000000c0c0%7D/"
+    }
+  },
+  "created_on": "2026-09-14T22:01:00.570758+00:00",
+  "type": "user",
+  "uuid": "{00000000-0000-4000-8000-00000000c0c0}",
+  "has_2fa_enabled": null,
+  "username": "charlie-dunn",
+  "is_staff": false,
+  "account_id": "557058:00000000-0000-4000-8000-00000000c0c0",
+  "nickname": "charlie-d",
+  "account_status": "active",
+  "location": null
+}

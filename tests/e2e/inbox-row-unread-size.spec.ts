@@ -7,10 +7,10 @@
  * through `plannotator inbox mcp` (scripts/inbox-sim.ts). Nothing is mocked.
  *
  *  - Beside an open thread (1440): an unread row's name is 15 px, weight 600;
- *    a read row's is 13.5 px, weight 400. Mark read from the row's menu drops
+ *    a read row's is 14 px, weight 400. Mark read from the row's menu drops
  *    the row to the read size.
  *  - A 390 px phone: unread 16 px, weight 600; read 14 px, weight 400.
- *  - The wide one-line view (1440, no thread open) keeps its 14.5 px name.
+ *  - The wide one-line view (1440, no thread open) keeps its 14 px name.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-row-unread-size.spec.ts`.
@@ -98,28 +98,25 @@ async function look(page: Page, rowClass: string, titleClass: string, id: string
   );
 }
 
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
-
 const UNREAD_BESIDE: Omit<Look, 'spacing'> = { unread: true, size: 15, weight: 600 };
-const READ_BESIDE: Omit<Look, 'spacing'> = { unread: false, size: 13.5, weight: 400 };
+const READ_BESIDE: Omit<Look, 'spacing'> = { unread: false, size: 14, weight: 400 };
 
-test('beside an open thread: an unread name is 15 px 600, a read one 13.5 px 400, and Mark read drops a row to the read size', async ({ browser }: { browser: Browser }) => {
+test('beside an open thread: an unread name is 15 px 600, a read one 14 px 400, and Mark read drops a row to the read size', async ({ browser }: { browser: Browser }) => {
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
-    await page.goto(`${url}#thread=${threads.opened}`);
+    await page.goto(url);
+    // Opened by a click: a thread that opens with the page stays unread until the person acts in it or 15 s pass.
+    await page.locator(`.ib-lbody [data-thread-id="${threads.opened}"]`).click();
+    await expect(page.locator(`.ib-nrow[data-thread-id="${threads.opened}"]`)).not.toHaveClass(/\bib-u\b/);
+    await page.mouse.move(1000, 450);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.calendar}"]`)).toBeVisible();
-    await openQuiet(page);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.matcher}"]`)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     for (const id of [threads.calendar, threads.intercompany, threads.vendor, threads.accrual]) {
       const l = await look(page, 'ib-nrow', 'ib-title', id);
       expect(l, `unread ${id}`).toMatchObject(UNREAD_BESIDE);
-      expect(l.spacing, `unread ${id}: tracking`).toBeCloseTo(-0.006 * 15, 3);
+      expect(l.spacing, `unread ${id}: tracking`).toBe(0);
     }
     for (const id of [threads.matcher, threads.fx, threads.opened]) {
       const l = await look(page, 'ib-nrow', 'ib-title', id);
@@ -150,7 +147,6 @@ test('a 390 px phone: an unread name is 16 px 600, a read one 14 px 400', async 
     const page = await context.newPage();
     await page.goto(url);
     await expect(page.locator(`.ib-mrow[data-thread-id="${threads.calendar}"]`)).toBeVisible();
-    await openQuiet(page);
     await expect(page.locator(`.ib-mrow[data-thread-id="${threads.matcher}"]`)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     for (const id of [threads.calendar, threads.intercompany, threads.accrual]) {
@@ -169,15 +165,14 @@ test('a 390 px phone: an unread name is 16 px 600, a read one 14 px 400', async 
   }
 });
 
-test('the wide one-line view keeps its 14.5 px name, unread or read', async ({ browser }: { browser: Browser }) => {
+test('the wide one-line view keeps its 14 px name, unread or read', async ({ browser }: { browser: Browser }) => {
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
     await page.goto(url);
     await expect(page.locator(`.ib-row[data-thread-id="${threads.calendar}"]`)).toBeVisible();
-    await openQuiet(page);
-    expect(await look(page, 'ib-row', 'ib-title', threads.calendar)).toMatchObject({ unread: true, size: 14.5, weight: 600 });
-    expect(await look(page, 'ib-row', 'ib-title', threads.matcher)).toMatchObject({ unread: false, size: 14.5, weight: 400 });
+    expect(await look(page, 'ib-row', 'ib-title', threads.calendar)).toMatchObject({ unread: true, size: 14, weight: 600 });
+    expect(await look(page, 'ib-row', 'ib-title', threads.matcher)).toMatchObject({ unread: false, size: 14, weight: 400 });
   } finally {
     await context.close();
   }

@@ -17,9 +17,10 @@
  *                              been delivered" for one that had left.
  *   7  Atomic file             append-only lines; `compact` writes a temp file
  *                              then renames it. Never a rewrite in place.
- *  10  Left is never "not sent" `left` is written before the request goes;
- *                              only an entry that never left reads "not
- *                              delivered".
+ *  10  Left is never "not sent" `left` is written before the request goes,
+ *                              and taken back only when the machine was not
+ *                              reached (`OutboxNotSent`); only an entry that
+ *                              never left reads "not delivered".
  *  11  Late words refused      `replyIsStale`, run by the owning machine's
  *                              reply route on `seen_through_seq`.
  *  12  "Sending…" until known  states `queued` and `sending` until the owner
@@ -52,6 +53,7 @@
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -129,6 +131,8 @@ export interface OutboxEntry {
    * it left) takes this one with it, `cancelled`, never sent.
    */
   follows?: string;
+  /** An unlink dropped this write of this Inbox's own: its maker may send it again once linked again. Absent from what an older version dropped. */
+  unlinked?: true;
   /**
    * This Inbox's own write that is only worth sending until then (a Combine's archive there: its day): past it, it is
    * never sent again, even one that left once, and ends `cancelled` (`cancel` then takes it back too, unless a request
@@ -136,12 +140,14 @@ export interface OutboxEntry {
    */
   send_by?: string;
   /**
-   * A held reply's held picks and marks (their keys): the ones on the decisions it names, waiting for that machine when
+   * A held reply's held picks, marks and comments (their keys): the ones on the decisions, and the comments, it names, waiting for that machine when
    * the reply was held (`reliedOn`). Its revisions and staged marks are the ones they make there, so one that surely
    * never applied there takes the reply with it, `refused` with that one's answer, never sent: else the reply could land
    * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
    */
   after?: string[];
+  /** A mark on threads there: each one's newest message time this Inbox knew at the press, sent on as `newest_at` (inbox-held-marks.ts). */
+  row_at?: Record<string, string>;
   /**
    * This Inbox's own write the person is told about when it does not land (an agent's answer in another computer's
    * thread, held while that computer was away; inbox-mcp-far-reply.ts): its refusal is a notice, as a window's write's.
@@ -162,6 +168,12 @@ export interface OutboxEntry {
   files_try?: number;
   /** Its files went again once already, after that machine forgot their ids. */
   files_again?: true;
+  /** An agent's answer: the key the agent sends it again with, its words as it wrote them (a hash), and the pictures they show that were files here. Kept here only. */
+  asked?: { key: string; body: string; pictures?: string[] };
+  /** Its agent heard that it did not land, as the answer of its call. */
+  told?: true;
+  /** How many times it was sent again after it was given up: each goes under a new request key, as that machine keeps its refusal under the old one. */
+  again?: number;
 }
 
 /** Whether a settled entry may have been applied there: delivered (and not skipped there by its guard), given up after 5xx, or taken back after it left. */
@@ -170,7 +182,15 @@ export function outboxMayHaveApplied(entry: OutboxEntry): boolean {
   return entry.state === "parked" || ((entry.state === "dropped" || entry.state === "cancelled") && entry.left);
 }
 
+/** Whether it ended without a sign that it landed: only its maker sends it again. */
+export const outboxGivenUp = (entry: OutboxEntry): boolean => entry.state === "refused" || entry.state === "parked" || entry.state === "dropped";
+
+/** The keys of the older replies a far wake takes with it (inbox-far-take-back.ts). */
+const carriedKeys = (entry: OutboxEntry): string[] => (Array.isArray(entry.body.earlier) ? entry.body.earlier.map((one: { key: string }) => one.key) : []);
+
 /** What one try got back: the owner's status and JSON body, or `null` when the machine could not be reached. */
+/** Thrown by a drain's `send`: the machine was not reached, so nothing of the write left. */
+export class OutboxNotSent extends Error {}
 export type OutboxAnswer = { status: number; body: unknown } | null;
 
 /** A held answer still sending its files (inbox-outbox-file-lane.ts): the write queue passes it by until they are all there. */
@@ -189,16 +209,22 @@ function decisionsNamed(messageId: string, list: unknown): string[] {
 }
 
 /**
- * The held picks and marks a reply relies on: those waiting for its machine on a decision it names. A pick names its
- * questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`).
+ * The held picks, marks and comments a reply relies on: those waiting for its machine on a decision or a comment it
+ * names. A pick names its questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`), a
+ * comment's save its id (`annotations`, `messages/<id>/annotations`).
  */
 export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: Record<string, unknown>): string[] {
   const reply = /^messages\/([^/]+)\/reply$/.exec(route);
   if (!reply) return [];
   const answers = new Set([...decisionsNamed(reply[1]!, body.questions), ...decisionsNamed(reply[1]!, body.skip)]);
   const actions = new Set(decisionsNamed(reply[1]!, body.actions));
-  if (answers.size === 0 && actions.size === 0) return [];
+  const comments = new Set(Array.isArray(body.annotation_ids) ? body.annotation_ids : []);
+  if (answers.size === 0 && actions.size === 0 && comments.size === 0) return [];
   return waiting.flatMap((entry) => {
+    if (/(^|\/)annotations$/.test(entry.route)) {
+      const saved = (entry.body.annotation ?? entry.body.diagram_annotation) as { id?: unknown } | undefined;
+      return comments.has(saved?.id) ? [entry.key] : [];
+    }
     const pick = /^messages\/([^/]+)\/picks$/.exec(entry.route);
     if (pick) return decisionsNamed(pick[1]!, entry.body.questions).some((id) => answers.has(id)) ? [entry.key] : [];
     const mark = /^messages\/([^/]+)\/actions\/([^/]+)$/.exec(entry.route);
@@ -299,6 +325,10 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
+/** What the window says by itself while the person only looks (Review's seen): an `auto` write, so nobody is told it waits, or that an older computer refused it. */
+const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
+  /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
+
 export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
@@ -313,6 +343,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pin": "set",
   "POST pins": "set",
   "POST threads/:id/priority": "set",
+  // Done, Not done and their Undo, each named by its press.
+  "POST threads/:id/done": "set",
+  "POST threads/:id/agent-done": "set",
   // An agent's face or given name lives on the agent's own machine (approval "inbox-linked-marks"), keyed by its id.
   "POST agent-faces": "set",
   // A thread's tag lives on the thread's own machine, named by the tag's name, and a tag's rename, delete and
@@ -326,6 +359,13 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // A Board card lives on its project's machine (mark `cards`): a move, an edit, a link or a tag puts a state there,
   // and a link already on the card is kept once. The look never moves back; a drop seen stays seen.
   "POST cards/(crd_[^/]+)": "set",
+  // A New card for an agent there: made while that machine is online or not at all. One held would land later in its
+  // Backlog, with the message it was made for never sent.
+  "POST cards": "now",
+  // The card is already on another machine: it leaves here now, or the person is told; a held one could drop an edit unseen.
+  "POST cards/(crd_[^/]+)/moved": "now",
+  // The Board's bulk move (select mode): every card named to its column on that machine, every one or none.
+  "POST cards/move": "set",
   "POST cards/seen": "set",
   "POST cards/dropped/seen": "set",
   // A linked machine's PR (mark `pulls`): closed, reopened or merged by the gh / glab of the machine that lists it.
@@ -348,6 +388,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pulls": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
+  // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
+  // names its keys, so a copy empties what it named and nothing trashed after.
+  "POST artifact-marks": "set",
+  "POST trash/empty": "set",
   // A thread's canvas lives on the thread's machine (mark `canvas`). A save names only what the person changed
   // (`partial`), each element under its version, and the higher version wins there: a copy puts the same state again.
   // An Undo names the revision it takes back; a second one is answered `already` and changes nothing. A window holds
@@ -361,9 +405,17 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/picks": "set",
   "POST messages/:id/reopen": "set",
   "POST messages/:id/reply": "append",
+  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): the row on the thread's machine.
+  "POST messages/:id/action": "append",
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
+  // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
+  "POST messages/:id/look": "set",
+  // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
+  "POST messages/:id/look-seen": "set",
+  "POST messages/:id/approval": "set",
+  "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
@@ -374,6 +426,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
+  "POST cloud-moves/:id/move": "now",
+  "POST cloud-moves/:id/move-cancel": "now",
+  "POST cloud-moves/:id/bring-back": "now",
   // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
   "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
@@ -381,6 +437,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // press in a window there, or not at all (inbox-run-routes.ts).
   "POST messages/:id/run": "now",
   "POST messages/:id/secret": "now",
+  // "Don't ask again" (mark `rules`): the person's rules change on the thread's machine now, while they look at it, or
+  // not at all; a second copy is refused there (one rule per card).
+  "POST messages/:id/questions/:id/dont-ask": "now",
   "POST threads/:id/delete": "set",
   // A reply draft of the machine's thread (mark `reply-drafts`): draft text, so never in this outbox or the door's log.
   "POST threads/:id/draft": "draft",
@@ -398,6 +457,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST projects/:id/read": "set",
   "POST projects/:id/unread": "set",
   "POST projects/:id/resolve": "set",
+  // A linked machine's project (mark `project-writes`): Rename… and Reset name, Combine and its Undo, its picture or
+  // icon, on the machine whose project it is. Each says a state there; a second copy changes nothing. A picture past
+  // the outbox's bound goes now, while that machine is online, or not at all. Delete goes now from a press, or not at
+  // all: held, it would also delete the threads written there after the press.
+  "POST projects/:id/name": "set",
+  "POST projects/:id/combine": "set",
+  "POST projects/:id/picture": "set",
+  "POST projects/:id/delete": "now",
   "POST uploads/reuse": "local",
   "POST uploads": "file",
   "POST markups": "file",
@@ -416,15 +483,36 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/retry": "set",
   "POST launch/:id/trust": "set",
   "POST launch/:id/delete": "set",
+  // Opens Terminal there at the press; held for later it would open when nobody asked.
+  "POST launch/:id/open": "now",
+  // Full permissions from a linked computer's coordinator card: held for days it would change how agents start with nobody looking.
+  "POST launch/settings": "now",
+  // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
+  "POST threads/:id/subagents/stop": "now",
+  // Another agent's words by command (inbox-agent-command.ts): sent now or refused, never held for an agent to read hours later.
+  "POST threads/:id/tell": "now",
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",
+  // A thread's side chat (inbox-machine-ask.ts): sent now from this window, never held; the route keeps its own turns.
+  "POST threads/:id/ask": "now",
+  "POST threads/:id/ask/seen": "now",
+  "POST threads/:id/ask/stop": "now",
+  "POST ask/ai/session": "now",
+  "POST ask/ai/query": "now",
+  "POST ask/ai/abort": "now",
   // Tag an agent on another computer (inbox-far-tags.ts), each sent by the Inbox itself, never the person and never
   // through the forward: a wake kept once per reply and session, an answer written under its idempotency key (its
   // files sent to `uploads` just before it, by the sender loop: inbox-outbox-files.ts), a delivery.
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
+  // one can never end an agent that has new work since.
+  "POST agent-close": "now",
+  // A coordinator's start, act or read there (inbox-coordinator-linked.ts): now or not at all, as a late start would
+  // begin work with nobody looking.
+  "POST coordinator-linked": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",
@@ -433,6 +521,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // Swarm's Add an agent: the person's message to the agent, written once under its key, so it waits for a computer
   // that is away and goes when it is back, as a reply does.
   "POST threads/:id/swarm/add": "append",
+  // Make this a swarm: the swarm and its one message to the agents, written once under its key, as Add an agent's.
+  "POST threads/:id/swarm/start": "append",
+  // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
+  "POST threads/:id/ship-it": "now",
+  // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or
+  // not at all. Held here while it is away, it would wait on this computer and could reach it after its time.
+  "POST later": "now",
+  "POST later/:id": "now",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -449,8 +545,39 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
   // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
+  // A super thread on a linked computer (mark `super`, inbox-super-door.ts), from a press in a window here. An edit, a
+  // turn and a delete put a state, held while that computer is away and laid on its rows (inbox-super-machines.ts).
+  // A create, Try it, a dry run, Read them now, Ask now, Bring to Inbox and an app's Connect link are wanted at the
+  // press or not at all: each reads that computer's sources or starts an agent, and the window shows its answer.
+  "POST super": "now",
+  "POST super/try": "now",
+  "POST super/sources/composio/connect/:id": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/on": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/off": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/test": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/read-now": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/poll": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/quiet/:id/bring": "now",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
+  // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its
+  // answer at once (the coordinator as it is after), and a Switch or Restart starts an agent there: now or not at all.
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/files": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",
+  // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
+  // key (`created.jsonl`, the space's `keys.jsonl`), so a second copy answers the first.
+  "POST spaces": "append",
+  "POST spaces/:id/events": "append",
   "POST link-back": "set",
   "POST unlink": "set",
   // Link two computers through a third (inbox-link-through.ts), each sent by the Inbox itself, never through the
@@ -459,6 +586,15 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST link-through-ask": "set",
   "POST link-through-offer": "now",
   "POST link-through-introduce": "now",
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts), sent by the Inbox itself, never
+  // through the forward: a sign-in is live, and a sign-out held to run days later would surprise the person.
+  "POST accounts-claude-add": "now",
+  "POST accounts-claude-code": "now",
+  "POST accounts-claude-remove": "now",
+  "POST accounts-codex-add": "now",
+  "POST accounts-codex-remove": "now",
+  // The person's press on a banked limit reset there: never held to run when they are not looking.
+  "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };
@@ -485,6 +621,9 @@ export interface DoorWritePolicy {
 export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas": { fold: true, refreshList: false, oversizeDirect: true },
   "POST threads/:id/canvas/undo": { refreshList: false },
+  "POST spaces": { refreshList: false },
+  "POST spaces/:id/events": { refreshList: false },
+  "POST projects/:id/picture": { oversizeDirect: true },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
@@ -528,6 +667,25 @@ export function forwardsNow(route: string, body: Record<string, unknown>): boole
 }
 
 /**
+ * The send-now writes a command makes on a linked computer: `plannotator inbox projects delete` and `threads delete`;
+ * `agents stop|resume|delete` and `subagents stop`; `files attach`; `routines stop|restore`; `cloud-agents move|move-cancel|bring-back`; `agents start|message` and `subagents message` (`messages`, `threads/:id/tell`).
+ * Held while that computer is away, a delete would also take what was written there after the command said it was done,
+ * and a stop or a start would act hours later with nobody looking.
+ */
+const COMMAND_NOW = /^(?:(?:projects|threads)\/[^/]+\/delete|launch\/[^/]+\/(?:stop|retry|delete)|open-in\/file\/attach|scheduled\/sch_[^/]+\/(?:stop|restore)|cloud-moves\/[^/]+\/(?:move|move-cancel|bring-back)|threads\/[^/]+\/subagents\/stop|messages|threads\/[^/]+\/tell)$/;
+
+/**
+ * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of
+ * `COMMAND_NOW`, with the agent mark every command sends (inbox-route-fetch.ts), no page's Origin, and the caller it
+ * names (`by`, kept there with this computer's name). A paired cloud agent never reaches the forward: the agent door
+ * carries none of its routes (inbox-agent-routes.ts).
+ */
+export function commandSendsNow(req: Request, route: string, body: Record<string, unknown>): boolean {
+  const by = body.by;
+  return COMMAND_NOW.test(route) && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER && !req.headers.get("origin") && !!by && typeof by === "object" && !Array.isArray(by);
+}
+
+/**
  * The receiving side of `forwardsNow`: a Combine or a Tidy with words that came through this Inbox's door from
  * another machine without the mark of a press in its window. `door` null: not through the door.
  */
@@ -557,6 +715,8 @@ export class InboxOutbox {
   private readonly dir: string;
   private readonly entries = new Map<string, OutboxEntry>();
   private readonly files = new Map<string, JsonLines<OutboxEntry>>();
+  /** The write that last took another one with it, by that one's key. */
+  private readonly carriers = new Map<string, string>();
   private readonly draining = new Map<string, Promise<DrainResult>>();
   private readonly again = new Set<string>();
   private readonly listeners = new Set<(change: OutboxChange) => void>();
@@ -571,6 +731,7 @@ export class InboxOutbox {
   private constructor(
     dataDir: string,
     private readonly now: () => Date,
+    private readonly stillNeeded: (key: string) => boolean,
   ) {
     this.storeDir = inboxDir(dataDir);
     this.dir = join(this.storeDir, INBOX_OUTBOX_DIR);
@@ -579,14 +740,15 @@ export class InboxOutbox {
       const machine = name.slice(0, -".jsonl".length);
       if (!MACHINE_FILE.test(machine)) continue;
       for (const line of this.file(machine).read()) {
-        if (isEntry(line) && line.machine === machine) this.entries.set(line.key, line);
+        if (isEntry(line) && line.machine === machine) this.keep(line);
       }
     }
     this.compact();
   }
 
-  static open(dataDir: string, now: () => Date = () => new Date()): InboxOutbox {
-    return new InboxOutbox(dataDir, now);
+  /** `stillNeeded`: a settled write past its keep that something here still asks about. */
+  static open(dataDir: string, now: () => Date = () => new Date(), stillNeeded: (key: string) => boolean = () => false): InboxOutbox {
+    return new InboxOutbox(dataDir, now, stillNeeded);
   }
 
   private file(machine: string): JsonLines<OutboxEntry> {
@@ -605,7 +767,7 @@ export class InboxOutbox {
       this.dirMade = true;
     }
     this.file(entry.machine).append(entry);
-    this.entries.set(entry.key, entry);
+    this.keep(entry);
     for (const listener of this.listeners) listener({ machine: entry.machine, entry });
     if (!pending(entry)) {
       for (const wake of this.waiters.get(entry.key) ?? []) wake();
@@ -619,8 +781,16 @@ export class InboxOutbox {
     return () => this.listeners.delete(listener);
   }
 
+  /** A write another one took with it (`earlier`) since its own last try reads as that one. */
   get(key: string): OutboxEntry | null {
-    return this.entries.get(key) ?? null;
+    const own = this.entries.get(key) ?? null;
+    const carrier = this.entries.get(this.carriers.get(key) ?? "");
+    return carrier && carriedKeys(carrier).includes(key) && !(own && own.n > carrier.n) ? { ...carrier, key } : own;
+  }
+
+  private keep(entry: OutboxEntry): void {
+    this.entries.set(entry.key, entry);
+    for (const key of carriedKeys(entry)) this.carriers.set(key, entry.key);
   }
 
   /** A held answer's files so far sent there (inbox-outbox-files.ts), saved before the next request leaves. */
@@ -668,15 +838,20 @@ export class InboxOutbox {
     return [...this.entries.values()].filter((e) => e.machine === machine && (only === "all" || pending(e))).sort((a, b) => a.n - b.n);
   }
 
+  /** Every agent's answer held or ended here, a machine's no longer linked too. */
+  answers(): OutboxEntry[] {
+    return [...this.entries.values()].filter((e) => e.route === "agent-reply").sort((a, b) => a.n - b.n);
+  }
+
   /** Every entry the person has not been told about yet, or not dismissed: refusals and losses (rules 3, 4). */
   notices(): OutboxEntry[] {
     return [...this.entries.values()].filter((e) => e.notice !== null && !e.dismissed && (!e.auto || e.notify)).sort((a, b) => (a.notice!.at < b.notice!.at ? -1 : 1));
   }
 
-  dismiss(key: string): OutboxEntry | null {
+  dismiss(key: string, told = false): OutboxEntry | null {
     const entry = this.entries.get(key);
     if (!entry || entry.dismissed || entry.notice === null) return entry ?? null;
-    return this.save({ ...entry, dismissed: true });
+    return this.save({ ...entry, dismissed: true, ...(told ? { told: true as const } : {}) });
   }
 
   /**
@@ -685,6 +860,7 @@ export class InboxOutbox {
    * whatever state it is in, and queues nothing. The same key on another
    * route or machine is refused, as the door refuses it. A `draft` route is
    * refused before anything is written: draft text is never held here.
+   * `again`: one given up (`outboxGivenUp`) is sent again, with this body and these files.
    */
   submit(
     machine: string,
@@ -694,34 +870,36 @@ export class InboxOutbox {
     window = false,
     sentFrom: InboxSentFromPlace | null = null,
     auto = false,
-    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[] } = {},
+    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean; row_at?: Record<string, string> } = {},
   ): { entry: OutboxEntry; fresh: boolean } {
     if (doorWriteKind(route) === "draft") throw new InboxError("draft_not_held", "A draft is never held in the outbox.", { field: "route" });
     if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a write to another machine.", { field: "idempotency_key" });
     if (JSON.stringify(body).length > OUTBOX_MAX_BODY_BYTES) {
-      throw new InboxError("validation_error", `body: at most ${OUTBOX_MAX_BODY_BYTES} bytes are held for another machine; send files while it is online.`, { field: "body" });
+      throw new InboxError("validation_error", `Too long to send to another computer: at most ${OUTBOX_MAX_BODY_BYTES / 1024} KB. Attach the text as a file instead.`, { field: "body" });
     }
     const existing = this.entries.get(key);
     if (existing) {
       if (existing.machine !== machine || existing.route !== route) {
         throw new InboxError("idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" });
       }
-      return { entry: existing, fresh: false };
+      if (!own.again || !outboxGivenUp(existing)) return { entry: existing, fresh: false };
     }
+    auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
+    const again = existing ? (existing.again ?? 0) + 1 : 0;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({
       v: 1,
       key,
       machine,
       route,
-      body: { ...body, idempotency_key: key },
+      body: { ...body, idempotency_key: again > 0 ? `${key}:${again}` : key },
       n,
       queued_at: this.now().toISOString(),
       state: "queued",
-      left: false,
+      left: !!existing && existing.state !== "refused" && existing.left,
       errors: 0,
       status: null,
       answer: null,
@@ -737,6 +915,9 @@ export class InboxOutbox {
       ...(auto && own.notify ? { notify: true as const } : {}),
       ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
+      ...(own.row_at ? { row_at: own.row_at } : {}),
+      ...(own.asked ? { asked: own.asked } : {}),
+      ...(again > 0 ? { again, files_try: (existing!.files_try ?? 0) + 1 } : {}),
     });
     return { entry, fresh: true };
   }
@@ -848,6 +1029,7 @@ export class InboxOutbox {
       this.save({
         ...entry,
         state: "dropped",
+        ...(entry.auto ? { unlinked: true as const } : {}),
         settled_at: at,
         notice: { kind: entry.left ? "may_have_been_delivered" : "not_delivered", at },
         // The machine is forgotten with its link: its name stays with what was not sent to it.
@@ -909,7 +1091,7 @@ export class InboxOutbox {
         this.save({ ...head, state: "cancelled", settled_at: this.now().toISOString() });
         continue;
       }
-      // A reply whose held pick or mark surely never applied there is refused with it, never sent (`after`).
+      // A reply whose held pick, mark or comment surely never applied there is refused with it, never sent (`after`).
       const lost = head.left ? undefined : head.after?.map((key) => this.entries.get(key)).find((e) => !!e && !pending(e) && !outboxMayHaveApplied(e));
       if (lost) {
         this.settle(head, { status: lost.status ?? 409, body: lost.answer }, "refused");
@@ -918,11 +1100,13 @@ export class InboxOutbox {
       // Rule 10: on disk as having left before a byte goes out.
       const leaving = head.left ? head : this.save({ ...head, state: "sending", left: true });
       let answer: OutboxAnswer;
+      let notSent = false;
       this.inFlight.add(leaving.key);
       try {
         answer = await send(leaving);
-      } catch {
+      } catch (error) {
         answer = null;
+        notSent = error instanceof OutboxNotSent;
       } finally {
         this.inFlight.delete(leaving.key);
       }
@@ -941,6 +1125,7 @@ export class InboxOutbox {
         return "revoked";
       }
       // No answer, or a proxy's answer for an owner that never got the request: not counted toward parking.
+      if (notSent && !head.left) this.save({ ...current, state: "queued", left: false });
       if (answer === null || GATEWAY_STATUSES.has(answer.status)) return "unreachable";
       // A 5xx: counted, and parked once it keeps happening, so the queue moves on.
       const errors = current.errors + 1;
@@ -971,7 +1156,7 @@ export class InboxOutbox {
       // Not sent because the link went: its words are the only copy, so it stays until the person dismisses it.
       if (entry.state === "dropped" && !entry.dismissed) return true;
       if (entry.notice !== null && !entry.dismissed) return now - settled < OUTBOX_KEEP_NOTICE_MS;
-      return now - settled < OUTBOX_KEEP_SETTLED_MS;
+      return now - settled < OUTBOX_KEEP_SETTLED_MS || this.stillNeeded(entry.key);
     };
     const machines = new Set([...this.entries.values()].map((e) => e.machine));
     for (const name of safeReaddir(this.dir)) {

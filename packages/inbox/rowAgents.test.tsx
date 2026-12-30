@@ -1,33 +1,26 @@
 /**
- * The agents in a list row. A wide row (approval "list-rows-mail-icons",
- * 2026-10-30): one tile per agent host before the project (the owner,
- * 2026-10-31), first to join first, overlapping; at most three tiles, past
- * three hosts two; then "+N" counting every session not drawn as a tile, so
- * more agents always come before more of the same; the project hugs its own
- * row's tiles, 6px after them, no width reserved (pixels:
- * tests/e2e/inbox-row-badges.spec.ts, inbox.spec.ts). A three-line or
- * phone row (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles
- * drawn before the project, one per agent, at most two, then a "+N" tile
- * counting the other agents; the project on one line that never wraps, cut
- * with "…". Every row: one accessible name that lists every agent, the hidden
- * ones too, read after the project, and no agent name drawn as words. The
- * failures this catches: a repeated logo for two sessions of one host (in a
- * wide row, or a tile that hides a different agent behind "+N"), a cap that
- * drops an agent from the row's name, more than two tiles pushing the project
- * off its line, a project that wraps, a screen reader hearing every agent
- * before the project, an agent name in visible text, and a narrow row's title
- * cut instead of wrapped. Pixels (1440 beside a thread, a phone, a long project with five
- * agents) are proved in tests/e2e/inbox-row-lead.spec.ts.
+ * The agents in a list row. A wide row leads with its project and says its agents in one name. A three-line or phone
+ * row with the project first (approval "inbox-list-row-v2", 2026-10-30) draws their tiles before the project, one per
+ * agent, at most two, then a "+N" tile counting the other agents; the project on one line that never wraps, cut with
+ * "…". Every row: one accessible name that lists every agent, the hidden ones too, read after the project, and no
+ * agent name drawn as words. The failures this catches: a cap that drops an agent from the row's name, a tile that
+ * hides a different agent behind "+N", more than two tiles pushing the project off its line, a project that wraps, an
+ * agent name in visible text, and a narrow row's title cut instead of wrapped. Pixels: tests/e2e/inbox-row-lead.spec.ts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { loadCascade } from './cssCascade.testing';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -134,18 +127,6 @@ function tiles(el: HTMLElement, id: string) {
   };
 }
 
-/** A wide row's marks as drawn: each mark's host, then "+N" when present. */
-function marks(el: HTMLElement, id: string) {
-  const agents = el.querySelector<HTMLElement>(`[data-thread-id="${id}"] .ib-ags`)!;
-  expect(agents).not.toBeNull();
-  return {
-    drawn: [...agents.querySelectorAll<HTMLElement>('.ib-atile')].map((g) => g.dataset.agentHost),
-    more: agents.querySelector(':scope > .ib-agplus')?.textContent ?? null,
-    name: agents.getAttribute('aria-label'),
-    role: agents.getAttribute('role'),
-  };
-}
-
 /** What a screen reader reads for the row: its text, with a role="img" child's label in its place, hidden parts left out. */
 function accessibleName(node: Element): string {
   const walk = (n: Node): string => {
@@ -166,66 +147,27 @@ function visibleText(node: Element): string {
 }
 
 describe.if(hasDom)("a wide row's agents", () => {
-  {
-    const shape: Shape = 'wide';
-    test(`${shape}: a host with two sessions is one mark and "+1"; two spellings of one host are one mark`, () => {
-      const el = render(shape);
-      expect(marks(el, TWICE.thread_id)).toEqual({ drawn: ['claude-code'], more: '+1', name: '2 Claude Code sessions', role: 'img' });
-      expect(marks(el, ALIAS.thread_id)).toEqual({ drawn: ['claude'], more: '+1', name: '2 Claude Code sessions', role: 'img' });
-      // One agent: its mark alone, no "+N".
-      expect(marks(el, ONE.thread_id)).toEqual({ drawn: ['codex'], more: null, name: 'Codex', role: 'img' });
-      // A thread the person started: the agent it went to.
-      expect(marks(el, ADDRESSED.thread_id)).toEqual({ drawn: ['pi'], more: null, name: 'Pi', role: 'img' });
-    });
-
-    test(`${shape}: more agents before more of the same: at most three marks, past three hosts two, and "+N" counting every session not drawn as a mark`, () => {
-      const el = render(shape);
-      expect(marks(el, THREE.thread_id)).toEqual({ drawn: ['claude-code', 'opencode', 'codex'], more: null, name: 'Claude Code, OpenCode and Codex', role: 'img' });
-      // A repeated host never hides a different one, and its other sessions are in the "+N", whichever mark it is.
-      expect(marks(el, CLAUDES_PI.thread_id)).toEqual({ drawn: ['claude-code', 'pi'], more: '+2', name: '3 Claude Code sessions and Pi', role: 'img' });
-      expect(marks(el, THREE_REPEAT.thread_id)).toEqual({ drawn: ['claude-code', 'codex', 'pi'], more: '+2', name: 'Claude Code, 3 Codex sessions and Pi', role: 'img' });
-      expect(marks(el, FOUR_HOSTS.thread_id)).toEqual({ drawn: ['claude-code', 'pi'], more: '+2', name: 'Claude Code, Pi, Codex and OpenCode', role: 'img' });
-      expect(marks(el, FOUR.thread_id)).toEqual({ drawn: ['claude-code', 'codex'], more: '+3', name: 'Claude Code, 2 Codex sessions, OpenCode and Pi', role: 'img' });
-      // No "×N" left anywhere in a wide row.
-      for (const r of el.querySelectorAll('.ib-ags')) expect(r.textContent).not.toContain('×');
-    });
-
-    test(`${shape}: one name lists every agent, the hidden ones too; the row reads it, and draws no agent name as words`, () => {
-      const el = render(shape);
-      expect(marks(el, FOUR.thread_id).name).toBe('Claude Code, 2 Codex sessions, OpenCode and Pi');
-      const r = el.querySelector<HTMLElement>(`[data-thread-id="${FOUR.thread_id}"]`)!;
-      // The marks and the "+N" are for the eye: the one name stands for them.
-      const agents = r.querySelector('.ib-ags')!;
-      for (const part of agents.children) expect(part.getAttribute('aria-hidden')).toBe('true');
-      expect(r.querySelectorAll('[role="img"][aria-label*="Codex"]').length).toBe(1);
-      // The row's name starts with where and who, then the title.
-      expect(accessibleName(r)).toMatch(/^billing-svc Claude Code, 2 Codex sessions, OpenCode and Pi Subject msg_four/);
-      // No agent's name in the row's words (the marks say who), and no native title.
-      for (const id of [FOUR.thread_id, ONE.thread_id, TWICE.thread_id]) {
-        const text = visibleText(el.querySelector(`[data-thread-id="${id}"]`)!);
-        for (const name of ['Claude Code', 'Codex', 'OpenCode', 'Pi']) expect(text).not.toContain(name);
-      }
-      expect(r.querySelector('[title]')).toBeNull();
-      // The marks share the project's cell, never a column of their own; the project is first in the DOM (read
-      // first), `order` draws the marks first.
-      expect(r.querySelector('.ib-from > .ib-p + .ib-ags')).not.toBeNull();
-      expect(r.querySelectorAll('.ib-ags').length).toBe(1);
-    });
-
-    test(`${shape}: the project is read first and the marks are drawn first`, () => {
-      const el = render(shape);
-      const from = el.querySelector<HTMLElement>(`.ib-row[data-thread-id="${FOUR.thread_id}"] .ib-from`)!;
-      // Read: the project, then the agents (the DOM). Drawn: the marks, then the project (`order`; the pixels, 6px
-      // apart on every row, are proved in tests/e2e/inbox-row-badges.spec.ts and inbox.spec.ts).
-      expect([...from.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-p', 'ib-ags']);
-      expect(loadCascade(CSS).resolved(from.querySelector<HTMLElement>('.ib-ags')!, 'order')).toBe('-1');
-    });
-  }
-
-  test("one project's wide list: the marks alone, no project", () => {
-    const el = render('wide', true);
-    const from = el.querySelector<HTMLElement>(`.ib-row[data-thread-id="${FOUR.thread_id}"] .ib-from`)!;
-    expect([...from.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-ags']);
+  test('one name lists every agent, first to join first, two spellings of one host as one; no agent name is drawn as words', () => {
+    const el = render('wide');
+    const said = (r: InboxListRow) => el.querySelector<HTMLElement>(`[data-thread-id="${r.thread_id}"] [data-row-agents]`)!.getAttribute('aria-label');
+    expect([ONE, ADDRESSED, TWICE, ALIAS, THREE, CLAUDES_PI, FOUR].map(said)).toEqual([
+      'Codex',
+      'Pi',
+      '2 Claude Code sessions',
+      '2 Claude Code sessions',
+      'Claude Code, OpenCode and Codex',
+      '3 Claude Code sessions and Pi',
+      'Claude Code, 2 Codex sessions, OpenCode and Pi',
+    ]);
+    const r = el.querySelector<HTMLElement>(`[data-thread-id="${FOUR.thread_id}"]`)!;
+    expect(r.querySelectorAll('[role="img"][aria-label*="Codex"]').length).toBe(1);
+    // Read: where, then who, then the title.
+    expect(accessibleName(r)).toMatch(/^billing-svc Claude Code, 2 Codex sessions, OpenCode and Pi Subject msg_four/);
+    for (const row of [FOUR, ONE, TWICE]) {
+      const text = visibleText(el.querySelector(`[data-thread-id="${row.thread_id}"]`)!);
+      for (const name of ['Claude Code', 'Codex', 'OpenCode', 'Pi']) expect(text).not.toContain(name);
+    }
+    expect(r.querySelector('[title]')).toBeNull();
   });
 });
 
@@ -276,7 +218,7 @@ describe.if(hasDom)("a three-line or phone row's agents", () => {
       // The tiles and the "+N" are for the eye: the one name stands for them.
       for (const part of r.querySelector('.ib-atiles')!.children) expect(part.getAttribute('aria-hidden')).toBe('true');
       expect(r.querySelectorAll('[role="img"][aria-label*="Cursor"]').length).toBe(1);
-      expect(accessibleName(r)).toMatch(new RegExp(`^${LONG_PROJECT} Claude Code, Codex, OpenCode, Pi and Cursor (Oct 10 )?Subject msg_five`));
+      expect(accessibleName(r)).toMatch(new RegExp(`^${LONG_PROJECT} Claude Code, Codex, OpenCode, Pi and Cursor (1 question )?(Oct 10 )?Subject msg_five`));
       for (const id of [FIVE.thread_id, FOUR.thread_id, TWICE.thread_id]) {
         const text = visibleText(el.querySelector(`[data-thread-id="${id}"]`)!);
         for (const name of ['Claude Code', 'Codex', 'OpenCode', 'Pi', 'Cursor']) expect(text).not.toContain(name);

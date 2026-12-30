@@ -57,3 +57,9 @@ export function pagesNotShownText(list: readonly PageNotShown[]): string {
   const what = list.length === 1 ? "This page is too large to show in the Inbox" : `${list.length} pages are too large to show in the Inbox`;
   return ` ${what}: ${listed(list, ({ name, size }) => `${name} (${formatBytes(size)})`)}; a page shows up to ${formatBytes(INBOX_PAGE_MAX_BYTES)}, and the person gets a download card instead. Make it smaller, for example by keeping large pictures and videos as files beside it.`;
 }
+
+/** The attached files whose `:::question` blocks were not asked (shared/inbox/attachment-questions.ts), "" for none. */
+export function unaskedFileQuestionsText(files: readonly string[]): string {
+  if (files.length === 0) return "";
+  return `\nNot asked: the :::question blocks in ${files.join(", ")}. An attached file is only read. If you meant to ask them, put them in the body, or add \`questions: ask\` to the file's frontmatter.`;
+}

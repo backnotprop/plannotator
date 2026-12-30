@@ -2,7 +2,7 @@
  * Voice dictation's sums: the clip's WAV, the voice gate, the clock. No browser APIs, so tests read them directly.
  */
 
-/** The rate of the clip the Inbox sends on: the format the route was verified with, and the source of the 5.8 MB limit. */
+/** The rate of the clip the Inbox sends on: the same for old and new Inboxes. */
 export const VOICE_WAV_RATE = 24_000;
 
 /** One mono 16-bit PCM WAV at 24 kHz from the samples as they came, averaging what falls in each output sample. */
@@ -14,8 +14,13 @@ export function encodeWav(chunks: readonly Float32Array[], rate: number): Blob {
     samples.set(chunk, filled);
     filled += chunk.length;
   }
+  return pcmWav(voicePcm(samples, rate));
+}
+
+export function voicePcm(samples: Float32Array, rate: number): Int16Array<ArrayBuffer> {
+  const total = samples.length;
   const ratio = rate / VOICE_WAV_RATE;
-  const out = new Int16Array(Math.floor(total / ratio));
+  const out = new Int16Array(Math.round(total / ratio));
   for (let i = 0; i < out.length; i++) {
     const from = Math.floor(i * ratio);
     const to = Math.max(from + 1, Math.floor((i + 1) * ratio));
@@ -23,6 +28,10 @@ export function encodeWav(chunks: readonly Float32Array[], rate: number): Blob {
     for (let at = from; at < to; at++) sum += samples[at] ?? 0;
     out[i] = Math.max(-1, Math.min(1, sum / (to - from))) * 32767;
   }
+  return out;
+}
+
+export function pcmWav(out: Int16Array<ArrayBuffer>): Blob {
   const header = new ArrayBuffer(44);
   const view = new DataView(header);
   const text = (at: number, value: string) => {
@@ -41,7 +50,7 @@ export function encodeWav(chunks: readonly Float32Array[], rate: number): Blob {
   view.setUint16(34, 16, true);
   text(36, 'data');
   view.setUint32(40, out.byteLength, true);
-  return new Blob([header, out.buffer], { type: 'audio/wav' });
+  return new Blob([header, out], { type: 'audio/wav' });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cleanWindowRecord, debugPageId, debugRoute, isDebugRequestId, pullCloseFields, pullKeyForLog, resolveInboxDebug } from './debug-log';
+import { cleanWindowRecord, debugPageId, debugRoute, debugRouteLabel, isDebugRequestId, pullCloseFields, pullKeyForLog, resolveInboxDebug } from './debug-log';
 import { inboxId } from '@plannotator/core/inbox-types';
 
 const MSG = 'msg_01J9Z3V5K8Q2W4E6R7T8Y9M0NP';
@@ -65,6 +65,11 @@ describe('what may enter the debug log', () => {
     expect(clean).toEqual({ t: 1000, side: 'window', ev: 'req_start', page: PAGE, seq: 3, id: REQUEST, method: 'POST', route: '/api/inbox/search' });
   });
 
+  test("a minute's list reads keep our own cause names, joined ones too, and nothing else", () => {
+    const lists = { record: 5, 'deliveries+linked': 2, Zebraquartz: 1, 'record+Zebraquartz': 1, pins: 'Zebraquartz' };
+    expect(cleanWindowRecord({ t: 1, ev: 'list_reads', n: 7, lists, launched: 3 })).toEqual({ t: 1, side: 'window', ev: 'list_reads', n: 7, lists: { record: 5, 'deliveries+linked': 2 }, launched: 3 });
+  });
+
   test('the fields a page fills in take only their exact shape', () => {
     const words = { id: 'pthe-layoffs-start-1', page: 'pmy-private-note', error: 'Zebraquartz', protocol: 'zebra/1.1', thread: 'msg_zebraquartz-the-layoffs-start-monday', method: 'ZEBRA' };
     expect(cleanWindowRecord({ t: 1, ev: 'req_fail', ...words })).toEqual({ t: 1, side: 'window', ev: 'req_fail' });
@@ -109,6 +114,40 @@ describe('what may enter the debug log', () => {
     expect(cleanWindowRecord({ t: 1, ev: 'anything else' })).toBeNull();
     expect(cleanWindowRecord({ ev: 'page_load' })).toBeNull();
     expect(cleanWindowRecord('page_load')).toBeNull();
+  });
+
+  test("a slow moment's reads name the kind of read, never the thread or a file; its long frames keep only identifier-shaped names", () => {
+    expect(debugRouteLabel(`/api/inbox/threads/${MSG}?q=salary`)).toBe('threads/id');
+    expect(debugRouteLabel('/api/inbox/embeds/salary-review.pdf')).toBe('embeds/*');
+    const line = cleanWindowRecord({
+      t: 1,
+      ev: 'slow_ui',
+      what: 'record-refresh',
+      ms: 412.6,
+      land: 300,
+      render: 90,
+      paint: 22,
+      pg: 'drafts',
+      vis: true,
+      reads: [{ r: 'threads/id', ms: 280, b: 51234, par: 2, parse: 9 }, { r: `threads/${MSG}`, ms: 4 }, { r: 'salary review', ms: 1 }],
+      fns: [{ f: 'renderThread', k: 'user-callback', ms: 120 }, { f: 'Secret Project', ms: 50 }, { f: 'x', k: 'BUTTON#salary.onclick' }],
+      msgs: 'salary',
+    });
+    expect(line).toEqual({
+      t: 1,
+      side: 'window',
+      ev: 'slow_ui',
+      what: 'record-refresh',
+      ms: 413,
+      land: 300,
+      render: 90,
+      paint: 22,
+      pg: 'drafts',
+      vis: true,
+      reads: [{ r: 'threads/id', ms: 280, b: 51234, par: 2, parse: 9 }],
+      fns: [{ f: 'renderThread', k: 'user-callback', ms: 120 }, { f: 'x' }],
+    });
+    expect(cleanWindowRecord({ t: 1, ev: 'stall', ms: 250, block: 200, pg: 'Secret' })).toEqual({ t: 1, side: 'window', ev: 'stall', ms: 250, block: 200 });
   });
 
   test('on with the env value 1 or the config true, and nothing else', () => {

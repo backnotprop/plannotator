@@ -151,7 +151,7 @@ for (const phone of [
   { name: 'iPhone 15 (WebKit)', device: devices['iPhone 15'], browserName: 'webkit' as const, tag: 'iphone15' },
   { name: 'Pixel 7 (Chromium)', device: devices['Pixel 7'], browserName: 'chromium' as const, tag: 'pixel7' },
 ])
-  test(`${phone.name}: a row swipes to Quiet or Archive, through the same actions, warning and Undo`, async () => {
+  test(`${phone.name}: a row swipes to Mark read or Archive, through the same actions, warning and Undo`, async () => {
     const { defaultBrowserType: _ignored, ...device } = phone.device;
     // (WebKit launches without the config's Chromium flags, which Linux WebKit exits on.)
     const browser: Browser = phone.browserName === 'webkit' ? await webkit.launch({ args: [] }) : await chromium.launch();
@@ -203,30 +203,29 @@ for (const phone of [
       await expect(layer(page)).not.toHaveAttribute('data-side', /./);
       expect(await offset(page, plain[12]!)).toBe('');
 
-      // A short slow swipe left rests open on Archive; its tap archives the row, and Undo puts it back.
+      // A short slow swipe left rests open on Done; its tap moves the thread there, out of All, and Undo takes it back.
       await swipe(plain[12]!, -100);
       await expect(layer(page)).toHaveAttribute('data-side', 'trail');
       await expect.poll(() => offset(page, plain[12]!)).toMatch(/^translate3d\(-96(\.\d+)?px/);
-      const archive = page.getByRole('button', { name: `Archive: Docs pass 13 (${tag}): links checked`, exact: true });
-      await expect(archive).toBeVisible();
+      const done = page.getByRole('button', { name: `Done: Docs pass 13 (${tag}): links checked`, exact: true });
+      await expect(done).toBeVisible();
       // The button spans the row; only its right end (SWIPE_ROW_REVEAL_PX) shows past the moved row, where a finger taps it.
-      const shown = (await archive.boundingBox())!;
-      await archive.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
-      await expect(toast(page)).toContainText('Archived');
-      // The row leaves the list at once (the owner, 2026-11-29); Undo brings it back, at rest.
+      const shown = (await done.boundingBox())!;
+      await done.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
+      await expect(toast(page)).toContainText('Done');
       await expect(row(page, plain[12]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
-      await expect(live(page)).toHaveText('Unarchived.');
+      await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);
       await expect(row(page, plain[12]!)).toBeVisible();
       await expect.poll(() => offset(page, plain[12]!)).toBe('');
 
-      // A long swipe left archives at once.
+      // A long swipe left is Done at once.
       await swipe(plain[11]!, -(width * 0.7));
-      await expect(toast(page)).toContainText('Archived');
+      await expect(toast(page)).toContainText('Done');
       await expect(row(page, plain[11]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
-      await expect(live(page)).toHaveText('Unarchived.');
+      await expect(live(page)).toHaveText('Undone.');
       await expect(toast(page)).toHaveCount(0);
       await expect(row(page, plain[11]!)).toBeVisible();
 
@@ -239,6 +238,9 @@ for (const phone of [
       await expect(toast(page)).toHaveCount(0);
 
       // A long swipe right on the thread with open questions asks first; Cancel leaves the row where it was.
+      await row(page, asked).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      // A touch just after a scroll stops the list and never swipes (rowSwipe.ts SCROLL_REST_MS).
+      await page.waitForTimeout(400);
       const before = (await row(page, asked).boundingBox())!;
       await swipe(asked, width * 0.7);
       await expect(warning(page)).toBeVisible();

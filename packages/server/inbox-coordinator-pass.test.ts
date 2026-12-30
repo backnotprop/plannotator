@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COORDINATOR_PASS_STALE_MS, coordinatorPassState } from "@plannotator/shared/inbox/coordinator-fields";
-import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
 const dirs: string[] = [];
@@ -35,6 +35,7 @@ function setup() {
     threadOfMessage: () => null,
     list: () => ({ rows: [], agents: [] }),
     steps: () => null,
+    projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     now: () => state.now,
   });
@@ -83,7 +84,7 @@ test("a pass not done in time is not done later: it reads as the last look that 
   expect(coordinatorPassState(w.pass(), w.state.now)).toEqual({ kind: "checked", at: T0 + 60_000 });
 });
 
-test("only the chat's agent, only while on, only while the coordinator lives; a word other than start or done; the cap", async () => {
+test("only the chat's agent, only while on, only while the coordinator lives; a word other than start or done; no cap", async () => {
   const w = setup();
   expect((await w.call({ verb: "pass", pass: "start" }, "ses_worker")).status).toBe(403);
   w.state.on = false;
@@ -92,8 +93,8 @@ test("only the chat's agent, only while on, only while the coordinator lives; a 
   expect(await w.call({ verb: "pass", pass: "begin" })).toMatchObject({ status: 422, json: { code: "validation_error" } });
   expect(await w.call({ verb: "pass" })).toMatchObject({ status: 422, json: { code: "validation_error" } });
   expect(w.pass()).toBeNull();
-  for (let i = 0; i < COORDINATOR_AGENT_RATES.pass; i++) expect((await w.call({ verb: "pass", pass: "start" })).status).toBe(200);
-  expect(await w.call({ verb: "pass", pass: "start" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
+  // Once 6 a minute (429 rate_limited): 20 in the same instant all land.
+  for (let i = 0; i < 20; i++) expect((await w.call({ verb: "pass", pass: "start" })).status).toBe(200);
   w.coordinators.end(w.id);
   w.state.now += 61_000;
   expect(await w.call({ verb: "pass", pass: "done" })).toMatchObject({ status: 403, json: { code: "not_a_coordinator" } });

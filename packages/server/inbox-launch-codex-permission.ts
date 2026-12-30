@@ -145,6 +145,8 @@ export function createCodexPermissions(
     steer: (target: CodexTarget, turnId: string, text: string) => void;
     /** An app-server of this Inbox runs the thread now. */
     running: (thread: string) => boolean;
+    /** Its turn was taken up from an earlier Inbox: the request behind an open question may still be on its way again. */
+    hearingAgain?: (thread: string) => boolean;
   },
 ): LaunchHostPermissions & {
   asked(target: CodexTarget, id: number | string, method: string, params: Record<string, any>): void;
@@ -156,7 +158,7 @@ export function createCodexPermissions(
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending>();
   const changesByItem = new Map<string, CodexFileChange[]>();
-  const questions = createLaunchQuestions({ store, name: INBOX_CODEX_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
+  const questions = createLaunchQuestions({ store, name: INBOX_CODEX_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, remembered: options.remembered });
   const terms: InboxPermissionOptions = { ...CODEX_PERMISSION_TERMS, shownPath: options.displayFolder };
   const rootOfThread = (thread: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === thread && root.launch!.agent === INBOX_CODEX_HOST) ?? null;
   const withdrawWhere = (keep: (p: Pending) => boolean) => {
@@ -176,6 +178,10 @@ export function createCodexPermissions(
         options.respond(target, id, codexDecision(method, params, "deny"));
         log(`Inbox launch: a Codex ${method} the card cannot show whole; declined`);
         if (root) writeLaunchNote(options, root, { author: { host: INBOX_CODEX_HOST, session: target.thread, name: INBOX_CODEX_NAME }, body: CODEX_DECLINED_NOTE, key: `codex-declined-${codexApprovalKey(target.thread, params.itemId, params.approvalId)}` }, log);
+        return;
+      }
+      if (questions.allowedBefore(root, event, terms)) {
+        options.respond(target, id, codexDecision(method, params, "once"));
         return;
       }
       const key = codexApprovalKey(target.thread, params.itemId, params.approvalId);
@@ -218,8 +224,8 @@ export function createCodexPermissions(
       // A question with no request behind it (an earlier Inbox's, whose process ended with it): no longer waiting.
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
-        if (root.launch!.agent !== INBOX_CODEX_HOST) continue;
-        for (const { message } of openPermissionQuestions(store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        if (root.launch!.agent !== INBOX_CODEX_HOST || (root.launch!.session_ref && options.hearingAgain?.(root.launch!.session_ref))) continue;
+        for (const { message } of openPermissionQuestions(store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

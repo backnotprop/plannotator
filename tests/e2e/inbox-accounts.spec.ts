@@ -1,14 +1,15 @@
 /**
- * Settings → Accounts (approval "accounts-page", step 1) in a real browser
- * against the compiled binary, under a temp PLANNOTATOR_DATA_DIR and HOME. The
- * Inbox's whole PATH is a fake `cswap`'s folder (tests/helpers/fake-cswap.ts),
- * so no real claude-swap can be reached: that one goes to the Keychain.
+ * Settings → Accounts in a real browser against the compiled binary, under a
+ * temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake
+ * `claude`'s folder (tests/helpers/fake-claude-usage.ts), which answers the
+ * usage read per account, so no real Claude Code or login can be reached.
+ * Main is the login plain `claude` uses; the others are folders an Add left
+ * (`writeAccountFolders`).
  *
  * What only a browser can show: the usage cluster holds one column down the
- * list, a row's confirm opens under it and fits, long names shorten instead of
- * pushing the bars, phone rows are tap targets, and nothing scrolls sideways,
- * at 1440, 780, a phone and 320, with 12 accounts of long addresses, aliases
- * and organizations.
+ * list, long names shorten instead of pushing the bars, phone rows are tap
+ * targets, and nothing scrolls sideways, at 1440, 780, a phone and 320, with
+ * 12 accounts of long names.
  * The states themselves are packages/inbox/accountsSection.test.tsx.
  *
  * PNGs, light, dark and phone, land in .local/proof/inbox-accounts-step1/.
@@ -16,10 +17,10 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { INBOX_ACCOUNT_SWITCHING } from '../../packages/core/inbox-types';
-import { fakeCswapCalls, removeFakeCswap, writeFakeCswap } from '../helpers/fake-cswap';
+import { removeFakeClaude, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer, type FakeClaudeWindow } from '../helpers/fake-claude-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -29,76 +30,85 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-accounts-step1');
 
-const usageWindow = (pct: number) => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '3d 23h', clock: 'Nov 5 12:00' });
-const list = (accounts: Record<string, unknown>[]) => JSON.stringify({ schemaVersion: 1, activeAccountNumber: 2, accounts });
+const usageWindow = (pct: number): FakeClaudeWindow => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00' });
 
-const NORMAL = list([
-  { number: 1, alias: 'personal', email: 'mira@hollowfield.dev', organizationName: 'Personal', isOrganization: false, active: false, usageStatus: 'ok', usage: { sevenDay: usageWindow(58), scoped: [{ ...usageWindow(33), name: 'Fable' }] } },
-  { number: 2, alias: 'work', email: 'mira@northwind.io', organizationName: 'Northwind', isOrganization: true, active: true, usageStatus: 'ok', usage: { fiveHour: usageWindow(92), sevenDay: usageWindow(67) } },
-  { number: 3, alias: 'build key', email: 'api-key-3@token.local', organizationName: '', isOrganization: false, active: false, usageStatus: 'api_key', usage: null },
-  { number: 4, email: 'mira.okafor.dev@gmail.com', organizationName: 'Personal', isOrganization: false, active: false, usageStatus: 'ok', usage: { fiveHour: usageWindow(8), sevenDay: usageWindow(40) } },
-]);
+/** One state: Main's answer, and each added account in order (numbered 2 on) with its answer. */
+interface Accounts {
+  main: FakeClaudeAnswer;
+  added: { id: string; name: string; answer: FakeClaudeAnswer }[];
+}
 
-const THREE_WINDOWS = list([
-  { number: 1, alias: 'max', email: 'mira@hollowfield.dev', active: false, usageStatus: 'ok', usage: { fiveHour: usageWindow(41), sevenDay: usageWindow(58), scoped: [{ ...usageWindow(33), name: 'Fable' }] } },
-  { number: 2, alias: 'work', email: 'mira@northwind.io', active: true, usageStatus: 'ok', usage: { fiveHour: usageWindow(92), sevenDay: usageWindow(67) } },
-  { number: 3, alias: 'hollow', email: 'mira@sidequest.dev', active: false, usageStatus: 'ok', usage: { fiveHour: { pct: 0 }, sevenDay: usageWindow(30), scoped: [{ ...usageWindow(96), name: 'Fable' }] } },
-]);
+const NORMAL: Accounts = {
+  main: { signedIn: { fiveHour: usageWindow(92), sevenDay: usageWindow(67) } },
+  added: [
+    { id: 'personal', name: 'personal', answer: { signedIn: { plan: 'pro', sevenDay: usageWindow(58), opus: usageWindow(33) } } },
+    { id: 'build-key', name: 'build key', answer: { apiKey: true } },
+    { id: 'side', name: 'side', answer: { signedIn: { fiveHour: usageWindow(8), sevenDay: usageWindow(40) } } },
+  ],
+};
 
-const NO_READING = list([
-  { number: 1, alias: 'personal', email: 'a@fake.test', active: false, usageStatus: 'unavailable', usage: null, usageError: 'network' },
-  { number: 2, email: 'b@fake.test', active: true, usageStatus: 'relogin_required', usage: null },
-  { number: 3, alias: 'side', email: 'c@fake.test', active: false, usageStatus: 'unavailable', usage: null, usageError: 'http-429', usageRetryAt: '2099-11-01T12:48:33Z' },
-  { number: 4, email: 'api-key-4@token.local', active: false, usageStatus: 'api_key', usage: null },
-]);
+const THREE_WINDOWS: Accounts = {
+  main: { signedIn: { fiveHour: usageWindow(92), sevenDay: usageWindow(67) } },
+  added: [
+    { id: 'max', name: 'max', answer: { signedIn: { fiveHour: usageWindow(41), sevenDay: usageWindow(58), opus: usageWindow(33) } } },
+    { id: 'hollow', name: 'hollow', answer: { signedIn: { fiveHour: usageWindow(0), sevenDay: usageWindow(30), sonnet: usageWindow(96) } } },
+  ],
+};
 
-/** Personal Claude organizations are named after the address, so nothing here may show one until a row opens. */
-const SAME_NAME = list([
-  { number: 1, email: 'mira@hollowfield.dev', organizationName: "mira@hollowfield.dev's Organization", isOrganization: true, active: false, usageStatus: 'ok', usage: { fiveHour: usageWindow(41), sevenDay: usageWindow(58) } },
-  { number: 2, email: 'mira@northwind.io', organizationName: 'Fake mira@northwind.io', isOrganization: true, active: true, usageStatus: 'ok', usage: { fiveHour: usageWindow(12), sevenDay: usageWindow(22) } },
-]);
+const NO_READING: Accounts = {
+  main: { signedIn: { fiveHour: usageWindow(20), sevenDay: usageWindow(30) } },
+  added: [
+    { id: 'personal', name: 'personal', answer: { signedOut: true } },
+    { id: 'quiet', name: 'quiet', answer: { stdout: '' } },
+    { id: 'broken', name: 'broken', answer: { stdout: 'Traceback', exit: 1 } },
+    { id: 'build-key', name: 'build key', answer: { apiKey: true } },
+  ],
+};
 
-const STALE = readFileSync(join(repo, 'tests/fixtures/cswap/stale.json'), 'utf8');
+/** Two added accounts with one name: the page tells them apart by number. */
+const SAME_NAME: Accounts = {
+  main: { signedIn: { fiveHour: usageWindow(12), sevenDay: usageWindow(22) } },
+  added: [
+    { id: 'mira-a', name: 'mira', answer: { signedIn: { fiveHour: usageWindow(41), sevenDay: usageWindow(58) } } },
+    { id: 'mira-b', name: 'mira', answer: { signedIn: { fiveHour: usageWindow(12), sevenDay: usageWindow(22) } } },
+  ],
+};
 
-const LONG_EMAIL = 'mira.okafor.engineering.platform.oncall.rotation+claude-code-max@hollowfield-and-northwind-consulting-partners.example.com';
-const LONG_ALIAS = 'the personal account I use for the long weekend research projects and everything else';
-const LONG_ORG = 'Hollowfield & Northwind Consulting Partners International Holdings (Europe, Middle East and Africa) GmbH';
-const WORST = list(
-  Array.from({ length: 12 }, (_, i) => ({
-    number: i + 1,
-    alias: i % 3 === 1 ? LONG_ALIAS : undefined,
-    email: `${i}.${LONG_EMAIL}`,
-    organizationName: i === 4 || i === 7 ? LONG_ORG : `${LONG_ORG} ${i}`,
-    isOrganization: true,
-    active: i === 2,
-    usageStatus: i % 5 === 3 ? 'unavailable' : 'ok',
-    usageError: i % 5 === 3 ? 'network' : undefined,
-    usage:
+/** Names as long as an account's may be (80 characters). */
+const LONG_NAME = 'the personal account I use for the long weekend research projects and the rest';
+const WORST: Accounts = {
+  main: { signedIn: { fiveHour: usageWindow(9), sevenDay: usageWindow(99) } },
+  added: Array.from({ length: 11 }, (_, i) => ({
+    id: `acct-${i}`,
+    name: `${i} ${LONG_NAME}`.slice(0, 80),
+    answer:
       i % 5 === 3
-        ? null
-        : {
-            fiveHour: i % 4 === 2 ? undefined : usageWindow(i * 9),
-            sevenDay: usageWindow(100 - i),
-            scoped: i % 2 === 0 ? [{ ...usageWindow(12), name: 'A model family with a very long name indeed' }] : [],
-          },
-  })).map((row, i, rows) => (i === 7 ? { ...row, alias: undefined, email: rows[4]!.email } : i === 4 ? { ...row, alias: undefined } : row)),
-);
+        ? ({ stdout: '' } as FakeClaudeAnswer)
+        : { signedIn: { fiveHour: i % 4 === 2 ? null : usageWindow(i * 9), sevenDay: usageWindow(100 - i), opus: i % 2 === 0 ? usageWindow(12) : null } },
+  })),
+};
 
-/** Each state: how the fake answers, then the state the section says it is in. */
-const STATES: { name: string; state: string; apply: (bin: string) => void; tall?: boolean }[] = [
-  { name: 'normal', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: NORMAL }) },
-  { name: 'three-windows', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: THREE_WINDOWS }) },
-  { name: 'no-reading', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: NO_READING }) },
-  { name: 'same-name', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: SAME_NAME }) },
-  { name: 'stale', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: STALE }) },
-  { name: 'not-installed', state: 'not_installed', apply: (bin) => removeFakeCswap(bin) },
-  { name: 'failed', state: 'failed', apply: (bin) => writeFakeCswap(bin, { stdout: JSON.stringify({ schemaVersion: 1, error: { type: 'CswapError', message: 'words-of-cswap' } }), stderr: 'words-of-cswap', exit: 1 }) },
-  { name: 'worst-case', state: 'accounts', apply: (bin) => writeFakeCswap(bin, { stdout: WORST }), tall: true },
+/** Each state: what the fake answers, then the state the section says it is in. */
+const STATES: { name: string; state: string; accounts: Accounts | null }[] = [
+  { name: 'normal', state: 'accounts', accounts: NORMAL },
+  { name: 'three-windows', state: 'accounts', accounts: THREE_WINDOWS },
+  { name: 'no-reading', state: 'accounts', accounts: NO_READING },
+  { name: 'same-name', state: 'accounts', accounts: SAME_NAME },
+  { name: 'not-installed', state: 'not_installed', accounts: null },
+  { name: 'worst-case', state: 'accounts', accounts: WORST },
 ];
 
 interface World {
   bin: string;
+  dataDir: string;
   url: string;
+}
+
+/** Put a state in place: the added accounts' list and folders, and every account's answer; null is no `claude` at all. */
+function apply(accounts: Accounts | null) {
+  if (!accounts) return removeFakeClaude(world.bin);
+  writeAccountFolders(world.dataDir, accounts.added.map(({ id, name }) => ({ id, name })));
+  writeFakeClaude(world.bin, { main: accounts.main, ...Object.fromEntries(accounts.added.map(({ id, answer }) => [id, answer])) });
 }
 
 let world: World;
@@ -110,7 +120,7 @@ test.beforeAll(async () => {
   rmSync(proofDir, { recursive: true, force: true });
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-accounts-e2e-');
-  const bin = writeFakeCswap(join(root, 'bin'), { stdout: NORMAL });
+  const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
   markTourDecided(dataDir);
@@ -120,7 +130,7 @@ test.beforeAll(async () => {
     PLANNOTATOR_DATA_DIR: dataDir,
     // Each state is read by Refresh, seconds apart: the 30 s between two runs would stand in the way.
     PLANNOTATOR_TEST_SANDBOX: root,
-    PLANNOTATOR_TEST_CSWAP_DIR: bin,
+    PLANNOTATOR_TEST_CLAUDE_DIR: bin,
     PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: '0',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -128,9 +138,11 @@ test.beforeAll(async () => {
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
   };
+  world = { bin, dataDir, url: '' };
+  apply(NORMAL);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
-  world = { bin, url: started.stdout.trim() };
+  world.url = started.stdout.trim();
 });
 
 test.afterAll(async () => {
@@ -152,14 +164,13 @@ async function shot(page: Page, name: string) {
 
 /** Puts the state in place and reads it with Refresh. */
 async function show(page: Page, state: (typeof STATES)[number]) {
-  state.apply(world.bin);
+  apply(state.accounts);
   const answered = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/inbox/accounts');
   await page.locator('[data-accounts-refresh]').click();
   await answered;
   await expect(page.locator('[data-accounts-refresh]')).toBeEnabled();
   await expect(section(page)).toHaveAttribute('data-settings-accounts', state.state);
-  // A failed Refresh keeps `accounts`, so only the line can tell a good answer from a bad one.
-  if (state.state !== 'failed') await expect(page.locator('[data-accounts-failed]')).toHaveCount(0);
+  await expect(page.locator('[data-accounts-failed]')).toHaveCount(0);
 }
 
 /** Nothing in the window or a row runs past its edge. */
@@ -227,54 +238,35 @@ async function walk(page: Page, prefix: string, errors: string[]) {
     await expectNoOverflow(page);
     if (state.name === 'normal' || state.name === 'three-windows' || state.name === 'worst-case') await expectColumns(page);
     if (state.name === 'normal') {
-      // The account in use comes first.
+      // Main, the account in use, comes first.
       const first = page.locator('[data-machine-key="self"] .ib-acct-r').first();
       await expect(first).toHaveAttribute('data-in-use', '');
-      await expect(first.locator('.ib-acct-name')).toHaveText('work');
+      await expect(first.locator('.ib-acct-name')).toHaveText('Main');
       // An API key is its name alone: no bar, and "API key" only on hover.
       await expect(page.locator('[data-account="3"] [data-account-use]')).toHaveText('');
       await expect(page.locator('[data-account="3"]')).toHaveAttribute('title', /API key/);
-      // No address on the page.
-      await expect(page.locator('.ib-spg')).not.toContainText('@');
       // The amber is the mock's: 92% in use differs from a row under 90%.
       const color = (account: number) => page.locator(`[data-account="${account}"] b[data-usage]`).evaluate((b) => getComputedStyle(b).color);
-      expect(await color(2)).not.toBe(await color(1));
-      await shotConfirm(page, 1, `${prefix}-confirm`);
-      // This picture goes before the failed Refresh below, which would leave its line in it.
-      await expect(page.locator('[data-accounts-failed]')).toHaveCount(0);
-      await shot(page, `${prefix}-normal`);
-      // A Refresh that fails keeps the list, with the line above it.
-      writeFakeCswap(world.bin, { stdout: 'Traceback' });
-      await page.locator('[data-accounts-refresh]').click();
-      await expect(page.locator('[data-accounts-failed]')).toBeVisible();
-      await expect(page.locator('[data-account]')).toHaveCount(4);
-      await shot(page, `${prefix}-refresh-failed`);
-      continue;
+      expect(await color(1)).not.toBe(await color(2));
+      await shotConfirm(page, 2, `${prefix}-confirm`);
     }
     if (state.name === 'same-name') {
-      await expect(page.locator('.ib-spg')).not.toContainText('@');
-      await expect(page.locator('[data-account="1"] .ib-acct-name')).toHaveText('mira #1');
       await expect(page.locator('[data-account="2"] .ib-acct-name')).toHaveText('mira #2');
-    }
-    if (state.name === 'stale') {
-      await expect(page.locator('[data-account="1"] [data-stale]')).toBeVisible();
-      await expect(page.locator('[data-account="1"] [data-l="hot"]')).toHaveCount(0);
-      await shotConfirm(page, 2, `${prefix}-stale-confirm`);
+      await expect(page.locator('[data-account="3"] .ib-acct-name')).toHaveText('mira #3');
     }
     if (state.name === 'no-reading') {
       // No reading: no bar, and the reason beside the name.
       await expect(page.locator('[data-account-use="none"]')).toHaveCount(3);
       await expect(page.locator('[data-account-use="none"] i')).toHaveCount(0);
       // The name and its notes stop before the usage.
-      const words = (await page.locator('[data-account="1"] .ib-acct-n').boundingBox())!;
+      const words = (await page.locator('[data-account="2"] .ib-acct-n').boundingBox())!;
       // The empty cluster has no height, so its left edge comes from the page, not a bounding box.
-      const useLeft = await page.locator('[data-account="1"] .ib-acct-use').evaluate((el) => el.getBoundingClientRect().left);
+      const useLeft = await page.locator('[data-account="2"] .ib-acct-use').evaluate((el) => el.getBoundingClientRect().left);
       if (prefix === 'desktop') expect(words.x + words.width).toBeLessThanOrEqual(useLeft);
     }
-    if (state.name === 'not-installed') await expect(page.locator('[data-accounts-missing] .ib-cbox pre')).toHaveText('uv tool install claude-swap');
-    if (state.name === 'failed') {
-      await expect(page.locator('[data-accounts-failed]')).toBeVisible();
-      await expect(section(page)).not.toContainText('words-of-cswap');
+    if (state.name === 'not-installed') {
+      await expect(page.locator('[data-accounts-missing]')).toBeVisible();
+      await expect(page.locator('[data-accounts-missing]')).not.toContainText('claude-swap');
     }
     if (state.name === 'worst-case') {
       await expect(page.locator('[data-account]')).toHaveCount(12);
@@ -283,13 +275,11 @@ async function walk(page: Page, prefix: string, errors: string[]) {
         const name = page.locator('[data-account="3"] .ib-acct-name');
         expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
       }
-      await shotConfirm(page, 1, `${prefix}-worst-case-confirm`);
+      await shotConfirm(page, 2, `${prefix}-worst-case-confirm`);
     }
     await shot(page, `${prefix}-${state.name}`);
   }
   expect(errors).toEqual([]);
-  // Nothing on the page switched: a confirm was only ever cancelled.
-  expect([...new Set(fakeCswapCalls(world.bin))]).toEqual(['list --json']);
 }
 
 test('desktop: every state, light and dark, with the columns, a confirm and the worst case', async ({ browser }: { browser: Browser }) => {
@@ -313,7 +303,7 @@ test('desktop: every state, light and dark, with the columns, a confirm and the 
 
 test('phone: through the list of sections, every state, light and dark', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
-  writeFakeCswap(world.bin, { stdout: NORMAL });
+  apply(NORMAL);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 1120 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -329,7 +319,7 @@ test('phone: through the list of sections, every state, light and dark', async (
 });
 
 test('320 px: a three-limit row stays inside its window and lines up', async ({ browser }: { browser: Browser }) => {
-  writeFakeCswap(world.bin, { stdout: THREE_WINDOWS });
+  apply(THREE_WINDOWS);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await context.newPage();
   await page.goto(`${world.url}#settings/accounts`);

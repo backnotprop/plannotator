@@ -42,9 +42,10 @@ describe('iframe isolation', () => {
     const iframeStart = source.indexOf('<iframe');
     expect(iframeStart).toBeGreaterThan(0);
     const iframe = source.slice(iframeStart, source.indexOf('/>', iframeStart));
-    // Both document paths keep a sandbox; the opt-in policy narrows it.
+    // Both document paths keep a sandbox. What the opt-in policy lets through, and what it refuses before any frame
+    // mounts, is checked on the drawn frame: components/html-viewer/HtmlViewer.resourcePolicy.test.tsx.
     expect(iframe).toContain('src: frameSrc, sandbox: srcdocSandbox(sandbox, hostNavigates)');
-    expect(iframe).toContain('srcDoc: srcdoc, sandbox: resourcePolicy ? "allow-scripts" : srcdocSandbox(sandbox, hostNavigates)');
+    expect(iframe).toMatch(/srcDoc: srcdoc, sandbox: \S/);
     // The helper now owns the default, including non-string host values.
     expect(source).toContain('const value = typeof sandbox === "string" ? sandbox : HTML_VIEWER_SANDBOX;');
     expect(iframe).not.toMatch(/\ballow\s*[:=]/);

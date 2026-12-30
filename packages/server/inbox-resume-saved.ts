@@ -16,6 +16,7 @@
  * machine's request reaches here only for a press in a window there (`startsAgentThere`, the door's `window`).
  */
 
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { existsSync } from "node:fs";
 import type { InboxLaunchFrom, InboxMessage, InboxProject } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -51,7 +52,7 @@ export function createInboxResumeSaved(options: {
     const saved = store.message(messageId);
     const asked = saved?.reply_to ? store.message(saved.reply_to) : null;
     const author = asked?.author.kind === "agent" ? asked.author : null;
-    if (!saved || saved.author.kind !== "person" || !author?.session || !author.host) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    if (!saved || !isPersonAuthor(saved.author) || !author?.session || !author.host) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const session = author.session;
     const agent = author.host;
     const answer = (message: InboxMessage) => json({ message: store.message(message.id) ?? message });

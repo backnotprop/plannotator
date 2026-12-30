@@ -6,7 +6,8 @@
  * server-side commit-avatar lookup classifies remotes with the same rule.
  */
 
-export type ForgePlatform = "github" | "gitlab" | "bitbucket";
+/** `forgejo`: a self-hosted Forgejo or Gitea (one Gitea-compatible API); known only once learned (`learnForgejoHosts`) or by its `/pulls/N` links. */
+export type ForgePlatform = "github" | "gitlab" | "bitbucket" | "forgejo";
 
 /** How each forge names and addresses its pull requests and issues. */
 export interface ForgeSpec {
@@ -25,6 +26,8 @@ export const FORGE_SPECS: Readonly<Record<ForgePlatform, ForgeSpec>> = {
   github: { name: "GitHub", pullName: "Pull request", pullMark: "#", pullPath: "pull", numbersByKind: false },
   gitlab: { name: "GitLab", pullName: "Merge request", pullMark: "!", pullPath: "-/merge_requests", numbersByKind: true },
   bitbucket: { name: "Bitbucket", pullName: "Pull request", pullMark: "#", pullPath: "pull-requests", numbersByKind: true },
+  // Issues and pull requests share one number, as on GitHub (`/issues/N` of a PR redirects to `/pulls/N`).
+  forgejo: { name: "Forgejo", pullName: "Pull request", pullMark: "#", pullPath: "pulls", numbersByKind: false },
 };
 
 /**
@@ -62,8 +65,25 @@ export function normalizeForgeHost(host: string | null | undefined): string | nu
 export function classifyForgeHost(host: string): ForgePlatform | null {
   if (host === "github.com" || host.startsWith("github.")) return "github";
   if (host === "bitbucket.org") return "bitbucket";
+  // A Forgejo or Gitea has no naming convention: only a host learned as one (a token for it, or its own
+  // `/api/v1/version` answered; packages/server/inbox-forgejo-hosts.ts) is one.
+  if (knownForgejoHosts.has(host)) return "forgejo";
   if (host.split(".").slice(0, -1).some(gitlabLabel) || knownGitlabHosts.has(host)) return "gitlab";
   return null;
+}
+
+let knownForgejoHosts: ReadonlySet<string> = new Set();
+
+/**
+ * The hosts this process knows as a Forgejo or Gitea (lowercase, `host` or `host:port`), replacing the last set. The
+ * Inbox server learns them; a window learns none, and reads a Forgejo PR by its `/pulls/N` link alone.
+ */
+export function learnForgejoHosts(hosts: Iterable<string>): void {
+  knownForgejoHosts = new Set([...hosts].map((host) => host.toLowerCase()));
+}
+
+export function forgejoHostsSnapshot(): ReadonlySet<string> {
+  return knownForgejoHosts;
 }
 
 const gitlabLabel = (label: string): boolean => label === "gitlab" || label.startsWith("gitlab-");

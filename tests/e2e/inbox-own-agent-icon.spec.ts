@@ -41,6 +41,10 @@ const PICTURES = {
   spinner: svg(
     '<style>@keyframes turn{to{transform:rotate(360deg)}}.arm{transform-origin:50px 50px;animation:turn 1.6s linear infinite}</style><circle cx="50" cy="50" r="44" fill="#7c3aed"/><g class="arm"><rect x="46" y="8" width="8" height="42" rx="4" fill="#fde047"/></g><circle cx="50" cy="50" r="8" fill="#fff"><animate attributeName="r" values="8;18;8" dur="1.2s" repeatCount="indefinite"/></circle>',
   ),
+  // What "Animate it" asks for: groups moved by CSS keyframes of transform.
+  layered: svg(
+    '<style>@keyframes bob{50%{transform:translateY(-12px)}}.body{animation:bob 1.6s ease-in-out infinite}@keyframes flick{0%,60%,100%{transform:rotate(0deg)}80%{transform:rotate(-20deg)}}.ear{transform-origin:30px 40px;animation:flick 1.1s linear infinite}</style><g class="body"><circle cx="50" cy="58" r="34" fill="#0891b2"/><g class="ear"><path d="M20 44 L28 12 L46 34 Z" fill="#0e7490"/></g></g>',
+  ),
   hostile: svg(
     "<script>fetch('/__script__');document.title='ran'</script><image href=\"http://example.invalid/external.png\" width=\"100\" height=\"100\"/><foreignObject width=\"100\" height=\"100\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"http://example.invalid/fo.png\"/></div></foreignObject><rect width=\"100\" height=\"100\" rx=\"18\" fill=\"#0d9488\"/>",
   ).replace('<svg ', "<svg onload=\"fetch('/__onload__')\" "),
@@ -134,7 +138,7 @@ async function useIt(page: Page, timeout = 5_000): Promise<void> {
   await expect(panel).toHaveCount(0);
 }
 
-async function upload(page: Page, agentId: string, file: string): Promise<void> {
+async function upload(page: Page, agentId: string, file: string, shows = 'img[data-own]'): Promise<void> {
   const panel = await openOwn(page, agentId);
   const chooser = page.waitForEvent('filechooser');
   await panel.locator('.am-own-up').click();
@@ -144,7 +148,7 @@ async function upload(page: Page, agentId: string, file: string): Promise<void> 
   // The sidebar's picture takes the mark's box exactly, whatever its own size (a wide one once spilled over the rows
   // below and opened their pickers).
   // Its layout box (the marks' own motion transforms it, which a layout box leaves out).
-  expect(await sidebarMark(page, agentId).locator('img[data-own]').evaluate((img) => [(img as HTMLElement).offsetWidth, (img as HTMLElement).offsetHeight])).toEqual([24, 24]);
+  expect(await sidebarMark(page, agentId).locator(shows).evaluate((el) => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([24, 24]);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -222,6 +226,11 @@ test.afterAll(async () => {
 test('"Your own…" takes a file, a drop and a paste; each shows on its agent everywhere, and no row changes size', async () => {
   const { page } = world;
   await page.emulateMedia({ colorScheme: 'light' });
+  // The agents' tiles are on the rows with the preview, in a list too narrow for one line a row.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   await expect(page.locator(`[data-thread-id="${world.threads.wide}"]`).first()).toBeVisible();
   // The Agents section open (an agent waiting on you is listed), every agent listed.
@@ -229,6 +238,7 @@ test('"Your own…" takes a file, a drop and a paste; each shows on its agent ev
   await expect.poll(() => page.locator('[data-agent-icon]').count()).toBeGreaterThanOrEqual(AGENTS.length);
   const ids = await agentIds(page);
   const before = await rowBoxes(page);
+  expect(Object.values(before).every((row) => row.tiles.length > 0), 'every row has its tiles').toBe(true);
 
   // The picker with "Your own…", then the panel.
   await sidebarMark(page, ids[0]!).focus();
@@ -450,6 +460,35 @@ test('a GIF and a moving SVG move in the sidebar only; their row copy is one fra
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
+test('a moving SVG made of moving groups plays in still layers, never beside its whole picture; reduced motion shows its still', async () => {
+  const { page } = world;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const id = (await agentIds(page))[AGENTS.findIndex((a) => a.key === 'photo')]!;
+  await upload(page, id, world.files.layered!, '.am-lays');
+  const side = sidebarMark(page, id);
+  // The picture it showed before stays on its other face.
+  const own = await side.locator('[data-agent-mark]').getAttribute('data-face');
+  const whole = side.locator(`img[data-own="${own}"]`);
+  await expect(whole).toBeHidden();
+  expect(await side.locator('.am-lays img').evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  const poses = await side.locator('.am-lays').evaluate(async (el) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      seen.add([...el.querySelectorAll('.am-lay')].map((lay) => getComputedStyle(lay).transform).join());
+      await new Promise((done) => setTimeout(done, 90));
+    }
+    return seen.size;
+  });
+  expect(poses).toBeGreaterThan(3);
+  await shot(page, 'layered-sidebar', side);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(whole).toHaveAttribute('src', /\?still=1$/);
+  await expect(whole).toBeVisible();
+  await expect(side.locator('.am-lays')).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(side.locator('.am-lays')).toHaveCount(1);
+});
+
 test('a hostile SVG is drawn and nothing in it runs: no request leaves, the title is untouched', async () => {
   const { page } = world;
   const ids = await agentIds(page);
@@ -519,4 +558,25 @@ test('every size a picture is drawn at, for each test picture (shots only)', asy
   await page.evaluate(() => (location.hash = '#board'));
   for (const a of AGENTS) await shot(page, `size-${a.key}-board16`, page.locator('.ib-bc-who').filter({ has: page.locator('.ib-own') }).nth(AGENTS.length - 1 - AGENTS.indexOf(a)));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+});
+
+test('a saved look, wide: an uploaded picture is on its agent in the row, a still, in a tile of the same size', async () => {
+  const { page } = world;
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(world.url);
+  await expect(page.locator(`.ib-row[data-thread-id="${world.threads.wide}"]`)).toBeVisible();
+  await expect.poll(() => page.locator('[data-agent-icon]').count()).toBeGreaterThanOrEqual(AGENTS.length);
+  const ids = await agentIds(page);
+  for (const [i, { key }] of AGENTS.entries()) {
+    const mark = sidebarMark(page, ids[i]!).locator('[data-agent-mark]');
+    await expect(mark).toHaveAttribute('data-face', /^own:/);
+    const hash = (await mark.getAttribute('data-face'))!.slice(4);
+    await expect.soft(page.locator(`.ib-row[data-thread-id="${world.threads[key]}"] .ib-atile .ib-own img[src="/api/inbox/agent-icons/${hash}?still=1"]`).first(), key).toBeVisible();
+  }
+  const tiles = await page.locator('.ib-lbody .ib-row .ib-atile').evaluateAll((all) => all.map((t) => `${t.getBoundingClientRect().width.toFixed(2)}x${t.getBoundingClientRect().height.toFixed(2)}`));
+  expect(new Set(tiles).size, `one tile size, a picked icon or not: ${tiles.join(', ')}`).toBe(1);
 });

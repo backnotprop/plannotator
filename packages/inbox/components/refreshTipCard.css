@@ -1,0 +1,11 @@
+/*
+ * The Refresh tip (RefreshTipCard.tsx): the tips' card as one row sized to its words, 12 px to the words on every side.
+ * Got it is a quiet end button whose press area stands 4 px inside the card (its 8 px corner inside the card's 12);
+ * a phone's is 44 px tall, the card's whole height.
+ */
+.ib-tour-coach.ib-ctip.ib-st.ib-rt { display: flex; align-items: center; gap: 12px; box-sizing: border-box; right: auto; width: max-content; max-width: calc(100vw - 24px); padding: 12px; }
+.ib-tour-coach.ib-ctip.ib-rt p { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; min-height: 20px; line-height: 20px; }
+.pn-inbox .ib-rt-ok { flex: none; height: 36px; margin: -8px -8px -8px 0; padding: 0 8px; border-radius: 8px; color: var(--foreground); font-size: var(--ib-fs-13, 13px); font-weight: 550; line-height: 20px; white-space: nowrap; }
+.pn-inbox .ib-rt[data-phone] .ib-rt-ok { height: 44px; min-width: 44px; margin-block: -12px; }
+@media (hover: hover) { .pn-inbox .ib-rt-ok:hover { background: var(--muted); } }
+.pn-inbox .ib-rt-ok:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

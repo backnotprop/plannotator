@@ -31,16 +31,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
 import { hover } from './testing/tooltip';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 /** The real Inbox, in its own process: happy-dom's Response cannot be served from this one. */
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -80,7 +80,7 @@ async function serverSection(threadId: string): Promise<string | undefined> {
   return model.sections.find((s) => s.threads.some((t) => t.thread_id === threadId))?.id;
 }
 
-const TESTS = 10;
+const TESTS = 13;
 
 /** An agent writing while a test runs (inbox-dom-server.ts `send`). */
 function agentWrites(send: { project: string; session: string; body: string; reply_to: string }) {
@@ -134,7 +134,8 @@ beforeEach(() => {
     const path = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? String(init.body) : undefined;
-    if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
+    // The window's own report that a run line came or went: it goes out on a timer, at any moment.
+    if (method === 'POST' && !path.endsWith('/machines/steps-watch')) posted.push({ path, body: body ? JSON.parse(body) : {} });
     // A Mark read held on its way (a slow network), for the test that Mark unread waits for it.
     if (method === 'POST' && holdReads && path.endsWith('/read')) await holdReads;
     if (method === 'POST') arrived.push(path);
@@ -202,16 +203,6 @@ async function renderList(firstRow: string) {
   await until(() => !!rowButton(firstRow), 'the list');
 }
 
-/** Quiet is folded: open it to reach the rows there. */
-/** Opens Quiet; a Quiet already open stays open (a click on its header would close it). */
-async function openQuiet() {
-  const band = document.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!;
-  if (band.getAttribute('aria-expanded') === 'true') return;
-  await act(async () => {
-    band.click();
-  });
-}
-
 /** The row's hover action, with the pointer on the row: its buttons are drawn only then (rowParts.tsx `RowWithAction`). */
 const rowAction = (threadId: string, kind: 'read' | 'unread') => {
   const row = document.querySelector(`.ib-lbody [data-row="${threadId}"] [data-thread-id]`);
@@ -233,7 +224,7 @@ async function press(el: HTMLElement) {
 const head = () => document.querySelector<HTMLElement>('section.ib-pane .ib-phead');
 const toast = () => document.querySelector<HTMLElement>('[data-inbox-toast]');
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`.ib-listcol [data-thread-id="${id}"]`);
-const sectionOfRow = (id: string) => document.querySelector(`.ib-listcol [data-row="${id}"]`)?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+const sectionOfRow = (id: string) => document.querySelector(`.ib-listcol [data-row="${id}"] [data-section]`)?.getAttribute('data-section') ?? null;
 
 /** The header's ⋯ More, open; its Mark unread item (null when it offers none). */
 async function moreUnreadItem(): Promise<HTMLElement | null> {
@@ -263,7 +254,7 @@ async function expectBackInNew(threadId: string, messagesBefore: number) {
   await until(() => sectionOfRow(threadId) === 'new', 'the row drawn in New');
   expect(rowButton(threadId)!.classList.contains('ib-u')).toBe(true);
   expect(await serverSection(threadId)).toBe('new');
-  expect(toast()?.querySelector('.ib-tlead')?.textContent).toBe('Marked unread');
+  expect(toast()?.querySelector('[data-toast-lead]')?.textContent).toBe('Marked unread');
   // Nothing sent: no message (no note) was added to the thread.
   expect((await threadOf(threadId)).thread.messages.length).toBe(messagesBefore);
 }
@@ -300,7 +291,79 @@ test.skipIf(!hasDom)("a thread read by opening it: ⋯ More offers Mark unread a
   expect(typeof posted.at(-1)!.body.through_seq).toBe('number');
 });
 
-test.skipIf(!hasDom)("a plain update opened from New, its row held in New: ⋯ More's Mark unread (the owner, 2026-11-02) closes it and leaves it unread", async () => {
+async function openWithoutListRefresh() {
+  const id = ids.news[0]!;
+  await renderList(id);
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(true);
+  const get = globalThis.fetch;
+  let failed = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).split('?')[0] === '/api/inbox/threads') {
+      failed++;
+      throw new TypeError('List refresh timed out');
+    }
+    return get(input, init);
+  }) as typeof fetch;
+
+  await act(async () => rowButton(id)!.click());
+  await until(() => failed > 0 && !!head(), 'the failed list read after opening');
+  await until(async () => (await serverSection(id)) === 'quiet', 'the acknowledged look');
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+  return { id, restore: () => { globalThis.fetch = get; } };
+}
+
+test.skipIf(!hasDom)('a confirmed look and reply stay on the row when list refreshes fail', async () => {
+  const { id } = await openWithoutListRefresh();
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('section.ib-pane button')].find((b) => b.textContent?.trim() === label)!;
+  await act(async () => button('Reply').click());
+  const text = document.querySelector<HTMLTextAreaElement>('section.ib-pane textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Phone reply');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Send').click());
+  await until(() => rowButton(id)?.textContent?.includes('You: Phone reply') === true, 'the sent reply on the row');
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+}, 15_000);
+
+test.skipIf(!hasDom)('a look held for a linked computer that is offline keeps the row read until the list lands', async () => {
+  const id = ids.news[0]!;
+  await renderList(id);
+  const get = globalThis.fetch;
+  let looked = false;
+  let asked = false;
+  let land = () => {};
+  const held = new Promise<void>((done) => (land = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0]!;
+    if (path.endsWith(`/threads/${id}/seen`)) {
+      looked = true;
+      // inbox-machines.ts: the held write's answer names no thread.
+      return new Response(JSON.stringify({ outbox: { state: 'queued' }, machine: null }), { status: 202, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (looked && path === '/api/inbox/threads') {
+      asked = true;
+      await held;
+    }
+    return get(input, init);
+  }) as typeof fetch;
+  await act(async () => rowButton(id)!.click());
+  await until(() => asked && !!head(), 'the list read after the held look');
+  await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+  await act(async () => land());
+}, 15_000);
+
+test.skipIf(!hasDom)('a fresh list can show another window’s Mark unread after a failed refresh', async () => {
+  const { id, restore } = await openWithoutListRefresh();
+  await loopback(`/api/inbox/threads/${id}/mark-unread`, 'POST', '{}');
+  expect(await serverSection(id)).toBe('new');
+  restore();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
+  await until(() => rowButton(id)?.classList.contains('ib-u') === true, 'the new unread mark');
+}, 15_000);
+
+test.skipIf(!hasDom)("a plain update opened from the list: ⋯ More's Mark unread (the owner, 2026-11-02) closes it and leaves it unread", async () => {
   const id = ids.news[0]!;
   expect(await serverSection(id)).toBe('new');
   // Opened from the list, as a person opens it. Opened by address, the list's first read could land after the look
@@ -311,8 +374,7 @@ test.skipIf(!hasDom)("a plain update opened from New, its row held in New: ⋯ M
   await until(() => !!head(), 'the thread header');
   await until(() => posted.some((p) => p.path.endsWith('/seen')), 'the look sent');
   await until(async () => (await serverSection(id)) === 'quiet', 'the look');
-  // Held in New (held.ts), read on the server: ⋯ More offers Mark unread.
-  await until(() => sectionOfRow(id) === 'new', 'the row held in New');
+  // Read on the server: ⋯ More offers Mark unread.
   const messages = (await threadOf(id)).thread.messages.length;
   const item = await moreUnreadItem();
   expect(item === null).toBe(false);
@@ -333,8 +395,7 @@ test.skipIf(!hasDom)("the row's hover action toggles: Mark read on a row that wa
   // A row that waits on the person: Mark read, never Mark unread.
   expect(rowAction(ids.waiting, 'read')).not.toBeNull();
   expect(rowAction(ids.waiting, 'unread')).toBeNull();
-  // The read row, in Quiet (folded): Mark unread in Mark read's place.
-  await openQuiet();
+  // The read row: Mark unread in Mark read's place.
   await until(() => sectionOfRow(id) === 'quiet', 'the read row in Quiet');
   expect(rowAction(id, 'read')).toBeNull();
   const button = rowAction(id, 'unread')!;
@@ -344,11 +405,10 @@ test.skipIf(!hasDom)("the row's hover action toggles: Mark read on a row that wa
   // It never opens the thread.
   expect(window.location.hash).toBe(`#project=${ids.project}`);
   expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${id}/mark-unread`);
-  // The list holds still (approval "inbox-list-view", R7): bold where it is, in Quiet, with Mark read again; the
+  // The list holds still (approval "inbox-list-view", R7): bold where it is, with Mark read again; the
   // toast names it and never says it moved.
   await until(() => rowButton(id)?.classList.contains('ib-u') === true, 'the row bold in place');
-  expect(sectionOfRow(id)).toBe('quiet');
-  expect(toast()?.querySelector('.ib-tlead')?.textContent).toBe('Marked unread');
+  expect(toast()?.querySelector('[data-toast-lead]')?.textContent).toBe('Marked unread');
   expect(toast()?.textContent).not.toContain('back in New');
   expect((await threadOf(id)).thread.messages.length).toBe(messages);
   await until(() => rowAction(id, 'read') !== null && rowAction(id, 'unread') === null, 'Mark read on the row again');
@@ -388,10 +448,9 @@ test.skipIf(!hasDom)("Mark unread's Undo on a thread marked read puts back the s
   const readAt = await readAtOf();
   expect(readAt).not.toBeNull();
   await renderList(ids.stopped);
-  await openQuiet();
   await until(() => !!rowAction(id, 'unread'), 'Mark unread on the read row');
   await act(async () => rowAction(id, 'unread')!.click());
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
   expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
@@ -457,10 +516,9 @@ test.skipIf(!hasDom)("Undo after a question arrives during the toast: it never c
   const id = ids.waiting;
   await loopback(`/api/inbox/threads/${id}/read`, 'POST', '{}');
   await renderList(ids.stopped);
-  await openQuiet();
   await until(() => !!rowAction(id, 'unread'), 'Mark unread on the read row');
   await act(async () => rowAction(id, 'unread')!.click());
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
 
   // The agent asks while the toast is up.
   agentWrites({ project: ids.project, session: 'ses_late', body: QUESTION, reply_to: id });
@@ -485,7 +543,6 @@ test.skipIf(!hasDom)('a stale row: when the thread is new already the server wri
   const id = ids.news[0]!;
   await loopback(`/api/inbox/threads/${id}/seen`, 'POST', '{}');
   await renderList(ids.waiting);
-  await openQuiet();
   await until(() => !!rowAction(id, 'unread'), 'Mark unread on the read row');
   // An agent writes before the click; the row on screen has not heard (no event stream here).
   agentWrites({ project: ids.project, session: 'ses_late2', body: 'Update: one more page indexed.', reply_to: id });
@@ -495,7 +552,6 @@ test.skipIf(!hasDom)('a stale row: when the thread is new already the server wri
   // The list reads again and shows what is true in place (bold, with Mark read; it goes to New at the tidy, R7);
   // nothing offers an Undo.
   await until(() => rowButton(id)?.classList.contains('ib-u') === true && rowAction(id, 'read') !== null, 'the row refreshed in place');
-  expect(sectionOfRow(id)).toBe('quiet');
   expect(toast()).toBeNull();
 });
 
@@ -530,7 +586,7 @@ test.skipIf(!hasDom)('an opened thread whose question waits: the row and ⋯ off
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${id}/mark-unread`, 'the write');
   await until(() => !window.location.hash.includes('thread='), 'the thread to close');
   // Only the look moved: Waiting on you, bold, its question open, nothing sent; the toast promises no move.
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
   expect(toast()?.textContent).not.toContain('back in New');
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)).toMatchObject({ section: 'waiting', unseen: 1, unread: true, questions: { open: 1 } });

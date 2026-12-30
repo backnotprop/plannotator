@@ -186,7 +186,6 @@ const annotateSidebarShortcuts: ShortcutSection = {
   shortcuts: [
     { keys: [modKey, 'B'], desc: 'Toggle Contents sidebar' },
     { keys: [modKey, shiftKey, 'B'], desc: 'Toggle Files sidebar', hint: 'Available when the Files tab is shown.' },
-    { keys: [shiftKey, shiftKey], desc: 'Toggle Agent TUI sidebar', hint: 'Available when the Agent control is shown.' },
   ],
 };
 

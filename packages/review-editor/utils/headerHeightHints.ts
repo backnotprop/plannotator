@@ -32,3 +32,17 @@ export function headerHeightFor(
   if (sources.measuredOnce.has(itemId)) return sources.baseHeight;
   return sources.hints.get(itemId) ?? sources.baseHeight;
 }
+
+/**
+ * Returns `ids` plus `extra` plus every item id of the files in `paths`. Returns `ids` itself when nothing is added.
+ */
+export function withItemsAt(
+  ids: ReadonlySet<string>,
+  extra: Iterable<string>,
+  paths: ReadonlySet<string>,
+  filePathToItemIds: ReadonlyMap<string, readonly string[]>,
+): ReadonlySet<string> {
+  const atPaths = [...filePathToItemIds].filter(([path]) => paths.has(path)).flatMap(([, itemIds]) => itemIds);
+  const next = new Set([...ids, ...extra, ...atPaths]);
+  return next.size === ids.size ? ids : next;
+}

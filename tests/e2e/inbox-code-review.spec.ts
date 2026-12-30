@@ -634,6 +634,8 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   // The gear: code review's popover, with its Whole file (the diffs obey it) and without Hide whitespace.
   await controls.getByRole('button', { name: 'Diff display options' }).click();
   await expect(page.locator('[data-diff-display-popup]').getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Show moved & renamed code']);
+  // It still fades: theme.css's `*` turns every transition off, and `revert-layer` hands a starting-style surface its own back.
+  expect(await page.locator('[data-diff-display-popup]').evaluate((el) => getComputedStyle(el).transitionProperty)).toContain('opacity');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-diff-display-popup]')).toHaveCount(0);
   await expect(pane).toBeVisible();
@@ -693,13 +695,17 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   await pane.locator('[data-review-mode-choice="walkthrough"]').click();
   await expect(jump).toContainText('3 of 3');
 
-  // Keys the review did not have stay that way: nothing here moves the thread or the chapter.
+  // An open review takes code review's file keys (the owner, 2026-11-23): they walk the files, the bar names the
+  // chapter each one is in, and the thread behind stays where it is. Chapter 1 is ticked Reviewed above, so it is
+  // folded and the first open file is chapter 2's.
   const before = page.url();
-  const place = await jump.textContent();
   await body.click({ position: { x: 3, y: 3 } });
-  for (const key of ['j', 'k', ']', '[']) await page.keyboard.press(key);
+  for (const [key, chapter] of [['Home', '2 of 3'], ['j', '3 of 3'], ['k', '2 of 3'], [']', '3 of 3'], ['[', '2 of 3']] as const) {
+    await page.keyboard.press(key);
+    await expect(jump).toContainText(chapter);
+    await settled(body);
+  }
   expect(page.url()).toBe(before);
-  expect(await jump.textContent()).toBe(place);
 
   // With the menu closed Escape goes back to the thread, as it always did.
   await page.keyboard.press('Escape');
@@ -833,6 +839,8 @@ test('a phone at 390 px: one row of one height, and the same menu as a desktop h
     expect(new Set(boxes.map((box) => box.height))).toEqual(new Set([36]));
     expect(new Set(boxes.map((box) => box.y))).toEqual(new Set([boxes[0]!.y]));
     await expect(bar.getByText('Approve', { exact: true })).toBeVisible();
+    // Said once: the word on show is the button's name, with no hidden copy beside it ("Approve Approve").
+    await expect(bar.locator('[data-decision-primary]')).toHaveAccessibleName('Approve');
     await expectBarFits(page);
 
     // The menu names the review and where it comes from, switches the mode, and goes to a chapter.

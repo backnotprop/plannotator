@@ -7,6 +7,7 @@
 import type { ReplyBoxParts } from '@plannotator/ui/components/inbox-thread/reply';
 import { ComposeFileTiles } from '../../compose/ComposeFiles';
 import { ReplyPlusMenu } from '../../compose/ReplyPlusMenu';
+import { LaterSendWrap } from '../../compose/SendLater';
 import { AuthorMark } from '../../icons';
 import { INBOX_RECIPIENT_PARTS } from '../../parts/recipientParts';
 import { TakeBackNote } from '../../parts/TakeBackLines';
@@ -21,6 +22,7 @@ export const INBOX_REPLY_BOX_PARTS: ReplyBoxParts<ThreadMentions> = {
   field: INBOX_FIELD_PARTS,
   FileTiles: ComposeFileTiles,
   PlusMenu: ReplyPlusMenu,
+  SendWrap: LaterSendWrap,
   Answers: ReplyAnswers,
   Actions: ReplyActions,
   QuoteLine: ReplyQuoteLine,

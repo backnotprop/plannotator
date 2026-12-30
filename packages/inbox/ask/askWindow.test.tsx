@@ -29,7 +29,9 @@ import { NO_BROWSER } from '../../../tests/helpers/no-browser';
 import { expectFocusWithin } from '../../../tests/helpers/focus';
 import { writeInboxAsk } from '../../shared/inbox/ask';
 import { PHONE_QUERY, TOUCH_QUERY } from '../phone';
+import { resumeSingleKeys } from '../shortcuts/guards';
 import { emitAskChange } from './askEvents';
+import { withoutTip } from '../testing/tooltip';
 
 setDefaultTimeout(30_000);
 
@@ -168,6 +170,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resumeSingleKeys();
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
@@ -218,9 +221,9 @@ const side = () => document.querySelector<HTMLButtonElement>('.annotation-toolba
 /** Selects the words of the thread's first message, as a drag does: the selection bar opens over them. */
 async function selectMessage() {
   // A thread with a reply folds the agent's earlier message: open it, so its words can be selected.
-  const expand = document.querySelector<HTMLButtonElement>('section.ib-pane [data-expand-all][aria-label="Expand all messages"]');
-  if (expand) {
-    act(() => expand.click());
+  const folded = document.querySelector<HTMLButtonElement>('section.ib-pane [data-message-article][data-folded] [data-fold-head]');
+  if (folded) {
+    act(() => folded.click());
     await wait(50);
   }
   const block = document.querySelector<HTMLElement>('section.ib-pane [data-block-id]');
@@ -389,7 +392,7 @@ test('a question gets its answer, under the real agent name and icon', async () 
   expect(askBox()!.value).toBe('');
   const answer = askWindow()!.querySelector<HTMLElement>('[data-message-role="assistant"]')!;
   expect(answer.textContent).toContain('Claude Code');
-  expect(answer.querySelector('.ib-mk')!.outerHTML).toBe(claudeMark);
+  expect(withoutTip(answer.querySelector('.ib-mk')!.outerHTML)).toBe(claudeMark);
   // Always names the provider; the surface is the server's, so the window never sends a thread's name.
   const session = requests.find((r) => r.path === '/api/ai/session')!;
   expect(typeof session.body.providerId).toBe('string');
@@ -413,7 +416,7 @@ test('picking a chat moves to its thread, and its box keeps its own words', asyn
   const other = rows.find((row) => row.getAttribute('data-ask-chat') === on.first)!;
   expect(other.textContent).toContain('Why did the retry fail?');
   expect(other.textContent).toContain('api');
-  expect(other.querySelector('.ib-mk')!.outerHTML).toBe(claudeMark);
+  expect(withoutTip(other.querySelector('.ib-mk')!.outerHTML)).toBe(claudeMark);
   expect(document.querySelectorAll('[data-ask-menu] button').length).toBe(0);
   act(() => other.click());
   await until(() => window.location.hash.includes(on.first), 'the route');

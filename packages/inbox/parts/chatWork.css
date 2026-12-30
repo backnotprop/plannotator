@@ -1,0 +1,84 @@
+/* The line above a coordinator's box, and what opens on a press (ChatWork.tsx). Ordinary threads keep workLine.css.
+   The changing words stand last, so nothing after them moves. */
+[data-co-chat] { --co-line: 30px; }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip { position: relative; box-sizing: border-box; height: calc(var(--co-line) + 8px); gap: 4px; padding: 0 10px 8px; }
+/* The line's room while nobody works: the line comes and goes, and what the person reads stays where it is. */
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-room { height: calc(var(--co-line) + 8px); pointer-events: none; }
+/* The feed runs under the foot. The page's own colour stands behind the line, so no message shows through its words. */
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip::before {
+  content: ''; position: absolute; z-index: -1; inset: -34px -24px -27px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--card) 34px);
+}
+.pn-inbox [data-co-chat] > .ib-pfoot:has(> .ib-work-strip) { isolation: isolate; }
+[data-co-chat] .ib-work-edge { display: flex; min-width: 0; }
+.pn-inbox [data-co-chat] .ib-work-button { width: auto; max-width: 100%; min-width: 0; border-radius: 999px; transition: background-color 120ms ease-out; }
+.pn-inbox [data-co-chat] .ib-work-button[data-popup-open] { background: color-mix(in oklab, var(--foreground) 9%, transparent); }
+[data-co-chat] .ib-work-pair, [data-co-chat] .ib-work-pair:is([data-goal], [data-silent]) { flex-direction: row; align-items: center; gap: 14px; min-height: var(--co-line); padding: 0 10px; }
+[data-co-chat] .ib-work-pair:is([data-goal], [data-silent]) > span { min-height: 0; }
+[data-co-chat] .ib-work-pair > .ib-work-goal { flex: 0 1 auto; gap: 8px; }
+[data-co-chat] .ib-work-pair > .ib-work-activity { flex: 0 4 auto; gap: 8px; }
+[data-co-chat] .ib-work-goal + .ib-work-activity { padding-inline-start: 0; }
+[data-co-chat] .ib-work-pair > [data-run-silent] { flex: none; }
+[data-co-chat] :is(.ib-work-meta, .ib-work-time, .ib-work-position) { font-size: inherit; margin: 0; }
+[data-co-chat] .ib-work-activity > .ib-work-meta { order: -1; }
+[data-co-chat] .ib-work-activity > .ib-work-dot { order: -2; }
+[data-co-chat] .ib-work-window { display: grid; flex: 0 1 auto; }
+[data-co-chat] .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; }
+[data-co-chat] .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
+/* Room runs out: first the count, then the current step. Both are one press away. */
+@container (max-width: 640px) { [data-co-chat] .ib-work-position { display: none; } }
+@container (max-width: 480px) {
+  [data-co-chat] .ib-work-pair[data-goal] > .ib-work-activity:not(:has(.ib-work-who)) { display: none; }
+}
+
+.ib-cw-pos { z-index: 80; outline: none; }
+.pn-inbox .ib-cwpop {
+  --cw-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --cw-quiet: color-mix(in oklab, var(--foreground) 62%, var(--card)); --cw-soft: color-mix(in oklab, var(--foreground) 7%, transparent);
+  box-sizing: border-box; width: 460px; max-width: var(--available-width, calc(100vw - 20px)); max-height: min(var(--available-height, 80vh), 640px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 20px 20px 14px; border-radius: 18px; outline: none; background: var(--cw-face); color: var(--foreground); font-size: var(--ib-fs-14, 14px); line-height: 22px;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 12%, transparent), 0 18px 50px -10px rgb(0 0 0 / .5), 0 3px 10px rgb(0 0 0 / .16);
+}
+:root.light .pn-inbox .ib-cwpop { --cw-face: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 13%, transparent), 0 18px 46px -12px rgb(20 20 40 / .26), 0 3px 8px rgb(20 20 40 / .06); }
+/* Longer than its window: it fades at the foot instead of cutting a line. */
+.ib-cwpop::after { content: ''; display: block; position: sticky; bottom: -14px; height: 30px; margin: -16px 0 -14px; background: linear-gradient(to top, var(--cw-face), transparent); pointer-events: none; }
+.ib-cwpop :is(h4, p, ul) { margin: 0; padding: 0; list-style: none; }
+.ib-cwpop section + section { margin-top: 22px; }
+.ib-cwpop h4 { margin-bottom: 6px; font-size: var(--ib-fs-13, 13px); line-height: 20px; font-weight: 500; color: var(--cw-quiet); }
+.ib-cwpop strong { display: block; font-weight: 550; }
+/* The newest five lines: the panel does not grow with each piece of words, and the whole message lands in the chat. */
+.ib-cw-said { max-height: 120px; overflow: hidden; font-size: var(--ib-fs-15, 15px); line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ib-cw-said[data-cw-cut] { mask-image: linear-gradient(to bottom, transparent, #000 24px); }
+.ib-cw-said + ul { margin-top: 8px; }
+.ib-cw-row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.pn-inbox button.ib-cw-row { width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.pn-inbox .ib-cwpop button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-cw-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ib-cwpop time { flex: none; font-size: var(--ib-fs-13, 13px); color: var(--cw-quiet); font-variant-numeric: tabular-nums; }
+.ib-cw-chev { flex: none; color: var(--cw-quiet); opacity: .7; }
+.ib-cwpop :is(.ib-cw-before ul, .ib-cw-done, .ib-cw-done + div) { color: var(--cw-quiet); }
+.ib-cwpop li[data-failed] .ib-cw-words { color: var(--destructive); }
+.ib-cw-raw { margin: 4px 0 8px; padding: 10px 12px; border-radius: 10px; background: var(--cw-soft); color: var(--foreground); font-family: var(--font-mono, monospace); font-size: var(--ib-fs-12-5, 12.5px); line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ib-cw-item { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; }
+.ib-cw-item > svg, .ib-cw-item > .ib-st-spin { flex: none; margin: 4px 1px; }
+.ib-cw-ask { color: var(--primary); }
+.ib-cw-done > svg:first-child { flex: none; margin: 0 1px; }
+.ib-cw-note { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13, 13px); color: var(--cw-quiet); }
+.ib-cw-item[data-step-status="doing"] { flex-wrap: wrap; row-gap: 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-words { flex: 1 1 0; }
+.ib-cw-item[data-step-status="doing"] .ib-cw-note { flex: 1 0 100%; max-width: none; padding-inline-start: 26px; white-space: normal; overflow-wrap: anywhere; }
+.pn-inbox .ib-cw-wait { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--primary); }
+.pn-inbox button.ib-cw-wait { cursor: pointer; }
+@media (hover: hover) {
+  .pn-inbox [data-co-chat] .ib-work-button:hover { background: color-mix(in oklab, var(--foreground) 9%, transparent); }
+  .pn-inbox button.ib-cw-row:hover { background: var(--cw-soft); }
+  .pn-inbox button.ib-cw-wait:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  [data-co-chat] { --co-line: 36px; }
+  /* No wider than the foot's own 8 px: with the keyboard up the foot scrolls, and would slide sideways by the rest. */
+  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip::before { inset-inline: -8px; }
+  .pn-inbox .ib-cwpop { width: calc(100vw - 24px); }
+  .pn-inbox button.ib-cw-row { min-height: 44px; }
+  .pn-inbox button.ib-cw-wait { position: relative; }
+  .pn-inbox button.ib-cw-wait::after { content: ''; position: absolute; inset: -11px -8px; }
+}

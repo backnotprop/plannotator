@@ -1,8 +1,7 @@
 /**
  * Tagged you is a Spaces server's section: this computer's Inbox has one person, so its list builder never places a
  * row there and never sends the section, not even empty. Every placement this Inbox can make (`inboxSectionOf` over
- * the facts a row is placed by) and the list it answers (`inboxListSections`) are checked here; the window's side
- * (a list without it draws as before) is packages/inbox/listLocalUnchanged.test.tsx.
+ * the facts a row is placed by) and the list it answers (`inboxListSections`) are checked here.
  */
 import { expect, test } from "bun:test";
 import type { InboxListRow } from "@plannotator/core/inbox-types";

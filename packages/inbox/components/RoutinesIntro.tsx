@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Icon } from '../icons';
 import { builtinSkillContent } from '../skills';
 import { playRoutinesLoop } from '../routinesIntroArt';
-import { useReducedMotion } from '../tour/Tour';
+import { useReducedMotion } from '../tour/tourShell';
 import { Modal } from './Updates';
 
 /**

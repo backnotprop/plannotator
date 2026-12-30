@@ -820,9 +820,13 @@ export const INBOX_SEARCH_SORTS: readonly InboxSearchSort[] = ['best', 'newest']
 
 export interface InboxSearchQuery {
   q: string;
+  /** Only this thread's messages: their text and their questions. */
+  thread?: string;
   project?: string | null;
   status?: InboxSearchStatus | null;
   from?: InboxSearchFrom | null;
+  /** Only what is in this Inbox (a project is in every one); null: every Inbox. */
+  inbox?: `box_${string}` | null;
   /** Tag ids: only threads in any of them, and what is in those threads (no projects). An id this Inbox has no tag for matches nothing. */
   tags?: readonly string[] | null;
   /** One group only ('Show all'), from `offset`. */
@@ -840,7 +844,7 @@ export interface InboxSearchQuery {
 
 export interface InboxSearchProjectRef {
   id: string;
-  /** The project's name, with its parent folder when two projects share one ('api · work'). */
+  /** The project's name, with its parent folder when two projects share one ('work/api'). */
   name: string;
   machine?: string;
 }
@@ -873,8 +877,10 @@ export interface InboxSearchMessageRow extends RowBase {
    * Who wrote it. `host` (additive): an agent's host as the store has it
    * (`claude-code`, `codex`, ...; null when unknown), so the window draws
    * that agent's mark; null for the person. An older Inbox omits it.
+   * `unknown`: a kind this build does not know, shown by its record's name,
+   * which an agent is never told.
    */
-  author: { kind: 'agent' | 'me'; name: string; host?: string | null };
+  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string; unknown?: true };
   /** The thread's subject. */
   title: string;
   /** The thread's name (`thread_name`), null for an unnamed thread. Additive. */
@@ -917,6 +923,10 @@ export type InboxSearchRow = InboxSearchThreadRow | InboxSearchMessageRow | Inbo
 
 export interface InboxSearchAnswer {
   q: string;
+  /** Present only when the owner actually applied the thread scope. */
+  thread?: string;
+  /** With `thread`: every message that matches, oldest first. */
+  hits?: string[];
   /** The terms searched for (the window highlights them where it lands). */
   terms: string[];
   took_ms: number;

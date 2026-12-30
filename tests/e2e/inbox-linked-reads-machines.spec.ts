@@ -153,6 +153,8 @@ interface Far {
   agent: SimAgent;
   /** The thread with steps and a code span (project harbor). */
   harbor: { thread: string; project: string };
+  /** A thread of its own for 1b: the messages it adds would fold the ones test 4 reads. */
+  crane: string;
   /** The guided review (project fern-api). */
   review: { thread: string; message: string };
 }
@@ -163,7 +165,7 @@ const steps = (agent: SimAgent, thread: string, list: { step: string; status: st
 
 const CHECKLIST = (second: 'doing' | 'done') => [
   { step: 'Read the berth schedule', status: 'done' },
-  { step: 'Retry the tide sync', status: second },
+  { step: 'Retry the tide sync with the harbor disconnected and verify the cached readings', status: second },
   { step: 'Write the release note for Charlie Dunn', status: 'todo' },
 ];
 
@@ -177,6 +179,7 @@ async function threadsOn(m: Machine): Promise<Far> {
   const sent = await agent.send({ project_path: harborProject, subject: 'Harbor berth schedule', body: `Bob Tully asked for the tide sync. The schedule is in \`src/berth.ts\`; I am on step 2.` });
   const harborThread = String(sent.thread_id);
   await steps(agent, harborThread, CHECKLIST('doing'));
+  const crane = String((await agent.send({ project_path: harborProject, subject: 'Harbor crane check', body: 'The crane is up.' })).thread_id);
 
   const fern = scratchProject(join(m.root, 'code'), 'fern-api');
   mkdirSync(join(fern, 'src'), { recursive: true });
@@ -201,7 +204,7 @@ async function threadsOn(m: Machine): Promise<Far> {
     ],
   };
   const review = await agent.submitGuide({ project_path: fern, subject: guide.title, guide, patch, body: 'Three files for you.', review: true } as never);
-  return { agent, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
+  return { agent, crane, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
 }
 
 const stateOf = async (viewer: Machine, other: Machine) => (await read<{ machines: { id: string; state: string }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.state;
@@ -257,6 +260,7 @@ async function openFromList(on: Page, thread: string, hash: string): Promise<voi
 }
 
 let far: Far;
+let own: SimAgent;
 let ownThread = '';
 
 test.describe.configure({ mode: 'serial' });
@@ -274,13 +278,13 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   link(studio, laptop);
   far = await threadsOn(laptop);
   // Studio's own thread, for the window's own reads while Laptop is stopped.
-  const own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
+  own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
   agents.push(own);
   ownThread = String((await own.send({ project_path: scratchProject(join(studio.root, 'code'), 'fern-api'), subject: 'Fern API rate limits on Studio', body: 'Rate limits are set for the fern-api gateway.' })).thread_id);
   await expect
     .poll(async () => {
       const merged = JSON.stringify(await read(studio, '/api/inbox/threads?machines=1'));
-      return merged.includes(far.harbor.thread) && merged.includes(far.review.thread);
+      return merged.includes(far.harbor.thread) && merged.includes(far.crane) && merged.includes(far.review.thread);
     }, { timeout: 20_000 })
     .toBe(true);
   await expect.poll(async () => ((await read<{ machines: { id: string; marks: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((x) => x.id === laptop.id)?.marks ?? []).includes('linked-reads'), { timeout: 20_000 }).toBe(true);
@@ -304,26 +308,194 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await openFromList(page, far.harbor.thread, `thread=${far.harbor.thread}`);
   const button = page.locator('[data-steps-button]');
   await expect(button).toBeVisible({ timeout: 20_000 });
-  // A step in progress: the button's spinner and its count (the pie shows only when none is worked on).
-  await expect(button).toContainText('1/3');
-  await expect(button.locator('[data-step-mark="doing"]')).toHaveCount(1);
+  // A step in progress: the edge line names it.
+  await expect(button).toContainText('Step 2 of 3');
+  await expect(button).toContainText('Retry the tide sync');
+  // The live line keeps its place in the sweep while the window is away or the step is out of view.
+  const name = button.locator('[data-steps-live]');
+  const motion = () => name.evaluate((el) => el.getAnimations({ subtree: true })[0]?.playState);
+  await expect.poll(motion).toBe('running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(motion).toBe('paused');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(motion).toBe('running');
+  // A wrapped name just touches the bottom of the visible line, as in a narrow coordinator footer.
+  await name.evaluate((el) => { el.style.translate = '0 100%'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
+  await name.evaluate((el) => { el.style.translate = '0 200vh'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  try {
+    await expect.poll(motion).toBeUndefined();
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
+  // A phone sheet and full-screen Search both cover a name that still intersects the viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    // A long live name still tightens the gaps between groups before it is cut.
+    await expect(page.locator('[data-foot-close] [data-steps-live]')).toBeVisible();
+    await button.click();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-steps-close]').click();
+    await expect.poll(motion).toBe('running');
+    // The sheet is gone once focus is back on the checklist button (until then a key belongs to the sheet): `/` from there.
+    await expect(button).toBeFocused();
+    await page.keyboard.press('/');
+    await expect(page.locator('dialog.ib-sp[open]')).toBeVisible();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-search-cancel]').click();
+    await expect.poll(motion).toBe('running');
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
   await button.click();
   const panel = page.locator('[data-steps-panel]');
   await expect(panel.locator('[data-step-status]')).toHaveCount(3);
-  await expect(panel.locator('[data-step-status="doing"]')).toContainText('Retry the tide sync');
+  const active = panel.locator('[data-step-status="doing"] .ib-st-t');
+  await expect(active).toContainText('Retry the tide sync');
+  // The foot is a preview. Opening it must reveal even the end of a long step.
+  const layout = await active.evaluate((el) => ({
+    wraps: el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+  }));
+  expect(layout).toEqual({ wraps: true, fits: true });
   await shoot(page, '01-steps');
   await page.keyboard.press('Escape');
 
   // Laptop's agent moves a step: the open thread's checklist follows with no reload.
   await steps(far.agent, far.harbor.thread, CHECKLIST('done'));
-  await expect(button).toContainText('2/3', { timeout: 20_000 });
-  await expect(button.locator('[data-steps-pie="2/3"]')).toHaveCount(1);
+  await expect(button).toContainText('Step 3 of 3', { timeout: 20_000 });
+  await expect(button).toContainText('Write the release note for Charlie Dunn');
   await button.click();
   await expect(panel.locator('[data-step-status="done"]')).toHaveCount(2);
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);
+});
+
+test("1b. a thread opened again draws at once with the news that came meanwhile, here and on Laptop; a pick, unsent words and an open file outlive its copy", async () => {
+  test.setTimeout(150_000);
+  const words = 'Hold the tide sync until noon';
+  const ownProject = join(studio.root, 'code', 'fern-api');
+  const gate = String((await own.send({ project_path: ownProject, subject: 'Gateway limits', body: 'The gateway has a limit.' })).thread_id);
+  const others: string[] = [];
+  for (let i = 0; i < 5; i++) others.push(String((await own.send({ project_path: ownProject, subject: `Gateway check ${i}`, body: 'Nothing to do.' })).thread_id));
+  // New threads wait behind one line until the person asks for them.
+  await page.getByRole('button', { name: /new threads from Claude Code/ }).click();
+  // As the browser freezes a hidden tab: the window lets go of all but its last few threads, and of its news stream.
+  const freeze = () => page.evaluate(() => void document.dispatchEvent(new Event('freeze')));
+  const resume = async () => {
+    await page.evaluate(() => void document.dispatchEvent(new Event('resume')));
+    await page.waitForTimeout(2_000);
+  };
+  for (const [thread, on, agent, project, news] of [[gate, studio, own, ownProject, 'The gateway limit is now 200.'], [far.crane, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
+    writeFileSync(join(project, 'plan.md'), '# The plan for noon\n');
+    await agent.send({ project_path: project, reply_to: thread, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::', attachments: ['plan.md'] });
+    await openFromList(page, thread, `thread=${thread}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]`);
+    const noon = pane.locator('label[data-question-option]', { hasText: 'At noon' });
+    const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
+    const openReply = async () => {
+      const button = pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true });
+      // A saved draft opens the field by itself, a moment after the thread is drawn.
+      await expect(async () => {
+        if (!(await reply.isVisible())) await button.click({ timeout: 500 });
+        await expect(reply).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+    };
+    await expect(noon).toBeVisible({ timeout: 20_000 });
+    await openReply();
+    await reply.fill(words);
+    await noon.click();
+    await expect(noon.locator('input')).toBeChecked();
+    await openFromList(page, others[0]!, `thread=${others[0]}`);
+    await expect(pane).toHaveCount(0);
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 6 * 60_000;
+    });
+    await agent.send({ project_path: project, reply_to: thread, body: news });
+    // The row keeps naming the waiting question, so nothing on screen says the news reached the copy.
+    await expect.poll(async () => JSON.stringify(await read(on, `/api/inbox/threads/${thread}`)).includes(news), { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(2_000);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let asked = 0;
+    const threadRead = (url: URL) => url.pathname.endsWith(`/threads/${thread}`);
+    await page.route(threadRead, async (route) => {
+      asked += 1;
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto(`${studio.url}#thread=${thread}`);
+      await expect(pane.getByText(news)).toBeVisible({ timeout: 3_000 });
+      await expect(noon.locator('input')).toBeChecked();
+      await openReply();
+      await expect(reply).toHaveValue(words);
+
+      for (const other of others) {
+        await page.goto(`${studio.url}#thread=${other}`);
+        await expect(page.locator(`section.ib-pane[data-thread-id="${other}"]`)).toBeVisible();
+      }
+      await freeze();
+      const before = asked;
+      await page.goto(`${studio.url}#thread=${thread}`);
+      await expect.poll(() => asked).toBeGreaterThan(before);
+      await expect(pane.getByText(news)).toHaveCount(0);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    await expect(pane.getByText(news)).toBeVisible();
+    await expect(noon.locator('input')).toBeChecked();
+    await openReply();
+    await expect(reply).toHaveValue(words);
+    await resume();
+
+    const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(on, `/api/inbox/threads/${thread}`);
+    const file = model.thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === 'plan.md')!;
+    await page.goto(`${studio.url}#thread=${thread}&file=${file.id}`);
+    const filePane = page.locator(`[data-attachment-pane="${file.id}"]`);
+    await expect(filePane.getByText('The plan for noon')).toBeVisible({ timeout: 20_000 });
+    await freeze();
+    await expect(filePane.getByText('The plan for noon')).toBeVisible();
+    await expect(pane.getByText(news)).toBeAttached();
+    await resume();
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await openReply();
+    await reply.fill('');
+
+    // News that comes while the window hears nothing: the copy it still holds is never drawn as if it were current.
+    await page.goto(`${studio.url}#thread=${others[0]}`);
+    await expect(pane).toHaveCount(0);
+    await freeze();
+    await agent.send({ project_path: project, reply_to: thread, body: 'The crane is down.' });
+    await page.evaluate(([id, old]) => {
+      const w = window as { drewOld?: boolean };
+      w.drewOld = false;
+      const look = setInterval(() => {
+        const text = document.querySelector(`section.ib-pane[data-thread-id="${id}"]`)?.textContent ?? '';
+        if (text.includes('The crane is down.')) clearInterval(look);
+        else if (text.includes(old!)) w.drewOld = true;
+      }, 20);
+    }, [thread, news]);
+    await page.route(threadRead, async (route) => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      await route.continue();
+    });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await expect(pane.getByText('The crane is down.')).toBeVisible();
+    expect(await page.evaluate(() => (window as { drewOld?: boolean }).drewOld ?? false)).toBe(false);
+    await page.unrouteAll({ behavior: 'wait' });
+    await resume();
+  }
 });
 
 test("2. Laptop's guided review in Studio's window: expand arrows, a picture's preview, package changes and Viewed, all read on Laptop", async () => {
@@ -449,7 +621,7 @@ test("5. Search: the Tag chip lists Laptop's tag, and picking it finds Laptop's 
   await page.goto(studio.url);
   await page.reload();
   const palette = page.locator('dialog[data-search-palette]');
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('berth');
   const chip = palette.locator('[data-chip="tag"]');
@@ -475,7 +647,7 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     const on = await phone.newPage();
     watch(on);
     await openFromList(on, far.harbor.thread, `thread=${far.harbor.thread}`);
-    await expect(on.locator('[data-steps-button] [data-steps-pie="2/3"]')).toBeVisible({ timeout: 20_000 });
+    await expect(on.locator('[data-steps-button]')).toContainText('Write the release note for Charlie Dunn', { timeout: 20_000 });
     await shoot(on, '07-phone-steps');
     await on.goto(`${studio.url}#thread=${far.review.thread}&guide=${far.review.message}`);
     await expect(pane(on)).toBeVisible({ timeout: 20_000 });
@@ -487,6 +659,40 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     await shoot(on, '08-phone-review');
     expect(errors).toEqual([]);
   } finally {
+    await phone.close();
+  }
+});
+
+test('a phone receives local and linked arrivals between the list snapshot and the entry script', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  let release!: () => void;
+  const hold = new Promise<void>((done) => (release = done));
+  try {
+    const tab = await phone.newPage();
+    const pictures: string[] = [];
+    tab.on('request', (r) => {
+      if (r.url().includes('tater-sidebar-')) pictures.push(r.url());
+    });
+    await tab.route('**/assets/index-*.js', async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const snapshot = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/inbox/threads', { timeout: 10_000 });
+    await tab.goto(studio.url, { waitUntil: 'commit' });
+    // The server has already selected the snapshot when it sends headers. Chromium may
+    // wait for the reader in the blocked entry to consume the body before reporting finished.
+    expect((await snapshot).ok()).toBe(true);
+    const [here, there] = await Promise.all([
+      own.send({ project_path: studio.root, subject: 'Studio during load', body: 'Local arrival' }),
+      far.agent.send({ project_path: far.harbor.project, subject: 'Laptop during load', body: 'Linked arrival' }),
+    ]);
+    release();
+    for (const message of [here, there]) {
+      await expect(tab.locator(`.ib-lbody [data-thread-id="${message.thread_id}"]`)).toBeVisible({ timeout: 20_000 });
+    }
+    expect(pictures).toEqual([]);
+  } finally {
+    release();
     await phone.close();
   }
 });
@@ -516,4 +722,75 @@ test('7. An older peer: no checklist, arrows, picture preview or Viewed on its t
   expect(theirs.filter((r) => /\/steps$|\/guide\/(file|review-image|review-markdown-image|package-changes|viewed)$|\/open-in\/file(\/code)?$/.test(r))).toEqual([]);
   await shoot(page, '09-older-peer');
   expect(errors).toEqual([]);
+});
+
+test('message-only addresses find a reply on either computer and leave missing links as text', async ({ browser }) => {
+  const missing = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
+  for (const [host, agent, project, parent, reader, writer] of [
+    [laptop, far.agent, far.harbor.project, far.harbor.thread, studio, own],
+    [studio, own, join(studio.root, 'code', 'fern-api'), ownThread, laptop, far.agent],
+  ] as const) {
+    // A pick the thread already holds draws its lines and the reply bar after the link has its aim.
+    await agent.send({ project_path: project, reply_to: parent, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::\n\nThe tide decides.' });
+    const { message_id: before } = await agent.send({ project_path: project, reply_to: parent, body: 'The north berth is booked.' });
+    const picking = await browser.newPage();
+    await picking.goto(`${host.url}#thread=${parent}`);
+    await expect(picking.locator(`[data-message-id="${before}"]`)).toBeVisible();
+    const noon = picking.locator('label[data-question-option]', { hasText: 'At noon' }).last();
+    await noon.click();
+    await expect(noon.locator('input')).toBeChecked();
+    await picking.waitForTimeout(2_000);
+    await picking.close();
+    const { message_id: reply } = await agent.send({ project_path: project, reply_to: parent, body: 'The limit is now 50.' });
+    expect(reply).not.toBe(parent);
+    const note = await writer.send({
+      project_path: reader.root, subject: 'Limit decision',
+      body: `See [the decision](#msg=${reply}) and [an old link](#msg=${missing}).`,
+    });
+    const tab = await browser.newPage(reader === laptop ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+    try {
+      for (const m of [reader, host]) {
+        await tab.goto(`${m.url}#msg=${reply}`);
+        await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+        await expect.poll(() => new URL(tab.url()).hash).toBe(`#thread=${parent}`);
+      }
+      await tab.goto(`${reader.url}#thread=${note.thread_id}`);
+      const body = tab.locator(`[data-message-id="${note.message_id}"]`);
+      const link = body.locator(`a[href="#thread=${parent}&msg=${reply}"]`);
+      await expect(link).toContainText('the decision');
+      await expect(body).toContainText('an old link');
+      await expect(body.locator('a').filter({ hasText: 'an old link' })).toHaveCount(0);
+      if (reader === laptop) await link.tap();
+      else await link.click();
+      await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+      await tab.goBack();
+      await expect(body).toBeVisible();
+      await tab.goto(`${reader.url}#msg=${missing}`);
+      await expect(tab.getByText('Couldn’t find that message.', { exact: true }).first()).toBeVisible();
+    } finally {
+      await tab.close();
+    }
+  }
+});
+
+test('a thread deleted on its own computer while the other has it open says so there, and keeps the words typed', async ({ browser }) => {
+  for (const [host, agent, project, reader] of [
+    [laptop, far.agent, far.harbor.project, studio],
+    [studio, own, join(studio.root, 'code', 'fern-api'), laptop],
+  ] as const) {
+    const sent = await agent.send({ project_path: project, subject: 'Tide table', body: 'The tide table is ready.' });
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${reader.url}#thread=${sent.thread_id}`);
+      const open = tab.locator('section.ib-pane');
+      await expect(open.locator(`[data-message-id="${sent.message_id}"]`)).toBeVisible();
+      await open.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+      await open.locator('.ib-pfoot textarea').first().fill('Also add the');
+      expect((await windowPost(host, `/api/inbox/threads/${sent.thread_id}/delete`, {})).status).toBe(200);
+      await expect(open.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeVisible();
+      await expect(open.locator('[data-gone-words]')).toContainText('Also add the');
+    } finally {
+      await tab.close();
+    }
+  }
 });
