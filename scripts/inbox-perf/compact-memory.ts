@@ -89,7 +89,7 @@ function make(name: string, dataDir: string): void {
     if (++thread.sent >= thread.messages) open.splice(at, 1);
   }
   const file = (kind: string) => statSync(join(dataDir, "inbox", "projects", project.key, `${kind}.jsonl`)).size;
-  console.log(JSON.stringify({ shape: name, messagesMb: mb(file("messages")), questionsMb: mb(file("questions")), messages: store.threadIds().reduce((n, id) => n + store.threadMessageIds(id).length, 0) }));
+  console.log(JSON.stringify({ shape: name, messagesMb: mb(file("messages")), questionsMb: mb(file("questions")), messages: store.threadIds("all").reduce((n, id) => n + store.threadMessageIds(id).length, 0) }));
 }
 
 const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);

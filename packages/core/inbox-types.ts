@@ -2975,6 +2975,8 @@ export interface InboxPlanLimit {
 export interface InboxListRow extends InboxThreadSummary {
   /** The Inbox it is in (`box_…`), once there are several. Additive. */
   inbox?: string;
+  /** The id of its last move between Inboxes: what the next one names (`after`). Absent: never moved. Additive. */
+  moved?: string;
   /** The limit its agent's plan is near or waits for. Absent: none known. Additive. */
   plan_limit?: InboxPlanLimit;
   project: { id: string; name: string };

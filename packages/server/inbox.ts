@@ -190,6 +190,7 @@ import type { InboxSearchIndex, InboxSearchIndexOptions } from "@plannotator/sha
 import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecisionLines } from "@plannotator/shared/inbox/decision-data";
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
+import { createInboxMove, placementLinks } from "./inbox-move";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { batchMovedOn, markMovedOn } from "./inbox-held-marks";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
@@ -9455,6 +9456,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       unread: coordinatorUnread,
       coordinators,
       linkedHolder,
+      inboxes: store.inboxes,
       start: (body, note) => compose.startForCoordinator(body, note),
       linked: {
         machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
@@ -9901,7 +9903,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return store.inboxes.lookIn(typeof session === "string" ? session : null)[0]!;
   };
   const laterRowsDeps: InboxLaterRowsDeps = {
-    inboxOf: (record) => (store.inboxes.places.active() ? laterInboxOf(record) : null),
+    inboxOf: (record) => (store.inboxes.said() ? laterInboxOf(record) : null),
     project: (id) => {
       const project = store.project(store.canonicalProjectId(id));
       return project ? { id: project.id, name: project.display_name ?? project.name } : null;
@@ -10421,6 +10423,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // Combine (packages/server/inbox-combine.ts): picked threads, one agent writes a new thread, then they are archived.
   let combineFar: InboxCombineFar | undefined;
+  const moveThreads = createInboxMove({
+    store,
+    serverSession,
+    readBody,
+    json,
+    changed: () => {
+      for (const listener of [...snoozeListeners, ...boardColumnListeners]) listener();
+    },
+  });
   const combine = createInboxCombine({
     store,
     serverSession,
@@ -10925,6 +10936,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's Rex showed a pane for this computer's own window: this computer's Rex app comes to the front (inbox-rex-far.ts).
         if (answer) return thisComputersWindow(req, via) ? await inboxRaiseAfterFarShow(path, answer, rex) : answer;
       }
+      const moving = await moveThreads(req, url);
+      if (moving) return moving;
       if (path === "/api/inbox/threads/archived" && req.method === "GET") return json(url.searchParams.get("machines") === "1" ? await mergedArchivedModel(url) : archivedModel(url));
       // Decision mode (Settings → Capabilities, on unless turned off): a read-only projection of every decision
       // waiting on the person. Turned off, the route does not exist.
@@ -14305,6 +14318,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
     store.inboxes.self = machines.selfId;
     store.inboxes.start();
+    store.inboxes.on = () => loadConfig().inboxMultipleInboxes === true;
+    store.inboxes.links = placementLinks({ store, coordinators: () => coordinators.list(), combined: combine.threadsOf });
     relay = createInboxRelay({
       dataDir,
       store,
