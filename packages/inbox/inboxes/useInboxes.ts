@@ -8,7 +8,7 @@ import { writeRoute } from '../app/writeRoute';
 import type { InboxToastModel } from '../components/Toast';
 import { changeInbox } from '../data/actions/inboxes';
 import { useCoordinatorListIds } from '../coordinator/coordinatorStore';
-import { inboxesNow, inboxOfRow, showInbox, shownInbox, subscribeInboxes, takeInboxes, type Inboxes } from './current';
+import { inboxesNow, inboxOfRow, showInbox, shownInbox, subscribeInboxes, type Inboxes } from './current';
 
 export function useInboxes(): Inboxes | null {
   return useSyncExternalStore(subscribeInboxes, inboxesNow, () => null);
@@ -37,7 +37,6 @@ export function useInboxHere(all: ListModel | null, allShown: InboxListSection[]
   const here = shownInbox(inboxes)?.id ?? null;
   useLayoutEffect(() => {
     if (!all) return;
-    takeInboxes(all.inboxes as InboxDef[] | undefined);
     hold(all, inboxesNow());
   }, [all]);
   const opened = useRef<string | null>(null);
