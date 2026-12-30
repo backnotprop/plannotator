@@ -10,6 +10,7 @@ import { Icon } from '../icons';
 import { LetterMark, projectLetters } from '../letterMarks';
 import { INBOX_COLOURS, INBOX_FIRST_ID, INBOX_NAME_MAX, type InboxColour, type InboxDef } from '../../shared/inbox/inbox-set';
 import { changeInbox, createInbox } from '../data/actions/inboxes';
+import { keepFocus } from './focus';
 import { failedInbox, goInbox, saidDeleted, useInboxCounts, useInboxes } from './useInboxes';
 
 /** An Inbox's mark: the letter mark a project has in the rows, in the Inbox's colour. */
@@ -61,7 +62,10 @@ function NewInbox({ onMade }: { onMade: () => void }) {
     if (!name.trim() || making.current) return;
     making.current = true;
     createInbox(name.trim(), colour)
-      .then(onMade, failedInbox)
+      .then(() => {
+        onMade();
+        keepFocus(undefined, false);
+      }, failedInbox)
       .finally(() => (making.current = false));
   };
   return (
@@ -78,7 +82,7 @@ function NewInbox({ onMade }: { onMade: () => void }) {
 }
 
 /** One Inbox while editing. Its colours and Delete show while it has focus. */
-function EditInbox({ inbox, open, onOpen }: { inbox: InboxDef; open: boolean; onOpen: () => void }) {
+function EditInbox({ inbox, open, onOpen, autoFocus, onDelete }: { inbox: InboxDef; open: boolean; onOpen: () => void; autoFocus: boolean; onDelete?: () => void }) {
   const [name, setName] = useState(inbox.name);
   const back = () => setName(inbox.name);
   const save = () => {
@@ -88,12 +92,15 @@ function EditInbox({ inbox, open, onOpen }: { inbox: InboxDef; open: boolean; on
   };
   return (
     <div className="ib-ibx-new" onFocus={onOpen} onBlur={save}>
-      <NameField inbox={{ name, colour: inbox.colour }} onName={setName} onEnter={save} label={`Name of ${inbox.name}`} />
+      <NameField inbox={{ name, colour: inbox.colour }} onName={setName} onEnter={save} autoFocus={autoFocus} label={`Name of ${inbox.name}`} />
       {open && (
         <div className="ib-ibx-foot">
           <Colours value={inbox.colour} onPick={(colour) => void changeInbox(inbox.id, { colour }).catch(failedInbox)} />
           {inbox.id !== INBOX_FIRST_ID && (
-            <button type="button" className="ib-btn ib-ghost ib-sm" onClick={() => void changeInbox(inbox.id, { deleted: true }).then(() => saidDeleted(inbox), failedInbox)}>
+            <button type="button" className="ib-btn ib-ghost ib-sm" onClick={() => {
+              onDelete?.();
+              void changeInbox(inbox.id, { deleted: true }).then(() => saidDeleted(inbox), failedInbox);
+            }}>
               Delete
             </button>
           )}
@@ -114,10 +121,19 @@ function Waits({ waiting, fresh }: { waiting: number; fresh: number }) {
   );
 }
 
+/** The last value it had while open. */
+export function useWhileOpen<T>(value: T, open: boolean): T {
+  const kept = useRef(value);
+  if (open) kept.current = value;
+  return kept.current;
+}
+
 export type CardMode = 'list' | 'new' | 'edit';
 
-export function InboxCardBody({ mode, setMode, onDone }: { mode: CardMode; setMode: (mode: CardMode) => void; onDone: () => void }) {
-  const inboxes = useInboxes();
+/** `sheet`: a phone's, `open` or on its way out with what it held. It closes on Delete, whose Undo it would cover. */
+export function InboxCardBody({ mode, setMode, onDone, sheet }: { mode: CardMode; setMode: (mode: CardMode) => void; onDone: () => void; sheet?: { open: boolean } }) {
+  const live = useInboxes();
+  const inboxes = useWhileOpen(live, sheet?.open ?? true);
   const counts = useInboxCounts();
   const [editing, setEditing] = useState<string | null>(null);
   if (!inboxes) return null;
@@ -127,11 +143,11 @@ export function InboxCardBody({ mode, setMode, onDone }: { mode: CardMode; setMo
   if (mode === 'edit') {
     return (
       <>
-        {list.map((inbox) => (
-          <EditInbox key={inbox.id} inbox={inbox} open={editing === inbox.id} onOpen={() => setEditing(inbox.id)} />
+        {list.map((inbox, at) => (
+          <EditInbox key={inbox.id} inbox={inbox} open={editing === inbox.id} onOpen={() => setEditing(inbox.id)} autoFocus={!sheet && at === 0} onDelete={sheet && onDone} />
         ))}
         <div className="ib-pm-sep" role="separator" />
-        <button type="button" className="ib-pmi" data-ibx-nav="" onClick={() => setMode('list')}>
+        <button type="button" className="ib-pmi" data-ibx-nav="" onClick={() => (setMode('list'), keepFocus())}>
           <Icon name="check" size={15} />
           Done
         </button>
@@ -172,7 +188,7 @@ export function InboxCardBody({ mode, setMode, onDone }: { mode: CardMode; setMo
           New Inbox
         </button>
       )}
-      <button type="button" className="ib-pmi" data-ibx-nav="" data-ibx-edit-open="" onClick={() => setMode('edit')}>
+      <button type="button" className="ib-pmi" data-ibx-nav="" data-ibx-edit-open="" onClick={() => (setMode('edit'), keepFocus())}>
         <Icon name="pen" size={15} />
         Edit Inboxes…
       </button>

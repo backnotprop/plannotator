@@ -5,7 +5,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { TaterMark } from '../components/TaterMark';
 import { Icon } from '../icons';
 import { useSidebar } from '../shell/sidebar';
-import { InboxCardBody, InboxCardButton, requestNewInbox, useNewInboxOpener, type CardMode } from './InboxCard';
+import { InboxCardBody, InboxCardButton, requestNewInbox, useNewInboxOpener, useWhileOpen, type CardMode } from './InboxCard';
 import { useInboxes } from './useInboxes';
 
 const Arrow = () => <Icon name="chevD" size={14} className="ib-ibx-arrow" />;
@@ -46,6 +46,7 @@ export function useInboxTitle(whole: boolean): { title: ReactNode; sheet: ReactN
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<CardMode>('list');
   const here = useRef<HTMLSpanElement>(null);
+  const several = useWhileOpen((inboxes?.list.length ?? 0) > 1, open);
   const show = (next: CardMode) => {
     setMode(next);
     setOpen(true);
@@ -83,9 +84,9 @@ export function useInboxTitle(whole: boolean): { title: ReactNode; sheet: ReactN
     ),
     sheet: isMobile && (
       <span ref={here} hidden>
-        <BottomSheet open={open} onClose={() => setOpen(false)} title={inboxes.list.length > 1 ? 'Inboxes' : 'New Inbox'} host={here.current?.closest<HTMLElement>('.pn-inbox') ?? null} attrs={{ 'data-ibx-sheet': '' }}>
+        <BottomSheet open={open} onClose={() => setOpen(false)} title={several ? 'Inboxes' : 'New Inbox'} host={here.current?.closest<HTMLElement>('.pn-inbox') ?? null} attrs={{ 'data-ibx-sheet': '' }}>
           <div className="ib-ibx-card" data-sheet="">
-            <InboxCardBody mode={mode} setMode={setMode} onDone={() => setOpen(false)} />
+            <InboxCardBody mode={mode} setMode={setMode} onDone={() => setOpen(false)} sheet={{ open }} />
           </div>
         </BottomSheet>
       </span>

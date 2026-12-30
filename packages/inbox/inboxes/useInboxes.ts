@@ -9,6 +9,7 @@ import type { InboxToastModel } from '../components/Toast';
 import { changeInbox } from '../data/actions/inboxes';
 import { useCoordinatorListIds } from '../coordinator/coordinatorStore';
 import { useAgentIn } from './agentHomes';
+import { keepFocus } from './focus';
 import { inboxesNow, inboxOfRow, placedNow, showInbox, shownInbox, subscribeInboxes, type Inboxes } from './current';
 
 export function useInboxes(): Inboxes | null {
@@ -88,13 +89,17 @@ export function useInboxToasts(toast: Say, error: (cause: unknown) => unknown): 
 }
 export const failedInbox = (cause: unknown) => void sayError(cause);
 export const sayInbox: Say = (toast, ms) => say(toast, ms);
-export const saidDeleted = (inbox: InboxDef) =>
-  void say({ icon: 'check', lead: 'Deleted', name: inbox.name, onUndo: () => changeInbox(inbox.id, { deleted: false }).catch(failedInbox) }, 6000);
+export function saidDeleted(inbox: InboxDef): void {
+  keepFocus();
+  const onUndo = () => changeInbox(inbox.id, { deleted: false }).then(() => keepFocus(), failedInbox);
+  say({ icon: 'check', lead: 'Deleted', name: inbox.name, onUndo }, 6000);
+}
 
 /** The person picked it: its list, whatever page was open. */
 export function goInbox(id: InboxDef['id']): void {
   showInbox(id);
   writeRoute({ page: 'inbox', project: null, thread: null });
+  keepFocus();
 }
 
 /** What waits in each Inbox, read only while the card is open. */
