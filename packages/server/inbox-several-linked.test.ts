@@ -192,10 +192,20 @@ test("while an Inbox is deleted both computers show a linked computer's agent wh
   const here = thread(a.store, "ses_a_work", WORK);
   for (const session of all) await poll(session);
   const both = (what: string, ...expected: InboxBoxId[][]) =>
-    waitFor(what, () => all.every((session, i) => [a.store.inboxes.links!.inboxesOf(session), b.store.inboxes.agents.of(session)].every((shown) => shown?.join() === expected[i]!.join())), 20_000);
+    waitFor(what, () => all.every((session, i) => [a.store.inboxes.lookIn(session), b.store.inboxes.agents.of(session)].every((shown) => shown?.join() === expected[i]!.join())), 20_000);
   await both("the agents on A", [WORK], [WORK], [WORK, HOME], [HOME]);
   await press(a, `inboxes/${WORK}`, { deleted: true });
   await both("the first stands in on both", [FIRST], [FIRST], [FIRST, HOME], [HOME]);
+  // One it starts on its own computer, and one it starts on this one.
+  const started = [a, b].map((one) => {
+    const project_id = one.store.ensureProject({ name: "work", root: one.store.dir }).id;
+    return one.store.sendMessage({ project_id, author: { kind: "agent", host: "claude-code", session: "ses_b_undone", name: "B", ...(one === a ? { machine: onB } : {}) } as never, thread: "started", subject: "started", body: "New." }).message.thread_id;
+  });
+  const startedIn = async (inbox: InboxBoxId) => (await Promise.all([a, b].map((one) => Promise.all(started.map(async (id) => (await rowOn(one, id))?.inbox === inbox))))).flat().every(Boolean);
+  await waitFor("both new threads in the first on both", () => startedIn(FIRST), 15_000);
+  thread(b.store, "ses_b_joins", WORK);
+  const joined = await fetch(`${at(b)}/api/inbox/join`, { method: "POST", headers: { "Content-Type": "application/json", "X-Plannotator-Reader": "agent" }, body: JSON.stringify({ by: { session: "ses_b_joins" }, name: "Home" }) });
+  expect(((await joined.json()) as Json).text).toBe('You are in "Home" now, and still in "Inbox". Your new threads start in "Inbox".');
 
   const move = (body: Json) => press(a, `m/${onB}/threads/inbox`, body);
   expect((await move({ items: [moved, undone].map((id) => ({ id, after: null })), inbox: HOME, move: "move-stand-1" })).status).toBe(200);
@@ -209,6 +219,7 @@ test("while an Inbox is deleted both computers show a linked computer's agent wh
 
   await press(b, `inboxes/${WORK}`, { deleted: false });
   await both("each only in its own", [WORK, HOME], [WORK], [HOME], [HOME, WORK]);
+  await waitFor("the new threads with their agent", () => startedIn(WORK), 15_000);
   await waitFor("their threads too", async () => (await rowOn(a, undone!))?.inbox === WORK && (await rowOn(a, unticked!))?.inbox === WORK && (await rowOn(a, moved!))?.inbox === HOME, 15_000);
 });
 

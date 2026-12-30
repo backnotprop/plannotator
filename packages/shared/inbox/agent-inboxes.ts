@@ -77,25 +77,30 @@ export class AgentInboxes {
 
   /** The Inboxes the agent is in, the first it joined first; none for an agent nobody here has met. */
   of(session: string): readonly InboxBoxId[] {
+    return [...new Set(this.really(session).map((inbox) => this.from.means(inbox)))];
+  }
+
+  /** The same with a deleted one as itself, not as the first. */
+  really(session: string): readonly InboxBoxId[] {
     this.fresh(false);
-    return [...new Set(this.stored(session).map((inbox) => this.from.means(inbox)))];
+    return [...new Set(this.stored(session).map((inbox) => this.from.real(inbox)))];
   }
 
   private stored(session: string): readonly InboxBoxId[] {
     return this.kept(session)?.agent.in ?? [...new Set([session, ...this.from.continues(session)].flatMap((one) => this.from.ofThreads(one)))];
   }
 
-  /** Where the agent's new threads start by what is kept of it (`InboxPlacement` looks at its threads too): its one Inbox, else where the person last wrote to it, else its first. */
+  /** Where the agent's new threads start by what is kept of it (`InboxPlacement` looks at its threads too): its one Inbox, else where the person last wrote to it, else its first; a deleted one as itself. */
   startsIn(session: string): InboxBoxId | null {
     const last = this.lastWritten(session);
-    return last ? this.from.means(last.inbox) : (this.of(session)[0] ?? null);
+    return last ? this.from.real(last.inbox) : (this.really(session)[0] ?? null);
   }
 
   /** Where the person last wrote to it, while it is in that Inbox. */
   lastWritten(session: string): LastWritten | null {
-    const all = this.of(session);
+    const all = this.really(session);
     const last = this.kept(session)?.agent.last;
-    return last && all.includes(this.from.means(last.inbox)) ? last : null;
+    return last && all.includes(this.from.real(last.inbox)) ? last : null;
   }
 
   /** The agent is in this Inbox from now on, and still in its others. `wrote`: the thread the person wrote to it in there. */
@@ -110,9 +115,9 @@ export class AgentInboxes {
 
   /** What the agent is in, and that with these too. */
   private with(session: string, inboxes: Iterable<InboxBoxId>): { joined: readonly InboxBoxId[]; next: readonly InboxBoxId[] } {
-    const all = this.of(session);
     const joined = this.stored(session);
-    const more = [...new Set(inboxes)].filter((inbox) => !all.includes(inbox) && !joined.includes(inbox));
+    const all = this.really(session);
+    const more = [...new Set(inboxes)].filter((inbox) => !all.includes(inbox));
     return { joined, next: more.length === 0 ? joined : [...joined, ...more] };
   }
 

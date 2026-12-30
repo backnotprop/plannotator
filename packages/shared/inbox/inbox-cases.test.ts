@@ -147,7 +147,7 @@ async function run({ given, steps }: Case, theirs: number) {
     done: ({ done }) => void store.resolveThread(id(done), true, "person"),
     delete: ({ delete: name }) => store.deleteThread(id(name)),
     swarm: ({ swarm: name, adds }) => swarm(name, [adds]),
-    join: ({ join: to, agent }) => inboxes.agents.join(session(agent), inbox(to)),
+    join: ({ join: to, agent }) => inboxes.put(session(agent), inbox(to), true, []),
     leave: ({ leave: from, agent }) => inboxes.agents.leave(session(agent), inbox(from)),
     told: ({ told, agent }) => inboxes.movedTo(id(told), session(agent)),
     make: ({ make: name }) => make(name),

@@ -365,6 +365,25 @@
       ]
     },
     {
+      "name": "a new thread that would start in a deleted Inbox shows in the first and goes back with its agent; one put in the first or another by name stays there, and its agent with it",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "b": {"by": "bob", "in": "Work"}, "chat": {"by": "boss", "in": "Work"}, "f": {"by": "eve", "in": "Home"}}, "routines": {"nightly": {"in": "Work"}}, "coordinators": {"lead": {"chat": "chat", "runs": []}}, "agents": {"ada": ["Work"], "bob": ["Work"], "boss": ["Work"], "eve": ["Home"]}},
+      "steps": [
+        {"do": {"write": "a", "to": "eve"}, "then": {"agents": {"eve": ["Home", "Work"]}}},
+        {"do": {"post": "f", "by": "eve"}, "then": {}},
+        {"do": {"remove": "Work"}, "then": {"where": {"a": "Inbox", "b": "Inbox", "chat": "Inbox", "nightly": "Inbox"}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"], "boss": ["Inbox"], "eve": ["Home", "Inbox"]}, "inboxes": ["Inbox", "Home"]}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Inbox"}}},
+        {"do": {"write": "n2", "to": "ada"}, "then": {"where": {"n2": "Inbox"}}},
+        {"do": {"start": "n3", "coordinator": "lead", "with": "dee"}, "then": {"where": {"n3": "Inbox"}, "agents": {"dee": ["Inbox"]}}},
+        {"do": {"run": "n4", "routine": "nightly"}, "then": {"where": {"n4": "Inbox"}}},
+        {"do": {"start": "n9", "by": "eve"}, "then": {"where": {"n9": "Inbox"}}},
+        {"do": {"start": "n5", "by": "cyd"}, "then": {"where": {"n5": "Inbox"}, "agents": {"cyd": ["Inbox"]}}},
+        {"do": {"write": "n6", "to": "bob", "in": "Inbox"}, "then": {"where": {"n6": "Inbox"}}},
+        {"do": {"start": "n7", "by": "boss", "in": "Home"}, "then": {"where": {"n7": "Home"}, "agents": {"boss": ["Inbox", "Home"]}}},
+        {"do": {"restore": "Work"}, "then": {"where": {"a": "Work", "b": "Work", "chat": "Work", "nightly": "Work", "n1": "Work", "n2": "Work", "n3": "Work", "n4": "Work", "n5": "Work", "n9": "Work"}, "agents": {"ada": ["Work"], "eve": ["Home", "Work"], "bob": ["Work", "Inbox"], "boss": ["Work", "Home"], "dee": ["Work"], "cyd": ["Work"]}, "inboxes": ["Inbox", "Work", "Home"]}},
+        {"do": {"start": "n8", "by": "ada"}, "then": {"where": {"n8": "Work"}}}
+      ]
+    },
+    {
       "name": "two Inboxes of one name are joined: what is in either is in the one, a move to either goes there, and it goes and comes back as one",
       "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "b": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Work"], "bob": ["Inbox"]}},
       "steps": [

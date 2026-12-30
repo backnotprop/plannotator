@@ -5348,6 +5348,8 @@ export interface InboxAgent {
   session: string;
   /** The Inboxes it is in (`box_…`), once there are several. Additive. */
   inboxes?: string[];
+  /** The same while one of them is deleted: that one as itself, where `inboxes` says the first. Absent when they are alike. Additive. */
+  inboxes_kept?: string[];
   /**
    * The session ids its conversation had before (a poll's `continues`, nearest first; additive, absent when none):
    * the host gave the conversation a new session id. One of them that still polls is listed as its own agent too.

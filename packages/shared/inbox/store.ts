@@ -13767,7 +13767,7 @@ export class InboxStore {
 
   /** One snapshot of a routine (its own file in the inbox folder, on the one seq). `inbox`: where a new one starts; none: with the agent that made it. */
   putScheduledThread(record: InboxScheduledThread, inbox: InboxBoxId | null = null): InboxScheduledThread {
-    if (!this.scheduledById.has(record.id)) this.inboxes.startIn(record.id, inbox ?? this.inboxes.lookIn(record.made_by?.session ?? null)[0]!);
+    if (!this.scheduledById.has(record.id)) this.inboxes.startIn(record.id, inbox ?? this.inboxes.startsFor(record.made_by?.session ?? null));
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: record.updated_at, kind: "scheduled", id: record.id, record });
     return record;
   }
@@ -15704,7 +15704,7 @@ export class InboxStore {
     if (target && !threads.includes(target.thread)) threads.push(target.thread);
     const inbox =
       this.inboxes.asked(input.inbox) ??
-      (threads.length > 0 ? this.inboxes.inboxOf(threads[0]!) : initiativeById ? (this.initiativesById.get(initiativeById)!.inbox ?? INBOX_FIRST_ID) : this.inboxes.lookIn(input.by.kind === "agent" ? input.by.session : null)[0]!);
+      (threads.length > 0 ? this.inboxes.realInboxOf(threads[0]!) : initiativeById ? (this.initiativesById.get(initiativeById)!.inbox ?? INBOX_FIRST_ID) : this.inboxes.startsFor(input.by.kind === "agent" ? input.by.session : null));
     if (initiativeById) this.tagIn(initiativeById, inbox);
     // Made for a thread of a combined project: filed in that thread's folder, so an undo takes the card along.
     const owner = threads.length > 0 ? this.messages.get(threads[0]!)!.project_id : project.id;
@@ -16267,7 +16267,7 @@ export class InboxStore {
     const route = input.route as { key?: unknown; to?: unknown } | null | undefined;
     const to = readInboxCardRouteTo(route?.to);
     if (!to || typeof route?.key !== "string" || !/^[0-9a-f-]{36}$/.test(route.key)) throw new InboxError("validation_error", "route: who the card goes to, with its key.", { field: "route" });
-    const inbox = this.inboxes.asked(input.inbox) ?? this.inboxes.lookIn("session" in to ? to.session : null)[0]!;
+    const inbox = this.inboxes.asked(input.inbox) ?? this.inboxes.startsFor("session" in to ? to.session : null);
     const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name, this.inboxes.means(inbox));
     const initiative = pick ? this.initiativeOfPick(pick, person, this.inboxes.means(inbox)) : null;
     const at = this.stamp();
