@@ -24,6 +24,7 @@
  * hand), is skipped and named in `skipped`.
  */
 
+import { NOT_YET_SCOPED } from "./inbox-set";
 import { guideHeldInNew, inboxRowOffersMarkRead, type InboxListRow } from "@plannotator/core/inbox-types";
 import { inboxRowArchived } from "./list";
 import { InboxError } from "./schema";
@@ -75,7 +76,7 @@ export interface ProjectUndoResult {
 
 function projectRows(store: InboxStore, projectId: string): InboxListRow[] {
   if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
-  return store.listRows({ projectId });
+  return store.listRows({ inbox: NOT_YET_SCOPED, projectId });
 }
 
 /**

@@ -3974,12 +3974,12 @@ ${result.text}`);
       // Create a folder: the folder this Send made goes again while it is the same one and still empty.
       if (launch.made_folder && launch.made_inode) {
         removeMadeFolder(launch.folder, launch.made_inode);
-        if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+        if (project.root === launch.folder && store.project(project.id) && store.listRows({ inbox: "all", projectId: project.id }).length === 0) store.deleteProject(project.id);
         return;
       }
       if (!launch.scratch) return;
       if (scratchIntact(launch.folder, launch.scratch_inode)) rmSync(launch.folder, { recursive: true, force: true });
-      if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+      if (project.root === launch.folder && store.project(project.id) && store.listRows({ inbox: "all", projectId: project.id }).length === 0) store.deleteProject(project.id);
     },
 
     /**
@@ -4018,7 +4018,7 @@ ${result.text}`);
       warmLogin();
       const root = scratchRoot();
       const recency = new Map<string, string>();
-      for (const row of store.listRows()) if ((recency.get(row.project.id) ?? "") < row.last_at) recency.set(row.project.id, row.last_at);
+      for (const row of store.listRows({ inbox: "all" })) if ((recency.get(row.project.id) ?? "") < row.last_at) recency.set(row.project.id, row.last_at);
       // A scratch folder Delete removed is not offered again (it would only be listed struck through).
       const removed = new Set(roots().filter((root) => root.launch!.scratch && root.launch!.deleted_at).map((root) => root.launch!.folder));
       // The drives mounted now: the folder menu's drive rows, and how a project on a network drive is looked at.

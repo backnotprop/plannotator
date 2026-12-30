@@ -5,12 +5,10 @@
  *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from? } } }
  *   moved-tell.json      the agents still to be told that the person moved their thread
  *
- * The first two are kept in two copies written one after the other, each with a count `n`; the readable copy with the
- * higher `n` stands, so one damaged, lost or old copy changes nothing. Nothing is written until the person makes a
- * second Inbox or changes the first. From then on every thread has an entry, in the first Inbox too, so one without is
+ * The first two are kept in two copies (two-copies.ts). Nothing is written until the person makes a second Inbox or
+ * changes the first. From then on every thread has an entry, in the first Inbox too, so one without is
  * known to have lost its place (`lost`) and is never taken for one the person keeps in the first Inbox.
  */
-import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   cleanInboxName,
@@ -23,12 +21,14 @@ import {
   nextStamp,
   orderedInboxes,
   readInboxSet,
+  type InboxBoxId,
   type InboxColour,
   type InboxDef,
   type InboxRecord,
   type InboxSet,
 } from "./inbox-set";
 import { InboxError } from "./schema";
+import { plain, readSide, TwoCopies, writeSide, type InboxFileBlocked } from "./two-copies";
 
 export const INBOXES_FILE = "inboxes.json";
 export const THREAD_INBOXES_FILE = "thread-inboxes.json";
@@ -38,92 +38,24 @@ const PLACES_VERSION = 2;
 const TELL_VERSION = 1;
 
 interface Place {
-  inbox: string;
+  inbox: InboxBoxId;
   /** Its last move, and where it was before it. */
   move?: string;
-  from?: string;
+  from?: InboxBoxId;
 }
 
 /** One item of a move. `after`: its last move as the window saw it (null: never moved), so a later one is never undone. */
 export interface InboxMoveItem {
   id: string;
-  inbox: string;
+  inbox: InboxBoxId;
   after: string | null;
 }
 
 export interface InboxMoved {
   /** Each item and where it was: what an Undo sends back. */
-  moved: { id: string; from: string }[];
+  moved: { id: string; from: InboxBoxId }[];
   /** Moved again since the window looked: left where they are. */
   skipped: string[];
-}
-
-const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const copyOf = (file: string): string => file.replace(/\.json$/, ".copy.json");
-
-type SideFile = { state: "missing" | "bad" | "newer" } | { state: "ok"; value: Record<string, unknown> };
-
-function readSide(file: string, version: number): SideFile {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(file, "utf8"));
-  } catch (e) {
-    return { state: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "bad" };
-  }
-  if (!plain(value) || typeof value.v !== "number") return { state: "bad" };
-  if (value.v > version) return { state: "newer" };
-  return value.v === version ? { state: "ok", value } : { state: "bad" };
-}
-
-function writeSide(file: string, version: number, value: object): void {
-  if (readSide(file, version).state === "bad") renameSync(file, `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ v: version, ...value })}\n`, { mode: 0o600 });
-  chmodSync(temp, 0o600);
-  const fd = openSync(temp, "r+");
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(temp, file);
-}
-
-const NEWER = "A newer Plannotator wrote the Inboxes; update Plannotator to change them.";
-
-/** A file kept in two copies. */
-class TwoCopies {
-  private n = 0;
-  readonly value: Record<string, unknown> | null;
-  readonly newer: boolean;
-
-  constructor(
-    private readonly file: string,
-    private readonly version: number,
-  ) {
-    const both = [file, copyOf(file)].map((path) => readSide(path, version));
-    this.newer = both.some((one) => one.state === "newer");
-    let newest: Record<string, unknown> | null = null;
-    for (const one of both) {
-      if (one.state !== "ok" || !Number.isSafeInteger(one.value.n) || (one.value.n as number) <= this.n) continue;
-      this.n = one.value.n as number;
-      newest = one.value;
-    }
-    this.value = newest;
-  }
-
-  /** Written once the first copy is; a second copy that fails is made good by the next write. */
-  write(value: object): void {
-    if (this.newer) throw new InboxError("inboxes_newer", NEWER);
-    const next = { n: this.n + 1, ...value };
-    writeSide(this.file, this.version, next);
-    this.n = next.n;
-    try {
-      writeSide(copyOf(this.file), this.version, next);
-    } catch {
-      // The first copy stands.
-    }
-  }
 }
 
 /** The set in its one form, same-named Inboxes joined. */
@@ -156,8 +88,20 @@ export class InboxPlaces {
     this.places = readPlaces(this.placeFile.value);
   }
 
+  /** Why places cannot be changed now, for a window to say; what shows then may not be where the person keeps it. */
+  blocked(): InboxFileBlocked {
+    this.fresh(false);
+    return this.setFile.blocked ?? this.placeFile.blocked;
+  }
+
+  private fresh(now: boolean): void {
+    if (this.setFile.reread(now)) this.set = settled(readInboxSet(this.setFile.value));
+    if (this.placeFile.reread(now)) this.places = readPlaces(this.placeFile.value);
+  }
+
   /** The whole set, as linked computers exchange it. */
   shared(): InboxSet {
+    this.fresh(false);
     return this.set;
   }
 
@@ -167,19 +111,29 @@ export class InboxPlaces {
 
   /** Whether places are written down: another Inbox was ever made. */
   active(): boolean {
+    this.fresh(false);
     return hadAnotherInbox(this.set);
   }
 
-  inboxOf(item: string): string {
+  inboxOf(item: string): InboxBoxId {
+    this.fresh(false);
     return this.places ? inboxOf(this.set, this.places.get(item)?.inbox) : INBOX_FIRST_ID;
   }
 
+  /** The live Inbox an id kept elsewhere (an agent's) means. */
+  means(inbox: InboxBoxId): InboxBoxId {
+    this.fresh(false);
+    return inboxOf(this.set, inbox);
+  }
+
   lastMove(item: string): string | null {
+    this.fresh(false);
     return this.places?.get(item)?.move ?? null;
   }
 
   /** `threads`: every thread there is, each given an entry in the first Inbox when this makes the second one. */
-  create(inbox: { id: string; name: string; colour: InboxColour; created_at: string }, threads: () => Iterable<string>): void {
+  create(inbox: { id: InboxBoxId; name: string; colour: InboxColour; created_at: string }, threads: () => Iterable<string>): void {
+    this.fresh(true);
     const by = this.self();
     if (!isInboxBoxId(inbox.id) || inboxRecord(this.set, inbox.id)) throw new InboxError("validation_error", "id: a new Inbox's id.", { field: "id" });
     const record: InboxRecord = { created_at: inbox.created_at, name: nextStamp(this.freeName(inbox.name), undefined, by), colour: nextStamp(inbox.colour, undefined, by) };
@@ -187,7 +141,8 @@ export class InboxPlaces {
     this.save({ inboxes: { ...this.set.inboxes, [inbox.id]: record }, order }, threads);
   }
 
-  change(id: string, change: { name?: string; colour?: InboxColour; deleted?: boolean }): void {
+  change(id: InboxBoxId, change: { name?: string; colour?: InboxColour; deleted?: boolean }): void {
+    this.fresh(true);
     const record = inboxRecord(this.set, id);
     if (!record || record.joined) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "id" });
     if (change.deleted !== undefined && id === INBOX_FIRST_ID) throw new InboxError("validation_error", "The first Inbox stays.", { field: "id" });
@@ -200,7 +155,8 @@ export class InboxPlaces {
     this.save({ ...this.set, inboxes: { ...this.set.inboxes, [id]: next } }, null);
   }
 
-  reorder(ids: readonly string[]): void {
+  reorder(ids: readonly InboxBoxId[]): void {
+    this.fresh(true);
     const live = this.list().map((one) => one.id);
     const named = [...new Set(ids)].filter((id) => live.includes(id));
     this.save({ ...this.set, order: nextStamp([...named, ...live.filter((id) => !named.includes(id))], this.set.order, this.self()) }, null);
@@ -208,6 +164,7 @@ export class InboxPlaces {
 
   /** A linked computer's set joins this one's. Answers whether anything changed here. */
   take(far: InboxSet, threads: () => Iterable<string>): boolean {
+    this.fresh(true);
     const merged = mergeInboxes(this.set, far);
     if (JSON.stringify(merged) === JSON.stringify(this.set)) return false;
     this.save(merged, threads);
@@ -215,14 +172,16 @@ export class InboxPlaces {
   }
 
   /** Where a new thread, routine or card starts. Nothing before there is a second Inbox. */
-  place(item: string, inbox: string): void {
+  place(item: string, inbox: InboxBoxId): void {
+    this.fresh(true);
     if (!this.active()) return;
     this.known(inbox);
-    this.savePlaces(new Map(this.places).set(item, { inbox }));
+    this.savePlaces(new Map(this.places).set(item, { inbox }), false);
   }
 
   /** One write for them all. The same move sent again changes nothing and is answered as it was. */
   move(items: readonly InboxMoveItem[], move: string): InboxMoved {
+    this.fresh(true);
     const next = new Map(this.places);
     const out: InboxMoved = { moved: [], skipped: [] };
     let changed = false;
@@ -238,25 +197,26 @@ export class InboxPlaces {
         changed = true;
       }
     }
-    if (changed) this.savePlaces(next);
+    if (changed) this.savePlaces(next, true);
     return out;
   }
 
   /** Items deleted for good. */
   forget(items: Iterable<string>): void {
+    this.fresh(true);
     if (!this.places) return;
     const next = new Map(this.places);
     let changed = false;
     for (const id of items) changed = next.delete(id) || changed;
-    if (changed) this.savePlaces(next);
+    if (changed) this.savePlaces(next, false);
   }
 
   /**
-   * The threads whose place is not known: no entry though places are written, or one in an Inbox no file names. A newer Plannotator's files are
-   * not lost, only not readable here.
+   * The threads whose place is not known: no entry though places are written, or one in an Inbox no file names. None while
+   * the files are `blocked`: not lost, only not readable now.
    */
   lost(threads: Iterable<string>): string[] {
-    if (this.setFile.newer || this.placeFile.newer) return [];
+    if (this.blocked()) return [];
     const active = this.active();
     return [...threads].filter((id) => {
       const entry = this.places?.get(id);
@@ -297,11 +257,10 @@ export class InboxPlaces {
 
   private writeTell(tell: object): void {
     const file = join(this.dir, MOVED_TELL_FILE);
-    if (readSide(file, TELL_VERSION).state === "newer") throw new InboxError("inboxes_newer", NEWER);
-    writeSide(file, TELL_VERSION, { tell });
+    writeSide(file, TELL_VERSION, { tell }, false);
   }
 
-  private known(inbox: string): void {
+  private known(inbox: InboxBoxId): void {
     if (!inboxRecord(this.set, inbox)) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
   }
 
@@ -316,19 +275,19 @@ export class InboxPlaces {
 
   /** `threads` only where the set can gain its second Inbox: their entries are on disk before that Inbox is. */
   private save(next: InboxSet, threads: (() => Iterable<string>) | null): void {
-    if (this.setFile.newer) throw new InboxError("inboxes_newer", NEWER);
     const set = settled(next);
     if (threads && !this.active() && hadAnotherInbox(set)) {
       const places = new Map(this.places);
       for (const id of threads()) if (!places.has(id)) places.set(id, { inbox: INBOX_FIRST_ID });
-      this.savePlaces(places);
+      this.savePlaces(places, true);
     }
-    this.setFile.write(set);
+    this.setFile.write(set, true);
     this.set = set;
   }
 
-  private savePlaces(places: Map<string, Place>): void {
-    this.placeFile.write({ items: Object.fromEntries(places) });
+  /** `flush` for what only the person can say again: a new thread's place lost with the power is known to be. */
+  private savePlaces(places: Map<string, Place>, flush: boolean): void {
+    this.placeFile.write({ items: Object.fromEntries(places) }, flush);
     this.places = places;
   }
 }

@@ -32,6 +32,7 @@
  * from (ties only, never a filter), then the newest.
  */
 
+import { NOT_YET_SCOPED } from "./inbox-set";
 import { inboxAuthorShownName, inboxNoteAuthor, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
@@ -562,7 +563,7 @@ export class InboxSearchIndex {
 
   /** Threads the index covers, or is building over. */
   threadCount(): number {
-    return this.building ? this.buildTotal : this.store.threadIds().length;
+    return this.building ? this.buildTotal : this.store.threadIds("all").length;
   }
 
   lastBuildStats(): InboxSearchBuildStats | null {
@@ -657,7 +658,7 @@ export class InboxSearchIndex {
     this.dirtyThreads.clear();
     this.dirtyMessages.clear();
     this.dirtyProjects.clear();
-    const threadIds = this.store.threadIds();
+    const threadIds = this.store.threadIds("all");
     this.buildTotal = threadIds.length;
     const maybeYield = async (): Promise<boolean> => {
       const t = this.now();
@@ -730,7 +731,7 @@ export class InboxSearchIndex {
         this.indexProject(project);
         if (renamed) {
           const roots = this.store.projectRootIds(id);
-          for (const threadId of this.store.threadIds()) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+          for (const threadId of this.store.threadIds("all")) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
         }
       }
     }
@@ -1376,7 +1377,7 @@ export class InboxSearchIndex {
   /** The threads the person looked at last (`person_seen_seq`), newest look first. */
   private recentThreads(labels: Map<string, InboxSearchProjectRef>): InboxSearchThreadRow[] {
     const looked: { id: string; seq: number }[] = [];
-    for (const id of this.store.threadIds()) {
+    for (const id of this.store.threadIds(NOT_YET_SCOPED)) {
       const seq = this.store.rootSeenSeq(id);
       if (seq !== null) looked.push({ id, seq });
     }

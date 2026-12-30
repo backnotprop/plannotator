@@ -38,7 +38,7 @@ export interface UsageFactsStore {
   threadTagMarkList(): readonly { thread_id: string; at: string }[];
   scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
   artifactPins(): readonly unknown[];
-  threadIds(): string[];
+  threadIds(inbox: "all"): string[];
   replyDraft(threadId: string): unknown;
 }
 
@@ -181,7 +181,7 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   out["inbox.tags.marked"] = marked.size;
 
   let drafts = 0;
-  for (const id of deps.store.threadIds()) {
+  for (const id of deps.store.threadIds("all")) {
     tick();
     if (deps.store.replyDraft(id)) drafts++;
   }

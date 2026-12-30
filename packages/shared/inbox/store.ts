@@ -343,6 +343,8 @@ import { usageCountsFrom, usageFirstAgentOf, usageMessageOf, usageQuestionOf, ty
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { deserializeInboxIndex, type InboxIndexFile, type InboxSavedIndex, INBOX_INDEX_VERSION, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
+import type { InboxScope } from "./inbox-set";
+import { InboxPlacement } from "./placement";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 
@@ -1519,6 +1521,7 @@ const INDEX_SKIP = new Set([
   "priorityState",
   "threadTagMarks",
   "tagColourState",
+  "inboxes",
 ]);
 
 /** What `InboxStore.saveIndexFromFiles` did: read from the last index or every line, and what it wrote. */
@@ -2004,6 +2007,8 @@ export class InboxStore {
   private readonly previewLines = new WeakMap<InboxMessage, { asks: string; line: ReturnType<typeof inboxRowPreviewParts> }>();
   private readonly now: () => Date;
   readonly handover: InboxHandover = createInboxHandover(this, () => this.now().getTime());
+  /** Which Inbox each thread and agent is in, and where a new thread starts. */
+  readonly inboxes: InboxPlacement;
   /** Where the records are kept (`store-log/log.ts`). */
   private readonly log: InboxLog;
 
@@ -2011,6 +2016,16 @@ export class InboxStore {
     this.dir = inboxDir(dataDir);
     this.now = now;
     this.log = log(this.dir);
+    this.inboxes = new InboxPlacement(this.dir, {
+      threadsOfSession: (session) => this.threadsOfSession(session),
+      openThreadsOf: (projectId) => this.threadsOf(projectId, "all").flatMap((thread) => (thread.resolved_at === null ? [thread.thread_id] : [])),
+      continues: (session) => this.cameFrom(session),
+      ghostParentOf: (threadId) => this.ghostParentOf(threadId),
+      answers: (message) => {
+        const asked = message.reply_to && !isInboxNote(message) ? this.messages.get(message.reply_to) : undefined;
+        return asked?.author.kind === "agent" && !asked.author.machine ? asked.author.session : null;
+      },
+    });
     this.cache = new InboxThreadCache(
       {
         threadOf: (kind, id) => {
@@ -3048,10 +3063,10 @@ export class InboxStore {
     return `${this.reloads}.${this.threadLines.get(threadId) ?? 0}`;
   }
 
-  /** Every thread's root id, in the order the threads began. */
-  threadIds(): string[] {
+  /** The root id of every thread of `inbox`, in the order the threads began. */
+  threadIds(inbox: InboxScope): string[] {
     const out: string[] = [];
-    for (const threadId of this.records.threadsWithMessages()) if (this.messageThread(threadId) === threadId) out.push(threadId);
+    for (const threadId of this.records.threadsWithMessages()) if (this.messageThread(threadId) === threadId && this.inboxes.holds(inbox, threadId)) out.push(threadId);
     return out;
   }
 
@@ -3247,9 +3262,9 @@ export class InboxStore {
     return [...this.messageIndexes.rootAgentHosts.keys()];
   }
 
-  /** Per agent host, the newest `created_at` of its messages in `threadIds()`'s threads, taken back or not. */
+  /** Per agent host, the newest `created_at` of its messages in `threadIds`' threads, taken back or not. */
   agentHostsLastAt(): ReadonlyMap<string, string> {
-    const threads = this.threadIds();
+    const threads = this.threadIds("all");
     // The index counts every message: a message whose thread has no root of its own is read past only by the walk.
     if (this.messageIndexes.agentHostsLastAtExact && threads.length === this.records.messageThreadCount()) return this.messageIndexes.agentHostsLastAt;
     const out = new Map<string, string>();
@@ -4330,12 +4345,13 @@ export class InboxStore {
   }
 
   /**
-   * Every stored message, thread by thread in the order the threads began and each thread's in log order: a thread in
+   * Every stored message of `inbox`'s threads, thread by thread in the order the threads began and each thread's in log order: a thread in
    * memory from there, any other read from its lines without keeping it, so a walk of every message never fills or
    * empties the thread cache. Callers that need an order across threads sort (`messageCursor`).
    */
-  *streamMessages(): Generator<InboxMessage> {
+  *streamMessages(inbox: InboxScope): Generator<InboxMessage> {
     for (const threadId of this.records.threadsWithMessages()) {
+      if (!this.inboxes.holds(inbox, threadId)) continue;
       if (this.cache.state(threadId) === "resident") {
         for (const id of this.memberIds(threadId)) {
           const message = this.messages.get(id);
@@ -4935,10 +4951,11 @@ export class InboxStore {
     };
   }
 
-  /** A project's threads (a combined project's, all of them), the newest activity first. */
-  threadsOf(projectId: string): InboxThreadSummary[] {
+  /** A project's threads in `inbox` (a combined project's, all of them), the newest activity first. */
+  threadsOf(projectId: string, inbox: InboxScope): InboxThreadSummary[] {
     const out: InboxThreadSummary[] = [];
     for (const id of new Set(this.projectGroup(projectId).flatMap((group) => [...(this.rootsByProject.get(group) ?? [])]))) {
+      if (!this.inboxes.holds(inbox, id)) continue;
       const facts = this.summaryOf(id);
       if (facts && this.sameProject(facts.root.project_id, projectId)) out.push(summaryOfRow(facts.row));
     }
@@ -4950,12 +4967,12 @@ export class InboxStore {
    * combined projects too) or all of them (`inboxActivity`, ./activity.ts). Reads the in-memory log only: each
    * thread's message times, its name only when it has a message in the span. Writes and logs nothing.
    */
-  activity(span: { fromMs: number; toMs: number; projectId: string | null }): InboxActivityModel {
+  activity(span: { fromMs: number; toMs: number; projectId: string | null; inbox: InboxScope }): InboxActivityModel {
     const store = this;
     function* sources(): Iterable<InboxActivitySource> {
       for (const threadId of store.records.threadsWithMessages()) {
         // A thread quiet since before the span is passed over without reading it (the directory's newest time).
-        if (!(store.records.threadTime(threadId) >= span.fromMs)) continue;
+        if (!(store.records.threadTime(threadId) >= span.fromMs) || !store.inboxes.holds(span.inbox, threadId)) continue;
         const root = store.rootHead(threadId);
         if (!root || root.thread_id !== threadId || root.taken_back_at) continue;
         const members = store.memberIds(threadId);
@@ -5690,13 +5707,15 @@ export class InboxStore {
   }
 
   /**
-   * The list's rows, newest activity first: every thread, or one project's
+   * The list's rows of `inbox`, newest activity first: every thread, or one project's
    * (`projectId`), or the threads an agent session sent any message in
    * (`session`: the threads it started, joined or replied in).
    */
-  listRows(filter: { projectId?: string | null; session?: string | null } = {}): InboxListRow[] {
+  listRows(filter: { inbox: InboxScope; projectId?: string | null; session?: string | null }): InboxListRow[];
+  listRows(filter: { inbox?: InboxScope; projectId?: string | null; session?: string | null } = {}): InboxListRow[] {
     const presence = this.deliveryPresence;
-    return presence?.onePass ? presence.onePass(() => this.listRowsRead(filter)) : this.listRowsRead(filter);
+    const rows = presence?.onePass ? presence.onePass(() => this.listRowsRead(filter)) : this.listRowsRead(filter);
+    return (filter.inbox ?? "all") === "all" ? rows : rows.filter((row) => this.inboxes.holds(filter.inbox, row.thread_id));
   }
 
   private listRowsRead(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
@@ -5792,6 +5811,12 @@ export class InboxStore {
     return this.messageIndexes.agentThreadsBySession.get(session) ?? EMPTY_IDS;
   }
 
+  /** The threads a session wrote in or the person wrote to it in, in the order they began. */
+  private threadsOfSession(session: string): string[] {
+    const threads = new Set([...this.threadsSessionWroteIn(session), ...(this.messageIndexes.personTo.get(session)?.keys() ?? [])]);
+    return [...threads].sort((a, b) => (this.messageSeq.get(a) ?? 0) - (this.messageSeq.get(b) ?? 0));
+  }
+
   /** Whether `session` wrote in a thread of the project (or one combined with it): no thread is read from disk. */
   wroteInProject(session: string, projectId: string): boolean {
     for (const threadId of this.threadsSessionWroteIn(session)) {
@@ -5825,7 +5850,8 @@ export class InboxStore {
    * it holds an answer or an action result not sent yet, which every picked
    * question and every action item in the draft does.
    */
-  unsentRows(options: { openOnly?: boolean } = {}): InboxListRow[] {
+  unsentRows(options: { inbox: InboxScope; openOnly?: boolean }): InboxListRow[];
+  unsentRows(options: { inbox?: InboxScope; openOnly?: boolean } = {}): InboxListRow[] {
     const build = (): InboxListRow[] => {
       const threads = new Set<string>([...this.replyDrafts.keys(), ...this.unsentAnnotations.keys()]);
       for (const id of this.unsentAnswers) {
@@ -5834,6 +5860,7 @@ export class InboxStore {
       }
       const out: InboxListRow[] = [];
       for (const threadId of threads) {
+        if (!this.inboxes.holds(options.inbox, threadId)) continue;
         if (options.openOnly) {
           const facts = this.summaryOf(threadId);
           if (!facts || inboxRowArchived(facts.row)) continue;
@@ -5867,11 +5894,12 @@ export class InboxStore {
    * ids, threads and the order alone, and building every card's excerpt was most of its time). `without`: threads left
    * out (snoozed) before the order is made, so one the window cannot see never moves the others.
    */
-  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean; without?: ReadonlySet<string> } = {}): InboxDecision[] {
+  openDecisions(filter: { inbox: InboxScope; projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean; without?: ReadonlySet<string> }): InboxDecision[];
+  openDecisions(filter: { inbox?: InboxScope; projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean; without?: ReadonlySet<string> } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
     const asking = this.everyThreadOrNull() ?? this.threadsOfLiveQuestions(this.questionsWaiting);
     for (const threadId of this.records.threadsWithMessages()) {
-      if (!asking.has(threadId) || filter.without?.has(threadId)) continue;
+      if (!asking.has(threadId) || filter.without?.has(threadId) || !this.inboxes.holds(filter.inbox, threadId)) continue;
       let facts: InboxThreadFacts | null = null;
       let waiting: { message: InboxAskHead; question: InboxQuestion }[] | null;
       if (this.scanEveryThread) {
@@ -6001,8 +6029,8 @@ export class InboxStore {
   }
 
   /** The list, placed in its sections; a project filter keeps the sections and drops other rows. */
-  listSections(projectId?: string | null): InboxListSection[] {
-    return inboxListSections(this.listRows({ projectId }));
+  listSections(projectId: string | null, inbox: InboxScope): InboxListSection[] {
+    return inboxListSections(this.listRows({ inbox, projectId }));
   }
 
   /**
@@ -8107,6 +8135,7 @@ export class InboxStore {
     const before = cards.length > 0 ? this.messages.get(message.id) : undefined;
     const named = this.namesAfter(message);
     const isRoot = message.id === message.thread_id;
+    this.inboxes.arriving(message, () => this.messages.get(message.id) ?? null);
     // Before the message, so nobody reads one from an agent with no name.
     if (!isRoot && named) this.writeAgentNames(message.thread_id, named);
     this.write(project, {
@@ -11485,6 +11514,7 @@ export class InboxStore {
         this.log.deleteThreads(project, threads, asking, this.seq, (file, offsetOf) => this.records.relocateFile(file, offsetOf));
       }
       written = true;
+      this.inboxes.gone(threadIds);
     } finally {
       if (written && forget && this.forgetThreads(forget)) this.afterDeletion(markups, forget);
       else this.reload(markups);
@@ -11733,7 +11763,9 @@ export class InboxStore {
     const markups = this.markupsOf((record) => record.project_id === projectId);
     this.keepDecisionLines(this.allQuestionRecords(), (question) => question.project_id === projectId);
     this.releaseScheduledThreads((id) => this.messages.get(id)?.project_id === projectId);
+    const threads = this.threadsOf(projectId, "all").flatMap((thread) => (thread.project_id === projectId ? [thread.thread_id] : []));
     this.log.deleteProject(project, this.seq);
+    this.inboxes.gone(threads);
     this.reload(markups);
   }
 
@@ -11849,7 +11881,7 @@ export class InboxStore {
     return {
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
       labelOf: (id) => this.decisionProjectLabel(id),
-      messages: { [Symbol.iterator]: () => this.streamMessages() },
+      messages: { [Symbol.iterator]: () => this.streamMessages("all") },
       byId: this.messages,
       closedByArchive: (message) => this.closedByArchive(message),
       reaskListedIds: (threadId) => this.reaskListedIds(threadId),
@@ -13837,7 +13869,7 @@ export class InboxStore {
   /** `latestAgentMessages` from every message: the index's check. */
   private scanLatestAgentMessages(): Map<string, InboxMessage> {
     const latest = new Map<string, { message: InboxMessage; seq: number }>();
-    for (const message of this.streamMessages()) {
+    for (const message of this.streamMessages("all")) {
       if (!isAgentAuthor(message.author) || !message.author.session) continue;
       const seq = this.messageSeq.get(message.id) ?? 0;
       const known = latest.get(message.author.session);

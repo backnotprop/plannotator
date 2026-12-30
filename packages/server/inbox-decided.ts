@@ -5,6 +5,7 @@
  *
  * Rules are this computer's alone, as linked computers share one list of them already (inbox-rules-shared.ts).
  */
+import { NOT_YET_SCOPED } from "@plannotator/shared/inbox/inbox-set";
 import { inboxDecided, type InboxDecided } from "@plannotator/shared/inbox/decided";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxId, type InboxMessage, type InboxRuleSavedBy, isPersonAuthor } from "@plannotator/core/inbox-types";
@@ -43,14 +44,14 @@ export function ownDecided(store: InboxStore, query: DecidedQuery, rules: readon
   };
   // Messages come thread by thread (`streamMessages`); where the answer depends on their order, it is log order.
   const order = (message: InboxMessage) => store.messageCursor(message.id) ?? 0;
-  const rows = inboxDecided(store.streamMessages(), place, query, order);
+  const rows = inboxDecided(store.streamMessages(NOT_YET_SCOPED), place, query, order);
   const older = (at: string) => !query.before || at < query.before;
   // A rule saved outside a question has no message id. Link its agent's thread only when unambiguous.
   const sessions = new Map<string, InboxMessage | null>();
   const sought = new Set(rules.filter(rule => older(rule.at)).map(rule => rule.session));
   const exact = new Map<string, InboxMessage>();
   const answers: { row: InboxDecided; order: number }[] = [];
-  for (const message of store.streamMessages()) {
+  for (const message of store.streamMessages(NOT_YET_SCOPED)) {
     if (message.taken_back_at) continue;
     const { author, coordinator_note: note, reply_to: ask } = message;
     if (author.kind === "agent" && author.session && sought.has(author.session)) {

@@ -1,0 +1,19 @@
+# Several Inboxes
+
+Built in pieces and not offered yet: with one Inbox nothing here is written, and every read answers as before.
+
+A computer has one store. Which Inbox a thread or an agent is in is kept beside it, in the Inbox's data folder, never in the event log:
+
+| File | Holds | Code (`packages/shared/inbox/`) |
+|-|-|-|
+| `inboxes.json` | the Inboxes, the same set on every linked computer | `inbox-set.ts` (merge, no clocks), `inboxes.ts` |
+| `thread-inboxes.json` | where this computer's threads are, each one's last move | `inboxes.ts` |
+| `agent-inboxes.json` | the Inboxes each agent is in, by session | `agent-inboxes.ts` |
+| `moved-tell.json` | agents still to be told their thread moved | `inboxes.ts` |
+
+The first three are kept in two copies (`two-copies.ts`). A file that could not be read is never taken for an empty one: changes are refused until it can be.
+
+- **Reads.** `threadIds`, `listRows`, `listSections`, `threadsOf`, `unsentRows`, `openDecisions`, `streamMessages` and `activity` require an `InboxScope`: an Inbox's id or `"all"`. Say `"all"` only where every Inbox is meant (an agent's read, a count, an index). `NOT_YET_SCOPED` marks a page that still has to pass the Inbox it shows; do not add more.
+- **A thread's Inbox** is `store.inboxes.inboxOf(threadId)`. A Swarm ghost thread's is its parent's.
+- **A new thread's** is decided in `placeNewThread` (`placement.ts`) and nowhere else: with its agent; for an agent the Inbox has not met, where most of the project's open threads are. It is written before the thread's first line. A write that fails never holds the message back: the thread is then in `lost`.
+- **An agent** joins an Inbox when it first writes, when the person writes to it or tags it in a thread there, or when it writes in one. Joining never takes it out of another. A continued conversation is the same agent.

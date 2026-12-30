@@ -17,6 +17,7 @@
  * Agents, the MCP, search and the phone's door never see artifact pins.
  */
 
+import { NOT_YET_SCOPED } from "@plannotator/shared/inbox/inbox-set";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
   INBOX_ARTIFACT_TYPES,
@@ -87,7 +88,7 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean, ma
   const pinned = new Map(store.artifactPins().map((pin) => [pin.key, pin.pinned_at]));
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
-  for (const threadId of only ?? store.threadIds()) {
+  for (const threadId of only ?? store.threadIds(NOT_YET_SCOPED)) {
     if (!store.threadMayHoldArtifacts(threadId)) continue;
     const row = store.listRow(threadId);
     if (!row) continue;

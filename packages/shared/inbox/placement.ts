@@ -1,0 +1,119 @@
+/**
+ * Which Inbox the store's threads and agents are in: the places (inboxes.ts), the agents' own Inboxes
+ * (agent-inboxes.ts), and where a new thread starts (`placeNewThread`). With one Inbox it writes nothing and every
+ * thread is in it.
+ */
+import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permission";
+import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
+import { AgentInboxes } from "./agent-inboxes";
+import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "./inbox-set";
+import { InboxPlaces } from "./inboxes";
+
+/** What placing reads of the store. */
+export interface PlacementStore {
+  /** The threads a session wrote in or the person wrote to it in, in the order they began. */
+  threadsOfSession(session: string): Iterable<string>;
+  /** The open threads of a project and those combined with it. */
+  openThreadsOf(projectId: string): Iterable<string>;
+  continues(session: string): readonly string[];
+  /** The thread a Swarm's ghost thread belongs to. */
+  ghostParentOf(threadId: string): string | null;
+  /** The session a person's message goes to when it names none. */
+  answers(message: InboxMessage): string | null;
+}
+
+/** The conversation a session id is of: a permission prompt's is its asker's; a start's placeholder (`launch:<id>`) has none yet. */
+function conversation(session: string | null | undefined): string | null {
+  if (!session || session.startsWith("launch:")) return null;
+  return session.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session;
+}
+
+/** The agents of this computer a message brings into its thread: who wrote it, who it is to, who it tags. */
+function agentsIn(message: InboxMessage, store: PlacementStore): string[] {
+  const here = (one: { session: string | null; machine?: string } | null | undefined) => {
+    const session = one?.machine ? null : conversation(one?.session);
+    return session ? [session] : [];
+  };
+  if (message.author.kind === "agent") return here(message.author);
+  const answers = message.to ? null : store.answers(message);
+  return [...here(message.to), ...(answers ? [answers] : []), ...(message.tags ?? []).flatMap(here)];
+}
+
+export class InboxPlacement {
+  readonly places: InboxPlaces;
+  readonly agents: AgentInboxes;
+  /** This computer's `ibx_…` id, on the changes it makes to the Inboxes. */
+  self = "";
+
+  constructor(
+    dir: string,
+    private readonly store: PlacementStore,
+  ) {
+    this.places = new InboxPlaces(dir, () => this.self);
+    this.agents = new AgentInboxes(dir, {
+      means: (inbox) => this.places.means(inbox),
+      ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.inboxOf(thread)),
+      continues: (session) => store.continues(session),
+    });
+  }
+
+  inboxOf(threadId: string): InboxBoxId {
+    return this.places.inboxOf(this.store.ghostParentOf(threadId) ?? threadId);
+  }
+
+  /**
+   * Whether a read of `scope` takes the thread. The store's reads require one; a caller nothing type-checks (a test, a
+   * dev script) that names none reads every Inbox.
+   */
+  holds(scope: InboxScope | undefined, threadId: string): boolean {
+    return scope === undefined || scope === "all" || this.inboxOf(threadId) === scope;
+  }
+
+  /**
+   * A message about to be written (`was`: as it is stored): a new thread gets its place, and the agents it brings in join
+   * the thread's Inbox. A place that cannot be written never holds the message back: its thread is then `lost`, and said so.
+   */
+  arriving(message: InboxMessage, was: () => InboxMessage | null): void {
+    if (!this.places.active()) return;
+    try {
+      const before = was();
+      if (!before && message.id === message.thread_id && !message.ghost_of) this.places.place(message.id, this.placeNewThread(message));
+      const there = new Set(before ? agentsIn(before, this.store) : []);
+      const inbox = this.inboxOf(message.thread_id);
+      const byPerson = message.author.kind === "person" && !message.coordinator_note && !isInboxNote(message);
+      for (const session of new Set(agentsIn(message, this.store))) if (!there.has(session)) this.agents.join(session, inbox, byPerson);
+    } catch {
+      // See above.
+    }
+  }
+
+  /** Threads deleted for good. An entry that stays is never read. */
+  gone(threads: Iterable<string>): void {
+    try {
+      this.places.forget(threads);
+    } catch {
+      // See above.
+    }
+  }
+
+  /**
+   * THE rule for where a new thread starts: with the agent that writes it, that starts another agent in it, or that the
+   * person writes it to; for an agent nobody here has met, the Inbox that has most of the project's open threads.
+   */
+  placeNewThread(root: InboxMessage): InboxBoxId {
+    const starter = root.coordinator_note?.agent ? root.coordinator_note.coordinator : null;
+    const session = conversation(root.author.kind === "agent" ? root.author.session : (starter ?? root.to?.session));
+    return (session ? this.agents.startsIn(session) : null) ?? this.mostOf(root.project_id);
+  }
+
+  private mostOf(projectId: string): InboxBoxId {
+    const count = new Map<InboxBoxId, number>();
+    for (const thread of this.store.openThreadsOf(projectId)) {
+      const inbox = this.inboxOf(thread);
+      count.set(inbox, (count.get(inbox) ?? 0) + 1);
+    }
+    let most: InboxBoxId = INBOX_FIRST_ID;
+    for (const [inbox, threads] of count) if (threads > (count.get(most) ?? 0) || (threads === count.get(most) && inbox < most)) most = inbox;
+    return most;
+  }
+}

@@ -5,6 +5,7 @@
  * packages/core/inbox-tidy.ts for the rules and the record.
  */
 
+import { NOT_YET_SCOPED } from "./inbox-set";
 import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   INBOX_CARD_COLUMN_LABELS,
@@ -189,7 +190,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
   const flagged = store.sessionThreads(asks);
   const stepsStale = options.stepsStale;
   if (stepsStale) for (const id of store.threadsWithSteps((record) => asks(record.agent.session) && stepsStale(record))) flagged.add(id);
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds(NOT_YET_SCOPED)) {
     if (!flagged.has(threadId)) continue;
     const root = store.message(threadId);
     if (!root || root.resolved_at !== null) continue;
@@ -362,7 +363,7 @@ function cooling(store: InboxStore, session: string, now: number): boolean {
   const after = store.messageCursor(last.id) ?? 0;
   // A person's message goes to the session it names (`to`) or to the one that wrote what it answers.
   const threads = store.sessionThreads((s) => s === session);
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds(NOT_YET_SCOPED)) {
     if (!threads.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
@@ -488,7 +489,7 @@ export function inboxTidyRun(
   // Every thread each session wrote in since its delivery.
   const wrote = new Map<string, Set<string>>();
   const woken = store.sessionThreads((session) => sessions.has(session));
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds(NOT_YET_SCOPED)) {
     if (!woken.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);

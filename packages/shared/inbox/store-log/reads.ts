@@ -120,11 +120,11 @@ const tidyReach = (session: string): InboxTidyReach | null => (session.endsWith(
 
 /** What reads every thread for a few (`openDecisions`, `setAsideDue`, approvals, Tidy), with its filters. */
 export function everyThreadReads(store: InboxStore) {
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const projects = store.allProjects();
   const only = new Set(threads.filter((_, i) => i % 3 === 0));
   const counts = new Map<string, number>();
-  const window = store.openDecisions({ only, counts, bare: true });
+  const window = store.openDecisions({ inbox: "all", only, counts, bare: true });
   const picked = new Set(threads.filter((_, i) => i % 4 === 1));
   const tidy = (now: number, surface: InboxTidyOptions["surface"], projectId: string | null, threadIds: ReadonlySet<string> | null, stepsStale: InboxTidyOptions["stepsStale"]) =>
     inboxTidyPlan(store, { projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
@@ -132,7 +132,7 @@ export function everyThreadReads(store: InboxStore) {
   const lastTidy = store.tidyNotes().at(-1);
   const times = [lastTidy ? Date.parse(lastTidy.created_at) + 60_000 : 0, Date.parse("2027-01-01T00:00:00.000Z")];
   return {
-    decisions: { perProject: projects.map((p) => store.openDecisions({ projectId: p.id })), bare: store.openDecisions({ bare: true }), window, counts },
+    decisions: { perProject: projects.map((p) => store.openDecisions({ inbox: "all", projectId: p.id })), bare: store.openDecisions({ inbox: "all", bare: true }), window, counts },
     setAsideDue: [0, 60_000, 3_600_000_000].map((afterMs) => store.setAsideDue(afterMs)),
     approvals: ownApprovals(store),
     tidy: times.flatMap((now) => [
@@ -152,7 +152,7 @@ function* readEach(ids: readonly string[], read: (id: string) => unknown): Gener
 
 /** Each read as `[name, value]`, one thread and one message at a time, so a reader can take one part at a time. */
 function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const projects = store.allProjects();
   const cards = store.listCards();
   yield ["cursor", store.cursor()];
@@ -161,12 +161,12 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   yield [
     "list",
     {
-      rows: store.listRows(),
-      perProject: projects.map((p) => store.listRows({ projectId: p.id })),
-      sections: store.listSections(),
+      rows: store.listRows({ inbox: "all" }),
+      perProject: projects.map((p) => store.listRows({ inbox: "all", projectId: p.id })),
+      sections: store.listSections(null, "all"),
       // In no order (the server sorts them, inbox-compose.ts): compared by thread.
-      unsent: byThread(store.unsentRows()),
-      decisions: store.openDecisions(),
+      unsent: byThread(store.unsentRows({ inbox: "all" })),
+      decisions: store.openDecisions({ inbox: "all" }),
     },
   ];
   yield ["threads", threads];

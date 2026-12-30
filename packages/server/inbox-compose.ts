@@ -33,6 +33,7 @@
  * them. Pending uploads no draft names are swept after a day (`sweep`).
  */
 
+import { NOT_YET_SCOPED } from "@plannotator/shared/inbox/inbox-set";
 import { inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
 import { inboxCommentDraftUploadFiles, removeInboxCommentDraftsOfGoneThreads } from "@plannotator/shared/inbox/comment-drafts";
 import { homedir } from "node:os";
@@ -693,7 +694,7 @@ export function createInboxCompose(options: {
    */
   const replyDraftRows = (): InboxReplyDraftRow[] =>
     store
-      .unsentRows({ openOnly: true })
+      .unsentRows({ inbox: NOT_YET_SCOPED, openOnly: true })
       .filter((row) => inboxHasUnsent(row.unsent) && !inboxRowArchived(row))
       // A draft holding only files reads as its first: a long paste's first words, another file's name.
       .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))
