@@ -98,6 +98,101 @@ describe("a new thread starts", () => {
   });
 });
 
+describe("a new thread of an agent whose threads the person moved", () => {
+  const several = () => {
+    const world = open();
+    const { store, inbox, send, of } = world;
+    const old = [send("ses_a"), send("ses_a")];
+    inbox(WORK, "Work");
+    inbox(HOME, "Home");
+    let moves = 0;
+    const press = (ids: string[], to: InboxBoxId) => {
+      const move = `move-${++moves}`;
+      expect(store.inboxes.move(ids.map((id) => ({ id, after: store.inboxes.places.lastMove(id) })), to, move).skipped).toEqual([]);
+      return move;
+    };
+    const undo = (move: string) => store.inboxes.undoMove(move, `move-${++moves}`);
+    /** Where its next thread starts; the thread goes again. */
+    const next = (session = "ses_a") => {
+      const { id } = send(session, "Next");
+      const inbox = of(id);
+      store.deleteThread(id);
+      return inbox;
+    };
+    return { ...world, old: old.map((one) => one.id), press, undo, next };
+  };
+
+  test("one of several moved: as before. All of them: with them, though it is still in the old one. Undone: as before", () => {
+    const { store, old, press, undo, next } = several();
+    press([old[0]!], WORK);
+    expect(next()).toBe(FIRST);
+    const all = press([old[1]!], WORK);
+    expect([next(), store.inboxes.agents.of("ses_a")]).toEqual([WORK, [FIRST, WORK]]);
+    undo(all);
+    expect(next()).toBe(FIRST);
+  });
+
+  test("a done thread left behind does not keep it there, and it stays with the moved ones once they are done", () => {
+    const { store, old, press, next } = several();
+    store.resolveThread(old[0]!, true, "person");
+    press([old[1]!], WORK);
+    expect(next()).toBe(WORK);
+    store.resolveThread(old[1]!, true, "person");
+    expect(next()).toBe(WORK);
+  });
+
+  test("moved to two: with the one moved or written in last, and an Undo takes back when it was moved too", async () => {
+    const { old, press, undo, next, send } = several();
+    press([old[1]!], HOME);
+    await Bun.sleep(5);
+    press([old[0]!], WORK);
+    expect(next()).toBe(WORK);
+    await Bun.sleep(5);
+    send("ses_a", "More", { reply_to: old[1]! });
+    expect(next()).toBe(HOME);
+    await Bun.sleep(5);
+    const again = press([old[0]!], FIRST);
+    expect(next()).toBe(FIRST);
+    undo(again);
+    expect(next()).toBe(HOME);
+  });
+
+  test("where the person wrote to it last, over the moved ones; never an Inbox the person took it out of", () => {
+    const { store, old, press, next, write, of, send } = several();
+    press(old, WORK);
+    const here = write("ses_a", "w1", { inbox: HOME });
+    expect([of(here.id), next()]).toEqual([HOME, HOME]);
+    store.resolveThread(here.id, true, "person");
+    expect(next()).toBe(WORK);
+    store.inboxes.agents.leave("ses_a", WORK);
+    expect(next()).toBe(HOME);
+    expect(of(send("ses_a", "Named", { inbox: WORK }).id)).toBe(WORK);
+  });
+});
+
+test("an agent the person wrote to last on another computer: its new threads go with that thread, and back with its Undo", () => {
+  const { store, inbox, send, of } = open();
+  const old = send("ses_a");
+  inbox(WORK, "Work");
+  inbox(HOME, "Home");
+  const far = "msg_far";
+  store.inboxes.followed({ joins: { ses_a: [WORK] } });
+  store.inboxes.followed({ joins: { ses_a: [WORK] }, by_person: far });
+  const next = () => {
+    const { id } = send("ses_a", "Next");
+    const inbox = of(id);
+    store.deleteThread(id);
+    return inbox;
+  };
+  expect([of(old.id), next()]).toEqual([FIRST, WORK]);
+  store.inboxes.followed({ move: "m1", inbox: HOME, joins: { ses_a: [HOME] }, tell: { msg_other: ["ses_a"] } });
+  expect(next()).toBe(WORK);
+  store.inboxes.followed({ move: "m2", inbox: HOME, joins: { ses_a: [HOME] }, tell: { [far]: ["ses_a"] } });
+  expect(next()).toBe(HOME);
+  store.inboxes.followed({ undo: "m2", move: "m3" });
+  expect(next()).toBe(WORK);
+});
+
 describe("an agent", () => {
   test("is the same one when its conversation is continued, after the start of the Inbox too", () => {
     const { dataDir, inbox, send, store } = open();
