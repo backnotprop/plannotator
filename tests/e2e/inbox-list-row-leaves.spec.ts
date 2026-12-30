@@ -247,8 +247,9 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   const before = await seen();
   const agentOf = (id: string) => rowOf(id).evaluate((el) => Number(/Waiting (\d+)/.exec(el.textContent!)![1]) >> 2);
   const agents = await Promise.all(before.map((row) => agentOf(row.id)));
-  const third = [...new Set(agents)][2]!;
-  const gone = before.filter((_, i) => agents[i] === third).map((row) => row.id);
+  // The tests before took threads out of some groups: one still whole, with rows of others in view above and below.
+  const whole = [...new Set(agents)].slice(1, -1).find((one) => agents.filter((agent) => agent === one).length === 4);
+  const gone = before.filter((_, i) => agents[i] === whole).map((row) => row.id);
   expect(gone).toHaveLength(4);
   await pick(gone);
   await archivePicked();
