@@ -29,11 +29,19 @@ function selectFrom(event: PointerEvent<HTMLElement>) {
     selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
     selected = !selection.isCollapsed;
   };
+  // Words selected under a held pointer are the browser's to carry off: it would end the moves here after a letter or
+  // two. Stopped too, so the reply box never waits for the end of a drag that did not start.
+  const stay = (e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const end = () => {
+    window.removeEventListener('dragstart', stay, true);
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
   };
+  window.addEventListener('dragstart', stay, true);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
