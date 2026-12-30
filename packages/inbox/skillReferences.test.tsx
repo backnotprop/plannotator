@@ -98,7 +98,7 @@ async function readLine(): Promise<string> {
   return line.trim();
 }
 
-const TESTS = 7;
+const TESTS = 8;
 /** One test's budget: a slow runner must not time a test out, because Bun then kills the shared Inbox process and every later test cascades. */
 const SLOW = 30_000;
 
@@ -457,6 +457,81 @@ test.skipIf(!hasDom)('compose (a message you start): the field takes a skill, th
   const line = message.querySelector('[data-skills-line]') as HTMLElement;
   expectQuietSkillsLine(line, ['readback']);
   expect(message.textContent!.replace(line.textContent!, '')).not.toContain('State what I am asking for');
+}, SLOW);
+
+test.skipIf(!hasDom)('New thread ignores the open project and a late read from the previous recipient; Send uses the current project', async () => {
+  const background = (await threadOf(world.stopped)).thread.project.root;
+  const first = join(dir!, 'compose-skills-first');
+  const final = join(dir!, 'compose-skills-final');
+  const put = (project: string, name: string, words: string) => {
+    const folder = join(project, '.agents', 'skills', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: Project notes.\ndisable-model-invocation: true\n---\n\n${words}\n`);
+  };
+  put(background, 'repo-background', 'The project behind the dialog.');
+  put(first, 'repo-first', 'Only the previous project offers this.');
+  put(first, 'repo-shared', 'Instructions for the previous recipient.');
+  put(final, 'repo-final', 'Only the final project offers this.');
+  put(final, 'repo-shared', 'Instructions for the selected recipient.');
+  put(final, 'readback', 'This project copy loses to the personal skill.');
+  await poll('ses_skill_first', first);
+  await poll('ses_skill_final', final);
+
+  const held = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const real = globalThis.fetch;
+  let waiting = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith('/api/inbox/skills?session=ses_skill_first&')) {
+      waiting = true;
+      await held.promise;
+      try {
+        return await real(input, init);
+      } finally {
+        released.resolve();
+      }
+    }
+    return real(input, init);
+  }) as typeof fetch;
+  try {
+    const el = await renderApp(`#thread=${world.stopped}`);
+    act(() => (el.querySelector('[data-open-compose]') as HTMLButtonElement).click());
+    const dialog = () => document.querySelector('dialog[data-compose]')!;
+    const choose = async (session: string) => {
+      await until(() => !!dialog()?.querySelector('.ib-cp-tobtn:not([data-loading])'), 'compose');
+      act(() => dialog().querySelector<HTMLButtonElement>('.ib-cp-tobtn')!.click());
+      const row = `[data-compose-session="${session}"]`;
+      await until(() => !!dialog().querySelector(row), session);
+      act(() => dialog().querySelector<HTMLElement>(row)!.click());
+    };
+    await choose('ses_skill_first');
+    const field = textarea(dialog());
+    await type(field, 'Use /repo-');
+    await until(() => waiting, 'the previous recipient’s pending catalog');
+    expect(rows()).not.toContain('repo-background');
+    await choose('ses_skill_final');
+    await type(field, 'Use /repo-');
+    await until(() => rows().includes('repo-final'), 'the final project’s skills');
+    await act(async () => {
+      held.resolve();
+      await released.promise;
+    });
+    expect(rows().sort()).toEqual(['repo-final', 'repo-shared']);
+
+    await type(field, 'Use /repo-shared and /readback, not /repo-first.');
+    act(() => dialog().querySelector<HTMLButtonElement>('[data-compose-send]')!.click());
+    await until(() => !dialog(), 'the Send');
+    const received = (await poll('ses_skill_final', final)).commands.find((command) => command.body.startsWith('Use /repo-shared'));
+    const block = received?.body.split('**Skills referenced**')[1];
+    expect(block).toContain('Instructions for the selected recipient.');
+    expect(block).toContain('State what I am asking for, in clear words');
+    expect(block).not.toContain('Instructions for the previous recipient.');
+    expect(block).not.toContain('This project copy loses');
+    expect(block).not.toContain('repo-first');
+  } finally {
+    held.resolve();
+    globalThis.fetch = real;
+  }
 }, SLOW);
 
 test.skipIf(!hasDom)('after the agent answers, the same quiet line stays under the reply, and it is above the Delivered line while sent', async () => {

@@ -14,6 +14,8 @@ import { fetchSkillCatalog, getCachedSkillCatalog, isSkillCatalogFetchDeferred, 
 import { replaceUndoably } from '../utils/undoableEdit';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
 
+const EMPTY_CATALOG: SkillCatalogEntry[] = [];
+
 export interface SkillReferenceMenuState {
   items: SkillCatalogEntry[];
   /** Explicitly activated row, or null — the menu opens with NOTHING active. */
@@ -82,6 +84,8 @@ export function useSkillReferenceAutocomplete(options: {
    * Absent: every entry, as before. Keep its identity stable across renders.
    */
   catalogFilter?: (entry: SkillCatalogEntry) => boolean;
+  /** Optional catalog for this field alone. Change its identity when the destination changes. */
+  catalogSource?: () => Promise<SkillCatalogEntry[]>;
   /**
    * A host's own commands (opt-in; the Inbox's `/side`): rows the `/` list offers that are not skills. They are
    * listed after the catalog's leading host-served rows (root `plannotator`), a skill with the same name wins, and
@@ -113,12 +117,10 @@ export function useSkillReferenceAutocomplete(options: {
    */
   firstActive?: boolean | 'unfinished';
 }): UseSkillReferenceAutocompleteResult {
-  const { text, setText, textareaRef, enabled, bareEscapeDismisses = false, catalogFilter, commands, onCommand, hostRowsFirst = false, quietOnDelete = false, firstActive = false } = options;
-  // Seed from the memory cache only when the surface opted in — a disabled
-  // composer must stay inert even after another surface warmed the catalog.
-  const [fullCatalog, setCatalog] = useState<SkillCatalogEntry[]>(() =>
-    enabled ? getCachedSkillCatalog() : [],
-  );
+  const { text, setText, textareaRef, enabled, bareEscapeDismisses = false, catalogFilter, catalogSource, commands, onCommand, hostRowsFirst = false, quietOnDelete = false, firstActive = false } = options;
+  // A scoped field must never paint or offer the previous destination's catalog, even before effect cleanup.
+  const [read, setRead] = useState(() => ({ source: catalogSource, entries: enabled && !catalogSource ? getCachedSkillCatalog() : EMPTY_CATALOG }));
+  const fullCatalog = read.source === catalogSource ? read.entries : EMPTY_CATALOG;
   const catalog = useMemo(() => (catalogFilter ? fullCatalog.filter(catalogFilter) : fullCatalog), [fullCatalog, catalogFilter]);
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -141,17 +143,18 @@ export function useSkillReferenceAutocomplete(options: {
   useEffect(() => {
     if (!enabled) return;
     if (!needsCatalog) {
-      setCatalog(getCachedSkillCatalog());
+      if (!catalogSource) setRead({ source: undefined, entries: getCachedSkillCatalog() });
       return;
     }
     let cancelled = false;
-    fetchSkillCatalog().then((skills) => {
-      if (!cancelled) setCatalog(skills);
-    });
+    const show = (entries: SkillCatalogEntry[]) => {
+      if (!cancelled) setRead({ source: catalogSource, entries });
+    };
+    (catalogSource ?? fetchSkillCatalog)().then(show, () => show(EMPTY_CATALOG));
     return () => {
       cancelled = true;
     };
-  }, [enabled, needsCatalog, reloads]);
+  }, [enabled, needsCatalog, reloads, catalogSource]);
 
   const trigger: SkillTriggerContext | null = useMemo(() => {
     if (!enabled || (catalog.length === 0 && !commands?.length) || caret === null) return null;
@@ -193,7 +196,7 @@ export function useSkillReferenceAutocomplete(options: {
   const triggerQuery = trigger?.query ?? null;
   useEffect(() => {
     setActiveIndex(null);
-  }, [triggerStart, triggerQuery]);
+  }, [triggerStart, triggerQuery, catalogSource, catalogSource ? fullCatalog : null]);
 
   // Never let a stale activation point past the list (catalog refreshes can
   // shrink it without a query change). Out of range reads as "nothing active".

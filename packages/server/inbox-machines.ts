@@ -1350,8 +1350,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (req.method === "GET" || head) {
       const search = url.search;
       const headers = pick(req.headers, PASS_REQUEST);
-      // Another machine's folder names ("Another folder on <machine>…"): the owner's window only, and said so to it.
-      if (FOLDERS_ROUTES.has(route)) {
+      // Another machine's folder picker, and its chosen folder's skills: same window-only reads on the owner.
+      if (FOLDERS_ROUTES.has(route) || ((route === "skills" || route === "skills/content") && url.searchParams.has("folder"))) {
         if (req.headers.get("sec-fetch-site") !== "same-origin") return json({ error: "Folders are listed in the Inbox window only.", code: "window_only" }, 403);
         headers[MACHINE_WINDOW_HEADER] = "1";
       }

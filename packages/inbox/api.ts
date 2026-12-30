@@ -744,7 +744,7 @@ export const REF_CARD_READ_MS = 20_000;
 export const STORAGE_READ_MS = 20_000;
 
 /** `get`, given up after `timeoutMs` with nothing arriving (InboxReadTimeout); `outer`: the caller gave it up (the person moved on), it ends at once. */
-async function getWithin<T>(path: string, timeoutMs: number, outer?: AbortSignal): Promise<T> {
+export async function getWithin<T>(path: string, timeoutMs: number, outer?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   let timedOut = false;
   const expire = () => {

@@ -53,12 +53,16 @@ function normalizeEntry(raw: unknown): SkillCatalogEntry | null {
   };
 }
 
+/** Normalize the wire entries for a host that supplies its own scoped catalog. */
+export function normalizeSkillCatalog(raw: unknown): SkillCatalogEntry[] {
+  return Array.isArray(raw) ? raw.map(normalizeEntry).filter((s): s is SkillCatalogEntry => s !== null) : [];
+}
+
 const defaultTransport: SkillCatalogTransport = async () => {
   const res = await fetch('/api/skills');
   if (!res.ok) return [];
   const data = (await res.json()) as { skills?: unknown };
-  if (!Array.isArray(data.skills)) return [];
-  return data.skills.map(normalizeEntry).filter((s): s is SkillCatalogEntry => s !== null);
+  return normalizeSkillCatalog(data.skills);
 };
 
 let transport: SkillCatalogTransport = defaultTransport;
@@ -73,10 +77,7 @@ export function resetSkillCatalogTransport(): void {
 
 async function requestCatalog(): Promise<SkillCatalogEntry[]> {
   try {
-    const skills = await transport();
-    return Array.isArray(skills)
-      ? skills.map(normalizeEntry).filter((s): s is SkillCatalogEntry => s !== null)
-      : [];
+    return normalizeSkillCatalog(await transport());
   } catch {
     return [];
   }

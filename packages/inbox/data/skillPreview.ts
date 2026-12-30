@@ -42,7 +42,7 @@ export function skillPreviewText(name: string, machine: string | null = null): P
     if (far) {
       const there = machineSkillSources(machine!);
       entry = (await there.catalog().catch(() => [])).find((e) => e.name === name);
-      if (entry && entry.root !== 'plannotator') content = (await there.content(name))?.content;
+      if (entry && entry.root !== 'plannotator') content = (await there.content(name, entry))?.content;
     }
     if (!entry) return { description: '', excerpt: '', builtin: false, missing: true };
     const builtin = entry.root === 'plannotator';

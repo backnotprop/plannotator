@@ -18,6 +18,8 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxSkillsCache, inboxSkillCatalog, inboxSkillsRouteAsync } from "./inbox-skills";
 import { listReferenceSkills, listReferenceSkillsAsync, listRepoReferenceSkills, listRepoReferenceSkillsAsync } from "./review-skill-loader";
 import { checkoutIsScratch, makeOutsideScratch } from "../../tests/helpers/outside-scratch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -26,15 +28,27 @@ const roots: string[] = [];
 const servers: InboxServer[] = [];
 let savedEnv: Record<string, string | undefined> | null = null;
 
-afterEach(() => {
+afterEach(async () => {
   for (const server of servers.splice(0)) server.stop();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   if (savedEnv) {
     for (const key of ENV_KEYS) {
       if (savedEnv[key] === undefined) delete process.env[key];
       else process.env[key] = savedEnv[key];
     }
     savedEnv = null;
+  }
+  for (const root of roots.splice(0)) {
+    // On Windows the project folder can still be busy immediately after stop(). Let those handles close.
+    const deadline = Date.now() + 1_000;
+    for (;;) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EBUSY" || Date.now() >= deadline) throw error;
+        await Bun.sleep(25);
+      }
+    }
   }
 });
 
@@ -95,6 +109,36 @@ describe("GET /api/inbox/skills", () => {
     expect(answer.body.skills.map((s: Json) => s.name)).not.toContain("deploy-notes");
     expect((await w.get("/api/inbox/skills")).body.project_skills).toBeUndefined();
     expect((await w.get("/api/inbox/skills?thread=msg_unknown")).body.project_skills).toEqual([]);
+  });
+
+  test("a launch project's human-only instructions never come from a personal namesake", async () => {
+    const w = await setup();
+    const project = join(w.root, "project");
+    skill(join(project, ".agents", "skills"), "readback", "disable-model-invocation: true\n", "# Read the project notes.\n");
+    const id = w.server.store.ensureProject({ name: "project", root: project }).id;
+    const answer = await w.get(`/api/inbox/skills?project=${id}`);
+    expect(answer.body.project_skills.map((entry: Json) => entry.name)).toEqual(["project-only", "readback"]);
+    const content = await w.get(`/api/inbox/skills/content?name=readback&project=${id}`);
+    expect(content.body.skill.content).toBe("# Read the project notes.");
+    expect((await w.get(`/api/inbox/skills?project=prj_unknown`)).body.project_skills).toEqual([]);
+    expect((await w.get(`/api/inbox/skills/content?name=readback&project=prj_unknown`)).status).toBe(404);
+    expect((await w.get(`/api/inbox/skills/content?name=project-only&project=${id}`)).status).toBe(404);
+  });
+
+  test("a folder pick can read its skills only from the window and only where an agent can start", async () => {
+    const w = await setup();
+    const home = join(w.root, "data", "agents-home");
+    const folder = join(home, "new-project");
+    const headers = { "Sec-Fetch-Site": "same-origin", Origin: w.base };
+    skill(join(folder, ".agents", "skills"), "folder-skill", "disable-model-invocation: true\n", "# Folder notes.\n");
+    skill(join(home, ".agents", "skills"), "home-skill", "disable-model-invocation: true\n", "# Not a project.\n");
+    const scope = `folder=${encodeURIComponent(folder)}`;
+    expect((await w.get(`/api/inbox/skills?${scope}`)).body.project_skills).toEqual([]);
+    expect((await w.get(`/api/inbox/skills?${scope}`, headers)).body.project_skills.map((entry: Json) => entry.name)).toEqual(["folder-skill"]);
+    expect((await w.get(`/api/inbox/skills/content?name=folder-skill&${scope}`, headers)).body.skill.content).toBe("# Folder notes.");
+    expect((await w.get(`/api/inbox/skills?folder=~`, headers)).body.project_skills).toEqual([]);
+    expect((await w.get(`/api/inbox/skills/content?name=home-skill&folder=~`, headers)).status).toBe(404);
+    expect(w.server.store.listProjects()).toEqual([]);
   });
 
   test("a human-only skill's SKILL.md by name; a name is never a path", async () => {

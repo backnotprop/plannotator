@@ -33,16 +33,17 @@ export function useSkillScope(threadId: string | null): void {
 
 let held = 0;
 
-/** New message and the compose dialog write to another agent: while one is open, no thread's project skills apply. */
-export function useNoProjectSkills(): void {
+/** Inline New message and hosted compose use the shared catalog, but must not borrow a thread's project skills. */
+export function useNoProjectSkills(hold = true): void {
   useEffect(() => {
+    if (!hold) return;
     held += 1;
     if (scope) reloadSkillCatalog();
     return () => {
       held -= 1;
       if (scope) reloadSkillCatalog();
     };
-  }, []);
+  }, [hold]);
 }
 
 function asEntries(raw: unknown): SkillCatalogEntry[] {
@@ -71,7 +72,7 @@ export async function withProjectSkills(own: SkillCatalogEntry[]): Promise<Skill
 
 /**
  * Fetch the full catalog for the current scope without double-hitting `/api/inbox/skills`:
- * - no scope (or New message / Compose open): one `GET /api/inbox/skills`;
+ * - no scope (or inline New message open): one `GET /api/inbox/skills`;
  * - a thread on this computer: one `GET /api/inbox/skills?thread=<id>` (returns both `skills` and `project_skills`);
  * - a linked machine's thread: this computer's global skills and that machine's `project_skills` in parallel
  *   (`?thread=<id>&project_only=1`; an older linked Inbox ignores `project_only` or omits `project_skills`).

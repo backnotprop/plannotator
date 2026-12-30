@@ -78,7 +78,8 @@ import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinat
 import { ThreadPill } from './ThreadPill';
 import { useSwarmPicks } from '../swarm/useSwarmPicks';
 import { useSwarmSwitch } from '../swarm/swarmOn';
-import { registerReloadFlush } from '../stalePage'; import { useNoProjectSkills } from '../data/skillScope';
+import { registerReloadFlush } from '../stalePage';
+import { useComposeSkills } from './composeSkills';
 import {
   DRAFT_TOO_LONG,
   NOTHING_SENT_NO_AGENT,
@@ -607,6 +608,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.
   const empty = body.trim() === '' && files.files.length === 0 && threadName.trim() === '';
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New thread only: others' Sends carry more.
+  const skillSources = useComposeSkills({ start, target, targetOn, machines: there.machines, noTarget: viaAssistant, hosted: !!transport });
   const changed = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept, mentions: mentions.key }, draftSnapshot(draft), draft !== null);
   const sendKey = useSendKey(draft, viaAssistant ? ASSISTANT_DRAFT_TO.host : start ? ['new', start.machine ?? '', start.agent, start.project.id].join(' ') : (chosen ?? ''), [body, mentions.key, threadName, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id], changed);
   const dirty = changed || files.uploading || sendKey.unkept;
@@ -744,7 +746,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       // The person's own words, never the mentioned threads' titles: a skill is what the person named.
-      const skills = transport ? null : await inboxSkillsBlock([box ? words : shipIt.split(said, !viaAssistant).words], INBOX_MESSAGE_SKILL_AUDIENCE);
+      const skills = transport ? null : await inboxSkillsBlock([box ? words : shipIt.split(said, !viaAssistant).words], INBOX_MESSAGE_SKILL_AUDIENCE, skillSources, shipIt.filter);
       // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
       if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.key, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
@@ -1196,7 +1198,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {startsIn.button('ib-cp-startlineb')}
     </div>
   );
-  useNoProjectSkills(); // No open thread's project skills while compose is open (data/skillScope.ts).
   const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;
@@ -1327,7 +1328,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }} /> : (
     <>
       <div className="ib-cp-body">
-        {/* The Inbox's composer field (#1914): the / and $ skill picker; the Send composes the block. */}
         <div className="ib-cp-field" data-compose-text="">
           <InboxComposerField
             textareaRef={textRef}
@@ -1339,7 +1339,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             // The field is tall and sits in a scrolling body above the footer: the picker opens at the
             // caret, inside the dialog and above its footer, and Escape closes it before the dialog.
             caretMenu={caretMenu}
-            escapeClosesMenu commands={shipIt.commands} skillFilter={shipIt.filter}
+            escapeClosesMenu commands={shipIt.commands} skillFilter={shipIt.filter} skillCatalog={transport ? undefined : skillSources.picker}
             {...(!keepsDrafts || viaAssistant ? {} : mentions.field)} // New review, the tour and the Inbox assistant take none.
             value={body}
             onChange={(value) => {
