@@ -552,13 +552,15 @@ for (const engine of ENGINES) {
         const open = await read(page);
         sendInReach(open, 'ended, keyboard open');
         headWhole(open, 'ended, keyboard open');
-        // The pill: the agent's mark, its name struck, then "ended" whole, then the chevron.
+        // The pill: the agent's mark, its name struck (not under 360 px), then "ended" whole, then the chevron.
         const detail = to.locator('.ib-apill-d');
         await expect(detail).toHaveText('ended', { useInnerText: true });
         const ended = await detail.evaluate((el) => ({ whole: el.scrollWidth <= el.clientWidth, right: el.getBoundingClientRect().right }));
         expect(ended.whole, '"ended" is not cut').toBe(true);
         expect(ended.right, '"ended" stops short of the chevron').toBeLessThanOrEqual(open.chevron!.left + 0.5);
-        await expect(to.locator('s')).toBeVisible();
+        // The narrowest phones: a struck letter says nothing. The mark says who, the button's name the rest.
+        if (size.width === 320) await expect(to.locator('s'), 'no sliver of a name at 320').toBeHidden();
+        else await expect(to.locator('s')).toBeVisible();
         await expect(to.locator('.ib-apill-m')).toBeVisible();
         await expect(to).toHaveAttribute('aria-label', /ended/);
         await shot(page, `${engine.name}-${size.width}-ended-keyboard-open`, true);

@@ -267,6 +267,9 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
     await sheet.getByRole('textbox', { name: 'Message' }).fill('');
     await sheet.locator('[data-compose-cancel]').click();
     await expect(sheet).toHaveCount(0);
+    // The draft it had saved goes with the words, before this phone's browser does.
+    await mobile.goto(`${world.url}#drafts`);
+    await expect(mobile.locator('[data-draft-id]')).toHaveCount(1);
   } finally {
     await phone.close();
   }
