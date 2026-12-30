@@ -15,8 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxArtifactsPage } from "@plannotator/core/inbox-artifact-pins";
+import { INBOX_FIRST_ID } from "@plannotator/shared/inbox/inbox-set";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createInboxArtifactPins, inboxArtifactsPage } from "./inbox-artifact-pins";
+import { createInboxArtifactPins, inboxArtifactsPage, type ArtifactPinMachines } from "./inbox-artifact-pins";
+import { farInbox } from "./inbox-several-linked";
 import { farWallPage, mergeArtifactPins, readFarArtifactPins, readFarWall, readWallCursor, type FarWall, type WallPeer } from "./inbox-artifacts-merged";
 
 const roots: string[] = [];
@@ -52,6 +54,9 @@ function machineStore(label: string, start: string, messages: number, per = 1) {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
+/** A linked machine whose list says nothing of Inboxes: all of it is in the first. */
+const unmarked: Pick<ArtifactPinMachines, "inboxAsk" | "inInbox"> = { inboxAsk: (_machine, inbox) => farInbox(null, inbox), inInbox: (inbox) => inbox === "all" || inbox === INBOX_FIRST_ID };
+
 /** This Inbox's routes, with one linked machine whose door answers from `far` (or, `away`, with nothing). */
 function routes(own: InboxStore, far: InboxStore, state: { away: boolean } = { away: false }) {
   const peer: WallPeer = {
@@ -66,7 +71,7 @@ function routes(own: InboxStore, far: InboxStore, state: { away: boolean } = { a
     serverSession: "s",
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json,
-    machines: { pinLists: () => [{ machine: MAC, pins: far.artifactPins() }], walls: async (searchOf) => [await readFarWall(peer, searchOf(MAC))] },
+    machines: { ...unmarked, pinLists: () => [{ machine: MAC, pins: far.artifactPins() }], walls: async (searchOf) => [await readFarWall(peer, searchOf(MAC))] },
   });
 }
 
@@ -201,7 +206,7 @@ describe("the merged Wall", () => {
     expect(hostile.counts).toEqual({ all: 0, pinned: 0, types: { images: 2, videos: 0, pages: 0, documents: 0, other: 0 } });
 
     const far: FarWall = { machine: MAC, page: hostile, away: false };
-    const r = createInboxArtifactPins({ store: here.store, serverSession: "s", readBody: async () => ({}), json, machines: { pinLists: () => [], walls: async () => [far] } });
+    const r = createInboxArtifactPins({ store: here.store, serverSession: "s", readBody: async () => ({}), json, machines: { ...unmarked, pinLists: () => [], walls: async () => [far] } });
     const merged = await read(r, "/api/inbox/artifacts?machines=1");
     expect(merged.artifacts.map((row) => row.key)).toEqual(["att_y", here.files[0]!.id]);
   });

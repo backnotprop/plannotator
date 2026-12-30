@@ -178,12 +178,21 @@ export async function inTurn(jobs: readonly (() => Promise<void>)[]): Promise<vo
 type ProjectRepo = { top: string; common: string; atTop: boolean } | null;
 
 /** What one list read found, every project's rows (the window's filter takes its own; `answerFor` caps them). */
-type LocalWorkRead = Omit<InboxLocalWorkAnswer, "items"> & { items: InboxLocalWork[] };
+type LocalWorkRead = Omit<InboxLocalWorkAnswer, "items" | "unread"> & {
+  items: InboxLocalWork[];
+  /** The projects of each repository that could not be read. */
+  failed: readonly (readonly string[])[];
+  /** The projects whose folder is in a row's repository, by the row's project. */
+  together: ReadonlyMap<string, readonly string[]>;
+};
 
-/** The answer for a list filtered to `project` (none: every project), at most `LOCAL_WORK_ROWS_MAX` rows, newest first. */
-function answerFor(read: LocalWorkRead, project: string | null): InboxLocalWorkAnswer {
-  const items = project ? read.items.filter((item) => item.project_id === project) : read.items;
-  return { ...read, items: items.slice(0, LOCAL_WORK_ROWS_MAX) };
+/** Whether work of these projects, one repository's, is in the Inbox asked for (inbox-several.ts `projectsIn`). */
+type IsIn = (projects: readonly string[]) => boolean;
+
+/** The answer for a list filtered to `project` (none: every project) and to an Inbox, at most `LOCAL_WORK_ROWS_MAX` rows, newest first. */
+function answerFor({ failed, together, ...read }: LocalWorkRead, project: string | null, isIn: IsIn | null): InboxLocalWorkAnswer {
+  const items = read.items.filter((item) => (!project || item.project_id === project) && (!isIn || isIn(together.get(item.project_id) ?? [item.project_id])));
+  return { ...read, items: items.slice(0, LOCAL_WORK_ROWS_MAX), unread: isIn ? failed.filter(isIn).length : failed.length };
 }
 
 export function createInboxLocalWork(options: InboxLocalWorkOptions) {
@@ -256,7 +265,9 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
       else if (repo === null) notGit.push(project.id);
       else if (repo && !busy.has(repo.common)) quiet.push(project.id);
     }
-    return { items, unread: failed.size, quiet, not_git: notGit, unread_projects: unreadProjects };
+    const together = new Map([...repos.values()].flatMap(({ ids }) => ids.map((id) => [id, ids] as const)));
+    const failedProjects = [...failed].map((key) => repos.get(key)?.ids ?? [key.slice("project:".length)]);
+    return { items, failed: failedProjects, together, quiet, not_git: notGit, unread_projects: unreadProjects };
   };
 
   return {
@@ -264,11 +275,11 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
      * This computer's local work, for a list filtered to `project` (none: every project's), kept `LOCAL_WORK_CACHE_MS`
      * whatever the filter; one read at a time.
      */
-    async list(project: string | null = null): Promise<InboxLocalWorkAnswer> {
+    async list(project: string | null = null, isIn: IsIn | null = null): Promise<InboxLocalWorkAnswer> {
       if (!kept || now() - kept.at >= LOCAL_WORK_CACHE_MS) {
         reading ??= read().then(
           (found) => {
-            const answer = { read: found, all: answerFor(found, null) };
+            const answer = { read: found, all: answerFor(found, null, null) };
             kept = { at: now(), ...answer };
             reading = null;
             return answer;
@@ -279,9 +290,9 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
           },
         );
         const answer = await reading;
-        return project ? answerFor(answer.read, project) : answer.all;
+        return project || isIn ? answerFor(answer.read, project, isIn) : answer.all;
       }
-      return project ? answerFor(kept.read, project) : kept.all;
+      return project || isIn ? answerFor(kept.read, project, isIn) : kept.all;
     },
     /**
      * One row's diff, read now: `branch` its whole diff against the default branch, by ref; null the folder's

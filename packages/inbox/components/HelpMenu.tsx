@@ -22,6 +22,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { Tip } from './Tip';
+import { NewInboxHelpItem } from '../inboxes/InboxHead';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { INBOX_DOCS_URL } from '../docsLink';
@@ -132,6 +133,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
             onTour={onTour}
             onFeedback={(tab) => fromHelp(() => onFeedback(tab))()}
             connect={connect}
+            run={fromHelp}
           />
         </Menu.Positioner>
       </Menu.Portal>
@@ -149,6 +151,7 @@ interface HelpMenuPopupProps {
   onTour?: () => void;
   onFeedback: (tab: HelpFeedbackTab) => void;
   connect?: { mcpCommand: readonly string[] | null };
+  run: (open: () => void) => () => void;
 }
 
 /**
@@ -156,7 +159,7 @@ interface HelpMenuPopupProps {
  * lives here, not in `HelpMenu` (which stays mounted while the menu is closed): this unmounts with the menu, so closing
  * it ends a "Copied" or "Couldn't copy" and its words, and the menu always reopens on "Connect agent".
  */
-function HelpMenuPopup({ version, whatsNew, dot, mapKeys, onWhatsNew, onShortcuts, onTour, onFeedback, connect }: HelpMenuPopupProps) {
+function HelpMenuPopup({ version, whatsNew, dot, mapKeys, onWhatsNew, onShortcuts, onTour, onFeedback, connect, run }: HelpMenuPopupProps) {
   const connectCopy = useConnectCopy(connect?.mcpCommand ?? null);
   return (
     <>
@@ -204,6 +207,7 @@ function HelpMenuPopup({ version, whatsNew, dot, mapKeys, onWhatsNew, onShortcut
             <ConnectAgentMenuItem state={connectCopy.state} onCopy={() => void connectCopy.copy()} />
           </>
         )}
+        <NewInboxHelpItem run={run} />
         <Menu.Separator className="ib-pm-sep" />
         <div className="ib-help-ver" data-help-version="">
           Plannotator {version}

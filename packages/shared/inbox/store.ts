@@ -357,6 +357,8 @@ export type InboxListener = (line: InboxLine) => void;
 export interface InboxSendInput {
   project_id: string;
   author: Extract<InboxAuthor, { kind: "agent" }>;
+  /** Where a new thread starts, when the agent named an Inbox. */
+  inbox?: InboxBoxId;
   /**
    * Server only (launch's permission route): the author is a permission
    * question's `perm:<session>` identity. Every other writer is refused that
@@ -2019,15 +2021,20 @@ export class InboxStore {
     this.log = log(this.dir);
     this.inboxes = new InboxPlacement(this.dir, {
       threadsOfSession: (session) => this.threadsOfSession(session),
+      activityOf: (threadId) => ((row) => (row ? { open: row.resolved_at === null, at: row.last_at } : null))(this.summaryOf(threadId)?.row),
       openThreadsOf: (projectId) => this.threadsOf(projectId, "all").flatMap((thread) => (thread.resolved_at === null ? [thread.thread_id] : [])),
       continues: (session) => this.cameFrom(session),
       ghostParentOf: (threadId) => this.ghostParentOf(threadId),
       answers: (message) => {
         const asked = message.reply_to && !isInboxNote(message) ? this.messages.get(message.reply_to) : undefined;
-        return asked?.author.kind === "agent" && !asked.author.machine ? asked.author.session : null;
+        return asked?.author.kind === "agent" ? asked.author : null;
       },
       messagesOf: (threadId) => this.threadMessageIds(threadId).flatMap((id) => this.messages.get(id) ?? []),
       swarmOf: (threadId) => (this.swarmsByThread.get(threadId)?.members ?? []).flatMap((member) => (member.machine ? [] : [member.session.replace(/~\d+$/, "")])),
+      farOf: (threadId) => new Map([
+        ...[...this.farSessions(threadId)].map(([session, { machine }]) => [session, machine] as const),
+        ...(this.swarmsByThread.get(threadId)?.members ?? []).flatMap((member) => (member.machine ? [[member.session.replace(/~\d+$/, ""), member.machine] as const] : [])),
+      ]),
       movable: (id) => this.scheduledThread(id) !== null || (this.cards.has(id) && !this.cards.get(id)!.moved_to) || (this.isThreadRoot(id) && !this.ghostParents.has(id)),
       goesWith: (id) => this.goesWith(id),
       settleTags: (threads, from, to) => this.settleTags(threads, from, to),
@@ -8519,7 +8526,7 @@ export class InboxStore {
       }
     }
 
-    if (!replyTo) threadId = this.routeThread(projectId, threadName) ?? (input.author.kind === "agent" ? this.archivedShipping(projectId, input.author.session) : null);
+    if (!replyTo) threadId = this.routeThread(projectId, threadName) ?? (input.author.kind === "agent" && !input.inbox ? this.archivedShipping(projectId, input.author.session) : null);
     // A send across a combined project can land in the other folder's thread. Every message of a thread
     // stays in its root's project (deleting a thread reads one folder), so this one is written there, and
     // its relative files keep starting at the folder it came from.
@@ -8618,6 +8625,7 @@ export class InboxStore {
       ...(skipped.length > 0 ? { supersede_skipped: skipped } : {}),
       ...(holdsAlert ? { alert_held_until: new Date(Date.parse(at) + input.alert_hold_ms!).toISOString() } : {}),
     };
+    if (input.inbox && !threadId) this.inboxes.startIn(id, input.inbox);
     this.appendMessage(message, at);
     for (const question of parsed) {
       this.appendQuestion(
@@ -14927,7 +14935,7 @@ export class InboxStore {
     const tag = held ? this.initiativesById.get(held) : undefined;
     const initiative = tag?.deleted_at === null && (tag.inbox ?? INBOX_FIRST_ID) === inbox ? tag.id : null;
     const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}) };
+    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}), ...this.inboxes.placeOf(card.id, inbox) };
   }
 
   // ─────────────────────────── initiatives ───────────────────────────

@@ -8,6 +8,7 @@
 
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER, INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_JOIN_PATH } from "./inbox-agent-inboxes";
 import { CANVAS_AGENT_FIELDS, INBOX_CANVAS_AGENT_ROUTE } from "./inbox-canvas-agent";
 import { ok, type ToolResult } from "./inbox-mcp-result";
 
@@ -30,6 +31,8 @@ export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "POST", path: /^\/api\/inbox\/canvas\/agent$/ },
   // `plannotator inbox swarm` (inbox-swarm-route.ts): one route for every subcommand.
   { method: "POST", path: /^\/api\/inbox\/swarm$/ },
+  // `plannotator inbox join` (inbox-agent-inboxes.ts): with one Inbox it answers as an unknown route does.
+  { method: "POST", path: /^\/api\/inbox\/join$/ },
 ];
 
 const SWARM_ROUTE = "/api/inbox/swarm";
@@ -78,6 +81,10 @@ export async function inboxAgentRouteAction(
       if (other) throw refuse(`body: ${other}: not taken here; only ${CANVAS_AGENT_FIELDS.join(", ")}.`);
       // `away`: this agent runs on another computer, so a picture's path on this one is no use to it (inbox-canvas.ts).
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), away: true };
+    }
+    if (path === INBOX_JOIN_PATH) {
+      if (Object.keys(body).some((field) => field !== "name")) throw refuse("body: only name is taken here.");
+      body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };
     }
     if (path === SWARM_ROUTE) {
       const other = Object.keys(body).find((field) => !SWARM_FIELDS.includes(field));

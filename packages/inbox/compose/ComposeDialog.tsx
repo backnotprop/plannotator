@@ -127,7 +127,7 @@ import { machineOf } from '../inboxUrl';
 import { useSuggestedName } from './useSuggestedName';
 import { useComposeCaretMenu } from './composeCaretMenu';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { useImeCancelHold } from '../shortcuts/imeCancelHold'; import { noAgentRunning } from '../inboxes/current';
 
 /** How long after the last keystroke a pasted link is read. */
 const REVIEW_LINK_PAUSE_MS = 300;
@@ -1110,7 +1110,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {noAgent ? (
         <span className="ib-cp-none-to" data-compose-to="none">
           <Icon name="info" size={15} />
-          No agent is running
+          {noAgentRunning()}
         </span>
       ) : swarm.deskTo(
         // A new session: its words are a field to name it in (StartName.tsx); this button is the arrow beside it.
@@ -1160,7 +1160,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // and opens the sheet. Where a new session starts is a line over the row.
   const phoneTo = !phone ? null : noAgent ? (
     <span className="ib-apill ib-apill-none" data-compose-to="none">
-      No agent is running
+      {noAgentRunning()}
     </span>
   ) : (
     <AgentPill

@@ -18,7 +18,7 @@
  *  - one working tree's uncommitted changes listed under each project inside it;
  *  - a branch's diff (the row's, New review's summary) against another base than its count (a stale local main adding
  *    others' merged work); a branch diff that can't be read or is past its cap summed as no changes;
- *  - a list filtered to one project missing its rows because other projects filled the cap;
+ *  - a list filtered to one project, or to one Inbox, missing its rows because other projects filled the cap;
  *  - a branch reported (or in a PR) from one worktree project listed through another of the same repository;
  *  - a repository whose default is neither main nor master (a local-only `trunk`) listing nothing, or a failed read
  *    named quiet ("nothing") for any project of its repository, or counted unread once per project;
@@ -555,7 +555,10 @@ describe("one base, every project, every repository", () => {
     expect(all.quiet).toEqual([]);
     expect((await work.list("prj_c")).items).toEqual([expect.objectContaining({ project_id: "prj_c", branch: "ada/older-work", ahead: 1 })]);
     expect((await work.list("prj_a")).items.every((item) => item.project_id === "prj_a")).toBe(true);
-    // One read served all three.
+    // One Inbox's, whose only project here is the third: its row, not cut by the others'.
+    const inbox = await work.list(null, (projects) => projects.includes("prj_c"));
+    expect(inbox.items.map((item) => item.project_id)).toEqual(["prj_c"]);
+    // One read served them all.
     expect(await work.list()).toBe(all);
   });
 

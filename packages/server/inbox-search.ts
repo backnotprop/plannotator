@@ -33,6 +33,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 import { INBOX_SEARCH_MACHINE_WAIT_MS, searchAcrossMachines, type InboxSearchMachines } from "./inbox-search-machines";
 import { searchShownToPerson } from "./inbox-search-shown";
+import { searchPlaced } from "./inbox-several";
 import {
   INBOX_SEARCH_GROUPS,
   INBOX_SEARCH_LIMIT_MAX,
@@ -189,7 +190,7 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
     if (!index.ready()) return { serverSession, q, terms: [], took_ms: 0, indexing: true, threads: index.threadCount(), totals: null, groups: null, recent: null, ...(thread ? { thread } : {}) };
     // A skill emoji's reply reads as its words "🦃 /bro", as the thread draws it (inbox-search-shown.ts).
     const answer = searchShownToPerson(index.search({ q, inbox: inbox === "all" ? null : inbox, project, status, from, tags, group: thread ? "messages" : group, offset, limit, current, sort, thread }), store);
-    return { serverSession, ...answer, ...recentSearches(answer) };
+    return { serverSession, ...(inbox === "all" ? searchPlaced(store, answer) : answer), ...recentSearches(answer) };
   };
 
   const saveRecent = async (req: Request): Promise<Response> => {

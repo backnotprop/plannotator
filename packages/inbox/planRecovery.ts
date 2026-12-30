@@ -33,7 +33,7 @@ export function recoveryGroups(rows: Iterable<InboxListRow>, self: string | null
 
 /** Wait for a quiet interval after the last delivery. A list refresh, a pin or a linked computer
  * catching up must not make a second announcement or replay yesterday's recoveries. */
-export function usePlanRecovery(rows: ReadonlyMap<string, InboxListRow>, self: string | null, readAccounts: () => void, announce: (line: string) => void) {
+export function usePlanRecovery(rows: { values(): Iterable<InboxListRow> }, self: string | null, readAccounts: () => void, announce: (line: string) => void) {
   const { waiting, waves } = useMemo(() => recoveryGroups(rows.values(), self), [rows, self]);
   const opened = useRef(Date.now());
   const said = useRef(new Set<string>());

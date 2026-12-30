@@ -205,7 +205,7 @@ export function createInboxScheduled(deps: {
     const next = record.enabled && !record.done_at ? inboxScheduledNext(record.schedule, at) : null;
     return {
       ...record,
-      ...(store.inboxes.said() ? { inbox: store.scheduledInbox(record) } : {}),
+      ...store.inboxes.placeOf(record.id, store.scheduledInbox(record)),
       state: record.done_at ? "done" : running ? "running" : record.enabled ? "on" : "off",
       schedule_words: inboxScheduleWords(record.schedule),
       tz_short: record.schedule ? inboxScheduledTzShort(record.schedule.tz, next ?? at) : null,

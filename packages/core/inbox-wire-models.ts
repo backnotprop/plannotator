@@ -184,6 +184,8 @@ export interface ListModel extends ListTagsFields {
   update_check_failing?: UpdateCheckFailing | null;
   notice: string | null;
   projects: ProjectFolder[];
+  /** The Inboxes in order, the first one first. Absent while an Inbox offers only one (config.json `inboxMultipleInboxes`). */
+  inboxes?: { id: `box_${string}`; name: string; colour: string; created_at: string }[];
   project: string | null;
   sections: InboxListSection[];
   /**

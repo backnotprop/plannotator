@@ -4,10 +4,11 @@
  * a later move, and a stop halfway that leaves a move half made.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "./inbox-set";
+import type { InboxFollow, PlacementLinks } from "./placement";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -17,6 +18,7 @@ afterEach(() => {
 const WORK: InboxBoxId = `box_${"0".repeat(25)}1`;
 const HOME: InboxBoxId = `box_${"0".repeat(25)}2`;
 const PERSON = { kind: "person" as const };
+const NO_LINKS: PlacementLinks = { chatOf: () => null, heldBy: () => null, heldFar: () => [], inboxesOf: () => null, follow: () => {}, followAll: () => {}, ownerOf: () => null, combined: () => [] };
 const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: "Claude Code" });
 
 /** Threads made while there was one Inbox, so no agent has an entry of its own yet. */
@@ -124,7 +126,7 @@ test("a coordinator takes the threads it runs that are beside it, and its agent 
   w.move([apart], HOME);
   const card = w.card([worker]);
   w.inboxes.agents.join("ses_boss", HOME);
-  w.inboxes.links = { chatOf: () => chat, heldBy: (id) => (id === chat ? [worker, apart] : null), ownerOf: () => "ses_boss", combined: () => [] };
+  w.inboxes.links = { ...NO_LINKS, chatOf: () => chat, heldBy: (id) => (id === chat ? [worker, apart] : null), ownerOf: () => "ses_boss", combined: () => [] };
   const first = w.move([chat], WORK);
   expect(w.of(chat, worker, card, apart)).toEqual([WORK, WORK, WORK, HOME]);
   expect(w.agents("ses_boss")).toEqual([FIRST, HOME, WORK]);
@@ -142,7 +144,7 @@ test("a coordinator's new thread is with its chat, also when the chat moves whil
   const w = open();
   const chat = w.thread("ses_boss", { inbox: WORK });
   const [a, b] = [w.thread("ses_a", { inbox: HOME }), w.thread("ses_a", { inbox: HOME })];
-  w.inboxes.links = { chatOf: (id) => (id === "coo_1" ? chat : null), heldBy: () => null, ownerOf: () => null, combined: (key) => (key === "cmb_1" ? [a, b] : key === "cmb_2" ? [a, started] : []) };
+  w.inboxes.links = { ...NO_LINKS, chatOf: (id) => (id === "coo_1" ? chat : null), heldBy: () => null, ownerOf: () => null, combined: (key) => (key === "cmb_1" ? [a, b] : key === "cmb_2" ? [a, started] : []) };
   const started = w.thread("ses_new", { coordinator_note: { coordinator: "coo_1", name: "Boss", host: null, kind: "start" } });
   expect(w.of(started)).toEqual([WORK]);
   w.move([chat], HOME);
@@ -183,4 +185,60 @@ test("a thread moved again since, one deleted and one already there are left alo
   w.store.deleteThread(gone);
   expect(w.inboxes.move([{ id: a, after: null }, { id: gone, after: null }, { id: there, after: null }], WORK, "move-y")).toEqual({ moved: [], skipped: [a, gone] });
   expect(w.of(a, card, there)).toEqual([HOME, HOME, WORK]);
+});
+
+test("a coordinator moved while a linked computer is away: its threads there and their agents follow when told, only from where they were beside it, and Undo takes them back", () => {
+  const [here, there] = [open(), open()];
+  const chat = here.thread("ses_boss");
+  const [beside, apart, own] = [there.thread("ses_w1"), there.thread("ses_w2"), there.thread("ses_w3")];
+  there.move([apart], HOME);
+  const said: InboxFollow[] = [];
+  here.inboxes.links = {
+    ...NO_LINKS,
+    heldBy: (id) => (id === chat ? [] : null),
+    heldFar: (id) => (id === chat ? [beside, apart].map((thread) => ({ machine: "ibx_there", thread })) : []),
+    ownerOf: () => "ses_boss",
+    follow: (_machine, _key, ask) => void said.push(ask),
+    followAll: (_key, ask) => void said.push(ask),
+  };
+  const { id } = here.move([chat], WORK);
+  here.inboxes.keepWith(chat, own, FIRST, "ibx_there");
+  for (const ask of said.splice(0)) there.inboxes.followed(ask);
+  expect(there.of(beside, own, apart)).toEqual([WORK, WORK, HOME]);
+  expect(there.agents("ses_w1")).toEqual([FIRST, WORK]);
+  here.inboxes.undoMove(id, "undo-far");
+  for (const ask of said.splice(0)) there.inboxes.followed(ask);
+  expect(there.of(beside, own, apart)).toEqual([FIRST, FIRST, HOME]);
+  expect(there.agents("ses_w1")).toEqual([FIRST]);
+});
+
+test("a move taken back is never made again: told late or twice by a linked computer, or first heard of by its Undo", () => {
+  const w = open();
+  const [a, b] = [w.thread("ses_a"), w.thread("ses_b")];
+  const told = (id: string, thread: string, session: string): InboxFollow => ({ move: id, inbox: WORK, from: FIRST, along: [thread], joins: { [session]: [WORK] } });
+  w.inboxes.followed(told("move-late", a, "ses_a"));
+  expect(w.of(a)).toEqual([WORK]);
+  w.inboxes.undoMove("move-late", "undo-late");
+  w.inboxes.undoMove("move-unheard", "undo-unheard");
+  for (const { inboxes } of [w, { inboxes: InboxStore.open(w.dataDir).inboxes }]) {
+    inboxes.followed(told("move-late", a, "ses_a"));
+    inboxes.followed(told("move-unheard", b, "ses_b"));
+    expect(inboxes.move([{ id: b, after: null }], WORK, "move-unheard")).toEqual({ moved: [], skipped: [b] });
+    expect([inboxes.inboxOf(a), inboxes.inboxOf(b), inboxes.agents.of("ses_a"), inboxes.agents.of("ses_b")]).toEqual([FIRST, FIRST, [FIRST], [FIRST]]);
+  }
+  expect(w.move([a], WORK).moved).toEqual([{ id: a, from: FIRST }]);
+});
+
+test("an agent is told of the last move once; with one Inbox nothing is kept", () => {
+  const w = open();
+  const id = w.thread("ses_a");
+  w.move([id], WORK);
+  w.move([id], HOME);
+  expect([w.inboxes.movedTo(id, "ses_b"), w.inboxes.movedTo(id, "ses_a"), w.inboxes.movedTo(id, "ses_a")]).toEqual([null, "Home", null]);
+  const { id: taken } = w.move([id], WORK);
+  w.inboxes.undoMove(taken, "undo-told");
+  expect(w.inboxes.movedTo(id, "ses_a")).toBeNull();
+  const one = world();
+  one.thread("ses_a");
+  expect(existsSync(join(one.store.dir, "moved-tell.json"))).toBe(false);
 });

@@ -1,14 +1,13 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { GivenRowMarks, RowAvatar, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
-import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
+import { shortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
-import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
+import { ListTitle } from './ListTitle';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
 import { notePressPointer, pressRow } from '../starPress';
@@ -79,6 +78,8 @@ export interface InboxListProps {
   decisionQueue?: ComponentProps<typeof QueueStart>;
   /** A tag shows its # before the title and its thread and project totals after it. */
   titleMark?: ReactNode;
+  /** Every thread of the Inbox: no project, machine, agent or tag picked. */
+  whole?: boolean;
   titleNote?: string | null;
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
@@ -715,15 +716,6 @@ export function InboxList(props: InboxListProps) {
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
-  /** Shift+R's name on the ↻ (approval "inbox-refresh-key"), gone with single keys off. */
-  const refreshKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'refresh' });
-  const refreshTip = withShortcut('Refresh', { scope: inboxAppShortcuts, action: 'refresh' });
-  /** The name's tooltip without a project: the name while the header cuts it, else the ↻'s own "Refresh ⇧R". */
-  const [titleCut, setTitleCut] = useState(false);
-  const titleTipWhen = useCallback((trigger: Element) => {
-    setTitleCut(isTextCut(trigger));
-    return true;
-  }, []);
   const resizable = props.narrow && !isMobile;
   const visible = sections.filter((s) => s.threads.length > 0);
   /** Mark all as read (the ⋮'s, a band's menu): these drawn rows, each written as its thread is now (bulkWrites.ts `markAllRead`). */
@@ -882,47 +874,7 @@ export function InboxList(props: InboxListProps) {
       {pick.bar}
       <div ref={headEl} className="ib-lhead" hidden={pick.on}>
         <PhoneSidebarTrigger />
-        {props.onRefresh ? (
-          <h1 dir="auto" className="ib-lhead-h">
-            {/* Two tooltips, each on its own part: the name's (a project's full name and folder, never beside the name;
-                else the name when the header cuts it, else the ↻'s), and the ↻'s, below it: "Refresh" with Shift+R's
-                two keycaps (the owner, on #2911; withShortcut leaves the keys out with single keys or Show keys on
-                buttons off, and Tip opens on no touch screen). The ↻'s box takes the gap, so no part of the button
-                is without a tooltip. */}
-            <button
-              type="button"
-              className="ib-lhead-title"
-              onClick={props.onRefresh}
-              aria-describedby={refreshHintId}
-              aria-keyshortcuts={refreshKeys}
-              data-list-refresh=""
-              data-refreshing={props.refreshSpin != null ? '' : undefined}
-            >
-              {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.path ? (
-                <Tip content={<ProjectTipText name={props.title} root={props.path} />}>
-                  <span className="ib-lhead-tt"><ProjectName name={props.title} /></span>
-                </Tip>
-              ) : (
-                <Tip content={titleCut ? props.title : refreshTip} when={titleTipWhen} side={titleCut ? 'top' : 'bottom'}>
-                  <span className="ib-lhead-tt">{props.title}</span>
-                </Tip>
-              )}
-              <Tip content={refreshTip} side="bottom">
-                <span className="ib-lhead-ic" data-list-refresh-icon="">
-                  <Icon key={props.refreshSpin ?? 'rest'} name="refresh" size={16} className="ib-ic-refresh" />
-                </span>
-              </Tip>
-            </button>
-          </h1>
-        ) : (
-          <Tip content={props.path ? <ProjectTipText name={props.title} root={props.path} /> : props.title} cut={!props.path}>
-            <h1 dir="auto">
-              {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.path ? <ProjectName name={props.title} /> : props.title}
-            </h1>
-          </Tip>
-        )}
+        <ListTitle title={props.title} mark={props.titleMark} path={props.path} whole={props.whole === true} hintId={refreshHintId} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />
         {props.titleNote && (
           <span className="ib-lhead-note" data-list-title-note="">
             {props.titleNote}

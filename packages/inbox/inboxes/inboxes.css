@@ -1,0 +1,71 @@
+/* Several Inboxes: the sidebar's header, the card it opens, and the list's title (packages/inbox/inboxes). */
+
+/* One Inbox: the + lies over the end of the name's line and the line fades under it, so nothing moves. */
+.pn-inbox .ib-ibx-plus-at { position: relative; flex: none; width: 0; height: 28px; margin: 0 0 0 -8px; }
+.pn-inbox .ib-ibx-plus { position: absolute; top: 0; right: 2px; opacity: 0; transition: opacity 120ms ease-out; }
+.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open])) .ib-ibx-plus { opacity: 1; }
+.pn-inbox .ib-brand:has(.ib-ibx-plus:is(:focus-visible, [data-popup-open])) .ib-brand-name { mask-image: linear-gradient(to left, transparent 24px, #000 36px); }
+@media (hover: hover) {
+  .pn-inbox .ib-brand:hover .ib-ibx-plus { opacity: 1; }
+  .pn-inbox .ib-brand:hover:has(.ib-ibx-plus) .ib-brand-name { mask-image: linear-gradient(to left, transparent 24px, #000 36px); }
+}
+.pn-inbox .ib-ibx-plus[data-popup-open] { background: var(--muted); color: var(--foreground); }
+
+/* Two or more: the character, the name and the arrow are one button, drawn where the wordmark was. */
+.pn-inbox .ib-ibx-at { flex: 1 1 0; min-width: 0; display: flex; container-type: inline-size; }
+.pn-inbox .ib-ibx-head { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% + 4px); padding: 2px 6px 2px 4px; margin: -2px 0 -2px -4px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pn-inbox .ib-ibx-head:is(:hover, [data-popup-open]) { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
+.pn-inbox .ib-ibx-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+.pn-inbox [data-ibx-open][data-unringed]:focus-visible { outline: none; box-shadow: none; }
+.pn-inbox .ib-ibx-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14, 14px); }
+.pn-inbox .ib-ibx-arrow { flex: none; width: 14px; height: 14px; margin-left: -4px; color: var(--muted-foreground); }
+
+/* The card. */
+.pn-inbox .ib-ibx-mark.ib-lm { border-radius: var(--ib-mark-16-r); }
+.pn-inbox .ib-ibx-card:not([data-sheet]) { width: 288px; max-height: var(--available-height, 100vh); overflow-y: auto; overscroll-behavior: contain; }
+.pn-inbox .ib-ibx-card .ib-pmi { border: 0; background: none; color: inherit; font-family: inherit; cursor: pointer; }
+.pn-inbox .ib-ibx-card .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent)); }
+.pn-inbox .ib-ibx-card > .ib-pmi:not(.ib-ibx-row) { height: 32px; gap: 10px; padding-left: 12px; }
+.pn-inbox .ib-ibx-card > .ib-pmi:not(.ib-ibx-row) > .ib-ic:first-child { margin-right: 5px; }
+.pn-inbox .ib-ibx-card .ib-ibx-row { height: 46px; gap: 10px; }
+.pn-inbox .ib-ibx-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
+.pn-inbox .ib-ibx-name { overflow: hidden; text-overflow: ellipsis; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); line-height: 18px; }
+.pn-inbox .ib-ibx-waits { color: var(--look-quiet); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-ibx-waits [data-waiting] { color: var(--look-wait); }
+.pn-inbox .ib-ibx-new { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px; }
+.pn-inbox .ib-ibx-field { display: flex; align-items: center; gap: 10px; }
+.pn-inbox .ib-ibx-field input { flex: 1 1 0; min-width: 0; height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); outline: none; }
+.pn-inbox .ib-ibx-field input::placeholder { color: var(--muted-foreground); font-weight: 450; }
+.pn-inbox .ib-ibx-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding-left: 2px; }
+.pn-inbox .ib-ibx-hues { display: flex; gap: 6px; }
+.pn-inbox .ib-ibx-hue.ib-lm { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in oklab, var(--lm-c) 72%, var(--background)); color: var(--background); cursor: pointer; }
+.pn-inbox .ib-ibx-hue svg.ib-ic { width: 11px; height: 11px; stroke-width: 2.6; }
+.pn-inbox .ib-ibx-hue:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-ibx-foot .ib-btn:disabled { opacity: 0.45; }
+
+/* A phone's sheet: the same rows, a finger's height. */
+.pn-inbox .ib-ibx-card[data-sheet] { padding: 0 8px 8px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-pmi { min-height: 48px; font-size: var(--ib-fs-16-in, 16px); }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { min-height: 56px; }
+.pn-inbox .ib-ibx-card[data-sheet] :is(.ib-ibx-name, .ib-ibx-field input) { font-size: var(--ib-fs-16-in, 16px); line-height: 21px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-waits { font-size: var(--ib-fs-13, 13px); }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-foot { flex-wrap: wrap; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-hue.ib-lm { width: 26px; height: 26px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-foot .ib-btn { height: 36px; }
+
+/* The list's title as the switcher. */
+.pn-inbox .ib-ibx-title .ib-ibx-arrow { margin-left: 5px; }
+/* A phone: a long name takes two smaller lines in the header, and two lines in the sheet. */
+.pn-inbox .ib-ibx-title[data-long] { min-width: 0; text-align: left; }
+.pn-inbox .ib-ibx-title[data-long] .ib-lhead-tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: var(--ib-fs-15, 15px); line-height: 18px; letter-spacing: 0; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { height: auto; padding-block: 6px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+
+/* Move to Inbox's list, in any menu. */
+.pn-inbox .ib-ibx-move { max-width: 280px; }
+.pn-inbox .ib-pm-pos[data-phone] .ib-ibx-move { max-width: none; }
+.pn-inbox .ib-ibx-move > span:not(.ib-lm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Search's first chip: a long name gives way as a project's does. */
+dialog.ib-sp:not([data-phone]) .ib-sp-fcell[data-cell="inbox"] { flex: 0 1 auto; min-width: 72px; }
+.pn-inbox .ib-sp-fcell[data-cell="inbox"] > .ib-sp-fchip { min-width: 0; }

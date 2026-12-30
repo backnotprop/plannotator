@@ -25,7 +25,7 @@ import { TagsSection, type TagsSectionProps } from './TagsSection';
 import { SuperSection } from '../super/SuperSection';
 import { useSuperOn } from '../super/superOn';
 import { TagIcon } from './InitiativePeek';
-import { useInboxAgents } from '../agentsList';
+import { useAgentsHere } from '../inboxes/useInboxes';
 import { useSidebarSections, type SidebarSection } from '../sidebarSections';
 import { useSidebar } from '../shell/sidebar';
 import { usePhone } from '../phone';
@@ -410,7 +410,7 @@ export function Sidebar(props: SidebarProps) {
   const machineList = props.machines?.all ?? [];
   const agentsClosed = sections.closed('agents');
   // Agents shows while the list names agents (an Inbox from before them names none) or a machine is linked.
-  const agentsRead = useInboxAgents();
+  const agentsRead = useAgentsHere();
   const agentsDrawn = agentsRead !== null || machineList.length > 0;
   const swarmOn = useSwarmSwitch();
   const swarms = useSwarmRows(props.agentRows, swarmOn && props.reviewOnly !== true);

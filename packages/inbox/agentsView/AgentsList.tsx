@@ -16,7 +16,7 @@ import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannota
 import { formatCount } from '../format';
 import type { AgentMarkPicks } from '../agents/AgentMark';
 import { agentFaceChains, useAgentFaceChainsRev } from '../agents/agentFaces';
-import { useInboxAgents } from '../agentsList';
+import { useAgentsHere } from '../inboxes/useInboxes';
 import { useSessionLabels } from '../sessionLabels';
 import { machineTakes, type MachinesModel } from '../machines';
 import { GroupBand } from '../components/GroupBand';
@@ -81,7 +81,7 @@ const timesOf = (layout: AgentsLayout | null) =>
   new Map((layout ? [...[...layout.live, ...layout.ended].flatMap((b) => b.rows), ...layout.none] : []).map(({ row }) => [row.thread_id, row.last_agent_at ?? row.last_at]));
 
 export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThreadId, phone, remember, renderRow, shows = 0, onDrawn }: AgentsListProps) {
-  const groups = useInboxAgents();
+  const groups = useAgentsHere();
   const labels = useSessionLabels();
   const chainsRev = useAgentFaceChainsRev();
   const folds = useAgentFolds(remember);

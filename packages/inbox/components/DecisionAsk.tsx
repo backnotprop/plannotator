@@ -15,6 +15,7 @@ import type { LinkedMachineFacts } from '../inboxUrl';
 import { HostMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { writeRoute } from '../app/writeRoute';
+import { noAgentRunning } from '../inboxes/current';
 
 /** An agent there finds this computer's threads only over a link both ways, with an Inbox whose agents search linked computers. */
 const searchesHere = (facts: LinkedMachineFacts) => facts.both_ways && facts.marks.includes('agent-search');
@@ -126,7 +127,7 @@ export function DecisionAsk() {
       )}
       {sessions && sessions.length === 0 && (
         <p className="ib-dd-note" data-ask-none="">
-          No agent is running
+          {noAgentRunning()}
         </p>
       )}
       {error && (

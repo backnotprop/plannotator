@@ -8,6 +8,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { useEffect } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxApi, type ArchivedModel, type ListModel } from '../../api';
+import { useShownInbox } from '../../inboxes/useInboxes';
 import { inboxKeys } from '../keys';
 
 /** Rows the group shows at first, and how many more "Show 20 more" adds. */
@@ -31,16 +32,17 @@ export interface ArchivedRead {
 /** Called only while the group is open: the group draws its rows' part only then, and closing drops what it read. */
 export function useArchivedPage(ask: ArchivedAsk): ArchivedRead {
   const client = useQueryClient();
+  const inbox = useShownInbox()?.id ?? '';
   const query = useQuery({
-    queryKey: inboxKeys.archived(ask.project, ask.merged, ask.limit),
+    queryKey: inboxKeys.archived(ask.project, ask.merged, ask.limit, inbox),
     queryFn: () => inboxApi.archived({ project: ask.project, limit: ask.limit, machines: ask.merged }),
     gcTime: 0,
     // "Show 20 more" keeps the rows on screen while the longer page is read.
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, query) => (query?.queryKey.at(-1) === inbox ? previous : undefined),
   });
   // Machines linked: this Inbox's own rows first, so a slow machine (its wait is up to 2 s) does not hold them back.
   const own = useQuery({
-    queryKey: inboxKeys.archived(ask.project, false, ask.limit),
+    queryKey: inboxKeys.archived(ask.project, false, ask.limit, inbox),
     queryFn: () => inboxApi.archived({ project: ask.project, limit: ask.limit, machines: false }),
     gcTime: 0,
     enabled: ask.merged && query.data === undefined,

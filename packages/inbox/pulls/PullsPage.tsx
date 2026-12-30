@@ -104,6 +104,7 @@ import { changeDocketWithToast, docketProgress, useDocket } from './docket';
 import { useKeptStack } from './keptStack';
 import { withShipState } from './routePull';
 import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
+import { useShownInbox } from '../inboxes/useInboxes';
 
 /** System in Reviews: present only while System shows (`systemShown`). */
 export interface PullsSystem {
@@ -188,6 +189,7 @@ const NO_FAILURES: RiskFailures = {};
 export function PullsPage(given: PullsPageProps) {
   // As they were while rows a Merge here just took are held merged (mergedHere.ts): they leave together, after it.
   const { model, reviews: answer } = useHeldWhileMerging(given.state);
+  const inboxShown = useShownInbox()?.id;
   // The filter offers the projects with a review here, or a GitHub or GitLab remote.
   const offered = useMemo(() => {
     const ids = answer ? reviewRowProjects(answer) : new Set(Object.values(model?.projects ?? {}).flat());
@@ -375,7 +377,7 @@ export function PullsPage(given: PullsPageProps) {
             onShowRepo={(repo) => void showRepoWithToast(repo, props.onToast)}
             onOpenThread={props.onOpenThread}
             project={props.project}
-            localGroup={(fold) => <OnThisComputer project={props.project} projectNames={props.projectNames} openKey={localOpenKey(localOpen)} phone={phone} readAgain={answer} fold={fold} onOpen={(what) => openLocal(what, phone)} />}
+            localGroup={(fold) => <OnThisComputer key={inboxShown} project={props.project} projectNames={props.projectNames} openKey={localOpenKey(localOpen)} phone={phone} readAgain={answer} fold={fold} onOpen={(what) => openLocal(what, phone)} />}
           />
         )}
         </ReviewPicksContext.Provider>

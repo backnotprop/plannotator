@@ -851,6 +851,8 @@ export interface InboxSearchProjectRef {
 
 interface RowBase {
   project: InboxSearchProjectRef;
+  /** The Inbox it is in (`box_…`), in a search of every Inbox once there are several. Additive. */
+  inbox?: string;
   /** The thread's section, and whether it is archived (resolved and not come back). */
   section: InboxSectionId | null;
   archived: boolean;
@@ -912,6 +914,7 @@ export interface InboxSearchProjectRow {
   type: 'project';
   id: string;
   project: InboxSearchProjectRef;
+  inbox?: string;
   name: string;
   name_marks: [number, number][];
   root: string;

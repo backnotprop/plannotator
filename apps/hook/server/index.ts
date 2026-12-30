@@ -576,6 +576,21 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator inbox join [<name>]` (inbox-join-command.ts). With one Inbox there is no such command: it goes on below, as any unknown word does.
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "join") {
+    const { runInboxJoinCommand } = await import("./inbox-join-command");
+    const joinDataDir = getPlannotatorDataDir();
+    const code = await runInboxJoinCommand(args.slice(2), {
+      cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+      env: process.env,
+      askAiChild: isAskAiChild(process.env),
+      ensureRunning: () => ensureInboxRunning(joinDataDir),
+    });
+    if (code !== null) process.exit(code);
+  }
+}
 // `plannotator inbox bring|quiet <event-id> --why "..."`: Super Threads reading-agent verdicts (inbox-super-verdict-command.ts).
 {
   const args = rawArgs;

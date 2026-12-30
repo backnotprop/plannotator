@@ -11,7 +11,7 @@ export type InboxScope = InboxBoxId | "all";
 export const INBOX_FIRST_ID: InboxBoxId = "box_00000000000000000000000000";
 const BOX_ID = /^box_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-export const INBOX_COLOURS = ["violet", "green", "blue", "amber", "red", "teal", "grey"] as const;
+export const INBOX_COLOURS = ["violet", "pink", "red", "amber", "olive", "green", "teal", "blue"] as const;
 export type InboxColour = (typeof INBOX_COLOURS)[number];
 export const INBOX_NAME_MAX = 60;
 

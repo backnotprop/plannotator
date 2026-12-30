@@ -918,6 +918,9 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
  * only): a linked machine's card, the `ibx_` id of that machine; absent on this Inbox's own.
  */
 export type InboxCardWire = InboxCard & {
+  /** The Inbox it is in (`box_…`) and its last move between Inboxes, once there are several. Additive. */
+  inbox?: string;
+  moved?: string;
   heard_seq?: number;
   machine?: string;
   /** On a card given to an agent: whether that agent has it, or may (the store's `cardPickedUp`, Take back's rule too). Absent from an older Inbox. */

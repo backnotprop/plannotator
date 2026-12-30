@@ -19,6 +19,8 @@ import { Tip } from './Tip';
 import { PhoneMenuSheet } from './PhoneMenuSheet';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
+import { MoveToInboxItem, MoveToInboxList } from '../inboxes/MoveToInbox';
+import { heldRow } from '../inboxes/useInboxes';
 import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
@@ -384,6 +386,7 @@ export function ThreadMore(
   const ship = useThreadShipMenu(thread, phone, ref.current, props.onToast);
   // Add tag's list, swapped in as Snooze's times are (approval "inbox-thread-tags").
   const [tagView, setTagView] = useState(false);
+  const [moveView, setMoveView] = useState(false);
   const tags = useThreadTags();
   const tagging = !!tags?.can(thread.thread_id);
   // Only a new request opens it: the menu mounting again (J/K into a thread) keeps it shut.
@@ -408,15 +411,17 @@ export function ThreadMore(
   // Back from the times: focus goes to Snooze again, not to the item now at its old index.
   const backed = useRef(false);
   const tagBack = useRef(false);
+  const moveBack = useRef(false);
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (view !== null || exportView || tagView || !backed.current) return;
+    if (view !== null || exportView || tagView || moveView || !backed.current) return;
     backed.current = false;
-    const item = exportBack.current ? '[data-thread-export-item]' : tagBack.current ? '[data-add-tag-item]' : '[data-thread-snooze-item]';
+    const item = exportBack.current ? '[data-thread-export-item]' : tagBack.current ? '[data-add-tag-item]' : moveBack.current ? '[data-move-inbox-item]' : '[data-thread-snooze-item]';
     exportBack.current = false;
     tagBack.current = false;
+    moveBack.current = false;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>(item));
-  }, [view, exportView, tagView]);
+  }, [view, exportView, tagView, moveView]);
   useLayoutEffect(() => {
     if (!exportView) return;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>('[data-decision-export]'));
@@ -529,6 +534,7 @@ export function ThreadMore(
       {pinItem}
       {priorityItem}
       <AddTagItem threadId={thread.thread_id} onOpen={() => setTagView(true)} />
+      <MoveToInboxItem rows={[heldRow(thread.thread_id)]} onOpen={() => setMoveView(true)} />
     </>
   );
   // Whether anything leads the menu (the divider before Copy thread).
@@ -554,6 +560,7 @@ export function ThreadMore(
           setView(null);
           setExportView(false);
           setTagView(false);
+          setMoveView(false);
         }
       }}
     >
@@ -585,6 +592,15 @@ export function ThreadMore(
                   onClose={() => setOpen(false)}
                 />
               </>
+            ) : moveView ? (
+              <MoveToInboxList
+                rows={[heldRow(thread.thread_id)]}
+                onBack={() => {
+                  backed.current = true;
+                  moveBack.current = true;
+                  setMoveView(false);
+                }}
+              />
             ) : tagView && tagging ? (
               <>
                 {phone && (
@@ -624,7 +640,7 @@ export function ThreadMore(
               </>
             ) : (
               // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
-              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); setMoveView(false); }}>
                 <WorkerMenuItems trigger={ref} steps={props.chatActions?.steps} />
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
