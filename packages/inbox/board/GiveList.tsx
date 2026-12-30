@@ -19,6 +19,7 @@ import { Icon } from '../icons';
 import type { CardAgent } from './cardRoute';
 import type { GivePlaces, GiveTrust } from './giveCard';
 import { shortRef } from './model';
+import { noAgentRunning } from '../inboxes/current';
 
 /** The card as its message says it: a New card is one before it is made. */
 export type GivenWords = Pick<InboxCardWire, 'id' | 'title' | 'notes' | 'refs' | 'prs'>;
@@ -123,7 +124,7 @@ function OpenGiveList({ open, words, from, project, places, machines: all, sessi
   );
   const settled = here !== null && (!linked || there.settled);
   const give: ToGive = {
-    none: settled ? 'No agent is running' : 'Looking for agents…',
+    none: settled ? noAgentRunning() : 'Looking for agents…',
     model: (row, machine) => {
       const given = offered(row, machine);
       const key = toStartKey(machine, row.agent, row.project.id);

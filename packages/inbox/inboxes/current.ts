@@ -1,0 +1,92 @@
+/**
+ * The Inboxes and the one this window shows (docs/agent-guides/inbox-several.md). The list read brings them
+ * (`inboxes`, only while the switch is on); with none, or with one, nothing here changes a request or a row.
+ * Which one shows is this window's own: sessionStorage, so a reload keeps it. A new window opens where the last was.
+ */
+import { INBOX_FIRST_ID, type InboxBoxId, type InboxDef } from '../../shared/inbox/inbox-set';
+import { storage } from '@plannotator/ui/utils/storage';
+import { inboxUrl } from '../inboxUrl';
+
+const SHOWN_KEY = 'plannotator-inbox-shown';
+
+export interface Inboxes {
+  readonly list: readonly InboxDef[];
+  readonly current: InboxDef;
+}
+
+const kept = (): string | null => {
+  try {
+    return window.sessionStorage.getItem(SHOWN_KEY) ?? storage.getItem(SHOWN_KEY);
+  } catch {
+    return null;
+  }
+};
+
+let picked: string | null = kept();
+let now: Inboxes | null = null;
+const listeners = new Set<() => void>();
+
+function set(list: readonly InboxDef[] | null): void {
+  const current = list && (list.find((inbox) => inbox.id === picked) ?? list[0]);
+  now = list && current ? { list, current } : null;
+  for (const listener of [...listeners]) listener();
+}
+
+export const inboxesNow = (): Inboxes | null => now;
+export function subscribeInboxes(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** The Inboxes as a list read or a change's answer gave them; undefined: the Inbox offers none. */
+export function takeInboxes(list: readonly InboxDef[] | undefined): void {
+  const next = list && list.length > 0 ? list : null;
+  if (JSON.stringify(next) !== JSON.stringify(now?.list ?? null)) set(next);
+}
+
+export function showInbox(id: InboxBoxId): void {
+  if (picked === id && now?.current.id === id) return;
+  picked = id;
+  try {
+    window.sessionStorage.setItem(SHOWN_KEY, id);
+  } catch {
+    // Private windows: it is kept until a reload.
+  }
+  storage.setItem(SHOWN_KEY, id);
+  set(now?.list ?? null);
+}
+
+/** The Inbox shown, once there is more than one to choose from; else null. */
+export const shownInbox = (inboxes: Inboxes | null = now): InboxDef | null => (inboxes && inboxes.list.length > 1 ? inboxes.current : null);
+
+/** A row says its Inbox only once there were several: none is the first. */
+export const inboxOfRow = (row: { inbox?: string }): string => row.inbox ?? INBOX_FIRST_ID;
+
+const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards)$/;
+const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator)=/;
+const WRITES = /^(cards|cards\/seen|messages|scheduled|super|initiatives|tidy|board\/columns|drafts\/[^/]+|projects\/[^/]+\/(read|unread|resolve|tags))$/;
+/** This computer's own route, without `/api/inbox/`; a linked computer's is not one (it does not know these Inboxes yet). */
+const routeIn = (path: string): string | null => (path.startsWith(inboxUrl('/')) ? path.slice(inboxUrl('/').length) : null);
+
+/** A page's read, asked for the Inbox shown. */
+export function readHere(path: string): string {
+  const inbox = shownInbox();
+  const [route, query = ''] = inbox ? (routeIn(path) ?? '').split('?') : [''];
+  if (!inbox || !READS.test(route!) || NAMES_ITS_OWN.test(query)) return path;
+  return `${path}${query ? '&' : '?'}inbox=${inbox.id}`;
+}
+
+/** What a page makes or changes, in the Inbox shown. */
+export function writeHere(path: string, body: Record<string, unknown>): Record<string, unknown> {
+  const inbox = shownInbox();
+  const route = inbox && routeIn(path);
+  if (!inbox || !route || body.inbox !== undefined) return body;
+  if (route === 'later') return body.kind !== 'new' ? body : { ...body, request: { inbox: inbox.id, ...(body.request as object) } };
+  return WRITES.test(route) ? { ...body, inbox: inbox.id } : body;
+}
+
+/** `ending`: " in fern-api". With several Inboxes an agent may run in another one, so the words name this one. */
+export function noAgentRunning(ending = ''): string {
+  const inbox = shownInbox();
+  return inbox ? `No agent in ${inbox.name} is running${ending}` : `No agent is running${ending}`;
+}

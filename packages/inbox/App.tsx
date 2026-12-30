@@ -329,6 +329,7 @@ import { closeByPerson, closeInPlace, closeLayer, closeTo, covering, listCovered
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
+import { InboxEmpty } from './inboxes/InboxHead'; import { useRowsHere, useShownInbox } from './inboxes/useInboxes';
 
 function Inbox() {
   const [route, setRoute] = useState<Route>(() => {
@@ -608,6 +609,7 @@ function Inbox() {
   const pendingFocus = useRef<{ opener: HTMLElement | null; next: string | null } | null>(null);
   /** New thread's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
   const { drafts, replies: replyDrafts } = useDrafts();
+  const inboxShown = useShownInbox()?.id, draftsHere = useRowsHere(drafts), repliesHere = useRowsHere(replyDrafts);
   const setDrafts = useCallback((change: (drafts: DraftView[]) => DraftView[]) => changeDrafts(queryClient, change), [queryClient]);
   /**
    * The open thread's reply draft and its files read again (signal.ts): a draft saved or discarded (`event: drafts`),
@@ -1154,14 +1156,11 @@ function Inbox() {
   const chapterDiagramsOn = settings?.chapter_diagrams?.on !== false;
   setReviewSkillsDiagrams(chapterDiagramsOn);
   useEffect(() => {
-    if (boardEnabled !== true) {
-      // Off (or not known yet): no card is read, and none kept from before it was turned off.
-      cardsSeq.current++;
-      setCards(null);
-      return;
-    }
-    void refreshCards();
-  }, [boardEnabled, refreshCards]);
+    // Off (or not known yet): no card is read, and none kept from before it was turned off, nor another Inbox's.
+    cardsSeq.current++;
+    setCards(null);
+    if (boardEnabled === true) void refreshCards();
+  }, [boardEnabled, refreshCards, inboxShown]);
   const onBoard = route.page === 'board' && boardEnabled === true;
   /**
    * The project the Board is filtered to (`#board&project=prj_…`). A project the Inbox does not
@@ -1816,16 +1815,16 @@ function Inbox() {
   // keyboard close, focus that the closed pane took with it goes to the thread's row. A close is timed with the
   // debug log on (pn:list-back, perfMarks.ts): from the route's change to the next frame drawn after this commit,
   // the list's swap back to the wide rows included.
-  const lastRoute = useRef({ page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread });
+  const lastRoute = useRef({ inboxShown, page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread });
   /** The docked sidebar is held closed beside a file (#1871); the close gives it back, so the settle waits for its spring. */
   const sidebarHeldNow = useRef(false);
   useLayoutEffect(() => {
     const before = lastRoute.current;
-    const now = { page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread };
+    const now = { inboxShown, page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread };
     lastRoute.current = now;
-    if (before.page === now.page && before.project === now.project && before.machine === now.machine && before.agent === now.agent && before.tag === now.tag && before.thread === now.thread) return;
+    if (before.inboxShown === now.inboxShown && before.page === now.page && before.project === now.project && before.machine === now.machine && before.agent === now.agent && before.tag === now.tag && before.thread === now.thread) return;
     // Another project, machine, agent or tag (the sidebar's filters) is another list: it shows whole.
-    if (!(before.page === 'inbox' && now.page === 'inbox' && before.project === now.project && before.machine === now.machine && before.agent === now.agent && before.tag === now.tag)) {
+    if (!(before.inboxShown === now.inboxShown && before.page === 'inbox' && now.page === 'inbox' && before.project === now.project && before.machine === now.machine && before.agent === now.agent && before.tag === now.tag)) {
       settleList('all', false);
       return;
     }
@@ -1880,7 +1879,7 @@ function Inbox() {
     }
     if (prefersReducedMotion()) settleList('own', false);
     else settleTimer.current = setTimeout(() => settleList('own', true), sidebarHeldNow.current ? SETTLE_AFTER_SIDEBAR_MS : SETTLE_BEAT_MS);
-  }, [route.page, route.project, route.machine, route.agent, route.tag, route.thread, settleList, cancelSettle]);
+  }, [route.page, route.project, route.machine, route.agent, route.tag, route.thread, inboxShown, settleList, cancelSettle]);
 
   useEffect(() => {
     if (route.page === 'settings') {
@@ -3024,7 +3023,7 @@ function Inbox() {
   const [agentDelete, setAgentDelete] = useState<AgentDeleteAsk | null>(null);
   const askAgentDelete = (agent: AgentDeleteAsk['agent'], machine: string | null) => {
     if (!agent.launch) return;
-    setAgentDelete({ agent, machine, threads: agentDeleteThreads(agent, inboxAgentsNow(), machines, windowRows) });
+    setAgentDelete({ agent, machine, threads: agentDeleteThreads(agent, inboxAgentsNow(), machines, everyRow) });
   };
   const { deleteAgent: deleteAgentNow, stopAgent } = agentWrites({ showToast, leave: archiveLeaves, afterWrite, restoreSnooze, say, refreshThread, openThreadId: () => thread?.thread_id ?? null });
   const deleteAgent = (archive: boolean) => {
@@ -3391,7 +3390,7 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { recentEmpty, priorityEmpty, doneEmpty, listRowsElsewhere, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, wholeList, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+  const { everyRow, everyMain, sidebarProjects, recentEmpty, priorityEmpty, doneEmpty, listRowsElsewhere, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, wholeList, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
@@ -3407,9 +3406,9 @@ function Inbox() {
     },
   });
   priorityShown.current = !!listSortShown?.priority;
-  useInboxBadges(mainSections, route.thread ?? null, latest);
+  useInboxBadges(everyMain, route.thread ?? null, latest);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route, rows: latestRows, back: machinesBack });
-  const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true }, 6000));
+  const waitingAgents = usePlanRecovery(everyRow, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true }, 6000));
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue, machinesBack);
   // Decide starts only inside a thread. The notification index has no place in the first list frame.
   useFirstRows(settings !== null || settingsReadFailed);
@@ -3781,7 +3780,7 @@ function Inbox() {
   // Pull requests (approval "inbox-code-review-direction", items 4 and 5): only with Code review on, read while the
   // page is open, and for the sidebar's count once at start and on focus.
   const pullsShown = codeReviewOn;
-  pagesRef.current = { pulls: pullsShown, drafts: (drafts?.length ?? 0) + replyDrafts.length > 0, composing: compose !== null };
+  pagesRef.current = { pulls: pullsShown, drafts: (draftsHere?.length ?? 0) + repliesHere.length > 0, composing: compose !== null };
   const onReviews = route.page === 'reviews' || !!route.reviews;
   const pulls = usePulls(onReviews && pullsShown, pullsShown, (route.reviews?.view ?? route.view) === 'others');
   // The Pull requests board's own list (everywhere, mine): read only while Reviews (its right pane, a phone's row), the
@@ -5028,13 +5027,13 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} threads={windowRows} />;
+    main = <AccountsPage phone={phone} threads={everyRow} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
-        replies={replyDrafts}
+        replies={repliesHere}
         onOpenReply={(row) => go({ page: 'inbox', project: null, thread: row.thread_id })}
-        drafts={drafts}
+        drafts={draftsHere}
         error={draftsError}
         phone={phone}
         onOpen={(draft, opener) => openCompose({ draft }, opener)}
@@ -5087,7 +5086,7 @@ function Inbox() {
         {listPage && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
-          title={listTitle}
+          title={listTitle} whole={!filterProject && !filterMachine && !filterAgent && !filterTag}
           titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
@@ -5192,7 +5191,7 @@ function Inbox() {
                 It leaves the sidebar when you go elsewhere, and comes back when an agent writes there.{' '}
                 <a href="#settings/archived">See archived threads</a>
               </div>
-            ) : null
+            ) : <InboxEmpty />
           }
         />}
         {(panelView || quietOpen) && !route.thread && (quietOpen ? <QuietPane /> : (
@@ -5324,7 +5323,7 @@ function Inbox() {
             inboxCount={waitingCount(mainSections)}
             reviewOnly={reviewOnly}
             // One machine's list: that machine's projects only.
-            projects={filterMachine ? projects.filter((p) => (p.machine ?? machines.self) === filterMachine.id) : projects}
+            projects={filterMachine ? sidebarProjects.filter((p) => (p.machine ?? machines.self) === filterMachine.id) : sidebarProjects}
             machines={machines}
             machineCounts={sidebarMachineCounts}
             onMachineUpdate={pageOffersUpdates(settings) ? (id) => setMachineUpdateOpen({ id, snooze: false }) : undefined}
@@ -5375,7 +5374,7 @@ function Inbox() {
             openThreadId={route.thread}
             onOpenPin={(row) => (tourRealStep ? endTour('finish', { page: 'inbox', project: null, thread: row.thread_id }) : openPinned(row))}
             onPinAction={(row, action) => void pinAction(row, action)}
-            draftsCount={(drafts?.length ?? 0) + replyDrafts.length}
+            draftsCount={(draftsHere?.length ?? 0) + repliesHere.length}
             onDrafts={() => leave({ page: 'drafts', project: null, thread: null })}
             onArtifacts={() => leave({ page: 'artifacts', project: null, thread: null })}
             {...pageLinks({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), spaces: spacesShown(settings) }, leave)}

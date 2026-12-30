@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import { inboxLaunchStops, type InboxAgent, type InboxListRow } from '@plannotator/core/inbox-types';
-import { agentAsListed, agentIsNamed, useInboxAgents } from '../agentsList';
+import { agentAsListed, agentIsNamed } from '../agentsList';
+import { useAgentsHere } from '../inboxes/useInboxes';
 import { ProjectNameField } from '../components/ProjectRow';
 import { Icon } from '../icons';
 import { awayLine, isAway, machineNotice, machineTakes, type MachinesModel } from '../machines';
@@ -415,7 +416,7 @@ function RexShowNote({ session }: { session: string }) {
 }
 
 export function AgentsSection(props: AgentsSectionProps) {
-  const read = useInboxAgents();
+  const read = useAgentsHere();
   const { live } = useCoordinators();
   const held = useCoordinatorListIds();
   const self = props.machines.self;

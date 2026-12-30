@@ -1,9 +1,10 @@
 /** The foldable section of coordinators above Agents. Only expanded rows load the coordinator chunk. */
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { readRoute } from '../app/route';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useCoordinators } from './coordinatorStore';
+import { useThreadHere } from '../inboxes/useInboxes';
 import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { CoordinatorBoundary, CoordinatorNavPart } from './coordinatorLazy';
 
@@ -23,7 +24,9 @@ export function CoordinatorNav({ wrap, closed, header, labelId, bodyId }: {
   labelId: string;
   bodyId: string;
 }) {
-  const { on, live } = useCoordinators();
+  const { on, live: every } = useCoordinators();
+  const here = useThreadHere();
+  const live = useMemo(() => every.filter((c) => here(c.thread_id)), [every, here]);
   const current = useSyncExternalStore(subscribeHash, () => readRoute().thread ?? null, () => null);
   if (!on) return null;
   return (

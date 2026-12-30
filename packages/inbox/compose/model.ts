@@ -12,6 +12,7 @@ import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/
 import { whenTime } from '../format';
 import { startInKeptKey } from './startPlaces';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
+import { noAgentRunning } from '../inboxes/current';
 
 /** One live session with the project it works in: what To names. */
 export interface ComposeTarget extends InboxComposeSession {
@@ -338,7 +339,7 @@ export function statusLine(input: {
   if (input.target) return '';
   if (input.ended) return 'That session has ended.';
   if (input.anyLive) return 'Choose an agent to send it.';
-  return input.projectName ? `No agent is running in ${input.projectName}.` : 'No agent is running.';
+  return `${noAgentRunning(input.projectName ? ` in ${input.projectName}` : '')}.`;
 }
 
 /** What ⌘↵ says when nothing can be sent. */

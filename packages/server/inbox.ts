@@ -305,6 +305,7 @@ import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
+import { createInboxInboxes } from "./inbox-inboxes";
 import { childPath } from "@plannotator/shared/child-env";
 import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
 import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
@@ -1230,6 +1231,8 @@ const ERROR_STATUS: Record<string, number> = {
   ...INBOX_SCHEDULED_ERROR_STATUS,
   validation_error: 422,
   project_unresolved: 503,
+  inbox_not_found: 404,
+  inbox_name_taken: 409,
   owner_only: 403,
   card_moved: 409,
   card_changed: 409,
@@ -3274,6 +3277,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     return { allOwn: rowsWithInbox(store, allOwn), hiddenPulls, hasTaggedThreads: (allTags?.size ?? 0) > 0 };
   };
+  const inboxes = createInboxInboxes({
+    store,
+    on: () => loadConfig().inboxMultipleInboxes === true,
+    serverSession,
+    json,
+    readBody: (req) => readBody(req),
+    changed: () => threadTagListeners.forEach((listener) => listener()),
+  });
   type ListModelArgs = [projectFilter: string | null, archived: "include" | "exclude", merged?: boolean, snoozedMode?: "include" | "exclude", hidePulls?: boolean, grid?: boolean, machineRead?: boolean, agentsRead?: "listed" | "held" | "every", coordinatorRows?: boolean];
   const listModel = (...args: ListModelArgs) => launch.oneRead(() => readListModel(...args));
   const readListModel = (...[projectFilter, archived, merged = false, snoozedMode = "include", hidePulls = false, grid = false, machineRead = false, agentsRead = "listed", coordinatorRows = false]: ListModelArgs) => {
@@ -3402,6 +3413,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ],
       /** The Priority ranking, in order (merged: every linked machine's too): the list's Priority view, a phone's too. Additive. */
       ranking: merged ? [...store.priorityRanking(), ...machines.ranking().filter((ranked) => !store.message(ranked.thread_id))].sort(compareRanked) : store.priorityRanking(),
+      ...(machineRead ? {} : inboxes.wire()),
       /** The marks a linked machine may send to this Inbox for its own threads and agents (inbox-linked-marks). Additive. */
       marks: INBOX_LINKED_MARKS,
       /**
@@ -12280,6 +12292,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await scheduledRoute(req, path, { shown: (inbox) => store.inboxes.shown(inbox), scheduled, on: scheduledCap.on, launchOn, serverSession, json, readBody, far: () => machines.farRoutines.read(), farWindow });
         if (answer) return answer;
       }
+      const inboxesAnswer = await inboxes.route(req, path);
+      if (inboxesAnswer) return inboxesAnswer;
       // Super Threads (inbox-super-routes.ts): hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super.
       if (path === "/api/inbox/super" || path.startsWith("/api/inbox/super/")) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
