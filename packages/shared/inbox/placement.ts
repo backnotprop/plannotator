@@ -7,7 +7,7 @@ import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permiss
 import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
 import { AgentInboxes } from "./agent-inboxes";
 import { INBOX_FIRST_ID, inboxRecord, isInboxBoxId, type InboxBoxId, type InboxScope } from "./inbox-set";
-import { InboxPlaces, type InboxSettling } from "./inboxes";
+import { InboxPlaces, type InboxMoveItem, type InboxSettling } from "./inboxes";
 import { InboxError } from "./schema";
 
 /** What placing reads of the store. */
@@ -21,6 +21,32 @@ export interface PlacementStore extends InboxSettling {
   ghostParentOf(threadId: string): string | null;
   /** The session a person's message goes to when it names none. */
   answers(message: InboxMessage): string | null;
+  messagesOf(threadId: string): Iterable<InboxMessage>;
+  /** The sessions of a thread's swarm on this computer. */
+  swarmOf(threadId: string): Iterable<string>;
+  /** Whether it is a thread, a card or a routine here. */
+  movable(id: string): boolean;
+  /** What moves with it: a thread's own card and routine; a routine's thread, or a super thread's threads. */
+  goesWith(id: string): readonly string[];
+}
+
+/** What the server knows of a thread that the store does not. */
+export interface PlacementLinks {
+  /** A coordinator's chat. */
+  chatOf(coordinator: string): string | null;
+  /** The threads the live coordinator of this chat runs or finished; null when it is no coordinator's chat. */
+  heldBy(chat: string): readonly string[] | null;
+  /** The agent of a thread now. */
+  ownerOf(threadId: string): string | null;
+  /** The threads a Combine makes one of, by the key its new thread is sent with. */
+  combined(key: string): readonly string[];
+}
+
+export interface InboxMoveAnswer {
+  /** Each item that is where it was sent, what moved along included, and where it was. */
+  moved: { id: string; from: InboxBoxId }[];
+  /** Asked for and left where they are: moved again since the window looked, or deleted. */
+  skipped: string[];
 }
 
 /** The conversation a session id is of: a permission prompt's is its asker's; a start's placeholder (`launch:<id>`) has none yet. */
@@ -45,6 +71,10 @@ export class InboxPlacement {
   readonly agents: AgentInboxes;
   /** This computer's `ibx_…` id, on the changes it makes to the Inboxes. */
   self = "";
+  /** Set by the server at its start. */
+  links: PlacementLinks | null = null;
+  /** The switch `inboxMultipleInboxes`: off, no answer names an Inbox. Where things are is kept all the same. */
+  on: () => boolean = () => true;
 
   constructor(
     dir: string,
@@ -56,6 +86,11 @@ export class InboxPlacement {
       ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.inboxOf(thread)),
       continues: (session) => store.continues(session),
     });
+  }
+
+  /** Whether what a window reads says which Inbox things are in. */
+  said(): boolean {
+    return this.places.active() && this.on();
   }
 
   means(inbox: InboxBoxId): InboxBoxId {
@@ -88,7 +123,7 @@ export class InboxPlacement {
    * its thread is (a start's), else where its first would go.
    */
   seenIn(): ((session: string, projectId: string | null, threadId: string | null) => readonly InboxBoxId[]) | null {
-    if (!this.places.active()) return null;
+    if (!this.said()) return null;
     const most = new Map<string, InboxBoxId>();
     return (session, projectId, threadId) => {
       const all = this.agents.of(session);
@@ -166,9 +201,109 @@ export class InboxPlacement {
   placeNewThread(root: InboxMessage): InboxBoxId {
     const routine = root.scheduled_run?.scheduled_id ?? root.super_event?.super_id;
     if (routine) return this.inboxOf(routine);
+    const beside = this.besides(root);
+    if (beside) return beside;
     const starter = root.coordinator_note?.agent ? root.coordinator_note.coordinator : null;
     const session = conversation(root.author.kind === "agent" ? root.author.session : (starter ?? root.to?.session));
     return (session ? this.agents.startsIn(session) : null) ?? this.mostOf(root.project_id);
+  }
+
+  /** A coordinator's new thread is with its chat; a Combine's with the threads it is made of, when they are in one Inbox. */
+  private besides(root: InboxMessage): InboxBoxId | null {
+    const note = root.coordinator_note;
+    const chat = note && !note.agent ? this.links?.chatOf(note.coordinator) : null;
+    if (chat) return this.inboxOf(chat);
+    const picked = root.idempotency_key ? (this.links?.combined(root.idempotency_key) ?? []) : [];
+    const inboxes = new Set(picked.map((id) => this.inboxOf(id)));
+    return inboxes.size === 1 ? [...inboxes][0]! : null;
+  }
+
+  /** The agents that joined a thread's swarm are in its Inbox. Never holds the swarm back. */
+  swarmJoined(threadId: string): void {
+    if (!this.places.active()) return;
+    try {
+      const inbox = this.inboxOf(threadId);
+      for (const session of this.store.swarmOf(threadId)) this.agents.join(session, inbox);
+    } catch {
+      // As for a message (`arriving`).
+    }
+  }
+
+  /** The conversations of a thread, its swarm's included. */
+  private sessionsOf(threadId: string): Set<string> {
+    const found = new Set(this.store.swarmOf(threadId));
+    for (const message of this.store.messagesOf(threadId)) for (const session of agentsIn(message, this.store)) found.add(session);
+    return found;
+  }
+
+  private joinsOf(items: Iterable<{ id: string; inbox: InboxBoxId }>): Map<string, Set<InboxBoxId>> {
+    const joins = new Map<string, Set<InboxBoxId>>();
+    for (const { id, inbox } of items) for (const session of this.sessionsOf(id)) (joins.get(session) ?? joins.set(session, new Set()).get(session)!).add(this.means(inbox));
+    return joins;
+  }
+
+  /**
+   * The person moves threads, cards or routines. What goes with one (its card, its routine, a super thread's threads, a
+   * coordinator's) moves too where it is in the same Inbox now. Their agents join the new Inbox first; a coordinator's own
+   * leaves the old one when nothing of its is left there. The same move sent again finishes what a stop cut short.
+   */
+  move(asked: readonly { id: string; after: string | null }[], inbox: InboxBoxId, move: string): InboxMoveAnswer {
+    if (!this.places.active()) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
+    const to = this.means(inbox);
+    const items = new Map<string, InboxMoveItem>();
+    const skipped: string[] = [];
+    const done = this.places.movedBy(move);
+    const add = (id: string, after: string | null) => {
+      if (!items.has(id)) items.set(id, { id, inbox, after });
+    };
+    const along = (id: string, from: InboxBoxId) => {
+      for (const one of [...(this.links?.heldBy(id) ?? []), ...this.store.goesWith(id)]) {
+        if (items.has(one) || !this.store.movable(one) || this.inboxOf(one) !== from) continue;
+        add(one, this.places.lastMove(one));
+        along(one, from);
+      }
+    };
+    if (done.length === 0) {
+      for (const { id: named, after } of asked) {
+        const id = this.store.ghostParentOf(named) ?? named;
+        const from = this.inboxOf(id);
+        if (!this.store.movable(id) || this.places.lastMove(id) !== after) skipped.push(named);
+        else if (from !== to) {
+          add(id, after);
+          along(id, from);
+        }
+      }
+      if (items.size === 0) return { moved: [], skipped };
+      this.agents.follow(move, this.joinsOf(items.values()));
+      this.places.move([...items.values()], move);
+    }
+    const moved = this.places.movedBy(move);
+    const now = new Set(moved.map((one) => one.id));
+    for (const { id, from } of moved) {
+      const session = this.links?.heldBy(id) ? conversation(this.links.ownerOf(id)) : null;
+      if (session) this.agents.leaveBehind(move, session, (one) => one !== this.means(from) || one === to || this.threadsIn(session, one));
+    }
+    return { moved, skipped: done.length === 0 ? skipped : asked.flatMap((one) => (now.has(this.store.ghostParentOf(one.id) ?? one.id) ? [] : [one.id])) };
+  }
+
+  /** A coordinator's chat moved from `was` while this new thread of its was being started. */
+  keepWith(chat: string, threadId: string, was: InboxBoxId): void {
+    const to = this.inboxOf(chat);
+    const move = this.places.lastMove(chat);
+    if (to !== was && move && this.inboxOf(threadId) === was) this.move([{ id: threadId, after: this.places.lastMove(threadId) }], to, `${move}-start-${threadId}`);
+  }
+
+  private threadsIn(session: string, inbox: InboxBoxId): boolean {
+    return [session, ...this.store.continues(session)].some((one) => [...this.store.threadsOfSession(one)].some((thread) => this.inboxOf(thread) === inbox));
+  }
+
+  /** Each item still where `undone` put it goes back to where it was, and so do the agents it changed. */
+  undoMove(undone: string, move: string): InboxMoveAnswer {
+    const items = this.places.movedBy(undone).map(({ id, from }) => ({ id, inbox: from, after: undone }));
+    this.agents.follow(move, this.joinsOf(items), undone);
+    if (items.length > 0) this.places.move(items, move);
+    this.agents.putBack(undone);
+    return { moved: this.places.movedBy(move), skipped: [] };
   }
 
   private mostOf(projectId: string): InboxBoxId {

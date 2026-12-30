@@ -816,6 +816,11 @@ export interface PlannotatorConfig {
    */
   inboxBranchReviews?: boolean;
   /**
+   * Several Inboxes in one window (docs/agent-guides/inbox-several.md). Off unless `true`: no window offers one, and the
+   * list read (`GET /api/inbox/threads`) carries `inboxes` only while on. Config only, no Settings row. Read on every request.
+   */
+  inboxMultipleInboxes?: boolean;
+  /**
    * Who the one-time "themes" dialog is for (approval "inbox-theme-chooser";
    * packages/shared/inbox/theme-chooser.ts). Written only by the Inbox server,
    * at the first release start of the version that ships the dialog: `dueAt`

@@ -8,12 +8,13 @@ const made = new WeakMap<InboxListRow, InboxListRow>();
 
 /** Each row with the Inbox its thread is in. */
 export function rowsWithInbox(store: InboxStore, rows: InboxListRow[]): InboxListRow[] {
-  if (!store.inboxes.places.active()) return rows;
+  if (!store.inboxes.said()) return rows;
   return rows.map((row) => {
     const inbox = store.inboxes.inboxOf(row.thread_id);
+    const moved = store.inboxes.places.lastMove(row.thread_id);
     const was = made.get(row);
-    if (was?.inbox === inbox) return was;
-    const next = { ...row, inbox };
+    if (was?.inbox === inbox && (was.moved ?? null) === moved) return was;
+    const next = { ...row, inbox, ...(moved ? { moved } : {}) };
     made.set(row, next);
     return next;
   });

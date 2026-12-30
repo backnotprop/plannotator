@@ -5496,6 +5496,9 @@
         "inbox": {
           "type": "string"
         },
+        "moved": {
+          "type": "string"
+        },
         "plan_limit": {
           "$ref": "#/$defs/InboxPlanLimit"
         },
