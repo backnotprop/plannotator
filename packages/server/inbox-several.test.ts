@@ -10,21 +10,24 @@ import { join } from "node:path";
 import { inboxId, type InboxAgent, type InboxReviewRow } from "@plannotator/core/inbox-types";
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import { inboxTidyPlan } from "@plannotator/shared/inbox/tidy";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { inboxAgentsGroup } from "./inbox-agents-list";
+import { placementLinks } from "./inbox-move";
 import { reviewRowsIn } from "./inbox-several";
 realProcessTimeout();
 
 type Json = Record<string, any>;
 const WORK: InboxBoxId = `box_${"0".repeat(25)}1`;
-const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
+const envWas = { PLANNOTATOR_TEST_SANDBOX: process.env.PLANNOTATOR_TEST_SANDBOX, HOME: process.env.HOME, PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR };
 let root = "";
 let server: InboxServer;
 let project = "";
 const threads: Record<string, string[]> = { alphaword: [], omegaword: [] };
 
+const turn = (on: boolean) => writeFileSync(join(root, "data", "config.json"), JSON.stringify(on ? { inboxMultipleInboxes: true } : {}));
 const url = (path: string) => `http://127.0.0.1:${server.port}/api/inbox/${path}`;
 const get = async (path: string) => (await (await fetch(url(path))).json()) as Json;
 const post = async (path: string, body: Json) => {
@@ -37,8 +40,9 @@ beforeAll(async () => {
   process.env.PLANNOTATOR_TEST_SANDBOX = root;
   process.env.HOME = join(root, "home");
   const dataDir = join(root, "data");
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
   for (const dir of [process.env.HOME, dataDir]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), "{}");
+  turn(true);
   server = await startInboxServer({ dataDir, binaryPath: null, phones: false, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
   const { store } = server;
   project = store.ensureProject({ name: "shop", root: "/work/shop" }).id;
@@ -69,7 +73,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await server.stop();
-  for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home]] as const) {
+  for (const [name, was] of Object.entries(envWas)) {
     if (was === undefined) delete process.env[name];
     else process.env[name] = was;
   }
@@ -102,6 +106,29 @@ test("the list and the drafts say each row's Inbox", async () => {
   const rows = ((await get("threads")).sections as { threads: Json[] }[]).flatMap((section) => section.threads);
   const of = (word: string) => new Set(rows.filter((row) => threads[word]!.includes(row.thread_id)).map((row) => row.inbox));
   expect([of("alphaword"), of("omegaword")]).toEqual([new Set([FIRST]), new Set([WORK])]);
+});
+
+test("a move and its Undo by the window: the rows say so, an agent is refused, and with the switch off nothing does", async () => {
+  const { store } = server;
+  const id = threads.alphaword![1]!;
+  const listed = async () => ((await get("threads")).sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((row) => row.thread_id === id)!;
+  const go = (body: Json) => post("threads/inbox", body);
+  expect((await go({ items: [{ id, after: null }], inbox: WORK, move: "move-0001", by: { host: "codex", session: "ses_alphaword" } })).json.code).toBe("not_allowed");
+  expect((await go({ items: [{ id, after: null }], inbox: "box_nope", move: "move-0001" })).json.code).toBe("inbox_not_found");
+  expect((await listed()).inbox).toBe(FIRST);
+  const made = await go({ items: [{ id, after: null }], inbox: WORK, move: "move-0001" });
+  expect(made.json).toMatchObject({ move: "move-0001", moved: [{ id, from: FIRST }], skipped: [], threads: [{ thread_id: id, inbox: WORK, moved: "move-0001" }] });
+  expect(await listed()).toMatchObject({ inbox: WORK, moved: "move-0001" });
+  expect((await go({ undo: "move-0001", move: "move-0002" })).json.moved).toEqual([{ id, from: WORK }]);
+  expect((await listed()).inbox).toBe(FIRST);
+  turn(false);
+  try {
+    expect((await go({ items: [{ id, after: "move-0002" }], inbox: WORK, move: "move-0003" })).status).toBe(404);
+    for (const page of ["threads", "sessions", "drafts", "scheduled"]) expect([page, JSON.stringify(await get(page)).match(/"(inbox|inboxes|moved)":/)]).toEqual([page, null]);
+    expect(store.inboxes.inboxOf(id)).toBe(FIRST);
+  } finally {
+    turn(true);
+  }
 });
 
 test("Mark all as read, Archive all and Empty trash change only the Inbox shown, and Undo puts only that back", async () => {
@@ -146,4 +173,16 @@ test("an agent is listed with its Inboxes, one that wrote nothing where its firs
   const sessions = Array.from({ length: 6 }, (_, i) => ({ session: `s${i}`, host: "codex", root: null, live: true, busy: false, startedAt: at + i, lastSeen: at + i, label: null }));
   const group = inboxAgentsGroup({ sessions, launches: [], waits: [], projectOf: () => null, projectById: () => null, continuesOf: () => [], continuedBy: () => null, lastHeardOf: () => null, labels: true, inboxesOf: (session: string) => [session === "s0" ? WORK : FIRST] } as never, 2);
   expect(group.agents.map((agent: InboxAgent) => [agent.session, agent.inboxes])).toEqual([["s5", [FIRST]], ["s4", [FIRST]], ["s0", [WORK]]]);
+});
+
+test("a coordinator's own threads are those it runs or finished here, not one let go, on another computer or run by another now", () => {
+  const entry = (thread_id: string, more: object = {}) => ({ thread_id, how: "started", added_at: "", ...more });
+  const all = [
+    { id: "coo_1", thread_id: "chat1", managed: [entry("runs"), entry("done", { done_at: "x" }), entry("let-go", { released_at: "x" }), entry("far", { machine: "ibx_far" }), entry("taken", { done_at: "x" })] },
+    { id: "coo_2", thread_id: "chat2", managed: [entry("taken")] },
+    { id: "coo_3", thread_id: "chat3", managed: [entry("old")], ended_at: "x" },
+  ] as unknown as InboxCoordinator[];
+  const links = placementLinks({ store: server.store, coordinators: () => all, combined: () => [] });
+  expect(["chat1", "chat2", "chat3", "runs"].map(links.heldBy)).toEqual([["runs", "done"], ["taken"], null, null]);
+  expect([links.chatOf("coo_2"), links.chatOf("ses_a")]).toEqual(["chat2", null]);
 });

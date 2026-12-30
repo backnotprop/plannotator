@@ -42,7 +42,7 @@ symlinkSync(process.execPath, join(scratch, "bin", "bun"));
 // Stand-in linked machines: each answers one list, a different share of the far world's rows, and moves one row now and then.
 const farData = join(scratch, "far");
 cpSync(join(farRoot, "data"), farData, { recursive: true });
-const farRows = InboxStore.open(farData).listRows().filter((row) => !inboxRowArchived(row));
+const farRows = InboxStore.open(farData).listRows({ inbox: "all" }).filter((row) => !inboxRowArchived(row));
 const streams: ReadableStreamDefaultController[][] = [];
 const machineRows = Array.from({ length: MACHINES }, (_, m) => farRows.filter((_, i) => i % MACHINES === m));
 const machineId = (m: number) => `ibx_01K0000000000000000000000${m + 1}`;
@@ -63,7 +63,7 @@ const doors = machineRows.map((rows, m) => {
 });
 writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links: doors.map((door, m) => ({ id: machineId(m), name: `Mini ${m + 1}`, token: `tok_${m}`, transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" })) }), { mode: 0o600 });
 
-const own = InboxStore.open(manifest.dataDir).listRows().filter((row) => !inboxRowArchived(row));
+const own = InboxStore.open(manifest.dataDir).listRows({ inbox: "all" }).filter((row) => !inboxRowArchived(row));
 const replyTo = own.map((row) => row.thread_id).slice(0, 400);
 const chat = manifest.longThread;
 writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [{ id: "coo_01KBZ0000000000000000000AB", thread_id: chat, created_at: new Date().toISOString(), name: "Desk", managed: own.filter((row) => row.thread_id !== chat).slice(0, MANAGED).map((row) => ({ thread_id: row.thread_id, how: "adopted", from_message_id: null, added_at: new Date().toISOString() })) }] }));

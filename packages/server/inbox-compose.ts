@@ -244,7 +244,7 @@ export function createInboxCompose(options: {
   };
 
   const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.isSessionLive(draft.to.session) || startedTarget(draft.to) ? "live" : "ended");
-  const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
+  const withStatus = ({ inbox, ...draft }: InboxDraft) => ({ ...draft, ...(inbox && store.inboxes.said() ? { inbox } : {}), status: draftStatus(draft) });
 
   /** What became of the Send a draft was saved with: it went, it waits for its linked computer, or it ended unsent. */
   const draftSend = (draft: InboxDraft): "went" | "waits" | "ended" | null => {

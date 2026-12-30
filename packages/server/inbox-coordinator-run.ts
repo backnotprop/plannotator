@@ -21,6 +21,7 @@
  * - No limit on how many it starts, sends, tells or holds open, or how often.
  * Every text is cleaned and cut as the record's fields are (coordinator-fields.ts).
  */
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { coordinatorFilesLines } from "@plannotator/shared/inbox/coordinator-setup-words";
@@ -98,6 +99,8 @@ const heldUpWords = (held: TellHeldUp): string => {
 
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
+  /** A thread it opens is in its chat's Inbox. Absent: the chat is on another computer. */
+  inboxes?: Pick<InboxStore["inboxes"], "inboxOf" | "keepWith">;
   /** A thread's root on this computer (`store.message(threadId)` when it is a root), or null. */
   root: (threadId: string) => InboxMessage | null;
   /** The session the person's plain reply goes to (`store.threadOwner`): for the coordinator's own chat, and who writes where. */
@@ -300,8 +303,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** New thread's Send for a start or a send, held as `how` under the coordinator's newest chat message. */
   const opened = async (c: InboxCoordinator, session: string, t: number, how: "started" | "sent", send: () => ReturnType<CoordinatorRunDeps["start"]>) => {
     const from = deps.newestChatMessage(c.thread_id, session);
+    const was = deps.inboxes?.inboxOf(c.thread_id);
     const sent = await send();
     deps.coordinators.add(c.id, { thread_id: sent.thread_id, how, from_message_id: from }, new Date(t));
+    if (was && !sent.replayed) deps.inboxes!.keepWith(c.thread_id, sent.thread_id, was);
     return sent;
   };
 
