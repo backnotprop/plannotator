@@ -220,17 +220,17 @@ test.afterAll(async () => {
   }
 });
 
-test('the ⋮ menu: View, Simple list or Agents, each heard with its state; Simple list shows every thread, no bands but the Snoozed one', async () => {
+test('the ⋮ menu: View, Simple list, Smart groups or Agents, each heard with its state; Simple list shows every thread, no bands but the Snoozed one', async () => {
   const { page, threads } = world;
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
-  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Simple list', 'Agents']);
+  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Simple list', 'Smart groups', 'Agents']);
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.mouse.move(1300, 400);
   await page.waitForTimeout(200);
   await shot(page, 'menu-open');
   await page.locator('[data-tidy-menu-popup] [data-list-view="agents"]').click();
-  await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await expect(radios.nth(2)).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.ib-listcol [data-agent-head]').first()).toBeVisible();
   await page.locator('[data-tidy-menu-popup] [data-list-view="list"]').click();
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
