@@ -48,6 +48,8 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **Search** looks in the Inbox shown. Its first chip is that Inbox, with All Inboxes beside it, and the line under the results and "No matches" offers every Inbox in one press. A result from another names it, and opening one shows that Inbox (`inboxes/searchScope.ts`). Every open starts from the Inbox shown.
 - **An agent's Inboxes** are ticked in its ⋯ in the sidebar (`AgentInboxes.tsx`, `agentHomes.ts`). Its last one stays ticked, and its row stays while the list is open.
 - **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.
+- **Focus** is never left on the page when what had it goes (an Inbox made, switched, deleted or brought back, threads moved, an agent unticked from the Inbox shown): `inboxes/focus.ts` `keepFocus` is the one place that decides where it lands.
+- **A phone's sheet closes on Delete**, since the Undo would be under it, and keeps what it held on its way out.
 
 ## What agents say of them
 

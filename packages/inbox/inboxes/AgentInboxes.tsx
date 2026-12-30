@@ -6,6 +6,7 @@ import type { InboxAgent } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { hasMachineMark } from '../inboxUrl';
 import { openAgentHomes, tickAgentHome, useAgentHomes } from './agentHomes';
+import { keepFocus } from './focus';
 import { InboxMark } from './InboxCard';
 import { failedInbox, useInboxes } from './useInboxes';
 
@@ -33,6 +34,8 @@ export function AgentInboxesList({ agent, machine, onBack }: { agent: InboxAgent
     openAgentHomes(agent.session);
     return () => openAgentHomes(null);
   }, [agent.session]);
+  // Unticked from the Inbox shown, its row is gone and the menu has nothing to give focus back to.
+  useEffect(() => () => keepFocus(), []);
   return (
     <>
       <Menu.Item ref={back} className="ib-pmi ib-zb" label="Inboxes" closeOnClick={false} onClick={onBack} data-agent-inboxes-back="">

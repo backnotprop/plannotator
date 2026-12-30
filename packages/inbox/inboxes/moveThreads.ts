@@ -10,6 +10,7 @@ import { post } from '../api';
 import { hasMachineMark, inboxUrl, machineOf } from '../inboxUrl';
 import { heldCopy, InboxHeldError } from '../outboxReceipt';
 import { inboxOfRow, place } from './current';
+import { keepFocus, keepFocusInList } from './focus';
 import { failedInbox, sayInbox } from './useInboxes';
 
 interface Answer {
@@ -32,6 +33,7 @@ export async function moveThreads(asked: readonly InboxListRow[], along: readonl
   if (going.length === 0) return;
   const move = newUuid();
   const from = new Map([...going, ...along.filter((row) => inboxOfRow(row) !== to.id)].map((row) => [row.thread_id, { inbox: inboxOfRow(row), moved: row.moved ?? null }]));
+  keepFocusInList([...from.keys()]);
   place([...from].map(([id, was]) => [id, { inbox: to.id, over: [was.moved] }] as const));
 
   const byMachine = new Map<string | null, InboxListRow[]>();
@@ -64,6 +66,7 @@ export async function moveThreads(asked: readonly InboxListRow[], along: readonl
 
   const undone = newUuid();
   const undo = async () => {
+    keepFocus();
     place([...from].map(([id, was]) => [id, { inbox: was.inbox, over: [was.moved, move] }] as const));
     const asks = [...new Set([null, ...byMachine.keys()])].map((machine) => ask(machine, { undo: move, move: undone }).catch(heldFor));
     try {
