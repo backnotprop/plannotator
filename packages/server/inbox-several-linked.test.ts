@@ -286,6 +286,11 @@ test("a computer with one Inbox is in the first here: a move to another is refus
   const card = await press(a, `m/${onB}/cards`, { project: b.store.message(id)!.project_id, title: "Elsewhere", inbox: WORK });
   expect([refused, undo, card].map((one) => one.json.code)).toEqual(Array(3).fill("machine_needs_update"));
   expect((await get(a, `search?q=zebraword&machines=1&inbox=${WORK}`)).groups.threads).toEqual([]);
+  for (const [page, list] of [["artifacts", "artifacts"], ["artifact-pins", "pins"]] as const) {
+    const ofB = async (inbox?: string) => ((await get(a, `${page}?machines=1${inbox ? `&inbox=${inbox}` : ""}`))[list] as Json[]).filter((row) => row.machine === onB).map((row) => row.key);
+    const all = await ofB();
+    expect([page, all.length > 0, await ofB(FIRST), await ofB(WORK)]).toEqual([page, true, all, []]);
+  }
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
   expect(((await get(a, "outbox")).waiting as Json[])).toEqual([]);
 });
