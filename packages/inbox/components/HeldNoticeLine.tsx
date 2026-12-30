@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { countLine, type NewsLine } from '../newsWords';
 import { markHeldBar, markHeldBarTwo } from '../pageMarks';
@@ -17,6 +18,8 @@ export interface ListNotice {
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */
   elsewhere?: NewsLine | null;
+  /** Smart groups: the groups Show's rows land in (smartGroups.ts), read at the press. */
+  lands?: () => InboxListGroupId[];
   /** The one-time "straight into the list" tip's host (app/heldTip.tsx `useNoticeWithHeldTip`): absent, no tip. */
   tip?: HeldTipHost;
 }

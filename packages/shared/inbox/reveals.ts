@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
+export type RevealId = "review_welcome" | "code_review" | "list_default" | "sound" | "list_intro" | "voice" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -183,6 +183,10 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   //
   // 1. "Which favicon do you prefer?" (`tab_icon`) is retired (the owner, 2026-12-16: one favicon for everybody, Tater
   // sitting). Its old `inboxReveals.tab_icon` stamps stay in config.json, unread.
+  // The list's new default (the owner, 2026-12-29: "this is the dialogue every user will get"): Simple list and its tabs,
+  // with Smart groups one press away. Everyone once, before the rest of the group; three threads, so its pictures show
+  // the person's own list. An update-day dialog: it never retires and has no Not now.
+  { id: "list_default", kind: "update", tenureMs: 0, minThreads: 3, enabled: true },
   // 2. The "themes" dialog (approval "inbox-theme-chooser", 2026-11-10; who: config.json `inboxThemeChooser`,
   // theme-chooser.ts: only someone still on the default theme). The owner (2026-11-10): "If favicon's already done,
   // themes can show up fifteen seconds after opening." The favicon dialog is gone, so it is first of the same-day group,

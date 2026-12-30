@@ -4574,8 +4574,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { due: listIntroDue(config.inboxListIntro) && !listIntroLookPicked(config) };
   };
   const listIntroMinThreads = INBOX_REVEALS.find((entry) => entry.id === "list_intro")?.minThreads ?? 0;
+  /** The threads the person's list can hold: this computer's and the linked ones'. */
+  const threadsHeld = () => store.threadIds().length + (machines?.rows().length ?? 0);
   /** Due, with the threads the dialog waits for: what holds the dialogs after it back. */
-  const listIntroWaits = () => listIntroState().due && store.threadIds().length >= listIntroMinThreads;
+  const listIntroWaits = () => listIntroState().due && threadsHeld() >= listIntroMinThreads;
   if (normalizeStableVersion(version) !== null) {
     const next = listIntroAtStart(loadConfig().inboxListIntro, new Date().toISOString());
     if (next) saveConfig({ inboxListIntro: next });
@@ -5162,6 +5164,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     smart_suggest: () => false,
     deep_inbox: () => false,
     priority: () => false,
+    // The list's new default (reveals.ts `list_default`): for everyone, until it was shown.
+    list_default: () => true,
     // The "themes" dialog: due since the release start and still on the default theme, read live.
     theme_chooser: () => themeChooserUndecided(),
     // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
@@ -5209,8 +5213,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       notNowAt: reveals?.notNowAt ?? null,
       // Read below, once the offers are known.
       heavy: false,
-      // Roots in the store. The onboarding tour's threads live in the window only (tour/content), never here.
-      threads: store.threadIds().length,
+      // The onboarding tour's threads live in the window only (tour/content), never here.
+      threads: threadsHeld(),
       open,
       waitingSince: reveals?.waitingSince,
       // The star ask's show (aside): the grill-me tip (`lastResort`) never goes on its day.
