@@ -141,7 +141,7 @@ export const inboxOf = (set: InboxSet, entry: InboxBoxId | null | undefined): In
 /** The live Inboxes in the person's order; one the order does not name (made on another computer meanwhile) is last. */
 export function orderedInboxes(set: InboxSet): InboxDef[] {
   const live = [INBOX_FIRST_ID, ...idsOf(set).filter((id) => id !== INBOX_FIRST_ID && isLive(set.inboxes[id]!))].sort();
-  const named = [...new Set(set.order?.value ?? [])].filter((id) => live.includes(id));
+  const named = [...new Set((set.order?.value ?? []).map((id) => standingInbox(set, id)))].filter((id) => id !== null && live.includes(id)) as InboxBoxId[];
   return [...named, ...live.filter((id) => !named.includes(id))].map((id) => {
     const { name, colour, created_at } = inboxRecord(set, id)!;
     return { id, name: name.value, colour: colour.value, created_at };

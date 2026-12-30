@@ -1,0 +1,336 @@
+{
+  "about": [
+    "Moves between Inboxes, and where threads and agents are after them. Any implementation can run these cases: they name no file, table or route.",
+    "A state is `inboxes` (the live ones, in order, the first one first; not given: Inbox, Work, Home), `where` (the Inbox each thread, card, routine and super thread shows in) and `agents` (the Inboxes each agent is in, the first it joined first).",
+    "`given` is the state before: threads (`by`, the agent that started it, `in`, and the other agents of its `swarm`), cards with the threads they link, routines with their thread, super threads with the threads they opened, coordinators with their chat and the threads they run, and `agents`. All threads are of one project and open. The person has written to nobody yet.",
+    "Each step does one thing (`do`), then the whole state is as before the step but for what `then` names (null: gone). `answer` is what the step answers, `refused` the code it is refused with; a refused step changes nothing.",
+    "do: `move` (a new id), `items`, `to`. An item is seen as it is now; `seen` says otherwise (null: as never moved). Answer: `moved`, each with where it was, and `skipped`, each with why.",
+    "do: `undo` a move, itself the move `move`. `again`: that move or Undo sent once more, word for word.",
+    "do: `start` a thread, `by` an agent (`in` a named Inbox), `for` an agent that starts another agent, or by a `coordinator` `with` a new agent. `combine` makes one thread `of` others. A `run` of a routine and an `event` of a super thread open one.",
+    "do: the person `write`s `to` an agent, in a thread there is or a new one (`in` a named Inbox). `post`: an agent writes in a thread. `done`, `delete`: a thread. `swarm`: a thread `adds` an agent.",
+    "do: `join`, `leave`: an agent. `told`: what an agent is told of a moved thread, the Inbox's name or null. `make`, `remove`, `restore`: an Inbox. `linked`: a linked computer's Inboxes come, each by a name for it here and its own name.",
+    "Steps are made at different times, each later than the one before."
+  ],
+  "cases": [
+    {
+      "name": "one thread moves: its agent joins the new Inbox and stays in the old one, and Undo takes both back",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "answer": {"moved": {"a": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "answer": {"moved": {"a": "Work"}, "skipped": {}}, "then": {"where": {"a": "Inbox"}, "agents": {"ada": ["Inbox"]}}},
+        {"do": {"again": "u1"}, "answer": {"moved": {"a": "Work"}, "skipped": {}}, "then": {}}
+      ]
+    },
+    {
+      "name": "several threads move at once; one already there is neither moved nor skipped",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}, "c": {"by": "cyd", "in": "Work"}}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"], "cyd": ["Work"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a", "b", "c"], "to": "Work"}, "answer": {"moved": {"a": "Inbox", "b": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work", "b": "Work"}, "agents": {"ada": ["Inbox", "Work"], "bob": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "answer": {"moved": {"a": "Work", "b": "Work"}, "skipped": {}}, "then": {"where": {"a": "Inbox", "b": "Inbox"}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}}}
+      ]
+    },
+    {
+      "name": "one item of a batch is stale, one deleted, one was never here: those are left, with what would have gone along, and the rest moves",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}, "gone": {"by": "ada", "in": "Inbox"}}, "cards": {"card": {"in": "Inbox", "threads": ["a"]}}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Home"}, "then": {"where": {"a": "Home", "card": "Home"}, "agents": {"ada": ["Inbox", "Home"]}}},
+        {"do": {"delete": "gone"}, "then": {"where": {"gone": null}}},
+        {"do": {"move": "m2", "items": [{"id": "a", "seen": null}, {"id": "gone", "seen": null}, {"id": "never", "seen": null}, "b"], "to": "Work"}, "answer": {"moved": {"b": "Inbox"}, "skipped": {"a": "moved_again", "gone": "not_here", "never": "not_here"}}, "then": {"where": {"b": "Work"}, "agents": {"bob": ["Inbox", "Work"]}}}
+      ]
+    },
+    {
+      "name": "the same move sent twice changes nothing and is answered the same, also when one of its threads moved on",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a", "b"], "to": "Work"}, "answer": {"moved": {"a": "Inbox", "b": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work", "b": "Work"}, "agents": {"ada": ["Inbox", "Work"], "bob": ["Inbox", "Work"]}}},
+        {"do": {"again": "m1"}, "answer": {"moved": {"a": "Inbox", "b": "Inbox"}, "skipped": {}}, "then": {}},
+        {"do": {"move": "m2", "items": ["b"], "to": "Home"}, "then": {"where": {"b": "Home"}, "agents": {"bob": ["Inbox", "Work", "Home"]}}},
+        {"do": {"again": "m1"}, "answer": {"moved": {"a": "Inbox"}, "skipped": {"b": "moved_again"}}, "then": {}}
+      ]
+    },
+    {
+      "name": "Undo after a later move takes back only what was not moved again, and leaves an agent what it joined since",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a", "b"], "to": "Work"}, "then": {"where": {"a": "Work", "b": "Work"}, "agents": {"ada": ["Inbox", "Work"], "bob": ["Inbox", "Work"]}}},
+        {"do": {"write": "new", "to": "ada", "in": "Work"}, "then": {"where": {"new": "Work"}}},
+        {"do": {"move": "m2", "items": ["b"], "to": "Home"}, "then": {"where": {"b": "Home"}, "agents": {"bob": ["Inbox", "Work", "Home"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "answer": {"moved": {"a": "Work"}, "skipped": {}}, "then": {"where": {"a": "Inbox"}}}
+      ]
+    },
+    {
+      "name": "a move told again after its Undo is not made; a new one is",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "then": {"where": {"a": "Inbox"}, "agents": {"ada": ["Inbox"]}}},
+        {"do": {"again": "m1"}, "answer": {"moved": {}, "skipped": {"a": "moved_again"}}, "then": {}},
+        {"do": {"move": "m2", "items": ["a"], "to": "Work"}, "answer": {"moved": {"a": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}}
+      ]
+    },
+    {
+      "name": "a move first heard of by its Undo is not made when it comes",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"undo": "m1", "move": "u1"}, "answer": {"moved": {}, "skipped": {}}, "then": {}},
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "answer": {"moved": {}, "skipped": {"a": "moved_again"}}, "then": {}}
+      ]
+    },
+    {
+      "name": "a move to an Inbox that does not exist moves none",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Nowhere"}, "refused": "inbox_not_found", "then": {}}
+      ]
+    },
+    {
+      "name": "a thread takes the card that is only its own, and Undo brings both back; a card moves alone too",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}}, "cards": {"own": {"in": "Inbox", "threads": ["a"]}, "shared": {"in": "Inbox", "threads": ["a", "b"]}}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "answer": {"moved": {"a": "Inbox", "own": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work", "own": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "then": {"where": {"a": "Inbox", "own": "Inbox"}, "agents": {"ada": ["Inbox"]}}},
+        {"do": {"move": "m2", "items": ["own"], "to": "Work"}, "answer": {"moved": {"own": "Inbox"}, "skipped": {}}, "then": {"where": {"own": "Work"}}},
+        {"do": {"move": "m3", "items": ["a"], "to": "Home"}, "answer": {"moved": {"a": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Home"}, "agents": {"ada": ["Inbox", "Home"]}}}
+      ]
+    },
+    {
+      "name": "a routine and its thread move together, whichever is named",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "routines": {"nightly": {"in": "Inbox", "thread": "a"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "answer": {"moved": {"a": "Inbox", "nightly": "Inbox"}, "skipped": {}}, "then": {"where": {"a": "Work", "nightly": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"move": "m2", "items": ["nightly"], "to": "Home"}, "then": {"where": {"a": "Home", "nightly": "Home"}, "agents": {"ada": ["Inbox", "Work", "Home"]}}},
+        {"do": {"undo": "m2", "move": "u2"}, "then": {"where": {"a": "Work", "nightly": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}}
+      ]
+    },
+    {
+      "name": "a super thread takes the threads it opened that are beside it",
+      "given": {"supers": {"watch": {"in": "Inbox", "opened": ["one", "two"]}}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["two"], "to": "Home"}, "then": {"where": {"two": "Home"}}},
+        {"do": {"move": "m2", "items": ["watch"], "to": "Work"}, "answer": {"moved": {"watch": "Inbox", "one": "Inbox"}, "skipped": {}}, "then": {"where": {"watch": "Work", "one": "Work"}}},
+        {"do": {"event": "three", "super": "watch"}, "then": {"where": {"three": "Work"}}}
+      ]
+    },
+    {
+      "name": "a swarm's agents join its thread's Inbox when they are added and when it moves, and Undo takes them out",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work", "swarm": ["bob"]}}, "agents": {"ada": ["Work"], "bob": ["Work"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Home"}, "then": {"where": {"a": "Home"}, "agents": {"ada": ["Work", "Home"], "bob": ["Work", "Home"]}}},
+        {"do": {"swarm": "a", "adds": "cyd"}, "then": {"agents": {"cyd": ["Home"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Work"], "bob": ["Work"], "cyd": ["Home", "Work"]}}}
+      ]
+    },
+    {
+      "name": "a coordinator takes the threads it runs that are beside it, with their cards; its agent stays where another thread of its is",
+      "given": {"threads": {"chat": {"by": "boss", "in": "Inbox"}, "other": {"by": "boss", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}, "apart": {"by": "cyd", "in": "Home"}}, "cards": {"card": {"in": "Inbox", "threads": ["b"]}}, "coordinators": {"lead": {"chat": "chat", "runs": ["b", "apart"]}}, "agents": {"boss": ["Inbox", "Home"], "bob": ["Inbox"], "cyd": ["Home"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["chat"], "to": "Work"}, "answer": {"moved": {"chat": "Inbox", "b": "Inbox", "card": "Inbox"}, "skipped": {}}, "then": {"where": {"chat": "Work", "b": "Work", "card": "Work"}, "agents": {"boss": ["Inbox", "Home", "Work"], "bob": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "then": {"where": {"chat": "Inbox", "b": "Inbox", "card": "Inbox"}, "agents": {"boss": ["Inbox", "Home"], "bob": ["Inbox"]}}}
+      ]
+    },
+    {
+      "name": "a coordinator that took all of its own along leaves the old Inbox; the agents it runs stay in it; Undo puts it back",
+      "given": {"threads": {"chat": {"by": "boss", "in": "Inbox"}, "b": {"by": "bob", "in": "Inbox"}}, "coordinators": {"lead": {"chat": "chat", "runs": ["b"]}}, "agents": {"boss": ["Inbox", "Home"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["chat"], "to": "Work"}, "then": {"where": {"chat": "Work", "b": "Work"}, "agents": {"boss": ["Home", "Work"], "bob": ["Inbox", "Work"]}}},
+        {"do": {"undo": "m1", "move": "u1"}, "then": {"where": {"chat": "Inbox", "b": "Inbox"}, "agents": {"boss": ["Inbox", "Home"], "bob": ["Inbox"]}}}
+      ]
+    },
+    {
+      "name": "an agent is told once that its thread moved, of the last move only, and never of one taken back",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"move": "m2", "items": ["a"], "to": "Home"}, "then": {"where": {"a": "Home"}, "agents": {"ada": ["Inbox", "Work", "Home"]}}},
+        {"do": {"told": "a", "agent": "bob"}, "answer": null, "then": {}},
+        {"do": {"told": "a", "agent": "ada"}, "answer": "Home", "then": {}},
+        {"do": {"told": "a", "agent": "ada"}, "answer": null, "then": {}},
+        {"do": {"move": "m3", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}}},
+        {"do": {"undo": "m3", "move": "u3"}, "then": {"where": {"a": "Home"}}},
+        {"do": {"told": "a", "agent": "ada"}, "answer": null, "then": {}}
+      ]
+    },
+    {
+      "name": "an agent joins by itself, by writing in a thread there, and when the person writes to it there; it leaves none of its others",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "w": {"by": "bob", "in": "Work"}, "h": {"by": "cyd", "in": "Home"}}, "agents": {"ada": ["Inbox"], "bob": ["Work"], "cyd": ["Home"]}},
+      "steps": [
+        {"do": {"join": "Work", "agent": "ada"}, "then": {"agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"join": "Work", "agent": "ada"}, "then": {}},
+        {"do": {"post": "w", "by": "cyd"}, "then": {"agents": {"cyd": ["Home", "Work"]}}},
+        {"do": {"write": "h", "to": "ada"}, "then": {"agents": {"ada": ["Inbox", "Work", "Home"]}}}
+      ]
+    },
+    {
+      "name": "an agent taken out of an Inbox leaves its threads there, and is back when one moves back; its last Inbox is refused",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}}, "agents": {"ada": ["Work", "Inbox"]}},
+      "steps": [
+        {"do": {"leave": "Work", "agent": "ada"}, "then": {"agents": {"ada": ["Inbox"]}}},
+        {"do": {"leave": "Work", "agent": "ada"}, "then": {}},
+        {"do": {"leave": "Inbox", "agent": "ada"}, "refused": "agent_last_inbox", "then": {}},
+        {"do": {"done": "a"}, "then": {}},
+        {"do": {"move": "m1", "items": ["a"], "to": "Home"}, "then": {"where": {"a": "Home"}, "agents": {"ada": ["Inbox", "Home"]}}},
+        {"do": {"move": "m2", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Home", "Work"]}}}
+      ]
+    },
+    {
+      "name": "a new thread starts where its agent is, whatever the other threads of its project do; a named Inbox comes first",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "x": {"by": "bob", "in": "Inbox"}, "y": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Work"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Work"}}},
+        {"do": {"start": "n2", "by": "bob"}, "then": {"where": {"n2": "Inbox"}}},
+        {"do": {"start": "n3", "by": "ada", "in": "Home"}, "then": {"where": {"n3": "Home"}, "agents": {"ada": ["Work", "Home"]}}}
+      ]
+    },
+    {
+      "name": "an agent nobody met starts where most of the project's open threads are",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "ada", "in": "Inbox"}, "c": {"by": "ada", "in": "Work"}, "d": {"by": "ada", "in": "Work"}}, "agents": {"ada": ["Inbox", "Work"]}},
+      "steps": [
+        {"do": {"start": "n1", "by": "bob"}, "then": {"where": {"n1": "Inbox"}, "agents": {"bob": ["Inbox"]}}},
+        {"do": {"done": "a"}, "then": {}},
+        {"do": {"done": "b"}, "then": {}},
+        {"do": {"done": "n1"}, "then": {}},
+        {"do": {"start": "n2", "by": "cyd"}, "then": {"where": {"n2": "Work"}, "agents": {"cyd": ["Work"]}}}
+      ]
+    },
+    {
+      "name": "an agent that another agent starts, starts with it",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "x": {"by": "bob", "in": "Inbox"}, "y": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Work"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"start": "n1", "for": "ada"}, "then": {"where": {"n1": "Work"}}}
+      ]
+    },
+    {
+      "name": "an agent in several starts where the person last wrote to it, else in the first it joined; its own writing does not count",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "w": {"by": "bob", "in": "Work"}}, "agents": {"ada": ["Inbox"], "bob": ["Work"]}},
+      "steps": [
+        {"do": {"write": "w", "to": "ada"}, "then": {"agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Work"}}},
+        {"do": {"write": "a", "to": "ada"}, "then": {}},
+        {"do": {"start": "n2", "by": "ada"}, "then": {"where": {"n2": "Inbox"}}},
+        {"do": {"post": "w", "by": "ada"}, "then": {}},
+        {"do": {"start": "n3", "by": "ada"}, "then": {"where": {"n3": "Inbox"}}},
+        {"do": {"write": "n1", "to": "ada"}, "then": {}},
+        {"do": {"leave": "Work", "agent": "ada"}, "then": {"agents": {"ada": ["Inbox"]}}},
+        {"do": {"start": "n4", "by": "ada"}, "then": {"where": {"n4": "Inbox"}}}
+      ]
+    },
+    {
+      "name": "one of its threads moved: new ones start as before. All of them: they start there, and Undo puts that back",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Inbox"}}},
+        {"do": {"delete": "n1"}, "then": {"where": {"n1": null}}},
+        {"do": {"move": "m2", "items": ["b"], "to": "Work"}, "then": {"where": {"b": "Work"}}},
+        {"do": {"start": "n2", "by": "ada"}, "then": {"where": {"n2": "Work"}}},
+        {"do": {"delete": "n2"}, "then": {"where": {"n2": null}}},
+        {"do": {"undo": "m2", "move": "u2"}, "then": {"where": {"b": "Inbox"}}},
+        {"do": {"start": "n3", "by": "ada"}, "then": {"where": {"n3": "Inbox"}}}
+      ]
+    },
+    {
+      "name": "a done thread left behind does not keep new ones there, and they stay with the moved ones once those are done",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"done": "a"}, "then": {}},
+        {"do": {"move": "m1", "items": ["b"], "to": "Work"}, "then": {"where": {"b": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Work"}}},
+        {"do": {"delete": "n1"}, "then": {"where": {"n1": null}}},
+        {"do": {"done": "b"}, "then": {}},
+        {"do": {"start": "n2", "by": "ada"}, "then": {"where": {"n2": "Work"}}}
+      ]
+    },
+    {
+      "name": "its threads moved to two Inboxes: new ones start with the one moved or written in last, and Undo takes back when it moved too",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["b"], "to": "Home"}, "then": {"where": {"b": "Home"}, "agents": {"ada": ["Inbox", "Home"]}}},
+        {"do": {"move": "m2", "items": ["a"], "to": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Inbox", "Home", "Work"]}}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Work"}}},
+        {"do": {"delete": "n1"}, "then": {"where": {"n1": null}}},
+        {"do": {"post": "b", "by": "ada"}, "then": {}},
+        {"do": {"start": "n2", "by": "ada"}, "then": {"where": {"n2": "Home"}}},
+        {"do": {"delete": "n2"}, "then": {"where": {"n2": null}}},
+        {"do": {"move": "m3", "items": ["a"], "to": "Inbox"}, "then": {"where": {"a": "Inbox"}}},
+        {"do": {"start": "n3", "by": "ada"}, "then": {"where": {"n3": "Inbox"}}},
+        {"do": {"delete": "n3"}, "then": {"where": {"n3": null}}},
+        {"do": {"undo": "m3", "move": "u3"}, "then": {"where": {"a": "Work"}}},
+        {"do": {"start": "n4", "by": "ada"}, "then": {"where": {"n4": "Home"}}}
+      ]
+    },
+    {
+      "name": "where the person last wrote comes before the moved threads, and an Inbox the agent was taken out of never counts",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}, "b": {"by": "ada", "in": "Inbox"}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"move": "m1", "items": ["a", "b"], "to": "Work"}, "then": {"where": {"a": "Work", "b": "Work"}, "agents": {"ada": ["Inbox", "Work"]}}},
+        {"do": {"write": "here", "to": "ada", "in": "Home"}, "then": {"where": {"here": "Home"}, "agents": {"ada": ["Inbox", "Work", "Home"]}}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Home"}}},
+        {"do": {"delete": "n1"}, "then": {"where": {"n1": null}}},
+        {"do": {"done": "here"}, "then": {}},
+        {"do": {"start": "n2", "by": "ada"}, "then": {"where": {"n2": "Work"}}},
+        {"do": {"delete": "n2"}, "then": {"where": {"n2": null}}},
+        {"do": {"leave": "Work", "agent": "ada"}, "then": {"agents": {"ada": ["Inbox", "Home"]}}},
+        {"do": {"start": "n3", "by": "ada"}, "then": {"where": {"n3": "Home"}}}
+      ]
+    },
+    {
+      "name": "a coordinator's new thread is with its chat; a Combine's is with its threads when they share one Inbox, else with its agent",
+      "given": {"threads": {"chat": {"by": "boss", "in": "Work"}, "a": {"by": "ada", "in": "Home"}, "b": {"by": "bob", "in": "Home"}, "c": {"by": "cyd", "in": "Inbox"}}, "coordinators": {"lead": {"chat": "chat", "runs": []}}, "agents": {"boss": ["Work"], "ada": ["Home"], "bob": ["Home"], "cyd": ["Inbox"]}},
+      "steps": [
+        {"do": {"start": "n1", "coordinator": "lead", "with": "dee"}, "then": {"where": {"n1": "Work"}, "agents": {"dee": ["Work"]}}},
+        {"do": {"combine": "n2", "of": ["a", "b"], "by": "cyd"}, "then": {"where": {"n2": "Home"}, "agents": {"cyd": ["Inbox", "Home"]}}},
+        {"do": {"combine": "n3", "of": ["a", "chat"], "by": "cyd"}, "then": {"where": {"n3": "Inbox"}}}
+      ]
+    },
+    {
+      "name": "a thread a routine or a super thread opens starts where that is, not where most threads are",
+      "given": {"threads": {"a": {"by": "ada", "in": "Inbox"}}, "routines": {"nightly": {"in": "Work"}}, "supers": {"watch": {"in": "Home", "opened": []}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"run": "n1", "routine": "nightly"}, "then": {"where": {"n1": "Work"}}},
+        {"do": {"event": "n2", "super": "watch"}, "then": {"where": {"n2": "Home"}}}
+      ]
+    },
+    {
+      "name": "the second Inbox made: everything there was stays in the first, and so do its agents",
+      "given": {"inboxes": ["Inbox"], "threads": {"a": {"by": "ada", "in": "Inbox"}}, "cards": {"card": {"in": "Inbox", "threads": []}}, "agents": {"ada": ["Inbox"]}},
+      "steps": [
+        {"do": {"make": "Work"}, "then": {"inboxes": ["Inbox", "Work"]}},
+        {"do": {"start": "n1", "by": "ada"}, "then": {"where": {"n1": "Inbox"}}}
+      ]
+    },
+    {
+      "name": "a deleted Inbox shows its threads in the first, and has them again when it is back, except one moved since; an agent that moved with it stays in the first too",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "b": {"by": "ada", "in": "Work"}, "n": {"by": "bob", "in": "Home"}}, "agents": {"ada": ["Work"], "bob": ["Home"]}},
+      "steps": [
+        {"do": {"remove": "Work"}, "then": {"where": {"a": "Inbox", "b": "Inbox"}, "agents": {"ada": ["Inbox"]}, "inboxes": ["Inbox", "Home"]}},
+        {"do": {"move": "m1", "items": ["b"], "to": "Home"}, "answer": {"moved": {"b": "Inbox"}, "skipped": {}}, "then": {"where": {"b": "Home"}, "agents": {"ada": ["Inbox", "Home"]}}},
+        {"do": {"restore": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Work", "Inbox", "Home"]}, "inboxes": ["Inbox", "Work", "Home"]}}
+      ]
+    },
+    {
+      "name": "an agent of a deleted Inbox is in its others, else in the first until it is back; its last is refused each time",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}}, "agents": {"ada": ["Work"]}},
+      "steps": [
+        {"do": {"remove": "Work"}, "then": {"where": {"a": "Inbox"}, "agents": {"ada": ["Inbox"]}, "inboxes": ["Inbox", "Home"]}},
+        {"do": {"join": "Inbox", "agent": "ada"}, "then": {}},
+        {"do": {"leave": "Inbox", "agent": "ada"}, "refused": "agent_last_inbox", "then": {}},
+        {"do": {"restore": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Work"]}, "inboxes": ["Inbox", "Work", "Home"]}},
+        {"do": {"leave": "Work", "agent": "ada"}, "refused": "agent_last_inbox", "then": {}},
+        {"do": {"join": "Home", "agent": "ada"}, "then": {"agents": {"ada": ["Work", "Home"]}}},
+        {"do": {"remove": "Work"}, "then": {"where": {"a": "Inbox"}, "agents": {"ada": ["Home"]}, "inboxes": ["Inbox", "Home"]}},
+        {"do": {"restore": "Work"}, "then": {"where": {"a": "Work"}, "agents": {"ada": ["Work", "Home"]}, "inboxes": ["Inbox", "Work", "Home"]}}
+      ]
+    },
+    {
+      "name": "two Inboxes of one name are joined: what is in either is in the one, a move to either goes there, and it goes and comes back as one",
+      "given": {"threads": {"a": {"by": "ada", "in": "Work"}, "b": {"by": "bob", "in": "Inbox"}}, "agents": {"ada": ["Work"], "bob": ["Inbox"]}},
+      "steps": [
+        {"do": {"linked": {"Theirs": "Work"}}, "then": {}},
+        {"do": {"move": "m1", "items": ["b"], "to": "Theirs"}, "answer": {"moved": {"b": "Inbox"}, "skipped": {}}, "then": {"where": {"b": "Work"}, "agents": {"bob": ["Inbox", "Work"]}}},
+        {"do": {"move": "m2", "items": ["a"], "to": "Theirs"}, "answer": {"moved": {}, "skipped": {}}, "then": {}},
+        {"do": {"remove": "Work"}, "then": {"where": {"a": "Inbox", "b": "Inbox"}, "agents": {"ada": ["Inbox"], "bob": ["Inbox"]}, "inboxes": ["Inbox", "Home"]}},
+        {"do": {"restore": "Work"}, "then": {"where": {"a": "Work", "b": "Work"}, "agents": {"ada": ["Work"], "bob": ["Inbox", "Work"]}, "inboxes": ["Inbox", "Work", "Home"]}}
+      ]
+    }
+  ]
+}

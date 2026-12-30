@@ -7,7 +7,7 @@ import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permiss
 import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
 import { AgentInboxes } from "./agent-inboxes";
 import { INBOX_FIRST_ID, inboxRecord, isInboxBoxId, type InboxBoxId, type InboxScope } from "./inbox-set";
-import { InboxPlaces, type InboxMoveItem, type InboxSettling } from "./inboxes";
+import { InboxPlaces, type InboxLeft, type InboxMoveItem, type InboxSettling } from "./inboxes";
 import { InboxError } from "./schema";
 
 /** What placing reads of the store. */
@@ -80,8 +80,8 @@ export interface PlacementLinks {
 export interface InboxMoveAnswer {
   /** Each item that is where it was sent, what moved along included, and where it was. */
   moved: { id: string; from: InboxBoxId }[];
-  /** Asked for and left where they are: moved again since the window looked, or deleted. */
-  skipped: string[];
+  /** Asked for and left where they are. */
+  skipped: InboxLeft[];
 }
 
 /** The conversation a session id is of: a permission prompt's is its asker's; a start's placeholder (`launch:<id>`) has none yet. */
@@ -349,10 +349,10 @@ export class InboxPlacement {
    */
   move(asked: readonly { id: string; after: string | null }[], inbox: InboxBoxId, move: string): InboxMoveAnswer {
     if (!this.places.active()) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
-    if (this.places.wasUndone(move)) return { moved: [], skipped: asked.map((one) => one.id) };
+    if (this.places.wasUndone(move)) return { moved: [], skipped: asked.map((one) => this.left(one.id)) };
     const to = this.means(inbox);
     const items = new Map<string, InboxMoveItem>();
-    const skipped: string[] = [];
+    const skipped: InboxLeft[] = [];
     const done = new Set(this.places.movedBy(move).map((one) => one.id));
     const add = (id: string, after: string | null) => {
       if (!items.has(id)) items.set(id, { id, inbox, after });
@@ -368,7 +368,7 @@ export class InboxPlacement {
       const id = this.store.ghostParentOf(named) ?? named;
       if (done.has(id)) continue;
       const from = this.inboxOf(id);
-      if (!this.store.movable(id) || this.places.lastMove(id) !== after) skipped.push(named);
+      if (!this.store.movable(id) || this.places.lastMove(id) !== after) skipped.push(this.left(named));
       else if (from !== to) {
         add(id, after);
         along(id, from);
@@ -386,6 +386,10 @@ export class InboxPlacement {
     }
     this.moveFar(moved, to, move);
     return { moved, skipped };
+  }
+
+  private left(id: string): InboxLeft {
+    return { id, why: this.store.movable(this.store.ghostParentOf(id) ?? id) ? "moved_again" : "not_here" };
   }
 
   /** The moved threads' agents on linked computers join there, and a coordinator's threads there move there. */
