@@ -330,6 +330,20 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
     return { right: ghostPane.left >= thread.right - 1, threadShown: thread.width > 300 };
   });
   expect(beside).toEqual({ right: true, threadShown: true });
+  // The list steps aside, so with the sidebar closed the thread's title is what clears the window strip's buttons.
+  const toggle = page.locator('[data-window-strip] [data-sidebar="trigger"]');
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'collapsed');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const strip = Math.max(...[...document.querySelectorAll('[data-window-strip] button')].map((b) => b.getBoundingClientRect().right));
+        return document.querySelector('section.ib-pane .ib-phead h1, section.ib-pane .ib-phead h2')!.getBoundingClientRect().left - strip;
+      }),
+    )
+    .toBeGreaterThan(0);
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'expanded');
   const lines = pane.locator('[data-ghost-message] .ib-ghost-line');
   await expect(lines).toHaveCount(2);
   await expect(lines.nth(0)).toContainText('Claude Code');

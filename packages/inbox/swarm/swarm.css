@@ -163,6 +163,8 @@
 /* `data-ib-ghost-beside`: held by GhostPane while it is beside the thread (no `:has()` on the window's root). */
 .pn-inbox[data-ib-ghost-beside] .ib-main { position: relative; }
 .pn-inbox[data-ib-ghost-beside] .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+/* The thread is then against the window's left edge and clears the strip's buttons (inbox.css "Window controls"). */
+.pn-inbox[data-ib-ghost-beside] .ib-listcol + :where(.ib-pane, .ib-panehost, .ib-layout) { --ib-controls-left: inherit; }
 .ib-view.ib-ghostpane { display: flex; flex-direction: column; min-width: 0; background: var(--card); outline: none; }
 .ib-view.ib-ghostpane.ib-phone { padding-top: env(safe-area-inset-top); }
 .ib-ghost-back { flex: none; display: flex; align-items: center; height: 46px; padding: 0 10px; border-bottom: 1px solid var(--ib-hair); }
