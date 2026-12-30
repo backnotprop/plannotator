@@ -145,6 +145,14 @@ test("a card made for a linked computer's project starts in the Inbox it was mad
   expect(await on(FIRST)).toBe(false);
 });
 
+test("a move to an Inbox that computer has not heard of yet arrives with it", async () => {
+  const id = thread(b.store, "ses_b8", FIRST);
+  await waitFor("the thread on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
+  make(a.store, box(4), "New");
+  expect((await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: box(4), move: "move-new-1" })).json.moved).toEqual([{ id, from: FIRST }]);
+  expect(b.store.inboxes.inboxOf(id)).toBe(box(4));
+});
+
 test("a computer with one Inbox is in the first here: a move to another is refused, and nothing is held for it", async () => {
   const id = thread(b.store, "ses_b6", FIRST);
   b.store.inboxes.on = () => false;
@@ -155,7 +163,10 @@ test("a computer with one Inbox is in the first here: a move to another is refus
     return rows.length > 5 && rows.every((row) => row.inbox === FIRST);
   }, 15_000);
   const refused = await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: WORK, move: "move-old-1" });
-  expect(refused.json.code).toBe("machine_needs_update");
+  const undo = await press(a, `m/${onB}/threads/inbox`, { undo: "move-far-1", move: "move-old-2" });
+  const card = await press(a, `m/${onB}/cards`, { project: b.store.message(id)!.project_id, title: "Elsewhere", inbox: WORK });
+  expect([refused, undo, card].map((one) => one.json.code)).toEqual(Array(3).fill("machine_needs_update"));
+  expect((await get(a, `search?q=zebraword&machines=1&inbox=${WORK}`)).groups.threads).toEqual([]);
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
   expect((await get(a, `m/${onB}/outbox`)).entries ?? []).toEqual([]);
 });

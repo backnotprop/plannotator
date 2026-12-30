@@ -89,10 +89,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
       const own = inboxes.places.shared();
       const last = taken.get(machine);
       if (last && last.said === said && last.own === own) return;
-      if (inboxes.places.take(readInboxSet(said), () => deps.store.threadIds("all"))) {
-        inboxes.places.settleRedirected();
-        deps.tell();
-      }
+      if (inboxes.places.take(readInboxSet(said), () => deps.store.threadIds("all"))) deps.tell();
       taken.set(machine, { said: said as InboxSet, own: inboxes.places.shared() });
     },
 
