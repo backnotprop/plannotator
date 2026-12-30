@@ -262,7 +262,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [1, () => store.setPinned(pick(roots), chance(0.7))],
     [1, () => store.createInitiative({ name: pick(["Release", "Billing", "Search"]), by: { kind: "person" } })],
     [2, () => {
-      const live = store.initiatives().filter((i) => i.deleted_at === null);
+      const live = store.initiatives("all").filter((i) => i.deleted_at === null);
       if (live.length > 0) store.setThreadTag(pick(roots), pick(live).id, chance(0.7));
     }],
     [1, () => store.setSnooze(pick(roots), new Date(clock + 3 * 3600_000).toISOString())],

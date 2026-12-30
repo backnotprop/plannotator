@@ -107,7 +107,7 @@ function initiativeCardCounts(store: InboxStore): Map<string, number> {
  * (INBOX_CARD_INITIATIVE_RULE: "list shows them"). Empty when there are none.
  */
 export function cardInitiativesSummary(store: InboxStore): { line: string; initiatives: { id: string; name: string; cards: number }[] } {
-  const live = store.initiatives().filter((initiative) => initiative.deleted_at === null);
+  const live = store.shownTags();
   if (live.length === 0) return { line: "", initiatives: [] };
   const counts = initiativeCardCounts(store);
   const initiatives = live.map((initiative) => ({ id: initiative.id, name: initiative.name, cards: counts.get(initiative.id) ?? 0 }));
@@ -209,7 +209,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // An initiative crosses projects, so deleting one needs no project of the caller's.
   if (input.op === "initiative_delete") {
     if (!input.initiative?.trim()) throw new InboxError("validation_error", "initiative: the one to delete, by name or id (list shows them).", { field: "initiative" });
-    const named = store.initiativeToDelete(input.initiative);
+    const named = store.initiativeToDelete(input.initiative, input.agent_session?.trim() || null);
     if (!named) throw new InboxError("initiative_not_found", `No initiative ${input.initiative.trim()}.`, { field: "initiative" });
     const cards = initiativeCardCounts(store).get(named.id) ?? 0;
     const gone = store.deleteInitiative(named.id);
@@ -231,7 +231,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // A title that reads like a sentence gets a hint after the card line (approved 2026-10-27; never refused).
   const initiativeName = (id: string) => store.initiative(id)?.name ?? null;
   // Every initiative before this call, deleted ones too: one the answered card is in that is not among them, this call made.
-  const knownInitiatives = new Set(store.initiatives().map((initiative) => initiative.id));
+  const knownInitiatives = new Set(store.initiatives("all").map((initiative) => initiative.id));
   const answer = (verb: string, wire: InboxCardWire, extra: Record<string, unknown> = {}, titled: string | null = null, tagDecided = false) => {
     const hint = titled === null ? null : inboxCardTitleHint(titled);
     const inName = wire.initiative ? initiativeName(wire.initiative) : null;

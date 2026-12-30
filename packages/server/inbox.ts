@@ -3292,13 +3292,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Tags across machines (approval "inbox-thread-tags"): one tag per name over this Inbox and every linked machine that
     // takes tags, and a far row's tags read as those; a row of a machine that does not take them carries none here.
     // Each tag with its colour (inbox-tag-colours.ts), merged by name with the linked machines' as the tags are.
-    const ownTags = store
-      .initiatives()
-      .filter((tag) => tag.deleted_at === null)
-      .map((tag) => {
-        const look = store.tagLook(tag.id);
-        return look ? { ...tag, look } : tag;
-      });
+    const ownTags = store.shownTags().map((tag) => {
+      const look = store.tagLook(tag.id);
+      return look ? { ...tag, look } : tag;
+    });
     const farTagLists = merged ? machines.tagLists() : [];
     const machineTags = merged ? inboxMachineTags(machines.selfId, ownTags, farTagLists) : null;
     const tagsTaken = new Set(farTagLists.map((list) => list.machine));
@@ -3605,7 +3602,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       seen_seq: readInboxBoardSeen(store.dir),
       threads,
       ...(steps ? { steps } : {}),
-      initiatives: store.initiatives(),
+      initiatives: store.initiatives("all"),
       initiative_threads: initiativeThreads,
       // `board_columns` (additive): the person's columns and where they put cards (board-columns.ts); the window's only.
       board_columns: boardColumns.read(),
@@ -3624,7 +3621,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const project = projectFilterOf(url);
     const columns = cardColumnsOf(url);
     const far = await machines.cardLists();
-    const ownTags = store.initiatives().filter((tag) => tag.deleted_at === null);
+    const ownTags = store.shownTags();
     const merged = inboxMachineTags(self, ownTags, machines.tagLists());
     const cards: InboxCardWire[] = [...own.cards];
     const threads: Record<string, unknown> = { ...own.threads };
@@ -3821,7 +3818,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!page.threads.some((row) => row.machine)) return page;
     // A far row's tags read as the merged list's, as listModel's far rows do.
     const farTagLists = machines.tagLists();
-    const { idOn } = inboxMachineTags(machines.selfId, store.initiatives().filter((tag) => tag.deleted_at === null), farTagLists);
+    const { idOn } = inboxMachineTags(machines.selfId, store.shownTags(), farTagLists);
     const taken = new Set(farTagLists.map((list) => list.machine));
     return { ...page, threads: page.threads.map((row) => (row.machine ? farRowTags({ ...row, machine: row.machine }, taken, idOn) : row)) };
   };
@@ -12758,7 +12755,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ initiative: store.createInitiative({ name: body.name, by: commandAuthorOf(body) ?? { kind: "person" } }) });
+        return json({ initiative: store.createInitiative({ name: body.name, by: commandAuthorOf(body) ?? { kind: "person" }, inbox: body.inbox }) });
       }
       // One initiative: `op` rename (`name`), delete (its cards read as in none; no card is written) or restore (the window's Undo).
       const initiativeAt = /^\/api\/inbox\/initiatives\/([^/]+)$/.exec(path);
@@ -14274,6 +14271,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       timings: options.machineLinkTimings,
     });
     store.inboxes.self = machines.selfId;
+    store.inboxes.start();
     relay = createInboxRelay({
       dataDir,
       store,

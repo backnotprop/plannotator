@@ -2,7 +2,7 @@
  * Multiple Inboxes on disk, beside the event log in the Inbox's folder:
  *
  *   inboxes.json         the Inboxes themselves, the same set on every linked computer (inbox-set.ts merges it)
- *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from? } } }
+ *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from?, tags? } } }
  *   moved-tell.json      the agents still to be told that the person moved their thread
  *
  * The first two are kept in two copies (two-copies.ts). Nothing is written until the person makes a second Inbox or
@@ -43,6 +43,16 @@ interface Place {
   /** Its last move, and where it was before it. */
   move?: string;
   from?: InboxBoxId;
+  /** Where its tags were last settled, when that is another than `inbox` (deleted, or joined to one). */
+  tags?: InboxBoxId;
+}
+
+/** What changes with a thread's Inbox. Neither is called before there is a second one. */
+export interface InboxSettling {
+  /** The threads' tags `to` has for them: what they show in `from`. May be asked again. */
+  settleTags(threads: readonly string[], from: InboxBoxId, to: InboxBoxId): void;
+  /** Threads have left these Inboxes. */
+  left(inboxes: ReadonlySet<InboxBoxId>): void;
 }
 
 /** One item of a move. `after`: its last move as the window saw it (null: never moved), so a later one is never undone. */
@@ -67,9 +77,23 @@ function readPlaces(value: Record<string, unknown> | null): Map<string, Place> |
   const places = new Map<string, Place>();
   for (const [id, entry] of Object.entries(value.items)) {
     if (!plain(entry) || !isInboxBoxId(entry.inbox)) continue;
-    places.set(id, { inbox: entry.inbox, ...(typeof entry.move === "string" ? { move: entry.move } : {}), ...(isInboxBoxId(entry.from) ? { from: entry.from } : {}) });
+    places.set(id, { inbox: entry.inbox, ...(typeof entry.move === "string" ? { move: entry.move } : {}), ...(isInboxBoxId(entry.from) ? { from: entry.from } : {}), ...(isInboxBoxId(entry.tags) ? { tags: entry.tags } : {}) });
   }
   return places;
+}
+
+interface Going {
+  ids: string[];
+  from: InboxBoxId;
+  to: InboxBoxId;
+}
+
+function goes(going: Map<string, Going>, id: string, from: InboxBoxId, to: InboxBoxId): void {
+  if (from === to) return;
+  const key = `${from} ${to}`;
+  const one = going.get(key);
+  if (one) one.ids.push(id);
+  else going.set(key, { ids: [id], from, to });
 }
 
 export class InboxPlaces {
@@ -82,6 +106,7 @@ export class InboxPlaces {
   constructor(
     private readonly dir: string,
     private readonly self: () => string,
+    private readonly settling: InboxSettling | null = null,
   ) {
     this.setFile = new TwoCopies(join(dir, INBOXES_FILE), INBOXES_VERSION);
     this.placeFile = new TwoCopies(join(dir, THREAD_INBOXES_FILE), PLACES_VERSION);
@@ -180,11 +205,12 @@ export class InboxPlaces {
     this.savePlaces(new Map(this.places).set(item, { inbox }), false);
   }
 
-  /** One write for them all. The same move sent again changes nothing and is answered as it was. */
+  /** One write for them all, their tags settled before it. The same move sent again changes nothing and is answered as it was. */
   move(items: readonly InboxMoveItem[], move: string): InboxMoved {
     this.fresh(true);
     const next = new Map(this.places);
     const out: InboxMoved = { moved: [], skipped: [] };
+    const going = new Map<string, Going>();
     let changed = false;
     for (const { id, inbox, after } of items) {
       this.known(inbox);
@@ -193,13 +219,50 @@ export class InboxPlaces {
       if (now?.move === move) out.moved.push({ id, from: now.from ?? from });
       else if ((now?.move ?? null) !== after) out.skipped.push(id);
       else {
-        next.set(id, { inbox, move, from });
+        const to = inboxOf(this.set, inbox);
+        goes(going, id, this.tagsAt(now), to);
+        next.set(id, { inbox, move, from, ...(to === inbox ? {} : { tags: to }) });
         out.moved.push({ id, from });
         changed = true;
       }
     }
-    if (changed) this.savePlaces(next, true);
+    if (changed) this.settle(going, next);
     return out;
+  }
+
+  /**
+   * Threads whose Inbox was deleted, brought back or joined to another: their tags follow. Run after each such change, and
+   * at the start for one cut short. A thread in an Inbox no file names is left alone.
+   */
+  settleRedirected(): void {
+    this.fresh(true);
+    if (!this.places || !this.settling) return;
+    const next = new Map(this.places);
+    const going = new Map<string, Going>();
+    for (const [id, entry] of this.places) {
+      if (!inboxRecord(this.set, entry.inbox)) continue;
+      const to = inboxOf(this.set, entry.inbox);
+      const from = entry.tags ?? entry.inbox;
+      if (from === to) continue;
+      goes(going, id, from, to);
+      const { tags: _was, ...rest } = entry;
+      next.set(id, to === entry.inbox ? rest : { ...rest, tags: to });
+    }
+    if (going.size > 0) this.settle(going, next);
+  }
+
+  private tagsAt(entry: Place | undefined): InboxBoxId {
+    return entry && inboxRecord(this.set, entry.inbox) ? (entry.tags ?? entry.inbox) : INBOX_FIRST_ID;
+  }
+
+  private settle(going: ReadonlyMap<string, Going>, next: Map<string, Place>): void {
+    for (const { ids, from, to } of going.values()) this.settling?.settleTags(ids, from, to);
+    this.savePlaces(next, true);
+    try {
+      this.settling?.left(new Set([...going.values()].map((one) => one.from)));
+    } catch {
+      // A tag nobody uses stays.
+    }
   }
 
   /** Items deleted for good. */
@@ -284,6 +347,11 @@ export class InboxPlaces {
     }
     this.setFile.write(set, true);
     this.set = set;
+    try {
+      this.settleRedirected();
+    } catch {
+      // The Inboxes are as asked; the next start settles the tags.
+    }
   }
 
   /** `flush` for what only the person can say again: a new thread's place lost with the power is known to be. */

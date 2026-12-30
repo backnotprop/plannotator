@@ -343,8 +343,9 @@ import { usageCountsFrom, usageFirstAgentOf, usageMessageOf, usageQuestionOf, ty
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { deserializeInboxIndex, type InboxIndexFile, type InboxSavedIndex, INBOX_INDEX_VERSION, inboxIndexBytes, removeInboxIndex, inboxIndexClasses, inboxIndexCoverage, inboxIndexFiles, readInboxIndex, serializeInboxIndex, writeInboxIndex } from "./store-log/saved-index";
-import type { InboxScope } from "./inbox-set";
+import { INBOX_FIRST_ID, isInboxBoxId, type InboxBoxId, type InboxScope } from "./inbox-set";
 import { InboxPlacement } from "./placement";
+import { readInboxProjectTags } from "./project-tags";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 
@@ -2025,6 +2026,8 @@ export class InboxStore {
         const asked = message.reply_to && !isInboxNote(message) ? this.messages.get(message.reply_to) : undefined;
         return asked?.author.kind === "agent" && !asked.author.machine ? asked.author.session : null;
       },
+      settleTags: (threads, from, to) => this.settleTags(threads, from, to),
+      left: (inboxes) => this.dropMovedInTags(inboxes),
     });
     this.cache = new InboxThreadCache(
       {
@@ -14915,8 +14918,32 @@ export class InboxStore {
    * millisecond keep the order they were made in (the map's: the log's seq order on load), never their ids', whose
    * random part sorts them either way.
    */
-  initiatives(): InboxInitiative[] {
-    return [...this.initiativesById.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  initiatives(inbox: InboxScope): InboxInitiative[];
+  initiatives(inbox: InboxScope = "all"): InboxInitiative[] {
+    return this.madeIn(inbox).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+
+  private madeIn(inbox: InboxScope): InboxInitiative[] {
+    const all = [...this.initiativesById.values()];
+    return inbox === "all" ? all : all.filter((tag) => (tag.inbox ?? INBOX_FIRST_ID) === inbox);
+  }
+
+  /** Every live tag of the Inboxes there are, oldest first: a deleted Inbox's wait for its Undo. */
+  shownTags(): InboxInitiative[] {
+    return this.initiatives("all").filter((tag) => tag.deleted_at === null && (!tag.inbox || this.inboxes.places.stands(tag.inbox) === tag.inbox));
+  }
+
+  /** The live tag this one reads as: itself, or, its Inbox deleted or joined to another, the one of its name where its threads went. */
+  shownTag(id: string): string | null {
+    const tag = this.initiativesById.get(id);
+    if (!tag || tag.deleted_at !== null) return null;
+    const inbox = tag.inbox ? (this.inboxes.places.stands(tag.inbox) ?? INBOX_FIRST_ID) : INBOX_FIRST_ID;
+    return inbox === (tag.inbox ?? INBOX_FIRST_ID) ? id : (this.tagOfName(tag.name, inbox)?.id ?? null);
+  }
+
+  private tagOfName(name: string, inbox: InboxBoxId): InboxInitiative | undefined {
+    const key = inboxInitiativeNameKey(name);
+    return this.madeIn(inbox).find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
   }
 
   initiative(id: string): InboxInitiative | null {
@@ -14930,14 +14957,11 @@ export class InboxStore {
   }
 
   /** A name the person typed, one line; refused when a live initiative (not `self`) already has it, ignoring case. */
-  private initiativeName(value: unknown, self: string | null): string {
+  private initiativeName(value: unknown, self: string | null, inbox: InboxBoxId): string {
     const name = this.cardText(value, "name", INBOX_INITIATIVE_NAME_MAX);
     const key = inboxInitiativeNameKey(name);
-    for (const other of this.initiativesById.values()) {
-      if (other.id !== self && other.deleted_at === null && inboxInitiativeNameKey(other.name) === key) {
-        throw new InboxError("initiative_exists", `There is already a tag named ${other.name}.`, { field: "name", initiative_id: other.id });
-      }
-    }
+    const other = this.madeIn(inbox).find((tag) => tag.id !== self && tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
+    if (other) throw new InboxError("initiative_exists", `There is already a tag named ${other.name}.`, { field: "name", initiative_id: other.id });
     return name;
   }
 
@@ -14945,45 +14969,54 @@ export class InboxStore {
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "initiative", id: record.id, record });
   }
 
-  /** A new initiative, named `name`: the person's, or an agent's by command (`plannotator inbox initiatives create`), recorded as that agent's. */
-  createInitiative(input: { name: unknown; by: InboxAuthor }): InboxInitiative {
-    const name = this.initiativeName(input.name, null);
-    return this.appendNewInitiative(name, input.by);
+  /** A new initiative, named `name`: the person's, or an agent's by command (`plannotator inbox initiatives create`), recorded as that agent's. `inbox`: where (none: the first). */
+  createInitiative(input: { name: unknown; by: InboxAuthor; inbox?: unknown }): InboxInitiative {
+    const inbox = input.inbox === undefined ? INBOX_FIRST_ID : isInboxBoxId(input.inbox) ? this.inboxes.places.stands(input.inbox) : null;
+    if (!inbox) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
+    const name = this.initiativeName(input.name, null, inbox);
+    return this.appendNewInitiative(name, input.by, inbox);
   }
 
-  private appendNewInitiative(name: string, by: InboxAuthor): InboxInitiative {
+  /** `like`: the tag whose threads bring it here (`settleTags`); it has that one's colour. */
+  private appendNewInitiative(name: string, by: InboxAuthor, inbox: InboxBoxId, like?: string): InboxInitiative {
     const at = this.stamp();
-    const record: InboxInitiative = { id: inboxId("ini"), name, created_at: at, created_by: by, updated_at: at, deleted_at: null };
+    const record: InboxInitiative = { id: inboxId("ini"), name, created_at: at, created_by: by, updated_at: at, deleted_at: null, ...(inbox === INBOX_FIRST_ID ? {} : { inbox }), ...(like ? { moved_in: true } : {}) };
     this.appendInitiative(record, at);
-    this.giveTagColours();
+    const look = like ? this.tagLook(like) : undefined;
+    if (look) this.commitTagColours({ ...this.tagColourState, looks: new Map(this.tagColourState.looks).set(record.id, look) });
+    else this.giveTagColours();
     return record;
   }
 
   /**
-   * The live initiative a card tool's `initiative` means: its `ini_` id, or
+   * The live initiative of `inbox` a card tool's `initiative` means: its `ini_` id, or
    * its name, ignoring case, or else the first made with the same join key
    * (inboxInitiativeJoinKey). Null when none is, a stale id included.
    */
-  initiativeNamed(value: string): InboxInitiative | null {
-    return this.initiativeAnswering(value, inboxInitiativeJoinKey);
+  initiativeNamed(value: string, inbox: InboxBoxId = INBOX_FIRST_ID): InboxInitiative | null {
+    return this.initiativeAnswering(value, inboxInitiativeJoinKey, inbox);
   }
 
   /**
    * The live initiative `initiative_delete` means: its `ini_` id, or its name
    * ignoring case, spaces and a leading `#` only. Narrower than initiativeNamed:
-   * a card put in the wrong one can be moved, a deleted initiative cannot.
+   * a card put in the wrong one can be moved, a deleted initiative cannot. By name, one of the Inboxes `session` is in.
    */
-  initiativeToDelete(value: string): InboxInitiative | null {
-    return this.initiativeAnswering(value, (name) => inboxInitiativeNameKey(inboxInitiativeBareName(name)).normalize("NFC").replace(/\s+/gu, ""));
+  initiativeToDelete(value: string, session: string | null): InboxInitiative | null {
+    for (const inbox of this.inboxes.lookIn(session)) {
+      const found = this.initiativeAnswering(value, (name) => inboxInitiativeNameKey(inboxInitiativeBareName(name)).normalize("NFC").replace(/\s+/gu, ""), inbox);
+      if (found) return found;
+    }
+    return null;
   }
 
   /** A live one by `ini_` id, else by name ignoring case, else the first made with `name`'s `key` (an empty key matches nothing). */
-  private initiativeAnswering(value: string, key: (name: string) => string): InboxInitiative | null {
+  private initiativeAnswering(value: string, key: (name: string) => string, inbox: InboxBoxId): InboxInitiative | null {
     const text = value.trim();
     const byId = isInboxInitiativeId(text) ? this.initiativesById.get(text) : undefined;
     if (byId?.deleted_at === null) return byId;
     // In the order they were made, as a tag reads them (`initiatives()` breaks a same-millisecond tie by random id).
-    const live = [...this.initiativesById.values()].filter((i) => i.deleted_at === null);
+    const live = this.madeIn(inbox).filter((i) => i.deleted_at === null);
     const name = text.replace(/\s+/g, " ");
     const exact = live.find((i) => inboxInitiativeNameKey(i.name) === inboxInitiativeNameKey(name));
     if (exact) return exact;
@@ -15003,11 +15036,11 @@ export class InboxStore {
    * here (one line, the length) and made by `initiativeOfPick` only once the card
    * write can no longer be refused, so a refused card leaves no initiative behind.
    */
-  private initiativePick(value: unknown): { id: string | null } | { make: string } | null {
+  private initiativePick(value: unknown, inbox: InboxBoxId): { id: string | null } | { make: string } | null {
     if (typeof value !== "string") throw new InboxError("validation_error", "initiative: a name, or \"\" for none.", { field: "initiative" });
     const text = value.trim();
     if (text === "" || text === '""' || text === "''") return { id: null };
-    const named = this.initiativeNamed(text);
+    const named = this.initiativeNamed(text, inbox);
     if (named) return { id: named.id };
     if (isInboxInitiativeId(text)) return null;
     const name = inboxInitiativeBareName(text);
@@ -15015,8 +15048,8 @@ export class InboxStore {
     return { make: this.cardText(name, "initiative", INBOX_INITIATIVE_NAME_MAX) };
   }
 
-  private initiativeOfPick(pick: { id: string | null } | { make: string }, by: InboxAuthor): string | null {
-    return "make" in pick ? this.appendNewInitiative(pick.make, by).id : pick.id;
+  private initiativeOfPick(pick: { id: string | null } | { make: string }, by: InboxAuthor, inbox: InboxBoxId): string | null {
+    return "make" in pick ? this.appendNewInitiative(pick.make, by, inbox).id : pick.id;
   }
 
   /**
@@ -15025,11 +15058,12 @@ export class InboxStore {
    */
   renameInitiative(id: string, name: unknown): InboxInitiative {
     const current = this.liveInitiative(id);
-    const next = this.initiativeName(name, current.id);
+    const next = this.initiativeName(name, current.id, current.inbox ?? INBOX_FIRST_ID);
     if (next === current.name) return current;
     if (inboxInitiativeTagKey(next) !== inboxInitiativeTagKey(current.name)) this.markTypedMembers(current.id);
     const at = this.stamp();
-    const record: InboxInitiative = { ...current, name: next, updated_at: at };
+    const { moved_in: _kept, ...own } = current;
+    const record: InboxInitiative = { ...own, name: next, updated_at: at };
     this.appendInitiative(record, at);
     return record;
   }
@@ -15052,7 +15086,7 @@ export class InboxStore {
     const current = isInboxInitiativeId(id) ? this.initiativesById.get(id) : undefined;
     if (!current) throw new InboxError("initiative_not_found", `No initiative ${id}.`, { field: "initiative" });
     if (current.deleted_at === null) return current;
-    this.initiativeName(current.name, current.id);
+    this.initiativeName(current.name, current.id, current.inbox ?? INBOX_FIRST_ID);
     const at = this.stamp();
     const record: InboxInitiative = { ...current, updated_at: at, deleted_at: null };
     this.appendInitiative(record, at);
@@ -15131,13 +15165,13 @@ export class InboxStore {
    * Answers whether any was given.
    */
   private giveTagColours(tell = true): boolean {
-    const live = this.initiatives().filter((tag) => tag.deleted_at === null);
+    const live = this.initiatives("all").filter((tag) => tag.deleted_at === null);
     const looks = this.tagColourState.looks;
     const missing = live.filter((tag) => !looks.has(tag.id));
     if (missing.length === 0) return false;
     const next = new Map(looks);
     for (const tag of missing) {
-      const used = live.flatMap((t) => (next.has(t.id) ? [inboxTagLookColour(next.get(t.id))] : []));
+      const used = live.flatMap((t) => (t.inbox === tag.inbox && next.has(t.id) ? [inboxTagLookColour(next.get(t.id))] : []));
       next.set(tag.id, { colour: inboxNextTagColour(used), by: "auto", at: tag.created_at });
     }
     const state = { ...this.tagColourState, looks: next };
@@ -15229,9 +15263,9 @@ export class InboxStore {
     marks.set(mark.tag, mark);
   }
 
-  /** The live tags, oldest first, and the one each tag key names (the first live one with it, as a sent tag reads). */
-  private liveTags(): { live: InboxInitiative[]; byKey: Map<string, string> } {
-    const live = this.initiatives().filter((i) => i.deleted_at === null);
+  /** The live tags of `inbox`, oldest first, and the one each tag key names (the first live one with it, as a sent tag reads). */
+  private liveTags(inbox: InboxBoxId): { live: InboxInitiative[]; byKey: Map<string, string> } {
+    const live = this.initiatives(inbox).filter((i) => i.deleted_at === null);
     const byKey = new Map<string, string>();
     for (const tag of live) {
       const key = inboxInitiativeTagKey(tag.name);
@@ -15267,20 +15301,23 @@ export class InboxStore {
       .map((tag) => tag.id);
   }
 
-  /** The live tags a thread is in, oldest tag first. */
+  /** The live tags of its Inbox a thread is in, oldest tag first. */
   threadTags(threadId: string): string[] {
     if (!this.isThreadRoot(threadId)) return [];
     if (!this.threadTagMarks.has(threadId) && !this.personTagMessages.get(threadId)?.size) return [];
-    return this.threadTagsWith(threadId, this.liveTags());
+    return this.threadTagsWith(threadId, this.liveTags(this.inboxes.inboxOf(threadId)));
   }
 
   /** Every thread in at least one live tag, with its tags (oldest tag first): the list model's rows carry them. */
   allThreadTags(): Map<string, string[]> {
     const out = new Map<string, string[]>();
-    const tags = this.liveTags();
-    if (tags.live.length === 0) return out;
+    if (this.initiativesById.size === 0) return out;
+    const byInbox = new Map<InboxBoxId, ReturnType<InboxStore["liveTags"]>>();
     for (const threadId of new Set([...this.threadTagMarks.keys(), ...this.personTagMessages.keys()])) {
       if (!this.isThreadRoot(threadId)) continue;
+      const inbox = this.inboxes.inboxOf(threadId);
+      let tags = byInbox.get(inbox);
+      if (!tags) byInbox.set(inbox, (tags = this.liveTags(inbox)));
       const ids = this.threadTagsWith(threadId, tags);
       if (ids.length > 0) out.set(threadId, ids);
     }
@@ -15314,6 +15351,7 @@ export class InboxStore {
   setThreadTag(threadId: string, tagId: unknown, on: boolean): string[] {
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const tag = this.liveInitiative(tagId);
+    if ((tag.inbox ?? INBOX_FIRST_ID) !== this.inboxes.inboxOf(threadId)) throw new InboxError("initiative_not_found", `No initiative ${tag.id} in this thread's Inbox.`, { field: "initiative" });
     if (this.threadTags(threadId).includes(tag.id) === on) return this.threadTags(threadId);
     this.commitThreadTagMarks([{ thread_id: threadId, tag: tag.id, on, seq: this.seq, at: this.stamp() }]);
     return this.threadTags(threadId);
@@ -15336,23 +15374,62 @@ export class InboxStore {
   setThreadTagNamed(threadId: string, name: unknown, on: boolean): string[] {
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const text = this.cardText(name, "name", INBOX_INITIATIVE_NAME_MAX);
-    const key = inboxInitiativeNameKey(text);
-    const found = [...this.initiativesById.values()].find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
+    const inbox = this.inboxes.inboxOf(threadId);
+    const found = this.tagOfName(text, inbox);
     if (found) return this.setThreadTag(threadId, found.id, on);
     if (!on) return this.threadTags(threadId);
-    return this.setThreadTag(threadId, this.appendNewInitiative(text, { kind: "person" }).id, true);
+    return this.setThreadTag(threadId, this.appendNewInitiative(text, { kind: "person" }, inbox).id, true);
   }
 
   /** Before a rename that changes a tag's key: each thread in it only through a typed `#Name` gets an `on` mark. */
   private markTypedMembers(tagId: string): void {
-    const tags = this.liveTags();
+    const inbox = this.initiativesById.get(tagId)!.inbox ?? INBOX_FIRST_ID;
+    const tags = this.liveTags(inbox);
     const at = this.stamp();
     const marks: InboxThreadTagMark[] = [];
     for (const threadId of this.personTagMessages.keys()) {
-      if (!this.isThreadRoot(threadId) || this.threadTagMarks.get(threadId)?.get(tagId)?.on === true) continue;
+      if (!this.isThreadRoot(threadId) || !this.inboxes.holds(inbox, threadId) || this.threadTagMarks.get(threadId)?.get(tagId)?.on === true) continue;
       if (this.threadTagsWith(threadId, tags).includes(tagId)) marks.push({ thread_id: threadId, tag: tagId, on: true, seq: this.seq, at });
     }
     this.commitThreadTagMarks(marks);
+  }
+
+  /**
+   * The threads leave one Inbox for another: each is there in the tags it showed here, by name, and in no other (one typed
+   * long ago and taken off never comes back). Tags missing there are made. The same again changes nothing.
+   */
+  private settleTags(threads: readonly string[], from: InboxBoxId, to: InboxBoxId): void {
+    const here = this.liveTags(from);
+    let there = this.liveTags(to);
+    const at = this.stamp();
+    const marks: InboxThreadTagMark[] = [];
+    for (const threadId of threads) {
+      if (!this.isThreadRoot(threadId) || (!this.threadTagMarks.has(threadId) && !this.personTagMessages.get(threadId)?.size)) continue;
+      const shown = new Set(this.threadTagsWith(threadId, here));
+      const names = new Set<string>();
+      for (const tag of here.live) {
+        if (!shown.has(tag.id)) continue;
+        names.add(inboxInitiativeNameKey(tag.name));
+        if (this.tagOfName(tag.name, to)) continue;
+        this.appendNewInitiative(tag.name, tag.created_by, to, tag.id);
+        there = this.liveTags(to);
+      }
+      const has = new Set(this.threadTagsWith(threadId, there));
+      for (const tag of there.live) {
+        const on = names.has(inboxInitiativeNameKey(tag.name));
+        if (has.has(tag.id) !== on) marks.push({ thread_id: threadId, tag: tag.id, on, seq: this.seq, at });
+      }
+    }
+    this.commitThreadTagMarks(marks);
+  }
+
+  /** Threads left these Inboxes: a tag only they brought (`moved_in`), and nothing else uses, goes with them. */
+  private dropMovedInTags(inboxes: ReadonlySet<InboxBoxId>): void {
+    const brought = this.shownTags().filter((tag) => tag.moved_in && inboxes.has(tag.inbox ?? INBOX_FIRST_ID));
+    if (brought.length === 0) return;
+    const used = new Set([...this.allThreadTags().values(), ...readInboxProjectTags(this.dir).values()].flat());
+    for (const card of this.cards.values()) if (card.initiative) used.add(card.initiative);
+    for (const tag of brought) if (!used.has(tag.id)) this.deleteInitiative(tag.id);
   }
 
   /** The person put a card in an initiative, or took it out of one (null): one card line, a history entry. */
@@ -15376,9 +15453,8 @@ export class InboxStore {
     if (by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.");
     this.cardToWrite(id);
     const text = this.cardText(name, "name", INBOX_INITIATIVE_NAME_MAX);
-    const key = inboxInitiativeNameKey(text);
-    const found = [...this.initiativesById.values()].find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
-    return this.setCardInitiative(id, (found ?? this.appendNewInitiative(text, by)).id, by);
+    const found = this.tagOfName(text, INBOX_FIRST_ID);
+    return this.setCardInitiative(id, (found ?? this.appendNewInitiative(text, by, INBOX_FIRST_ID)).id, by);
   }
 
   /**
@@ -15603,7 +15679,7 @@ export class InboxStore {
     }
     if (id !== null && this.cards.has(id)) throw new InboxError("card_exists", `Card ${id} is another card.`);
     // Checked here, after a replay answered (a retry makes no initiative), and made only just before the card is written.
-    const pick = givenName ? this.initiativePick(input.initiative_name) : null;
+    const pick = givenName ? this.initiativePick(input.initiative_name, INBOX_FIRST_ID) : null;
     // An agent's card is work it took on (Todo), the person's an idea (Backlog).
     const column = input.column === undefined || input.column === null ? (byAgent ? "todo" : "backlog") : this.cardColumn(input.column);
     if (column === "dropped") throw new InboxError("validation_error", "column: a new card starts in a live column (or done), never dropped.", { field: "column" });
@@ -15619,8 +15695,8 @@ export class InboxStore {
     const notes = this.cardNotes(input.notes);
     // Made for a thread the person tagged (`#Shape`, approval "board-hashtags"): it starts in that initiative,
     // over an agent's name (none is made for it) or "". Only the person's own pick on New card holds.
-    const tagged = initiativeById === null ? this.threadTaggedInitiative(threads) : null;
-    const initiative = tagged ? null : pick ? this.initiativeOfPick(pick, input.by) : initiativeById;
+    const tagged = initiativeById === null ? this.threadTaggedInitiative(threads, INBOX_FIRST_ID) : null;
+    const initiative = tagged ? null : pick ? this.initiativeOfPick(pick, input.by, INBOX_FIRST_ID) : initiativeById;
     const at = this.stamp();
     const card: InboxCard = {
       id: id ?? inboxId("crd"),
@@ -15756,8 +15832,8 @@ export class InboxStore {
     this.checkLinkCounts(threads.length, refs.length);
     const notes = input.notes === undefined ? card.notes : this.cardNotes(input.notes);
     // Made (when new) only now, with nothing left to refuse the card's write.
-    const pick = given(input.initiative_name) ? this.initiativePick(input.initiative_name) : null;
-    const picked = pick ? { initiative: this.initiativeOfPick(pick, input.by) } : {};
+    const pick = given(input.initiative_name) ? this.initiativePick(input.initiative_name, INBOX_FIRST_ID) : null;
+    const picked = pick ? { initiative: this.initiativeOfPick(pick, input.by, INBOX_FIRST_ID) } : {};
     const at = this.stamp();
     // Leaving a live column (or Done) for Dropped remembers it, so restoring goes back there.
     const asideFrom =
@@ -15792,7 +15868,7 @@ export class InboxStore {
     this.appendCard(next, at);
     // A thread the person tagged, linked now to a card in none: the card goes in that initiative.
     const added = threads.filter((thread) => !card.threads.includes(thread));
-    const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added) : null;
+    const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added, INBOX_FIRST_ID) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
     return this.cards.get(id) ?? next;
   }
@@ -15868,16 +15944,18 @@ export class InboxStore {
       if (initiative.deleted_at !== null) continue;
       const entry = this.tagThreads.get(inboxInitiativeTagKey(initiative.name));
       if (!entry || entry.latest.size === 0) continue;
+      const inbox = initiative.inbox ?? INBOX_FIRST_ID;
       const linked = options.linked?.(initiative.id);
       let total = entry.latest.size;
-      if (linked) for (const id of linked) if (entry.latest.has(id)) total--;
+      if (this.inboxes.places.active()) total = [...entry.latest.keys()].filter((id) => this.inboxes.holds(inbox, id)).length;
+      if (linked) for (const id of linked) if (entry.latest.has(id) && this.inboxes.holds(inbox, id)) total--;
       const threads: string[] = [];
       const seen = new Set<string>();
       for (let i = entry.order.length - 1; i >= 0 && threads.length < limit; i--) {
         const id = entry.order[i]!;
         if (seen.has(id)) continue;
         seen.add(id);
-        if (linked?.has(id)) continue;
+        if (linked?.has(id) || !this.inboxes.holds(inbox, id)) continue;
         // A delete reloads the store, so every indexed thread exists; checked anyway, cheaply.
         if (this.isThreadRoot(id)) threads.push(id);
       }
@@ -15893,7 +15971,7 @@ export class InboxStore {
    * each). A cancelled card stays as it is.
    */
   private tagThreadCards(threadId: string, words: string): void {
-    const tagged = inboxTaggedInitiative(words, [...this.initiativesById.values()]);
+    const tagged = inboxTaggedInitiative(words, this.madeIn(this.inboxes.inboxOf(threadId)));
     if (!tagged) return;
     for (const card of [...this.cards.values()]) {
       if (card.moved_to || card.column === "dropped" || !card.threads.includes(threadId)) continue;
@@ -15902,9 +15980,9 @@ export class InboxStore {
     }
   }
 
-  /** The initiative the person's latest tag in any of `threads` names (newest message first), or null. */
-  private threadTaggedInitiative(threads: readonly string[]): string | null {
-    const live = [...this.initiativesById.values()];
+  /** The initiative of `inbox` the person's latest tag in any of `threads` names (newest message first), or null. */
+  private threadTaggedInitiative(threads: readonly string[], inbox: InboxBoxId): string | null {
+    const live = this.madeIn(inbox);
     if (!live.some((i) => i.deleted_at === null)) return null;
     let best: { seq: number; id: string } | null = null;
     for (const thread of threads) {
@@ -16131,8 +16209,8 @@ export class InboxStore {
     const route = input.route as { key?: unknown; to?: unknown } | null | undefined;
     const to = readInboxCardRouteTo(route?.to);
     if (!to || typeof route?.key !== "string" || !/^[0-9a-f-]{36}$/.test(route.key)) throw new InboxError("validation_error", "route: who the card goes to, with its key.", { field: "route" });
-    const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name);
-    const initiative = pick ? this.initiativeOfPick(pick, person) : null;
+    const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name, INBOX_FIRST_ID);
+    const initiative = pick ? this.initiativeOfPick(pick, person, INBOX_FIRST_ID) : null;
     const at = this.stamp();
     const { history, ...origin } = from;
     const card: InboxCard = {

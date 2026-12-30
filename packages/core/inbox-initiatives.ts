@@ -28,12 +28,16 @@ import { codeFenceCloseIndex } from "./markdown-structure";
 export interface InboxInitiative {
   /** `ini_` + ULID. */
   id: string;
-  /** One line, at most INBOX_INITIATIVE_NAME_MAX characters, unique (ignoring case) among the live ones. */
+  /** One line, at most INBOX_INITIATIVE_NAME_MAX characters, unique (ignoring case) among the live ones of its Inbox. */
   name: string;
   created_at: string;
   created_by: InboxAuthor;
   /** The last rename (or the creation). */
   updated_at: string;
+  /** The Inbox it was made in, for good; none: the first. */
+  inbox?: `box_${string}`;
+  /** Made because a thread with a tag of this name moved in: it goes with the last thread that leaves it. */
+  moved_in?: true;
   /** Set when it was deleted (the person, or an agent): cards that named it read as none; the record stays for their history and an Undo. */
   deleted_at: string | null;
 }
@@ -75,7 +79,7 @@ export function inboxInitiativeNameKey(name: string): string {
 export type InboxMachineTag = InboxInitiative & { machines: Record<string, string>; look?: InboxTagLook };
 
 /**
- * The live tags of this Inbox (`self`) and of each linked machine that takes tags, merged by name, oldest first,
+ * The live tags of this Inbox (`self`) and of each linked machine that takes tags, merged by Inbox and name, oldest first,
  * and the merged id each machine's own tag id reads as (`idOn`; null for one that is not live there).
  */
 export function inboxMachineTags(
@@ -87,8 +91,9 @@ export function inboxMachineTags(
   const ids = new Map<string, string>();
   const looks = new Map<string, { machine: string; created_at: string; look: InboxTagLook | undefined }[]>();
   const add = (machine: string, tag: InboxInitiative & { look?: InboxTagLook }) => {
-    const key = inboxInitiativeNameKey(tag.name);
-    if (tag.deleted_at !== null || !key) return;
+    const name = inboxInitiativeNameKey(tag.name);
+    if (tag.deleted_at !== null || !name) return;
+    const key = `${tag.inbox ?? ""}\0${name}`;
     let entry = byKey.get(key);
     if (!entry) {
       entry = { ...tag, machines: {} };

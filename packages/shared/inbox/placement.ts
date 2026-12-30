@@ -7,10 +7,10 @@ import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permiss
 import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
 import { AgentInboxes } from "./agent-inboxes";
 import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "./inbox-set";
-import { InboxPlaces } from "./inboxes";
+import { InboxPlaces, type InboxSettling } from "./inboxes";
 
 /** What placing reads of the store. */
-export interface PlacementStore {
+export interface PlacementStore extends InboxSettling {
   /** The threads a session wrote in or the person wrote to it in, in the order they began. */
   threadsOfSession(session: string): Iterable<string>;
   /** The open threads of a project and those combined with it. */
@@ -49,12 +49,21 @@ export class InboxPlacement {
     dir: string,
     private readonly store: PlacementStore,
   ) {
-    this.places = new InboxPlaces(dir, () => this.self);
+    this.places = new InboxPlaces(dir, () => this.self, store);
     this.agents = new AgentInboxes(dir, {
       stands: (inbox) => this.places.stands(inbox),
       ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.inboxOf(thread)),
       continues: (session) => store.continues(session),
     });
+  }
+
+  /** Once the store is open: a change of the Inboxes cut short is finished. */
+  start(): void {
+    try {
+      this.places.settleRedirected();
+    } catch {
+      // Tried again at the next start.
+    }
   }
 
   inboxOf(threadId: string): InboxBoxId {
@@ -67,6 +76,12 @@ export class InboxPlacement {
    */
   holds(scope: InboxScope | undefined, threadId: string): boolean {
     return scope === undefined || scope === "all" || this.inboxOf(threadId) === scope;
+  }
+
+  /** Where a name an agent says is looked for: its Inboxes, the one its new threads go to first. */
+  lookIn(session: string | null): readonly InboxBoxId[] {
+    const first = (session && this.agents.startsIn(session)) || INBOX_FIRST_ID;
+    return [first, ...(session ? this.agents.of(session) : []).filter((one) => one !== first)];
   }
 
   /**

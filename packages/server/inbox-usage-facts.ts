@@ -34,7 +34,7 @@ export const USAGE_FACTS_BUDGET_MS = 250;
 /** The part of InboxStore read here (all in memory). */
 export interface UsageFactsStore {
   usageDayInput(): UsageDayInput;
-  initiatives(): readonly { deleted_at?: string | null }[];
+  initiatives(inbox: "all"): readonly { deleted_at?: string | null }[];
   threadTagMarkList(): readonly { thread_id: string; at: string }[];
   scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
   artifactPins(): readonly unknown[];
@@ -172,7 +172,7 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
     inc(`inbox.started.in_${place}`);
   }
 
-  out["inbox.tags.defined"] = deps.store.initiatives().filter((t) => !t.deleted_at).length;
+  out["inbox.tags.defined"] = deps.store.initiatives("all").filter((t) => !t.deleted_at).length;
   const marked = new Set<string>();
   for (const mark of deps.store.threadTagMarkList()) {
     tick();

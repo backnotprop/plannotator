@@ -11904,6 +11904,13 @@
               "updated_at": {
                 "type": "string"
               },
+              "inbox": {
+                "type": "string"
+              },
+              "moved_in": {
+                "type": "boolean",
+                "const": true
+              },
               "deleted_at": {
                 "anyOf": [
                   {

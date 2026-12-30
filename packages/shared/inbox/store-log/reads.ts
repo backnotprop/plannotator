@@ -230,7 +230,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     "board",
     {
       cards: cards.map((c) => ({ wire: store.cardWire(c), history: store.cardHistory(c.id) })),
-      initiatives: store.initiatives(),
+      initiatives: store.initiatives("all"),
       initiativeThreads: store.initiativeThreads(),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
