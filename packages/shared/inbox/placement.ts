@@ -6,8 +6,9 @@
 import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permission";
 import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
 import { AgentInboxes } from "./agent-inboxes";
-import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "./inbox-set";
+import { INBOX_FIRST_ID, inboxRecord, isInboxBoxId, type InboxBoxId, type InboxScope } from "./inbox-set";
 import { InboxPlaces, type InboxSettling } from "./inboxes";
+import { InboxError } from "./schema";
 
 /** What placing reads of the store. */
 export interface PlacementStore extends InboxSettling {
@@ -57,6 +58,10 @@ export class InboxPlacement {
     });
   }
 
+  means(inbox: InboxBoxId): InboxBoxId {
+    return this.places.stands(inbox) ?? INBOX_FIRST_ID;
+  }
+
   /** Once the store is open: a change of the Inboxes cut short is finished. */
   start(): void {
     try {
@@ -92,13 +97,38 @@ export class InboxPlacement {
     if (!this.places.active()) return;
     try {
       const before = was();
-      if (!before && message.id === message.thread_id && !message.ghost_of) this.places.place(message.id, this.placeNewThread(message));
+      if (!before && message.id === message.thread_id && !message.ghost_of && !this.places.has(message.id)) this.places.place(message.id, this.placeNewThread(message));
       const there = new Set(before ? agentsIn(before, this.store) : []);
       const inbox = this.inboxOf(message.thread_id);
       const byPerson = message.author.kind === "person" && !message.coordinator_note && !isInboxNote(message);
       for (const session of new Set(agentsIn(message, this.store))) if (!there.has(session)) this.agents.join(session, inbox, byPerson);
     } catch {
       // See above.
+    }
+  }
+
+  /**
+   * The Inbox a request names for what it makes (`inbox`); null when it names none. One deleted since is kept by its id:
+   * what is made reads as in the first, and goes with the Inbox's Undo.
+   */
+  asked(value: unknown): InboxBoxId | null {
+    if (value === undefined || value === null) return null;
+    if (!isInboxBoxId(value) || !inboxRecord(this.places.shared(), value)) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
+    return value;
+  }
+
+  /** The Inbox a page shows (`?inbox=`): one deleted since is the first, and none named is every one. */
+  shown(value: string | null): InboxScope {
+    const inbox = this.asked(value);
+    return inbox === null ? "all" : this.means(inbox);
+  }
+
+  /** Where a new card or routine, or a thread whose Send names its Inbox, starts: before it is written. As with a thread's own place, a failure never holds it back. */
+  startIn(item: string, inbox: InboxBoxId): void {
+    try {
+      this.places.place(item, inbox);
+    } catch {
+      // It is in the first.
     }
   }
 
@@ -112,10 +142,12 @@ export class InboxPlacement {
   }
 
   /**
-   * THE rule for where a new thread starts: with the agent that writes it, that starts another agent in it, or that the
+   * THE rule for where a new thread starts, when its Send names no Inbox: a routine's or super thread's in its own; else with the agent that writes it, that starts another agent in it, or that the
    * person writes it to; for an agent nobody here has met, the Inbox that has most of the project's open threads.
    */
   placeNewThread(root: InboxMessage): InboxBoxId {
+    const routine = root.scheduled_run?.scheduled_id ?? root.super_event?.super_id;
+    if (routine) return this.inboxOf(routine);
     const starter = root.coordinator_note?.agent ? root.coordinator_note.coordinator : null;
     const session = conversation(root.author.kind === "agent" ? root.author.session : (starter ?? root.to?.session));
     return (session ? this.agents.startsIn(session) : null) ?? this.mostOf(root.project_id);

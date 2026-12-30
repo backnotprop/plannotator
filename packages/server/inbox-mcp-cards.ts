@@ -92,7 +92,7 @@ export function cardLineText(card: InboxCardWire, initiativeName: (id: string) =
 /** Each initiative's cards as the person sees them on the Board: a cancelled one left out. */
 function initiativeCardCounts(store: InboxStore): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const card of store.listCards()) {
+  for (const card of store.listCards({ inbox: "all" })) {
     if (card.column === "dropped") continue;
     const id = store.cardWire(card).initiative;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -320,7 +320,7 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
+  const cards = store.listCards({ inbox: "all", projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")

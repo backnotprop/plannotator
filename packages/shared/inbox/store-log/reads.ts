@@ -154,7 +154,7 @@ function* readEach(ids: readonly string[], read: (id: string) => unknown): Gener
 function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
   const threads = store.threadIds("all");
   const projects = store.allProjects();
-  const cards = store.listCards();
+  const cards = store.listCards({ inbox: "all" });
   yield ["cursor", store.cursor()];
   yield ["changes", new Each(() => store.eachChangeSince(0))];
   yield ["projects", { all: projects, listed: store.listProjects(), groups: projects.map((p) => [p.id, store.canonicalProjectId(p.id), store.projectGroup(p.id)]) }];
@@ -231,7 +231,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     {
       cards: cards.map((c) => ({ wire: store.cardWire(c), history: store.cardHistory(c.id) })),
       initiatives: store.initiatives("all"),
-      initiativeThreads: store.initiativeThreads(),
+      initiativeThreads: store.initiativeThreads({ inbox: "all" }),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
     },

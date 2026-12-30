@@ -417,6 +417,7 @@ export function createInboxCompose(options: {
         ...(routedBy ? { routed_by: routedBy } : {}),
         sent_from: sentFrom,
         ...(typed && !noGoal ? { typed: true as const } : {}),
+        inbox: body.inbox,
       });
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);

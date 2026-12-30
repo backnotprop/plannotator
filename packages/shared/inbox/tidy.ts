@@ -145,7 +145,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
 
   // The cards in view, and on the Board the sessions and threads Tidy looks at.
   const projectIds = projectId ? new Set([projectId]) : null;
-  const cards = options.boardOn ? store.listCards({ projectIds }) : [];
+  const cards = options.boardOn ? store.listCards({ inbox: NOT_YET_SCOPED, projectIds }) : [];
   const boardSessions = new Set<string>();
   const boardThreads = new Set<string>();
   if (options.surface === "board") {
@@ -504,7 +504,7 @@ export function inboxTidyRun(
     const at = note.delivery?.at ?? null;
     const threads = [...(wrote.get(session) ?? [])].filter((id) => listed.get(session)?.has(id)).length;
     const wroteAny = (wrote.get(session)?.size ?? 0) > 0;
-    const cardWrite = at !== null && store.listCards({ agentSession: session }).some((c) => c.heard_by.kind === "agent" && c.heard_by.session === session && c.heard_at > at);
+    const cardWrite = at !== null && store.listCards({ inbox: "all", agentSession: session }).some((c) => c.heard_by.kind === "agent" && c.heard_by.session === session && c.heard_at > at);
     const idle = options.idleSince(session);
     const reach = options.reachOf(session);
     const state: InboxTidyRunAgent["state"] =

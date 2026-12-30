@@ -5,6 +5,7 @@
  *
  * Nothing here runs, writes or sets a timer while the capability switch is off (`on()`).
  */
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import type { InboxMessage, InboxProject, InboxRun } from "@plannotator/core/inbox-types";
 import { inboxId, INBOX_HOST_NAMES, isAgentAuthor, isInboxAcpTableAgent, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type {
@@ -61,6 +62,8 @@ export interface InboxScheduledInput {
   effort?: unknown;
   attachments?: unknown;
   enabled?: unknown;
+  /** The Inbox it is made in. */
+  inbox?: unknown;
 }
 
 const RUNNING: ReadonlySet<InboxRun["state"]> = new Set(["starting", "working", "waiting_answer", "waiting_terminal", "cloning"]);
@@ -477,7 +480,7 @@ export function createInboxScheduled(deps: {
   let handedBack = false;
   const handBack = () => {
     handedBack = true;
-    for (const record of store.scheduledThreads()) {
+    for (const record of store.scheduledThreads("all")) {
       if (isEventSuper(record)) continue;
       if (!inboxScheduledBackToPerson(record, () => store.scheduledChangeLines(record.id))) continue;
       // The window says so (its notice and the row's mark). What it was before is not known: the whole routine is shown.
@@ -509,7 +512,7 @@ export function createInboxScheduled(deps: {
     lastCheck = at;
     checking = true;
     try {
-      for (const { id } of store.scheduledThreads()) {
+      for (const { id } of store.scheduledThreads("all")) {
         if (!deps.on() || !deps.launchOn()) break;
         const record = store.scheduledThread(id);
         if (!record || isEventSuper(record) || !record.enabled || record.done_at || !record.approved_at || !record.schedule) continue;
@@ -538,16 +541,16 @@ export function createInboxScheduled(deps: {
   function fromNow(): void {
     lastCheck = null;
     const at = iso();
-    for (const record of store.scheduledThreads()) if (!isEventSuper(record) && record.enabled) save(record, { handled_through: at });
+    for (const record of store.scheduledThreads("all")) if (!isEventSuper(record) && record.enabled) save(record, { handled_through: at });
   }
 
   return {
     rowOf,
     /** The thread an agent's change line went to. */
     threadOfLine: (id: string): string => store.message(id)?.thread_id ?? id,
-    list: (): InboxScheduledRow[] =>
+    list: (inbox: InboxScope): InboxScheduledRow[] =>
       store
-        .scheduledThreads()
+        .scheduledThreads(inbox)
         .filter((record) => !isEventSuper(record))
         .map(rowOf)
         .sort((a, b) => {
@@ -556,7 +559,7 @@ export function createInboxScheduled(deps: {
         }),
     /** The window's routine made with this create key, if it is still there. */
     withCreateKey: (key: string): InboxScheduledThread | null =>
-      store.scheduledThreads().find((record) => !isEventSuper(record) && record.create_key === key) ?? null,
+      store.scheduledThreads("all").find((record) => !isEventSuper(record) && record.create_key === key) ?? null,
     get: (id: string) => {
       const record = found(id);
       return { scheduled: rowOf(record), runs: dividersOf(record).slice(-20).reverse().map(summaryOf) };
@@ -571,6 +574,7 @@ export function createInboxScheduled(deps: {
     async create(input: InboxScheduledInput, by: InboxScheduledBy, createKey?: string, asked = false, checked?: () => void): Promise<{ record: InboxScheduledThread; told: string | null }> {
       const fields = await fieldsOf(input, true);
       const schedule = scheduleOf(input.schedule);
+      const inbox = store.inboxes.asked(input.inbox);
       checked?.();
       // A cloud agent's, even one the person asked for, is off until the person turns it on.
       const on = (by.kind === "person" && input.enabled === true) || (by.kind === "agent" && asked && !by.cloud);
@@ -598,7 +602,7 @@ export function createInboxScheduled(deps: {
         updated_at: at,
       };
       // The person's own, made on: what they approved.
-      const record = store.putScheduledThread(on && by.kind === "person" ? { ...made, approved_sha256: inboxScheduledContentSha(made) } : made);
+      const record = store.putScheduledThread(on && by.kind === "person" ? { ...made, approved_sha256: inboxScheduledContentSha(made) } : made, inbox);
       const told = await tell(by, record, on ? `Made the routine ${linkOf(record)}. It is on, as you asked with /create-routine.` : `Made the routine ${linkOf(record)}. It is off until you turn it on.`, { op: "create" });
       return { record: found(record.id), told };
     },

@@ -13147,6 +13147,8 @@ export class InboxStore {
     decision_ask?: unknown;
     /** Sent from Settings → Rows' ask box: the root carries `rows_ask`, and what the agent receives for it carries the Rows instructions. */
     rows_ask?: unknown;
+    /** The Inbox the window shows as it is sent (`placeNewThread` picks one when none is named). */
+    inbox?: unknown;
     /** "": a coordinator started with no goal (server inbox-compose.ts): the body is the Inbox's, for its agent only. Never from a request's body. */
     own_words?: "";
     /**
@@ -13193,8 +13195,10 @@ export class InboxStore {
     if (!body && !(input.attachments && input.attachments.length > 0)) throw new InboxError("validation_error", "body: write a message.", { field: "body" });
     if (!this.projectsById.has(input.project_id)) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
     threadName = this.freeThreadName(input.project_id, threadName, auto, input.thread_name_numbered === true);
+    const inbox = this.inboxes.asked(input.inbox);
     const at = this.stamp();
     const id = inboxId("msg");
+    if (inbox) this.inboxes.startIn(id, inbox);
     const message: InboxMessage = {
       id,
       project_id: input.project_id,
@@ -13706,9 +13710,15 @@ export class InboxStore {
     return { run: (lines?.run && this.messages.get(lines.run)) || null, due: lines?.due ?? null };
   }
 
-  /** The routines not deleted, oldest first. */
-  scheduledThreads(): InboxScheduledThread[] {
-    return [...this.scheduledById.values()].filter((record) => !record.deleted_at).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  /** The routines and super threads of `inbox` not deleted, oldest first. */
+  scheduledThreads(inbox: InboxScope): InboxScheduledThread[];
+  scheduledThreads(inbox: InboxScope = "all"): InboxScheduledThread[] {
+    return [...this.scheduledById.values()].filter((record) => !record.deleted_at && (inbox === "all" || this.scheduledInbox(record) === inbox)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+
+  /** A routine is where its one thread is; with none yet, and a super thread (it has many), where it was made or moved to. */
+  scheduledInbox(record: InboxScheduledThread): InboxBoxId {
+    return this.inboxes.inboxOf(!record.triggers?.length && record.thread_id && this.isThreadRoot(record.thread_id) ? record.thread_id : record.id);
   }
 
   scheduledThread(id: string): InboxScheduledThread | null {
@@ -13732,8 +13742,9 @@ export class InboxStore {
     return this.inLogOrder(this.messageIndexes.scheduledChanges.get(id) ?? []);
   }
 
-  /** One snapshot of a routine (its own file in the inbox folder, on the one seq). */
-  putScheduledThread(record: InboxScheduledThread): InboxScheduledThread {
+  /** One snapshot of a routine (its own file in the inbox folder, on the one seq). `inbox`: where a new one starts; none: with the agent that made it. */
+  putScheduledThread(record: InboxScheduledThread, inbox: InboxBoxId | null = null): InboxScheduledThread {
+    if (!this.scheduledById.has(record.id)) this.inboxes.startIn(record.id, inbox ?? this.inboxes.lookIn(record.made_by?.session ?? null)[0]!);
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: record.updated_at, kind: "scheduled", id: record.id, record });
     return record;
   }
@@ -14891,12 +14902,15 @@ export class InboxStore {
 
   /** A card as readers get it: only the linked threads that still exist, and the seq of its last write. */
   cardWire(card: InboxCard): InboxCardWire {
-    const threads = card.threads.filter((id) => this.isThreadRoot(id));
+    const inbox = this.inboxes.inboxOf(card.id);
+    // A link to a thread of another Inbox stays on the record and shows again when they are in one.
+    const threads = card.threads.filter((id) => this.isThreadRoot(id) && this.inboxes.holds(inbox, id));
     // A combined project's cards read the project it went into, as its rows do. The record keeps its own.
     // A card whose initiative was deleted reads as in none (the record keeps the id, for its history).
     // A raw line an older Inbox wrote has no field: it reads the initiative the store kept (apply carries it).
     const held = card.initiative === undefined ? this.cards.get(card.id)?.initiative : card.initiative;
-    const initiative = held ? (this.initiativesById.get(held)?.deleted_at === null ? held : null) : null;
+    const tag = held ? this.initiativesById.get(held) : undefined;
+    const initiative = tag?.deleted_at === null && (tag.inbox ?? INBOX_FIRST_ID) === inbox ? tag.id : null;
     const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
     return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}) };
   }
@@ -14954,6 +14968,13 @@ export class InboxStore {
     const found = isInboxInitiativeId(id) ? this.initiativesById.get(id) : undefined;
     if (!found || found.deleted_at !== null) throw new InboxError("initiative_not_found", `No initiative ${String(id)}.`, { field: "initiative" });
     return found;
+  }
+
+  /** A live tag of that Inbox. */
+  private tagIn(id: unknown, inbox: InboxBoxId): InboxInitiative {
+    const tag = this.liveInitiative(id);
+    if ((tag.inbox ?? INBOX_FIRST_ID) !== this.inboxes.means(inbox)) throw new InboxError("initiative_not_found", `No initiative ${tag.id} in this Inbox.`, { field: "initiative" });
+    return tag;
   }
 
   /** A name the person typed, one line; refused when a live initiative (not `self`) already has it, ignoring case. */
@@ -15350,8 +15371,7 @@ export class InboxStore {
    */
   setThreadTag(threadId: string, tagId: unknown, on: boolean): string[] {
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-    const tag = this.liveInitiative(tagId);
-    if ((tag.inbox ?? INBOX_FIRST_ID) !== this.inboxes.inboxOf(threadId)) throw new InboxError("initiative_not_found", `No initiative ${tag.id} in this thread's Inbox.`, { field: "initiative" });
+    const tag = this.tagIn(tagId, this.inboxes.inboxOf(threadId));
     if (this.threadTags(threadId).includes(tag.id) === on) return this.threadTags(threadId);
     this.commitThreadTagMarks([{ thread_id: threadId, tag: tag.id, on, seq: this.seq, at: this.stamp() }]);
     return this.threadTags(threadId);
@@ -15395,23 +15415,28 @@ export class InboxStore {
   }
 
   /**
-   * The threads leave one Inbox for another: each is there in the tags it showed here, by name, and in no other (one typed
+   * The threads and cards leave one Inbox for another: each is there in the tags it showed here, by name, and in no other (one typed
    * long ago and taken off never comes back). Tags missing there are made. The same again changes nothing.
    */
-  private settleTags(threads: readonly string[], from: InboxBoxId, to: InboxBoxId): void {
-    const here = this.liveTags(from);
-    let there = this.liveTags(to);
+  private settleTags(items: readonly string[], from: InboxBoxId, to: InboxBoxId): void {
     const at = this.stamp();
     const marks: InboxThreadTagMark[] = [];
-    for (const threadId of threads) {
+    const carried = (tag: InboxInitiative): InboxInitiative => this.tagOfName(tag.name, to) ?? this.appendNewInitiative(tag.name, tag.created_by, to, tag.id);
+    for (const id of items) {
+      const card = this.cards.get(id);
+      const tag = card?.initiative ? this.initiativesById.get(card.initiative) : undefined;
+      if (card && tag?.deleted_at === null && (tag.inbox ?? INBOX_FIRST_ID) === from) this.appendCard({ ...card, initiative: carried(tag).id }, at);
+    }
+    const here = this.liveTags(from);
+    let there = this.liveTags(to);
+    for (const threadId of items) {
       if (!this.isThreadRoot(threadId) || (!this.threadTagMarks.has(threadId) && !this.personTagMessages.get(threadId)?.size)) continue;
       const shown = new Set(this.threadTagsWith(threadId, here));
       const names = new Set<string>();
       for (const tag of here.live) {
         if (!shown.has(tag.id)) continue;
         names.add(inboxInitiativeNameKey(tag.name));
-        if (this.tagOfName(tag.name, to)) continue;
-        this.appendNewInitiative(tag.name, tag.created_by, to, tag.id);
+        carried(tag);
         there = this.liveTags(to);
       }
       const has = new Set(this.threadTagsWith(threadId, there));
@@ -15436,7 +15461,7 @@ export class InboxStore {
   setCardInitiative(id: string, initiative: unknown, by: InboxAuthor): InboxCard {
     if (by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.");
     const card = this.cardToWrite(id);
-    const next = initiative === null ? null : this.liveInitiative(initiative).id;
+    const next = initiative === null ? null : this.tagIn(initiative, this.inboxes.inboxOf(id)).id;
     const now = this.cardWire(card).initiative ?? null;
     if (next === now) return card;
     const at = this.stamp();
@@ -15453,8 +15478,8 @@ export class InboxStore {
     if (by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.");
     this.cardToWrite(id);
     const text = this.cardText(name, "name", INBOX_INITIATIVE_NAME_MAX);
-    const found = this.tagOfName(text, INBOX_FIRST_ID);
-    return this.setCardInitiative(id, (found ?? this.appendNewInitiative(text, by, INBOX_FIRST_ID)).id, by);
+    const inbox = this.inboxes.inboxOf(id);
+    return this.setCardInitiative(id, (this.tagOfName(text, inbox) ?? this.appendNewInitiative(text, by, inbox)).id, by);
   }
 
   /**
@@ -15464,7 +15489,7 @@ export class InboxStore {
    */
   markCardDropsSeen(projectIds: ReadonlySet<string> | null = null, cardIds: ReadonlySet<string> | null = null): InboxCard[] {
     const marked: InboxCard[] = [];
-    for (const card of this.listCards({ projectIds, columns: new Set(["dropped"]) })) {
+    for (const card of this.listCards({ inbox: "all", projectIds, columns: new Set(["dropped"]) })) {
       if (!isInboxCardDropUnseen(card)) continue;
       // Only the drops the person was shown (the window names them): one that landed after the page drew stays unseen.
       if (cardIds && !cardIds.has(card.id)) continue;
@@ -15480,11 +15505,12 @@ export class InboxStore {
    * Cards in the Board's column order, then the latest move first. Filters:
    * the projects; the columns; the agent session a card belongs to.
    */
-  listCards(filter: { projectIds?: ReadonlySet<string> | null; columns?: ReadonlySet<InboxCardColumn> | null; agentSession?: string | null } = {}): InboxCard[] {
+  listCards(filter: { inbox: InboxScope; projectIds?: ReadonlySet<string> | null; columns?: ReadonlySet<InboxCardColumn> | null; agentSession?: string | null }): InboxCard[];
+  listCards(filter: { inbox?: InboxScope; projectIds?: ReadonlySet<string> | null; columns?: ReadonlySet<InboxCardColumn> | null; agentSession?: string | null } = {}): InboxCard[] {
     const out: InboxCard[] = [];
     const heads = filter.projectIds ? new Set([...filter.projectIds].map((id) => this.canonicalProjectId(id))) : null;
     for (const card of this.cards.values()) {
-      if (card.moved_to) continue;
+      if (card.moved_to || !this.inboxes.holds(filter.inbox, card.id)) continue;
       // A card the person sent it is an agent's own whatever its project is.
       const given = !!filter.agentSession && card.sent?.to.kind === "agent" && card.sent.to.session === filter.agentSession;
       if (heads && !given && !heads.has(this.canonicalProjectId(card.project_id))) continue;
@@ -15634,6 +15660,8 @@ export class InboxStore {
     initiative?: unknown;
     /** The card tool's `initiative` (anyone, agents included): a name, matched or made (initiativePick); `""` is none. */
     initiative_name?: unknown;
+    /** The Inbox whose Board the person made it on; none: its thread's, else its tag's, else its agent's. */
+    inbox?: unknown;
   }): { card: InboxCard; replayed: boolean; tag_decided?: true } {
     const project = this.projectsById.get(input.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
@@ -15650,6 +15678,10 @@ export class InboxStore {
     const target = sending ? this.cardSendTarget(project.id, input.send_thread_id) : null;
     const threads = this.cardThreads(input.threads ?? [], project.id);
     if (target && !threads.includes(target.thread)) threads.push(target.thread);
+    const inbox =
+      this.inboxes.asked(input.inbox) ??
+      (threads.length > 0 ? this.inboxes.inboxOf(threads[0]!) : initiativeById ? (this.initiativesById.get(initiativeById)!.inbox ?? INBOX_FIRST_ID) : this.inboxes.lookIn(input.by.kind === "agent" ? input.by.session : null)[0]!);
+    if (initiativeById) this.tagIn(initiativeById, inbox);
     // Made for a thread of a combined project: filed in that thread's folder, so an undo takes the card along.
     const owner = threads.length > 0 ? this.messages.get(threads[0]!)!.project_id : project.id;
     let titleValue = input.title;
@@ -15679,7 +15711,7 @@ export class InboxStore {
     }
     if (id !== null && this.cards.has(id)) throw new InboxError("card_exists", `Card ${id} is another card.`);
     // Checked here, after a replay answered (a retry makes no initiative), and made only just before the card is written.
-    const pick = givenName ? this.initiativePick(input.initiative_name, INBOX_FIRST_ID) : null;
+    const pick = givenName ? this.initiativePick(input.initiative_name, this.inboxes.means(inbox)) : null;
     // An agent's card is work it took on (Todo), the person's an idea (Backlog).
     const column = input.column === undefined || input.column === null ? (byAgent ? "todo" : "backlog") : this.cardColumn(input.column);
     if (column === "dropped") throw new InboxError("validation_error", "column: a new card starts in a live column (or done), never dropped.", { field: "column" });
@@ -15695,8 +15727,8 @@ export class InboxStore {
     const notes = this.cardNotes(input.notes);
     // Made for a thread the person tagged (`#Shape`, approval "board-hashtags"): it starts in that initiative,
     // over an agent's name (none is made for it) or "". Only the person's own pick on New card holds.
-    const tagged = initiativeById === null ? this.threadTaggedInitiative(threads, INBOX_FIRST_ID) : null;
-    const initiative = tagged ? null : pick ? this.initiativeOfPick(pick, input.by, INBOX_FIRST_ID) : initiativeById;
+    const tagged = initiativeById === null ? this.threadTaggedInitiative(threads, this.inboxes.means(inbox)) : null;
+    const initiative = tagged ? null : pick ? this.initiativeOfPick(pick, input.by, this.inboxes.means(inbox)) : initiativeById;
     const at = this.stamp();
     const card: InboxCard = {
       id: id ?? inboxId("crd"),
@@ -15723,6 +15755,7 @@ export class InboxStore {
       ...(column === "done" && !target ? { done_prs: inboxCardDonePrs({ refs, prs }) } : {}),
       initiative,
     };
+    this.inboxes.startIn(card.id, inbox);
     this.appendCard(card, at);
     if (tagged) {
       // The tag is what decided it, unless the agent named that very one.
@@ -15832,8 +15865,8 @@ export class InboxStore {
     this.checkLinkCounts(threads.length, refs.length);
     const notes = input.notes === undefined ? card.notes : this.cardNotes(input.notes);
     // Made (when new) only now, with nothing left to refuse the card's write.
-    const pick = given(input.initiative_name) ? this.initiativePick(input.initiative_name, INBOX_FIRST_ID) : null;
-    const picked = pick ? { initiative: this.initiativeOfPick(pick, input.by, INBOX_FIRST_ID) } : {};
+    const pick = given(input.initiative_name) ? this.initiativePick(input.initiative_name, this.inboxes.inboxOf(card.id)) : null;
+    const picked = pick ? { initiative: this.initiativeOfPick(pick, input.by, this.inboxes.inboxOf(card.id)) } : {};
     const at = this.stamp();
     // Leaving a live column (or Done) for Dropped remembers it, so restoring goes back there.
     const asideFrom =
@@ -15868,7 +15901,7 @@ export class InboxStore {
     this.appendCard(next, at);
     // A thread the person tagged, linked now to a card in none: the card goes in that initiative.
     const added = threads.filter((thread) => !card.threads.includes(thread));
-    const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added, INBOX_FIRST_ID) : null;
+    const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added, this.inboxes.inboxOf(card.id)) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
     return this.cards.get(id) ?? next;
   }
@@ -15937,10 +15970,11 @@ export class InboxStore {
    * threads there are. Walks the index from its newest end and stops at `limit`: no sort, no message parsed,
    * so a tag used in thousands of threads costs the same as one used in a few.
    */
-  initiativeThreads(options: { limit?: number; linked?: (initiativeId: string) => ReadonlySet<string> | undefined } = {}): Record<string, { threads: string[]; total: number }> {
+  initiativeThreads(options: { inbox: InboxScope; limit?: number; linked?: (initiativeId: string) => ReadonlySet<string> | undefined }): Record<string, { threads: string[]; total: number }>;
+  initiativeThreads(options: { inbox?: InboxScope; limit?: number; linked?: (initiativeId: string) => ReadonlySet<string> | undefined } = {}): Record<string, { threads: string[]; total: number }> {
     const limit = options.limit ?? Infinity;
     const out: Record<string, { threads: string[]; total: number }> = {};
-    for (const initiative of this.initiativesById.values()) {
+    for (const initiative of this.madeIn(options.inbox ?? "all")) {
       if (initiative.deleted_at !== null) continue;
       const entry = this.tagThreads.get(inboxInitiativeTagKey(initiative.name));
       if (!entry || entry.latest.size === 0) continue;
@@ -15974,7 +16008,7 @@ export class InboxStore {
     const tagged = inboxTaggedInitiative(words, this.madeIn(this.inboxes.inboxOf(threadId)));
     if (!tagged) return;
     for (const card of [...this.cards.values()]) {
-      if (card.moved_to || card.column === "dropped" || !card.threads.includes(threadId)) continue;
+      if (card.moved_to || card.column === "dropped" || !card.threads.includes(threadId) || this.inboxes.inboxOf(card.id) !== this.inboxes.inboxOf(threadId)) continue;
       if (this.cardWire(card).initiative === tagged.id) continue;
       this.setCardInitiative(card.id, tagged.id, { kind: "person" });
     }
@@ -16209,8 +16243,9 @@ export class InboxStore {
     const route = input.route as { key?: unknown; to?: unknown } | null | undefined;
     const to = readInboxCardRouteTo(route?.to);
     if (!to || typeof route?.key !== "string" || !/^[0-9a-f-]{36}$/.test(route.key)) throw new InboxError("validation_error", "route: who the card goes to, with its key.", { field: "route" });
-    const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name, INBOX_FIRST_ID);
-    const initiative = pick ? this.initiativeOfPick(pick, person, INBOX_FIRST_ID) : null;
+    const inbox = this.inboxes.asked(input.inbox) ?? this.inboxes.lookIn("session" in to ? to.session : null)[0]!;
+    const pick = input.initiative_name === undefined || input.initiative_name === null || input.initiative_name === "" ? null : this.initiativePick(input.initiative_name, this.inboxes.means(inbox));
+    const initiative = pick ? this.initiativeOfPick(pick, person, this.inboxes.means(inbox)) : null;
     const at = this.stamp();
     const { history, ...origin } = from;
     const card: InboxCard = {

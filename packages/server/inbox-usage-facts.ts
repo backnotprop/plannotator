@@ -36,7 +36,7 @@ export interface UsageFactsStore {
   usageDayInput(): UsageDayInput;
   initiatives(inbox: "all"): readonly { deleted_at?: string | null }[];
   threadTagMarkList(): readonly { thread_id: string; at: string }[];
-  scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
+  scheduledThreads(inbox: "all"): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
   artifactPins(): readonly unknown[];
   threadIds(inbox: "all"): string[];
   replyDraft(threadId: string): unknown;
@@ -188,7 +188,7 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   out["inbox.drafts.open"] = drafts;
 
   // Routines only: a super thread is a record with triggers in the same file (inbox-scheduled.ts `isEventSuper`).
-  out["inbox.routines.on"] = deps.store.scheduledThreads().filter((s) => s.enabled !== false && !s.triggers?.length).length;
+  out["inbox.routines.on"] = deps.store.scheduledThreads("all").filter((s) => s.enabled !== false && !s.triggers?.length).length;
   out["inbox.artifacts.pinned"] = deps.store.artifactPins().length;
 
   out["inbox.devices.computers"] = deps.links().length;

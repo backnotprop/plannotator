@@ -49,8 +49,8 @@ interface Place {
 
 /** What changes with a thread's Inbox. Neither is called before there is a second one. */
 export interface InboxSettling {
-  /** The threads' tags `to` has for them: what they show in `from`. May be asked again. */
-  settleTags(threads: readonly string[], from: InboxBoxId, to: InboxBoxId): void;
+  /** The threads' and cards' tags `to` has for them: what they show in `from`. May be asked again. */
+  settleTags(items: readonly string[], from: InboxBoxId, to: InboxBoxId): void;
   /** Threads have left these Inboxes. */
   left(inboxes: ReadonlySet<InboxBoxId>): void;
 }
@@ -195,6 +195,11 @@ export class InboxPlaces {
     if (JSON.stringify(merged) === JSON.stringify(this.set)) return false;
     this.save(merged, threads);
     return true;
+  }
+
+  has(item: string): boolean {
+    this.fresh(false);
+    return this.places?.has(item) ?? false;
   }
 
   /** Where a new thread, routine or card starts. Nothing before there is a second Inbox. */

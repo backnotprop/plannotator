@@ -250,12 +250,12 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     [1, () => store.changeThreadPulls({ thread_id: pick(roots), remove: "all", by: { kind: "person" } })],
     [2, () => store.createCard({ project_id: pick(projects).id, by: chance(0.5) ? pick(AGENTS) : { kind: "person" }, title: words(3), threads: [], initiative_name: chance(0.3) ? pick(["Billing", "Search"]) : undefined })],
     [2, () => {
-      const card = store.listCards()[0];
+      const card = store.listCards({ inbox: "all" })[0];
       if (card) store.updateCard(card.id, { by: { kind: "person" }, column: pick(["backlog", "todo", "in_progress", "done"]) });
     }],
     [2, () => {
       // An agent drops a card; the person later sees it (a seen-only line: not a change to the card).
-      const card = pick(store.listCards().length > 0 ? store.listCards() : [null]);
+      const card = pick(store.listCards({ inbox: "all" }).length > 0 ? store.listCards({ inbox: "all" }) : [null]);
       if (card) store.updateCard(card.id, { by: pick(AGENTS), column: "dropped", reason: words(2) });
     }],
     [2, () => store.markCardDropsSeen()],
