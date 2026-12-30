@@ -101,6 +101,8 @@ async function open(browser: Browser, options: BrowserContextOptions = {}) {
     const kept = window as unknown as { copied: string[] };
     kept.copied = [];
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void kept.copied.push(text) } });
+    // Ctrl+C / Cmd+C: what the page put in the copy event.
+    window.addEventListener('copy', (e) => void kept.copied.push(e.clipboardData?.getData('text/plain') ?? ''));
   });
   await context.route('https://github.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'the forge' }));
   const page = await context.newPage();
@@ -146,6 +148,7 @@ async function press(page: Page, button: ReturnType<Page['locator']>, url: strin
   const said = page.locator('[data-pn-tooltip]', { hasText: 'Copied' });
   await expect(said).toBeVisible();
   await expect.poll(() => said.evaluate((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit === null || el.contains(hit) || getComputedStyle(el).pointerEvents === 'none' ? 'on top' : hit.outerHTML.slice(0, 120); })).toBe('on top');
+  await expect(said).toHaveCount(0);
 }
 
 test('pictures', async ({ browser, browserName }) => {
@@ -196,6 +199,11 @@ for (const [what, url] of [['a pull request', PULL], ['an issue', ISSUE]] as con
     await page.mouse.up();
     await page.waitForTimeout(700);
     expect(opened).toEqual([]);
+    // Let go, the words are the person's to copy or comment on, as any words of a message.
+    await page.screenshot({ path: join(shots, `selected-${url === PULL ? 'pull' : 'issue'}-${test.info().project.name}.png`) });
+    await expect(page.locator('[data-pn-annotation-toolbar-row]')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+c');
+    await expect.poll(async () => (await copied(page)).at(-1)).toBe(url.replace('https://', ''));
     await page.keyboard.press('Escape');
     const [tab] = await Promise.all([context.waitForEvent('page'), card.locator('a').click({ position: { x: 60, y: 40 } })]);
     await expect(tab).toHaveURL(url);

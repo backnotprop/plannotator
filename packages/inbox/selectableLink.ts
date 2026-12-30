@@ -1,21 +1,50 @@
 /**
- * A block that is one big link (a link's card, a pull request's row) whose words a drag selects: by default the drag
- * carries the link away and nothing in it can be selected. The click that ends such a drag opens nothing; every other
- * click does, one on words selected before included.
+ * A block that is one big link (a link's card, a pull request's row) whose words a drag selects. Chromium and WebKit
+ * start no selection on a link, dragged away or not, so the drag makes it here, for a mouse or a pen; a finger keeps
+ * the system's own hold. The click that ends such a drag opens nothing; every other click does, one on words selected
+ * before included.
  */
 import type { MouseEvent, PointerEvent } from 'react';
+import { caretAtPoint } from '@plannotator/ui/utils/caretAtPoint';
 
 const DRAG_PX = 4;
-let pressed: { x: number; y: number } | null = null;
+/** The last press selected words: its click is the drag's end. Kept here, since the comment tools take the selection at the release. */
+let selected = false;
+
+function selectFrom(event: PointerEvent<HTMLElement>) {
+  selected = false;
+  if (event.button !== 0 || event.pointerType === 'touch' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+  const link = event.currentTarget;
+  const { clientX: x, clientY: y } = event;
+  const from = caretAtPoint(x, y);
+  if (!from || !link.contains(from.node)) return;
+  let moved = false;
+  const move = (e: globalThis.PointerEvent) => {
+    if (!(e.buttons & 1)) return end();
+    moved ||= Math.hypot(e.clientX - x, e.clientY - y) >= DRAG_PX;
+    if (!moved || !from.node.isConnected) return;
+    const to = caretAtPoint(e.clientX, e.clientY);
+    const selection = window.getSelection();
+    if (!to || !selection) return;
+    selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+    selected = !selection.isCollapsed;
+  };
+  const end = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
 
 export const selectableLink = {
   draggable: false,
-  onPointerDown: (e: PointerEvent) => {
-    pressed = { x: e.clientX, y: e.clientY };
-  },
-  onClick: (e: MouseEvent) => {
+  onPointerDown: selectFrom,
+  onClick: (event: MouseEvent) => {
     // `detail` 0: Enter on the link.
-    if (e.detail === 0 || !pressed || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < DRAG_PX) return;
-    if (window.getSelection()?.isCollapsed === false) e.preventDefault();
+    if (selected && event.detail !== 0) event.preventDefault();
+    selected = false;
   },
 };
