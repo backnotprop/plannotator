@@ -209,27 +209,44 @@ export function InboxCardButton({ className, label, under, children }: { classNa
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<CardMode>('list');
   const button = useRef<HTMLButtonElement>(null);
+  /** Moving by keyboard now: only then does the button show its ring when focus comes back to it. Typing a name is not moving. */
+  const moving = useRef(false);
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setRoot(button.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const change = (next: boolean) => {
+  const change = (next: boolean, event?: Event) => {
     setOpen(next);
-    if (next) setMode('list');
+    if (!next) return;
+    setMode('list');
+    moving.current = event instanceof MouseEvent && event.detail === 0;
   };
+  const ringed = () => button.current?.removeAttribute('data-unringed');
   useNewInboxOpener(() => {
     const box = button.current?.getBoundingClientRect();
     if (!box?.width || box.right <= 0) return false;
+    moving.current = false;
     setMode('new');
     setOpen(true);
     return true;
   });
   return (
-    <Popover.Root open={open} onOpenChange={change} modal={false}>
-      <Popover.Trigger ref={button} className={className} aria-label={label} data-ibx-open="">
+    <Popover.Root open={open} onOpenChange={(next, details) => change(next, details.event)} modal={false}>
+      <Popover.Trigger ref={button} className={className} aria-label={label} data-ibx-open="" onBlur={ringed} onKeyDown={ringed}>
         {children}
       </Popover.Trigger>
       <Popover.Portal container={root ?? undefined}>
         <Popover.Positioner className="ib-pm-pos" anchor={() => (under ? button.current?.closest(under) : null) ?? button.current} side="bottom" align="start" sideOffset={6} collisionPadding={8}>
-          <Popover.Popup className="ib-pm ib-ibx-card" aria-label="Inboxes" data-ibx-card="" onKeyDown={onCardKeys}>
+          <Popover.Popup className="ib-pm ib-ibx-card" aria-label="Inboxes" data-ibx-card=""
+            onKeyDown={(event) => {
+              if (['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) moving.current = true;
+              else if (event.key.length === 1 && event.target instanceof HTMLInputElement) moving.current = false;
+              onCardKeys(event);
+            }}
+            onPointerDown={() => (moving.current = false)}
+            finalFocus={() => {
+              button.current?.toggleAttribute('data-unringed', !moving.current);
+              return button.current ?? true;
+            }}
+          >
             <InboxCardBody mode={mode} setMode={setMode} onDone={() => setOpen(false)} />
           </Popover.Popup>
         </Popover.Positioner>
