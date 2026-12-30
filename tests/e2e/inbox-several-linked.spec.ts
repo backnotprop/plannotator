@@ -1,0 +1,94 @@
+/**
+ * Several Inboxes over two computers linked both ways: from each window, the other's thread moves and comes back with
+ * Undo, and its agent is put in an Inbox; a move made while the other computer is away waits for it. What can regress:
+ * a move that works only on this computer's own threads, or one drawn as made and never sent.
+ */
+import { expect, test, type Browser, type Page } from './inbox-test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { stopScratchInbox } from './inbox-scratch';
+import { base, binary, cli, computer, link, poll, press, read, stateOf, stopComputers, type Computer } from './linked-computers';
+
+test.setTimeout(240_000);
+test.use({ actionTimeout: 15_000 });
+
+let studio: Computer;
+let laptop: Computer;
+let home = '';
+
+const several = ({ dataDir }: { dataDir: string }) => {
+  const config = join(dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxMultipleInboxes: true }));
+};
+const rowOf = async (c: Computer, subject: string) =>
+  (await read<{ sections: { threads: { subject: string; inbox?: string }[] }[] }>(c, '/api/inbox/threads')).sections.flatMap((s) => s.threads).find((row) => row.subject === subject);
+const row = (page: Page, subject: string) => page.locator('[data-thread-id]').filter({ hasText: subject });
+const toast = (page: Page) => page.locator('.ib-tell').first();
+async function windowOf(browser: Browser, c: Computer): Promise<Page> {
+  const page = await (await browser.newContext({ viewport: { width: 1900, height: 1000 } })).newPage();
+  await page.goto(c.url);
+  return page;
+}
+async function moveHome(page: Page, subject: string): Promise<void> {
+  await row(page, subject).first().click({ button: 'right' });
+  await page.locator('[data-move-inbox-item]').click();
+  await page.locator(`[data-move-inbox="${home}"]`).click();
+}
+
+test.beforeAll(async () => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  studio = await computer('Studio', { project: 'quill', subject: 'Glossary pass', body: '41 terms.' }, several);
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Rollback order', body: 'Ready.' }, several);
+  await link(studio, laptop);
+  await press(studio, '/api/inbox/inboxes', { name: 'Home', colour: 'green' });
+  home = (await read<{ inboxes: { id: string; name: string }[] }>(studio, '/api/inbox/inboxes')).inboxes.find((one) => one.name === 'Home')!.id;
+  await expect.poll(async () => (await read<{ inboxes?: { id: string }[] }>(laptop, '/api/inbox/threads')).inboxes?.some((one) => one.id === home), { timeout: 30_000 }).toBe(true);
+});
+test.afterAll(stopComputers);
+
+test('from each window, the other computer’s thread moves and Undo brings it back', async ({ browser }) => {
+  for (const [here, there, subject] of [[studio, laptop, 'Rollback order'], [laptop, studio, 'Glossary pass']] as const) {
+    const page = await windowOf(browser, here);
+    await moveHome(page, subject);
+    await expect(toast(page)).toContainText('Moved to Home');
+    await expect(row(page, subject)).toHaveCount(0);
+    await expect.poll(async () => (await rowOf(there, subject))?.inbox).toBe(home);
+    await toast(page).getByRole('button', { name: /^Undo/ }).click();
+    await expect(row(page, subject).first()).toBeVisible();
+    await expect.poll(async () => (await rowOf(there, subject))?.inbox).not.toBe(home);
+    await page.context().close();
+  }
+});
+
+test('the other computer’s agent is put in another Inbox', async ({ browser }) => {
+  const session = 'ses-several-laptop';
+  poll(laptop, { session, host: 'claude-code', project: 'harbor', label: 'Harbor helper' }, 5);
+  const page = await windowOf(browser, studio);
+  const agent = page.locator('[data-sidebar-agent]').filter({ hasText: 'Harbor helper' });
+  await expect(agent).toBeVisible({ timeout: 30_000 });
+  await agent.hover();
+  await agent.locator('[data-agent-more]').click();
+  await page.locator('[data-agent-inboxes]').click();
+  await page.locator(`[data-agent-inbox="${home}"]`).click();
+  await expect(page.locator(`[data-agent-inbox="${home}"]`)).toHaveAttribute('aria-checked', 'true');
+  const inboxes = async () => (await read<{ agents: { agents: { session: string; inboxes?: string[] }[] }[] }>(laptop, '/api/inbox/threads')).agents.flatMap((group) => group.agents).find((one) => one.session === session)?.inboxes;
+  await expect.poll(inboxes).toContain(home);
+  await page.context().close();
+});
+
+test('a move made while the other computer is away waits for it, and is made when it is back', async ({ browser }) => {
+  const page = await windowOf(browser, studio);
+  await expect(row(page, 'Rollback order').first()).toBeVisible();
+  await stopScratchInbox(laptop.dataDir);
+  await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).not.toBe('online');
+  await moveHome(page, 'Rollback order');
+  await expect(toast(page)).toContainText('when Laptop is back');
+  await expect(row(page, 'Rollback order')).toHaveCount(0);
+  await page.reload();
+  await expect(row(page, 'Glossary pass').first()).toBeVisible();
+  await expect(row(page, 'Rollback order')).toHaveCount(0);
+  laptop.url = cli(laptop, '--background');
+  expect(base(laptop)).toBeTruthy();
+  await expect.poll(async () => (await rowOf(laptop, 'Rollback order'))?.inbox, { timeout: 60_000 }).toBe(home);
+  await page.context().close();
+});
