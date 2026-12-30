@@ -23,11 +23,20 @@ export function needSwarmStarts(machine: string | null): void {
   throw new InboxApiError(409, 'needs_update', `Update Plannotator on ${linkedMachineFacts(machine!)?.name ?? 'that computer'} to start new agents there. Nothing was sent.`);
 }
 
+/** Asked at the press, as `needSwarmStarts` is: an older linked computer would write the words and drop the files unsaid. */
+export function needSwarmFiles(machine: string | null): void {
+  if (hasMachineMark(machine, 'swarm-files')) return;
+  throw new InboxApiError(409, 'needs_update', `Update Plannotator on ${linkedMachineFacts(machine!)?.name ?? 'that computer'} to send files to the agents there. Nothing was sent.`);
+}
+
 /** A thread's swarm in the window: the ghost pane's read, the person's words, "looked at", and Turn off. */
 export const swarmApi = {
   read: (threadId: string) => get<SwarmRead>(swarmUrl(threadId)),
-  /** The person's words to every member, or to the one `to` names. */
-  say: (threadId: string, text: string, to: string | null) => post<SwarmRead>(swarmUrl(threadId), { say: { text, ...(to ? { to } : {}) } }),
+  /** The person's words and files to every member. `key` stays while the same Send is tried again, so it is written once. */
+  say: async (threadId: string, text: string, uploads: readonly string[], key: string) => {
+    if (uploads.length > 0) needSwarmFiles(machineOf(threadId));
+    return post<SwarmRead>(swarmUrl(threadId), { say: { text, ...(uploads.length > 0 ? { uploads } : {}) }, idempotency_key: key });
+  },
   /** The person looked at the ghost thread: the Ghost button's count goes to zero. */
   seen: (threadId: string) => post<SwarmRead>(swarmUrl(threadId), { seen: true }),
   turn: (threadId: string, on: boolean) => post<SwarmRead>(swarmUrl(threadId), { on }),

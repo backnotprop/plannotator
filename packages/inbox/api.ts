@@ -1962,7 +1962,7 @@ export interface AttachmentsModel {
   serverSession: string;
   attachments: InboxAttachmentState[];
   /** The images the messages show, captured as files (additive; absent from an older Inbox). */
-  inline_images?: InboxAttachmentState[];
+  inline_images?: InboxAttachmentState[]; /** The person's files in the swarm's ghost thread (additive): opened from its pane, in none of the thread's lists. */ ghost_files?: InboxAttachmentState[];
   annotations: InboxAnnotationRecord[];
   /** The person's comments on files that a Send already carried (additive; absent from an older Inbox or peer). */
   earlier_annotations?: InboxAnnotationRecord[];

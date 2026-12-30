@@ -1036,7 +1036,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The images the messages' text shows, captured as files (approval "inbox-image-viewer"): opened, stepped and commented like attachments.
   const inlineImages: InboxAttachmentState[] = useMemo(() => files?.inline_images ?? [], [files]);
   /** Every file the viewer opens: the attached files and the images in the text. */
-  const allFiles: InboxAttachmentState[] = useMemo(() => [...attachments, ...inlineImages], [attachments, inlineImages]);
+  const allFiles: InboxAttachmentState[] = useMemo(() => [...attachments, ...inlineImages, ...(files?.ghost_files ?? [])], [attachments, inlineImages, files?.ghost_files]);
   const records = useThreadComments(thread.thread_id, files?.annotations ?? NO_ANNOTATIONS);
   /** The person's own messages: their images are named "image in my … message" in the feedback (replyFileLinks.ts). */
   // Keyed on the ids, so the set stays the same object while they stay: each of the person's message bodies reads it.
@@ -4152,7 +4152,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The pane's own chunk not in yet (a press quicker than its warming): the pane a file shows while it loads.
   const paneReady = usePartReady(AttachmentPanePart, openAttachment !== null);
   const filePending = file !== null && ((files === null && !filesFailed && fileNamedIn(thread.messages, file.id)) || (openAttachment !== null && !paneReady)), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending;
-  const swarmUi = useSuperLine(useThreadSwarm({ thread, names: authors.kept, had: authors.had, machine, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
+  const swarmUi = useSuperLine(useThreadSwarm({ thread, names: authors.kept, had: authors.had, machine, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged, files: { openIn, media: mediaHost, open: async (sent) => { if (!allFiles.some((a) => a.id === sent.id)) await reloadFiles(); openFromMessage(sent); } } }), thread);
   const browser = useThreadBrowser({ threadId: thread.thread_id, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, records, onSaved: saveRecord, onRemove: removeComment, onSend: () => void send() }); const sidePane = useThreadSidePane({ disabled: coordinatorChat || coordinatorWorker, threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.
@@ -5362,8 +5362,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onKeepView={() => pickView(currentView)}
         focusId={file!.focus}
         focusRequest={paneFocus}
-        fromPerson={thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind === 'person'} noteName={inboxNoteAuthor(thread.messages.find((m) => m.id === openAttachment.message_id) ?? {})?.name}
-        readOnly={fileReadOnly(thread.messages.find((m) => m.id === openAttachment.message_id) ?? root)}
+        fromPerson={(thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind ?? (files?.ghost_files?.some((sent) => sent.id === openAttachment.id) ? 'person' : null)) === 'person'} noteName={inboxNoteAuthor(thread.messages.find((m) => m.id === openAttachment.message_id) ?? {})?.name}
+        readOnly={!!files?.ghost_files?.some((sent) => sent.id === openAttachment.id) || fileReadOnly(thread.messages.find((m) => m.id === openAttachment.message_id) ?? root)}
         onSaved={saveRecord}
         onRemoved={dropRecord}
         onToast={onToast}

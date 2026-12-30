@@ -11,6 +11,7 @@ import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts
 import { isSpentDraft } from './spentDrafts';
 import { mediaBoxPlace } from '@plannotator/ui/utils/commentDraftShelf';
 import './heldComments';
+import './swarm/ghostDrafts';
 import { onTabHidden } from './pageLeave';
 import { keepOverClosing, onTakenOver, readKept, writeKept } from './tabKept';
 
