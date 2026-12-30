@@ -4,7 +4,7 @@
  * makes, renames and moves nothing. The words are agent-inbox-words.ts.
  */
 import { INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
-import { alreadyInInbox, cardNotLinked, INBOX_NEW_THREAD_ONLY, inboxesListed, joinedInbox, noInboxNamed } from "@plannotator/shared/inbox/agent-inbox-words";
+import { alreadyInInbox, cardNotLinked, INBOX_NEW_THREAD_ONLY, INBOX_NOT_SENT, inboxesListed, joinedInbox, joinUnknownSession, noInboxNamed } from "@plannotator/shared/inbox/agent-inbox-words";
 import { INBOX_FIRST_ID, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -31,7 +31,7 @@ export function inboxNamed(store: InboxStore, name: unknown, after: string): Inb
 /** Where a message to be sent starts its thread. `into`: the thread it would land in. */
 export function sendInbox(store: InboxStore, name: unknown, into: string | null): InboxBoxId | undefined {
   if (typeof name === "string" && name.trim() && into !== null) throw new InboxError("validation_error", INBOX_NEW_THREAD_ONLY, { field: "inbox" });
-  return inboxNamed(store, name, "Nothing was sent.");
+  return inboxNamed(store, name, INBOX_NOT_SENT);
 }
 
 /** An agent links a thread to a card of the same Inbox only. */
@@ -50,6 +50,8 @@ export function createInboxJoin(deps: {
   fromDoor: (req: Request) => boolean;
   /** The project of the folder an agent works in, never made here. */
   projectAt: (folder: string) => Promise<string | null>;
+  /** Whether an agent that wrote nothing yet is there. */
+  listed: (session: string) => boolean;
   /** The lists are read again: windows and linked computers. */
   changed: () => void;
 }) {
@@ -64,6 +66,8 @@ export function createInboxJoin(deps: {
     const by = body.by as { session?: unknown } | null | undefined;
     const session = typeof by?.session === "string" ? by.session.trim() : "";
     if (!session) throw new InboxError("validation_error", "by.session: the agent's session.", { field: "by" });
+    // Its own shell's session may be new here; one typed after --session may be anybody's, or nobody's.
+    if (body.session_typed === true && store.inboxes.agents.of(session).length === 0 && !deps.listed(session)) throw new InboxError("session_unknown", joinUnknownSession(session), { field: "by" });
     if (body.name !== undefined && typeof body.name !== "string") throw new InboxError("validation_error", "name: an Inbox's name.", { field: "name" });
     const project = typeof body.folder === "string" ? await deps.projectAt(body.folder) : null;
     const inbox = inboxNamed(store, body.name, "Nothing changed.");
@@ -74,8 +78,9 @@ export function createInboxJoin(deps: {
     }
     const now = store.inboxes.seenOf(session, project);
     const inboxes = store.inboxes.places.list().map((one) => ({ name: one.name, in: now.includes(one.id) }));
-    const text = !inbox ? inboxesListed(inboxes) : was.includes(inbox) ? alreadyInInbox(nameOf(store, inbox)) : joinedInbox(nameOf(store, inbox), was.map((one) => nameOf(store, one)));
-    return json({ text, inboxes, ...(inbox ? { joined: !was.includes(inbox) } : {}) });
+    const starts = nameOf(store, store.inboxes.agents.of(session).length > 0 ? store.inboxes.lookIn(session)[0]! : was[0]!);
+    const text = !inbox ? inboxesListed(inboxes) : was.includes(inbox) ? alreadyInInbox(nameOf(store, inbox), starts) : joinedInbox(nameOf(store, inbox), was.map((one) => nameOf(store, one)), starts);
+    return json({ text, inboxes, ...(inbox ? { joined: !was.includes(inbox), starts_in: starts } : {}) });
   };
 }
 

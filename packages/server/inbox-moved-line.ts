@@ -4,14 +4,23 @@
  */
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
-export function movedThreadLine(store: InboxStore, threadId: string, session: string | null | undefined): string | null {
-  const who = session?.trim();
-  const name = who ? store.inboxes.movedTo(threadId, who) : null;
-  return name && `The person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`;
+/** `text` goes after an answer's words, `fields` in its data: a host may show an agent only one of them. */
+export interface MovedThreadTold {
+  text: string;
+  fields: { person_moved_thread_to_inbox?: string };
 }
 
-/** That line after a send's answer; "" when there is none. */
+export function movedThread(store: InboxStore, threadId: string, session: string | null | undefined): MovedThreadTold {
+  const who = session?.trim();
+  const name = who ? store.inboxes.movedTo(threadId, who) : null;
+  if (!name) return { text: "", fields: {} };
+  return { text: `\nThe person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`, fields: { person_moved_thread_to_inbox: name } };
+}
+
+/** The same for a send's answer, whose data it is added to. */
 export function movedThreadText(store: InboxStore, sent: Record<string, unknown>, session: string | null | undefined): string {
-  const line = sent.new_thread === true || sent.replayed === true ? null : movedThreadLine(store, String(sent.thread_id), session);
-  return line ? `\n${line}` : "";
+  if (sent.new_thread === true || sent.replayed === true) return "";
+  const { text, fields } = movedThread(store, String(sent.thread_id), session);
+  Object.assign(sent, fields);
+  return text;
 }

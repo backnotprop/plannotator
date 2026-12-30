@@ -71,8 +71,13 @@ export interface InboxMoveItem {
 export interface InboxMoved {
   /** Each item and where it was: what an Undo sends back. */
   moved: { id: string; from: InboxBoxId }[];
-  /** Moved again since the window looked: left where they are. */
-  skipped: string[];
+  skipped: InboxLeft[];
+}
+
+/** An item of a move left where it is: moved again since the window looked, or not movable here (deleted, or never here). */
+export interface InboxLeft {
+  id: string;
+  why: "moved_again" | "not_here";
 }
 
 const nameKey = (name: string): string => name.normalize("NFKC").toLowerCase();
@@ -259,7 +264,7 @@ export class InboxPlaces {
       const now = next.get(id);
       const from = now?.inbox ?? INBOX_FIRST_ID;
       if (now?.move === move) out.moved.push({ id, from: now.from ?? from });
-      else if ((now?.move ?? null) !== after) out.skipped.push(id);
+      else if ((now?.move ?? null) !== after) out.skipped.push({ id, why: "moved_again" });
       else {
         const to = inboxOf(this.set, inbox);
         goes(going, id, this.tagsAt(now), to);
