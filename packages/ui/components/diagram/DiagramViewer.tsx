@@ -213,14 +213,14 @@ export function DiagramViewer({
   // A comment put back by the host: once the render is in, the composer opens
   // at its part holding its words (each request once), or the host hears the
   // part is gone.
-  const [reopenedText, setReopenedText] = useState<{ part: string; text: string } | null>(null);
+  const [reopenedText, setReopenedText] = useState<{ part: string; text: string; quiet?: boolean } | null>(null);
   const reopenDoneRef = useRef<DiagramReopenRequest | null>(null);
   const openAt = commentsState.openAt;
   useEffect(() => {
     if (reopenComment === undefined || reopenDoneRef.current === reopenComment) return;
     if (svgRoot === null || render.renderId === null) return;
     reopenDoneRef.current = reopenComment;
-    if (openAt(reopenComment.anchor)) setReopenedText({ part: diagramPartKey(reopenComment.anchor), text: reopenComment.text });
+    if (openAt(reopenComment.anchor)) setReopenedText({ part: diagramPartKey(reopenComment.anchor), text: reopenComment.text, quiet: reopenComment.quiet });
     else reopenComment.onMissing?.();
   }, [openAt, reopenComment, render.renderId, svgRoot]);
   // The words go with the composer they were put back in; a composer opened afterwards starts empty.
@@ -334,6 +334,7 @@ export function DiagramViewer({
               onCancel={commentsState.cancel}
               onAskAI={askFromComposer}
               initialText={reopenedText?.part === diagramPartKey(commentsState.composer.primary.target) ? reopenedText.text : undefined}
+              autoFocus={!reopenedText?.quiet}
             />
           )
         }

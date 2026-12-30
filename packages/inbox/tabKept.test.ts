@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Annotation } from '@plannotator/ui/types';
-import { clearFileDrafts, keepFileDrafts, peekFileDrafts, takeFileDrafts } from './fileCommentDrafts';
+import { clearFileDrafts, keepFileDrafts, onLateDrafts, peekFileDrafts, takeFileDrafts } from './fileCommentDrafts';
 import { clearHeldComments, forgetHeldCommentsInMemory, heldComments, keepHeldComment, settleHeldComment, type HeldComment } from './heldComments';
 import { newPageForTests } from './pageAlive';
 import { commentBoxDrafts, draftWriting, joinWords, spendCommentDraft, type DraftMark } from '@plannotator/ui/utils/commentDraftStore';
@@ -144,6 +144,25 @@ test('an id is of one text: each change in a box has the next', () => {
   expect(again).toEqual(one);
   expect(two.ids).not.toEqual(one.ids);
   expect(two.over).toEqual(['theirs.1']);
+});
+
+test.skipIf(!hasDom)("an open file is given a closed tab's words once, without those sent; what it refuses is there once it closes", async () => {
+  for (const takes of [true, false]) {
+    spendCommentDraft(SPOT, mark(`gone${takes}`));
+    keepFileDrafts(FILE, [comment('sent', mark(`gone${takes}`)), comment('theirs', mark(`late${takes}`), `${SPOT} two`)], 'sha');
+    newTab(true);
+    takeFileDrafts(FILE);
+    const given: FileCommentDraft[][] = [];
+    const stop = onLateDrafts(FILE, (drafts) => (given.push(drafts), takes));
+    await takeClosedTabs();
+    if (takes) await takeClosedTabs();
+    expect(given.map((drafts) => drafts.map((one) => one.kind === 'comment' && one.annotation.text))).toEqual([['theirs']]);
+    stop();
+    await takeClosedTabs();
+    expect(texts()).toEqual(takes ? [] : ['theirs']);
+    newTab(true);
+    clearKept('');
+  }
 });
 
 test.skipIf(!hasDom)('words changed after they came from a closed tab are not joined with their old wording', async () => {

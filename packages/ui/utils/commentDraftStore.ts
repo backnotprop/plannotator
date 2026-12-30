@@ -237,6 +237,19 @@ export function withDraftMark<T extends object>(comment: T, mark: DraftMark | un
 }
 export const returningMark = (comment: object): DraftMark | undefined => returning.get(comment);
 
+const arriving = new WeakSet<DraftMark>();
+const quietBoxes = new Set<string>();
+/** The mark of words put back while the person is on something else: the next box opened with it takes no focus and scrolls nothing. */
+export function arrivingMark(mark: DraftMark | undefined): DraftMark {
+  const own = { ...(mark ?? newDraftMark()) };
+  arriving.add(own);
+  return own;
+}
+export const isArriving = (mark: DraftMark | undefined): boolean => mark !== undefined && arriving.has(mark);
+/** Whether the `key` box is opening for such words; `openedBox` once it has. */
+export const opensQuietly = (key: string | undefined): boolean => key !== undefined && quietBoxes.has(key);
+export const openedBox = (key: string | undefined): void => void (key !== undefined && quietBoxes.delete(key));
+
 let keeping = false;
 /** Run `take`, which presses a box's own Comment to read its words, not to send them: nothing is spent. */
 export function withoutSpending(take: () => void): void {
@@ -269,6 +282,9 @@ export function dropCommentDrafts(gone: (mark: DraftMark | undefined) => boolean
 
 /** Words put back in a box, after any waiting there. */
 export function joinCommentBoxDraft(key: string, draft: StoredCommentDraft): void {
+  // Once: put back again later, the same words open as any others.
+  if (draft.mark && arriving.delete(draft.mark)) quietBoxes.add(key);
+  else quietBoxes.delete(key);
   if (draft.text.trim() === '' && draft.images.length === 0) return;
   commentBoxDrafts.set(key, joinDrafts(commentBoxDrafts.get(key), draft));
 }

@@ -112,7 +112,7 @@ import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/u
 import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
-import { joinCommentBoxDraft, returningMark } from '../utils/commentDraftStore';
+import { isArriving, joinCommentBoxDraft, returningMark } from '../utils/commentDraftStore';
 import { CommentDraftBadges } from './CommentDraftBadges';
 import { CommentDraftScopeContext } from '../utils/commentDraftScope';
 import { useVimSelection } from '../hooks/useVimSelection';
@@ -1736,7 +1736,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         missing();
         return true;
       }
-      setDiagramReopen({ blockId: block.id, request: { anchor: annotation.diagramAnchor, text: words, onMissing: missing } });
+      setDiagramReopen({ blockId: block.id, request: { anchor: annotation.diagramAnchor, text: words, onMissing: missing, quiet: isArriving(returningMark(annotation)) } });
       return true;
     }
     if (!annotation.startMeta && annotation.blockId && annotation.id.startsWith('codeblock-')) {

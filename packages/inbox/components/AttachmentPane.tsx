@@ -67,7 +67,7 @@ import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
 import { stillHeld, type RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
-import { useReopenWatch } from './reopenWatch';
+import { useReopenWatch } from './reopenWatch'; import { useLateWords } from '../lateWords';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
 import { scrollerOf } from './fileScroller';
@@ -1759,7 +1759,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
    * opens, which reaches the section through React's tree: `claimBox`). Never another surface's popover.
    */
   const popoverShown = () =>
-    [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].some((a) => ownsBox(a) && a.value.trim() !== '');
+    [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].some((a) => a.value.trim() !== '' && (ownsBox(a) || late.claims(a)));
   /** Whether an edit box for the comment `id` shows (the panel's card, or under a code line in Pierre's shadow root). */
   const editShown = (id: string) => {
     const scope = sectionRef.current;
@@ -1872,6 +1872,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     if (rowOnScreen && reopenNext.current) reopenInViewer();
   };
   const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, claim: (area) => ownBoxes.current.add(area), putBack, waiting, reopenNext, reopening });
+  const late = useLateWords({ file: draftKey, section: sectionRef, sha: draftShaRef, savedText: savedTextRef, off: props.readOnly || phoneHtml, claim: (area) => ownBoxes.current.add(area), holds: () => kept.current || waiting.current.length > 0 || reopenNext.current !== null || reopening.current.length > 0 || takeRows(true).length > 0, putBack: (drafts) => (putBack(drafts, false), reopenInViewer()) });
   /** The waiting comment, into the viewer once it is drawn and the pane is still (a phone page's card takes the words when the page hands it the pin). */
   const reopenInViewer = () => {
     if (!reopenNext.current) return;
@@ -1883,6 +1884,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     if (!draft || !view || view.attachment.id !== attachment.id) return;
     reopenNext.current = null;
     const { annotation } = draft;
+    if (late.yields(draft)) return void waiting.current.push(draft);
     const key = draftKeyRef.current;
     let missed = false;
     const missing = () => {
@@ -2033,11 +2035,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         if (draft) rowTook.current = { key, draft };
         return draft;
       },
-      register: (read) => {
-        rowReaders.current.add(read);
-        return () => {
-          rowReaders.current.delete(read);
-        };
+      register: (read, fill = () => false) => {
+        rowReaders.current.add(read), late.rows.add(fill);
+        return () => void (rowReaders.current.delete(read), late.rows.delete(fill));
       },
     }),
     [],
