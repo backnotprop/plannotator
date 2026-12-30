@@ -393,7 +393,7 @@ describe("Mark unread", () => {
     store.markSeen(first.id);
     // An older Inbox's Mark unread left the Mark read standing with its look taken back.
     store.takeLookBack(asked.id);
-    const batch = markProjectRead(store, project.id);
+    const batch = markProjectRead(store, project.id, "all");
     expect(batch).toEqual({ read: [], looked: [asked.id] });
     expect(rowOf(store, asked.id)).toMatchObject({ section: "quiet", unread: false });
     unmarkProjectRead(store, project.id, batch.read, batch.looked);

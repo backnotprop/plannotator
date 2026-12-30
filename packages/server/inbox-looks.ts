@@ -5,7 +5,7 @@
  * person's words. The window's read (`machines=1`) joins every computer's: an item takes its goal from whichever
  * computer the coordinator lives on. An older computer lacks the mark `looks` and is never asked.
  */
-import { NOT_YET_SCOPED } from "@plannotator/shared/inbox/inbox-set";
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { INBOX_LOOK_CHOICES, isInboxLookState, type InboxLookItem, type InboxLookListed } from "@plannotator/core/inbox-looks";
 import { isInboxId, type InboxMessage } from "@plannotator/core/inbox-types";
 import { replyWords } from "@plannotator/core/inbox-folding";
@@ -44,7 +44,7 @@ export interface OwnLooks {
 const wordsOf = (message: InboxMessage) => (message.own_words ?? replyWords(withoutInboxActionsSection(message.body))).trim();
 
 /** This computer's part: every thread here but a side thread and a coordinator's own chat (it repeats its agents' pictures), and its live coordinators' goals with threads. */
-export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoordinator[], undoMs: number): OwnLooks {
+export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoordinator[], undoMs: number, inbox: InboxScope): OwnLooks {
   const goals = coordinators.flatMap((c) => c.ended_at ? [] : (c.asks ?? []).flatMap((ask): LookGoal[] => {
     if (!ask.threads?.length) return [];
     const message = store.message(ask.message_id);
@@ -52,7 +52,7 @@ export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoor
     return [{ coordinator: c.id, key: ask.key, name: ask.name, threads: ask.threads, asked: text ? { text, at: message!.created_at, message_id: message!.id, thread_id: message!.thread_id } : null }];
   }));
   const chats = new Set(coordinators.map((c) => c.thread_id));
-  return { items: ownLooks(store, store.threadIds(NOT_YET_SCOPED).filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => {
+  return { items: ownLooks(store, store.threadIds(inbox).filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => {
     if (c.ended_at || !c.review) return [];
     // A choice about a thread it let go counts no more.
     const held = new Set(c.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id])));

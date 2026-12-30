@@ -32,7 +32,7 @@
  * from (ties only, never a filter), then the newest.
  */
 
-import { NOT_YET_SCOPED } from "./inbox-set";
+import { type InboxScope } from "./inbox-set";
 import { inboxAuthorShownName, inboxNoteAuthor, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
@@ -1229,7 +1229,7 @@ export class InboxSearchIndex {
     // Every folder, each read as the project it shows under: a combined project's hits name the group.
     const labels = new Map(this.store.allProjects().map((project) => [project.id, { id: this.store.canonicalProjectId(project.id), name: project.name }]));
     if (terms.length === 0 && !filtered) {
-      return { ...base, took_ms: this.now() - started, totals: null, groups: null, recent: this.recentThreads(labels) };
+      return { ...base, took_ms: this.now() - started, totals: null, groups: null, recent: this.recentThreads(labels, query.inbox ?? "all") };
     }
     const groups: Record<InboxSearchGroupId, { doc: number; score: number }[]> = { threads: [], messages: [], files: [], projects: [] };
 
@@ -1251,6 +1251,7 @@ export class InboxSearchIndex {
     };
     const admit = (doc: Doc): { group: InboxSearchGroupId; facts: ThreadFacts | null } | null => {
       if (query.thread && (doc.type !== "message" || doc.threadId !== query.thread)) return null;
+      if (query.inbox && doc.threadId && !this.store.inboxes.holds(query.inbox, doc.threadId)) return null;
       if (query.project && !this.store.sameProject(doc.projectId, query.project)) return null;
       // A combined project is found through the project it went into: only that one has a page.
       if (doc.type === "project" && this.store.canonicalProjectId(doc.ref) !== doc.ref) return null;
@@ -1375,9 +1376,9 @@ export class InboxSearchIndex {
   }
 
   /** The threads the person looked at last (`person_seen_seq`), newest look first. */
-  private recentThreads(labels: Map<string, InboxSearchProjectRef>): InboxSearchThreadRow[] {
+  private recentThreads(labels: Map<string, InboxSearchProjectRef>, inbox: InboxScope): InboxSearchThreadRow[] {
     const looked: { id: string; seq: number }[] = [];
-    for (const id of this.store.threadIds(NOT_YET_SCOPED)) {
+    for (const id of this.store.threadIds(inbox)) {
       const seq = this.store.rootSeenSeq(id);
       if (seq !== null) looked.push({ id, seq });
     }

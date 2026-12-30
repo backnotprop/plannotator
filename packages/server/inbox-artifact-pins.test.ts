@@ -288,12 +288,12 @@ test("the Wall reads only the threads that may hold an artifact, and lists what 
   const w = everyThreadWorld();
   try {
     for (const archived of [true, false]) {
-      const before = inboxWallEntries(unindexed(w.store), archived);
-      expect(inboxWallEntries(w.store, archived)).toEqual(before);
+      const before = inboxWallEntries(unindexed(w.store), archived, "all");
+      expect(inboxWallEntries(w.store, archived, "all")).toEqual(before);
       const evicted = w.evicted();
-      const { value, reads } = withReads(evicted, () => inboxWallEntries(evicted, archived));
+      const { value, reads } = withReads(evicted, () => inboxWallEntries(evicted, archived, "all"));
       expect(value).toEqual(before);
-      const holding = new Set(inboxWallEntries(w.store, true).map((entry) => entry.row.thread_id));
+      const holding = new Set(inboxWallEntries(w.store, true, "all").map((entry) => entry.row.thread_id));
       expect(holding.size).toBeGreaterThan(5);
       expect(reads).toBeLessThanOrEqual(holding.size);
       expect(reads).toBeLessThan(w.store.threadIds().length / 2);

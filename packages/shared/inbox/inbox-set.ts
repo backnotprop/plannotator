@@ -6,8 +6,6 @@
 export type InboxBoxId = `box_${string}`;
 /** What a read of many threads is of: one Inbox, or every thread whatever its Inbox. */
 export type InboxScope = InboxBoxId | "all";
-/** "all" where a page of the person's still shows every Inbox's threads and is to be given the one it shows. */
-export const NOT_YET_SCOPED: InboxScope = "all";
 
 /** The same on every computer, so two that never met agree on it. It sorts before every other id. */
 export const INBOX_FIRST_ID: InboxBoxId = "box_00000000000000000000000000";

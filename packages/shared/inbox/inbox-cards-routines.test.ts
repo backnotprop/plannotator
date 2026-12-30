@@ -85,6 +85,15 @@ test("a moved card keeps its tag by name, and its Undo gives it the old one with
   expect([now(), w.store.shownTags().map((one) => one.id)]).toEqual([tag, [tag]]);
 });
 
+test("a card whose Inbox is not known for now shows no tag of it on the first one's Board", () => {
+  const w = open();
+  const card = w.card({ inbox: WORK, initiative: w.store.createInitiative({ name: "Bug", by: PERSON, inbox: WORK }).id });
+  for (const name of ["inboxes.json", "inboxes.copy.json"]) rmSync(join(w.store.dir, name));
+  const again = InboxStore.open(join(w.store.dir, ".."));
+  expect(again.listCards({ inbox: FIRST }).map((one) => again.cardWire(one).initiative)).toEqual([null]);
+  expect(again.card(card.id)!.initiative).toBe(card.initiative);
+});
+
 test("the person's #tag in a thread puts its cards of the same Inbox in the tag", () => {
   const w = open();
   const id = w.thread(WORK);

@@ -127,14 +127,14 @@ export function everyThreadReads(store: InboxStore) {
   const window = store.openDecisions({ inbox: "all", only, counts, bare: true });
   const picked = new Set(threads.filter((_, i) => i % 4 === 1));
   const tidy = (now: number, surface: InboxTidyOptions["surface"], projectId: string | null, threadIds: ReadonlySet<string> | null, stepsStale: InboxTidyOptions["stepsStale"]) =>
-    inboxTidyPlan(store, { projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
+    inboxTidyPlan(store, { inbox: "all", projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
   // Just after the last Tidy (its run still shown), and long after.
   const lastTidy = store.tidyNotes().at(-1);
   const times = [lastTidy ? Date.parse(lastTidy.created_at) + 60_000 : 0, Date.parse("2027-01-01T00:00:00.000Z")];
   return {
     decisions: { perProject: projects.map((p) => store.openDecisions({ inbox: "all", projectId: p.id })), bare: store.openDecisions({ inbox: "all", bare: true }), window, counts },
     setAsideDue: [0, 60_000, 3_600_000_000].map((afterMs) => store.setAsideDue(afterMs)),
-    approvals: ownApprovals(store),
+    approvals: ownApprovals(store, "all"),
     tidy: times.flatMap((now) => [
       tidy(now, "list", null, null, () => true),
       tidy(now, "board", null, null, null),

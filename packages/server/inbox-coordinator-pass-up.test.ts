@@ -270,7 +270,7 @@ describe("take-back", () => {
 describe("answer", () => {
   test("agent decisions point to the coordinator's sent answer and identify its chat", async () => {
     const w = setup();
-    const query = { limit: 20, before: null, project: null };
+    const query = { limit: 20, before: null, project: null, inbox: "all" as const };
     expect(ownDecided(w.store, query)).toEqual([]);
     await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
     const q = w.q("single");

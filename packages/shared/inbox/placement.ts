@@ -83,6 +83,24 @@ export class InboxPlacement {
     return scope === undefined || scope === "all" || this.inboxOf(threadId) === scope;
   }
 
+  /**
+   * For one read of the agents: the Inboxes each is seen in, null while there is one. One that wrote nothing yet is where
+   * its thread is (a start's), else where its first would go.
+   */
+  seenIn(): ((session: string, projectId: string | null, threadId: string | null) => readonly InboxBoxId[]) | null {
+    if (!this.places.active()) return null;
+    const most = new Map<string, InboxBoxId>();
+    return (session, projectId, threadId) => {
+      const all = this.agents.of(session);
+      if (all.length > 0) return all;
+      if (threadId) return [this.inboxOf(threadId)];
+      if (!projectId) return [INBOX_FIRST_ID];
+      const inbox = most.get(projectId) ?? this.mostOf(projectId);
+      most.set(projectId, inbox);
+      return [inbox];
+    };
+  }
+
   /** Where a name an agent says is looked for: its Inboxes, the one its new threads go to first. */
   lookIn(session: string | null): readonly InboxBoxId[] {
     const first = (session && this.agents.startsIn(session)) || INBOX_FIRST_ID;

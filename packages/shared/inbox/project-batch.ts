@@ -24,7 +24,7 @@
  * hand), is skipped and named in `skipped`.
  */
 
-import { NOT_YET_SCOPED } from "./inbox-set";
+import { type InboxScope } from "./inbox-set";
 import { guideHeldInNew, inboxRowOffersMarkRead, type InboxListRow } from "@plannotator/core/inbox-types";
 import { inboxRowArchived } from "./list";
 import { InboxError } from "./schema";
@@ -74,22 +74,22 @@ export interface ProjectUndoResult {
   skipped: string[];
 }
 
-function projectRows(store: InboxStore, projectId: string): InboxListRow[] {
+function projectRows(store: InboxStore, projectId: string, inbox: InboxScope): InboxListRow[] {
   if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
-  return store.listRows({ inbox: NOT_YET_SCOPED, projectId });
+  return store.listRows({ inbox, projectId });
 }
 
 /**
- * Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. `movedOn`: a thread an agent
+ * Mark all as read: `markRead(t, true)` for every thread of `inbox` single Mark read is offered on. `movedOn`: a thread an agent
  * wrote in after the press, made on a linked computer that had not heard it: left as it is.
  */
-export function markProjectRead(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectReadBatch {
+export function markProjectRead(store: InboxStore, projectId: string, inbox: InboxScope, movedOn: (threadId: string) => boolean = () => false): ProjectReadBatch {
   const read: string[] = [];
   const looked: string[] = [];
   const skipped: string[] = [];
   // A batch never ends a snooze: those threads are out of the list the person is clearing.
   const snoozed = store.snoozedThreads();
-  for (const row of projectRows(store, projectId)) {
+  for (const row of projectRows(store, projectId, inbox)) {
     if (snoozed.has(row.thread_id)) continue;
     // A thread back from a snooze and otherwise Quiet: nothing to mark, only its clock to take away.
     if (!inboxRowOffersMarkRead(row) && !guideHeldInNew(row)) {
@@ -111,13 +111,13 @@ export function markProjectRead(store: InboxStore, projectId: string, movedOn: (
   return { read, looked, ...left(skipped) };
 }
 
-/** Archive all: resolve every listed open thread; Mark read on one that came back. `movedOn` as for Mark all as read. */
-export function archiveProject(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectArchiveBatch {
+/** Archive all: resolve every listed open thread of `inbox`; Mark read on one that came back. `movedOn` as for Mark all as read. */
+export function archiveProject(store: InboxStore, projectId: string, inbox: InboxScope, movedOn: (threadId: string) => boolean = () => false): ProjectArchiveBatch {
   const resolved: string[] = [];
   const read: string[] = [];
   const skipped: string[] = [];
   const snoozed = store.snoozedThreads();
-  for (const row of projectRows(store, projectId)) {
+  for (const row of projectRows(store, projectId, inbox)) {
     if (inboxRowArchived(row) || snoozed.has(row.thread_id)) continue;
     if (movedOn(row.thread_id)) {
       skipped.push(row.thread_id);
