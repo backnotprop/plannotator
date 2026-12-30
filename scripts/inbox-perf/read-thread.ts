@@ -34,7 +34,7 @@ if (!existsSync(world)) {
   cpSync(manifest.dataDir, world, { recursive: true });
   refuseRealDataDir(world, "scripts/inbox-perf/read-thread.ts");
   const seeded = InboxStore.open(world);
-  const longest = seeded.listRows({ projectId: manifest.projects[0]!.id }).filter((row) => row.resolved_at === null).sort((a, b) => b.message_count - a.message_count).slice(0, 100);
+  const longest = seeded.listRows({ inbox: "all", projectId: manifest.projects[0]!.id }).filter((row) => row.resolved_at === null).sort((a, b) => b.message_count - a.message_count).slice(0, 100);
   for (const row of longest) seeded.sendMessage({ project_id: row.project.id, author: { kind: "agent", host: "claude-code", session: "ses_recent", name: null }, body: "The queue is in.", reply_to: row.thread_id });
   console.log(JSON.stringify({ hundred_longest: longest.reduce((n, row) => n + row.message_count, 0) }));
 }
@@ -42,7 +42,7 @@ const look = realpathSync(mkdtempSync(join(tmpdir(), "inbox-perf-read-look-")));
 cpSync(world, look, { recursive: true });
 refuseRealDataDir(look, "scripts/inbox-perf/read-thread.ts");
 const store = InboxStore.open(look);
-const rows = store.listRows().sort((a, b) => b.message_count - a.message_count);
+const rows = store.listRows({ inbox: "all" }).sort((a, b) => b.message_count - a.message_count);
 const long = manifest.longThread;
 const second = rows.find((row) => row.thread_id !== long && row.resolved_at === null)!.thread_id;
 const short = rows.find((row) => row.message_count === 6)!.thread_id;
@@ -52,11 +52,11 @@ const ghost = swarm.ghost_id!;
 const middle = store.thread(long)!.messages.at(-30)!.id;
 const writer = store.thread(long)!.messages.find((m) => m.author.kind === "agent")!.author as { session: string };
 const counts = new Map<string, number>();
-for (const row of store.listRows({ projectId: manifest.projects[0]!.id })) for (const session of new Set(store.thread(row.thread_id)!.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])))) counts.set(session, (counts.get(session) ?? 0) + 1);
+for (const row of store.listRows({ inbox: "all", projectId: manifest.projects[0]!.id })) for (const session of new Set(store.thread(row.thread_id)!.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])))) counts.set(session, (counts.get(session) ?? 0) + 1);
 const busy = [...counts].sort((a, b) => b[1] - a[1])[0]![0];
 const cursor = store.cursor();
 const stranger = "5b0c6f1e-6f0b-4c7e-9a55-0d6f0f6b7a11";
-console.log(JSON.stringify({ threads: rows.length, open_in_project: store.listRows({ projectId: manifest.projects[0]!.id }).filter((r) => r.resolved_at === null).length, cursor, long: store.thread(long)!.messages.length, second: store.thread(second)!.messages.length, ghost: store.thread(ghost)?.messages.length, busy_threads: counts.get(busy) }));
+console.log(JSON.stringify({ threads: rows.length, open_in_project: store.listRows({ inbox: "all", projectId: manifest.projects[0]!.id }).filter((r) => r.resolved_at === null).length, cursor, long: store.thread(long)!.messages.length, second: store.thread(second)!.messages.length, ghost: store.thread(ghost)?.messages.length, busy_threads: counts.get(busy) }));
 
 const FORMS: Record<string, Record<string, unknown>> = {
   "short thread": { thread_id: short, agent_session: stranger },

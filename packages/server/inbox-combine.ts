@@ -489,5 +489,8 @@ export function createInboxCombine(deps: InboxCombineDeps) {
     unsubscribe();
   };
 
-  return { route, check, close, list: shown, uploads: () => across.uploads(combines) };
+  /** The threads of a Combine under way, by the key its new thread is sent with. */
+  const threadsOf = (id: string) => combines.find((one) => one.id === id)?.threads.flatMap((thread) => (store.message(thread.id) ? [thread.id] : [])) ?? [];
+
+  return { route, check, close, threadsOf, list: shown, uploads: () => across.uploads(combines) };
 }

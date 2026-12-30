@@ -207,13 +207,13 @@ async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
   let t = performance.now();
-  const rows = store.listRows();
+  const rows = store.listRows({ inbox: "all" });
   out.listFirstMs = Math.round(performance.now() - t);
   out.rows = rows.length;
   out.afterList = procStatus("self");
   Bun.gc(true);
   out.heapAfterListMb = Math.round(heapStats().heapSize / 1048576);
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const cold = threads[Math.floor(threads.length / 3)]!;
   t = performance.now();
   store.agentThread(cold);
@@ -231,7 +231,7 @@ async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   }
   out.keyedSendMs = ms(median(sends));
   t = performance.now();
-  store.listRows();
+  store.listRows({ inbox: "all" });
   out.listAfterWritesMs = ms(performance.now() - t);
   const sessions = new Set<string>();
   for (const id of threads.slice(0, 2000)) {
@@ -381,9 +381,9 @@ async function serverLoops(dataDir: string, keep: boolean, collect: boolean): Pr
   };
   const t0 = performance.now();
   const store = keep ? InboxStore.open(dataDir) : InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
-  const out: Record<string, unknown> = { keep, openMs: Math.round(performance.now() - t0), threads: store.threadIds().length, afterOpen: memory() };
+  const out: Record<string, unknown> = { keep, openMs: Math.round(performance.now() - t0), threads: store.threadIds("all").length, afterOpen: memory() };
   let t = performance.now();
-  store.listRows();
+  store.listRows({ inbox: "all" });
   out.listMs = Math.round(performance.now() - t);
   out.afterList = memory();
   if (!keep) store.kept().cache.evictAll();
@@ -424,7 +424,7 @@ function loops(dataDir: string): void {
   refuseRealDataDir(dataDir, "memory loops");
   const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS });
   const { cache } = store.kept();
-  store.listRows();
+  store.listRows({ inbox: "all" });
   // The sessions alive: the ten that wrote last.
   const latest = [...store.latestAgentMessages()].sort((a, b) => (store.messageCursor(b[1].id) ?? 0) - (store.messageCursor(a[1].id) ?? 0));
   const live = new Set(latest.slice(0, 10).map(([session]) => session));
@@ -432,14 +432,14 @@ function loops(dataDir: string): void {
   const now = Date.now();
   const yielded = (threads: string[]) => ({ items: threads.length, threads: new Set(threads).size });
   const reads: Record<string, () => unknown> = {
-    decisions: () => yielded(store.openDecisions().map((d) => d.thread.id)),
-    decisionsBare: () => yielded(store.openDecisions({ bare: true }).map((d) => d.thread.id)),
+    decisions: () => yielded(store.openDecisions({ inbox: "all" }).map((d) => d.thread.id)),
+    decisionsBare: () => yielded(store.openDecisions({ inbox: "all", bare: true }).map((d) => d.thread.id)),
     setAsideDue: () => yielded([...store.setAsideDue(0), ...store.setAsideDue(10_000)]),
     approvals: () => yielded(ownApprovals(store, "all").map((a) => a.thread.id)),
     tidyPlan: () => yielded(inboxTidyPlan(store, { inbox: "all", projectId: null, surface: "list", now, reachOf, boardOn: true, stepsStale: () => true }).agents.flatMap((a) => a.items.flatMap((i) => (i.thread_id ? [i.thread_id] : [])))),
     tidyRun: () => inboxTidyRun(store, { now, idleSince: () => null, reachOf })?.agents.length ?? null,
   };
-  const out: Record<string, unknown> = { threads: store.threadIds().length, live: live.size };
+  const out: Record<string, unknown> = { threads: store.threadIds("all").length, live: live.size };
   for (const [name, read] of Object.entries(reads)) {
     const times: number[] = [];
     let threadReads = 0;
@@ -462,7 +462,7 @@ const oldWalks = {
   heavy: (store: InboxStore, now: Date) =>
     revealHeavyUse(
       (function* () {
-        for (const threadId of store.threadIds()) {
+        for (const threadId of store.threadIds("all")) {
           const seen = store.message(threadId)?.person_seen_seq;
           if (typeof seen !== "number") continue;
           for (const id of store.threadMessageIds(threadId)) {
@@ -480,7 +480,7 @@ const oldWalks = {
         for (const question of store.allQuestionRecords()) if (store.message(question.message_id)) yield question;
       })(),
       skills: (function* () {
-        for (const threadId of store.threadIds())
+        for (const threadId of store.threadIds("all"))
           for (const id of store.threadMessageIds(threadId)) {
             const message = store.message(id);
             if (message?.author.kind !== "person" || !message.body.includes("**Skills referenced**")) continue;
@@ -488,7 +488,7 @@ const oldWalks = {
           }
       })(),
       texts: (function* () {
-        for (const threadId of store.threadIds()) {
+        for (const threadId of store.threadIds("all")) {
           const root = store.message(threadId);
           yield root?.subject;
           yield root?.thread_name;
@@ -502,7 +502,7 @@ const oldWalks = {
   goodDays: (store: InboxStore) =>
     routinesIntroGoodDays(
       (function* () {
-        for (const threadId of store.threadIds())
+        for (const threadId of store.threadIds("all"))
           for (const id of store.threadMessageIds(threadId)) {
             const message = store.message(id);
             if (message && routinesIntroSend(message)) yield message.created_at;
@@ -511,7 +511,7 @@ const oldWalks = {
     ),
   agentWork: (store: InboxStore) => {
     const byProject = new Map<string, { session: string | null; folder: string | null }[]>();
-    for (const threadId of store.threadIds())
+    for (const threadId of store.threadIds("all"))
       for (const id of store.threadMessageIds(threadId)) {
         const message = store.message(id);
         if (!message || message.author.kind !== "agent") continue;
@@ -531,7 +531,7 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
     if (force) Bun.gc(true);
     return { heapMb: Math.round(heapStats().heapSize / 1048576), ...procStatus("self") };
   };
-  const out: Record<string, unknown> = { keep, indexed, threads: store.threadIds().length, notResident: store.threadIds().filter((id) => cache.state(id) !== "resident").length, afterOpen: memory() };
+  const out: Record<string, unknown> = { keep, indexed, threads: store.threadIds("all").length, notResident: store.threadIds("all").filter((id) => cache.state(id) !== "resident").length, afterOpen: memory() };
   const measure = async <T>(name: string, run: () => T | Promise<T>) => {
     if (skip.includes(name)) return;
     if (!keep) cache.evictAll();
@@ -541,9 +541,9 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
     out[name] = { ms: ms(performance.now() - t), reads: cache.stats().reads - reads, threadsAfter: cache.stats().threads, value: typeof value === "object" ? null : value, after: memory() };
   };
   // The list's summaries once (the first list after a start), as the app has them before any of these runs.
-  store.listRows();
+  store.listRows({ inbox: "all" });
   out.afterList = memory();
-  const now = new Date(Math.max(...store.threadIds().slice(-50).map((id) => Date.parse(store.listRow(id)?.last_at ?? "") || 0)));
+  const now = new Date(Math.max(...store.threadIds("all").slice(-50).map((id) => Date.parse(store.listRow(id)?.last_at ?? "") || 0)));
   await measure("heavyUse", () => (fresh ? fresh.inboxHeavyUse(store, now) : oldWalks.heavy(store, now)));
   await measure("grillMeGap", () => (fresh ? fresh.inboxGrillMeGap(store) : oldWalks.grillMe(store)));
   await measure("routinesGoodDays", () => (fresh ? fresh.inboxRoutinesGoodDays(store) : oldWalks.goodDays(store)));

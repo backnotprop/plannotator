@@ -149,9 +149,9 @@ export interface InboxAgentsEvidence {
   cardSessions?: readonly { session: string; ended: boolean }[];
   /** Now (epoch ms), for `kept`. Default Date.now. */
   now?: () => number;
-  /** This machine's records, before the cap so badges also reach agents with no listed row. */
   /** The Inboxes an agent is in, once there are several: then the cap is each one's. */
   inboxesOf?: ((session: string, projectId: string | null, threadId: string | null) => readonly string[]) | null;
+  /** This machine's records, before the cap so badges also reach agents with no listed row. */
   movedOf?: (session: string) => InboxAgentMoved | undefined;
   runsIn?: (session: string, host: string | null, full: boolean) => InboxAgent["runs_in"];
   /** Labels are shown (this computer's owner). */

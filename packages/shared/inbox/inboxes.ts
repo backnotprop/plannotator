@@ -210,6 +210,12 @@ export class InboxPlaces {
     this.savePlaces(new Map(this.places).set(item, { inbox }), false);
   }
 
+  /** The items whose last move is this one, and where each was before it. */
+  movedBy(move: string): { id: string; from: InboxBoxId }[] {
+    this.fresh(true);
+    return [...(this.places ?? [])].flatMap(([id, entry]) => (entry.move === move ? [{ id, from: entry.from ?? INBOX_FIRST_ID }] : []));
+  }
+
   /** One write for them all, their tags settled before it. The same move sent again changes nothing and is answered as it was. */
   move(items: readonly InboxMoveItem[], move: string): InboxMoved {
     this.fresh(true);

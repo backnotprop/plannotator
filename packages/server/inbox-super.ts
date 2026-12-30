@@ -121,6 +121,8 @@ export interface InboxSuperCreateInput {
 }
 
 export interface InboxSuperRow extends InboxScheduledThread {
+  /** The Inbox it is in (`box_…`), once there are several. */
+  inbox?: string;
   counts: InboxSuperCountEntry;
   /** Live health of the reading agent when `reach === "needs_me"` (CONTRACT.md). */
   reader_state?: InboxSuperReaderState;
@@ -1074,6 +1076,7 @@ export function createInboxSuperThreads(deps: {
     const rs = readerState ?? readerStateSync(record);
     return {
       ...record,
+      ...(store.inboxes.said() ? { inbox: store.scheduledInbox(record) } : {}),
       ...(reader ? { reader } : {}),
       ...(rs ? { reader_state: rs } : {}),
       counts: countsOf(record.id),

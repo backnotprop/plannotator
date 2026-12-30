@@ -2026,6 +2026,10 @@ export class InboxStore {
         const asked = message.reply_to && !isInboxNote(message) ? this.messages.get(message.reply_to) : undefined;
         return asked?.author.kind === "agent" && !asked.author.machine ? asked.author.session : null;
       },
+      messagesOf: (threadId) => this.threadMessageIds(threadId).flatMap((id) => this.messages.get(id) ?? []),
+      swarmOf: (threadId) => (this.swarmsByThread.get(threadId)?.members ?? []).flatMap((member) => (member.machine ? [] : [member.session.replace(/~\d+$/, "")])),
+      movable: (id) => this.scheduledThread(id) !== null || (this.cards.has(id) && !this.cards.get(id)!.moved_to) || (this.isThreadRoot(id) && !this.ghostParents.has(id)),
+      goesWith: (id) => this.goesWith(id),
       settleTags: (threads, from, to) => this.settleTags(threads, from, to),
       left: (inboxes) => this.dropMovedInTags(inboxes),
     });
@@ -13710,6 +13714,16 @@ export class InboxStore {
     return { run: (lines?.run && this.messages.get(lines.run)) || null, due: lines?.due ?? null };
   }
 
+  /** What changes Inbox with a thread or a routine (placement.ts `move`). */
+  private goesWith(id: string): string[] {
+    const record = this.scheduledThread(id);
+    if (record?.triggers?.length) return this.threadIds("all").filter((thread) => this.messages.get(thread)?.super_event?.super_id === id);
+    if (record) return record.thread_id ? [record.thread_id] : [];
+    if (!this.isThreadRoot(id)) return [];
+    const routines = [...this.scheduledById.values()].filter((one) => !one.deleted_at && !one.triggers?.length && one.thread_id === id);
+    return [...routines, ...[...this.cards.values()].filter((card) => !card.moved_to && card.threads.length === 1 && card.threads[0] === id)].map((one) => one.id);
+  }
+
   /** The routines and super threads of `inbox` not deleted, oldest first. */
   scheduledThreads(inbox: InboxScope): InboxScheduledThread[];
   scheduledThreads(inbox: InboxScope = "all"): InboxScheduledThread[] {
@@ -14584,6 +14598,7 @@ export class InboxStore {
     const turnedOn = record.on && !this.swarmsByThread.get(record.thread_id)?.on;
     const next: InboxSwarmRecord = { ...record, updated_at: at, ...(turnedOn ? { on_seq: seq } : {}) };
     this.write(project, { v: INBOX_RECORD_VERSION, seq, at, kind: "swarm", id: next.id, record: next });
+    this.inboxes.swarmJoined(next.thread_id);
     return next;
   }
 
