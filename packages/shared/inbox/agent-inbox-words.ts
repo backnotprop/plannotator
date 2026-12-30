@@ -1,4 +1,4 @@
-/** What agents read of the person's several Inboxes, only while there are several. The owner approved these words. */
+/** What agents read of the person's several Inboxes, only while there are several. */
 
 export const INBOX_FIELD_DESCRIPTION =
   "The person keeps several Inboxes. The name of the one this new thread starts in. Leave it out unless the person named one: the thread then starts in your own Inbox.";
