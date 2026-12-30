@@ -46,7 +46,7 @@
 /* A phone's sheet: the same rows, a finger's height. */
 .pn-inbox .ib-ibx-card[data-sheet] { padding: 0 8px 8px; }
 .pn-inbox .ib-ibx-card[data-sheet] .ib-pmi { min-height: 48px; font-size: var(--ib-fs-16-in, 16px); }
-.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { height: 56px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { min-height: 56px; }
 .pn-inbox .ib-ibx-card[data-sheet] :is(.ib-ibx-name, .ib-ibx-field input) { font-size: var(--ib-fs-16-in, 16px); line-height: 21px; }
 .pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-waits { font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-foot { flex-wrap: wrap; }
@@ -55,3 +55,8 @@
 
 /* The list's title as the switcher. */
 .pn-inbox .ib-ibx-title .ib-ibx-arrow { margin-left: 5px; }
+/* A phone: a long name takes two smaller lines in the header, and two lines in the sheet. */
+.pn-inbox .ib-ibx-title[data-long] { min-width: 0; text-align: left; }
+.pn-inbox .ib-ibx-title[data-long] .ib-lhead-tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: var(--ib-fs-15, 15px); line-height: 18px; letter-spacing: 0; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { height: auto; padding-block: 6px; }
+.pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }

@@ -71,7 +71,7 @@ export function useInboxTitle(whole: boolean): { title: ReactNode; sheet: ReactN
     title: switches && (
       <h1 className="ib-lhead-h">
         {isMobile ? (
-          <button type="button" className="ib-lhead-title ib-ibx-title" aria-label={label} aria-haspopup="dialog" onClick={() => show('list')}>
+          <button type="button" className="ib-lhead-title ib-ibx-title" data-long={inbox.name.length > 11 ? '' : undefined} aria-label={label} aria-haspopup="dialog" onClick={() => show('list')}>
             {words}
           </button>
         ) : (
