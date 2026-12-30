@@ -221,8 +221,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   const send = dialog.locator('[data-compose-send]');
   await expect(send).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Meta+Enter');
-  await expect(dialog.locator('[data-compose-error]')).toHaveText('Nothing sent: no live agent is chosen. Save it as a draft.');
-  await expect(dialog.locator('[data-compose-save]')).toBeVisible();
+  await expect(dialog.locator('[data-compose-error]')).toHaveText('Nothing sent: no live agent is chosen. It is kept as a draft.');
   await shot(page, '03-no-agent-save-draft');
 
   // One Escape keeps it as a draft and leaves, with no question (approval "inbox-compose-escape-keeps").
@@ -250,8 +249,7 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   await expect(row).toContainText('Idea: let the Inbox list show which agent session wrote…');
   await shot(page, '04-drafts-list');
 
-  // A phone with no agent running: empty, the top bar shows the disabled Send; once something is written,
-  // it offers Save draft in Send's place.
+  // A phone with no agent running: empty, Send is off; once something is written, the top bar says it is saved.
   const phone = await world.context.browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   const mobile = await phone.newPage();
   try {
@@ -259,10 +257,10 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
     await expect(sheet.locator('[data-compose-to="none"]')).toBeVisible();
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);
+    await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toHaveCount(0);
     await expect(sheet.locator('.ib-cp-foot [data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
     await sheet.getByRole('textbox', { name: 'Message' }).fill('Idea: let the Inbox list show which agent session wrote each thread.');
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveText('Save draft');
+    await expect(sheet.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible();
     await sheet.getByRole('textbox', { name: 'Message' }).blur();
     await shot(mobile, '10b-phone-no-agent', ['dark', 'light']);
     // Emptied, Cancel closes keeping nothing (with words it keeps a draft: composeEscape.test.tsx).
@@ -401,7 +399,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);
 
-  // A phone: the list header's compose icon, the sheet, Save draft from its top bar, the Drafts page.
+  // A phone: the list header's compose icon, the sheet, the Drafts page.
   const phone = await world.context.browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   const mobile = await phone.newPage();
   try {
@@ -409,14 +407,12 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await mobile.locator('.ib-lhead [data-open-compose]').click();
     const sheet = mobile.locator('dialog[data-compose]');
     await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
-    // Empty: no Save draft, and Send at the foot is disabled.
+    // Empty: Send at the foot is disabled.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveCount(0);
     await expect(sheet.locator('.ib-cp-foot [data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
     await sheet.getByRole('textbox', { name: 'Message' }).fill('Rename the Quiet section to “Done”? Quiet reads like “muted” to me.');
-    // To (the pill in the foot's row) starts empty: the top bar offers Save draft until a session is picked.
+    // To (the pill in the foot's row) starts empty.
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).toHaveAttribute('data-compose-to', 'choose');
-    await expect(sheet.locator('.ib-cp-bar [data-compose-save]')).toHaveText('Save draft');
     await sheet.locator('.ib-cp-foot [data-compose-to]').click();
     await sheet.locator('[data-compose-to-sheet] [data-compose-session="ses-claude"]').click();
     await expect(sheet.locator('.ib-cp-foot [data-compose-to]')).toHaveAttribute('data-compose-to', 'ses-claude');
