@@ -22,8 +22,8 @@ type PlacementLinks = NonNullable<InboxStore["inboxes"]["links"]>;
 export const INBOX_MOVE_PATH = "/api/inbox/threads/inbox";
 const MOVE_ID = /^[\w-]{8,100}$/;
 
-/** What moving and placing threads needs of the coordinators and the Combines. */
-export function placementLinks(deps: { store: InboxStore; coordinators: () => readonly InboxCoordinator[]; combined: PlacementLinks["combined"] }): PlacementLinks {
+/** What moving and placing threads needs of the coordinators, the Combines and the linked computers. */
+export function placementLinks(deps: Pick<PlacementLinks, "combined" | "inboxesOf" | "follow" | "followAll"> & { store: InboxStore; coordinators: () => readonly InboxCoordinator[] }): PlacementLinks {
   return {
     chatOf: (id) => deps.coordinators().find((one) => one.id === id)?.thread_id ?? null,
     heldBy: (chat) => {
@@ -35,6 +35,14 @@ export function placementLinks(deps: { store: InboxStore; coordinators: () => re
         return entry.released_at || entry.machine || (holder && holder.id !== coordinator.id) ? [] : [entry.thread_id];
       });
     },
+    heldFar: (chat) => {
+      const coordinator = coordinatorOfChat(deps.coordinators(), chat);
+      if (!coordinator || !isLiveCoordinator(coordinator)) return [];
+      return coordinator.managed.flatMap((entry) => (entry.machine && !entry.released_at ? [{ machine: entry.machine, thread: entry.thread_id }] : []));
+    },
+    inboxesOf: deps.inboxesOf,
+    follow: deps.follow,
+    followAll: deps.followAll,
     ownerOf: (thread) => deps.store.threadOwner(thread)?.session ?? null,
     combined: deps.combined,
   };
@@ -52,6 +60,8 @@ export function createInboxMove(deps: {
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** A press in this Inbox's window, or in a linked computer's through its forward. */
+  fromWindow: (req: Request, body: Record<string, unknown>) => boolean;
   /** The lists are read again: windows and linked computers. */
   changed: () => void;
 }) {
@@ -63,6 +73,7 @@ export function createInboxMove(deps: {
     const body = await deps.readBody(req);
     if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (commandByOf(body)) throw new InboxError("not_allowed", "Only the person moves threads between Inboxes, in the Inbox window.");
+    if (!deps.fromWindow(req, body)) return json({ error: "Threads are moved from the Inbox window only.", code: "window_only" }, 403);
     const { move, undo } = body;
     if (typeof move !== "string" || !MOVE_ID.test(move)) throw new InboxError("validation_error", "move: a new id for this move, 8 to 100 letters, digits, - or _.", { field: "move" });
     if (undo !== undefined && (typeof undo !== "string" || undo === move)) throw new InboxError("validation_error", "undo: the id of the move to take back.", { field: "undo" });

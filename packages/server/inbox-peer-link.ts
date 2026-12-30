@@ -43,6 +43,7 @@ import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
+import { isInboxMoveRoute, type InboxesLinked } from "./inbox-several-linked";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
 import { readLinkThroughWire, type LinkThroughWire } from "@plannotator/core/inbox-link-through";
@@ -100,6 +101,8 @@ export interface PeerRecord {
  * and tells its own windows the same event (approval "inbox-linked-marks"). A new mark adds its event here.
  */
 export const PEER_REREAD_EVENTS = ["snoozes", "pins", "priority", "agent-faces", "tags", "show-archived", "grid-seen", "artifact-pins", "reactions", "links", "capability-set", "coordinators", "rules"] as const;
+/** A write drawn on that computer's list here before it says so itself: a mark of the person's, a move between Inboxes. */
+export const isDrawnWrite = (entry: Pick<OutboxEntry, "route" | "auto">): boolean => isInboxMoveRoute(entry.route) || (!entry.auto && isMarkRoute(entry.route));
 export type PeerRereadEvent = (typeof PEER_REREAD_EVENTS)[number];
 const SECTION_ORDER = INBOX_SECTIONS.map((section) => section.id);
 const isRereadEvent = (event: string): event is PeerRereadEvent => (PEER_REREAD_EVENTS as readonly string[]).includes(event);
@@ -128,6 +131,8 @@ export interface PeerList {
   show_archived: InboxShowArchived | null;
   /** The person's rules for agents there (inbox-rules-shared.ts); null from an Inbox before it. */
   rules: SharedRules | null;
+  /** The person's Inboxes as it holds them (inbox-several-linked.ts); null from an Inbox that keeps one. */
+  inbox_set: Json | null;
   /** Its saved reaction emoji and their revision (inbox-reactions-shared.ts); null from an Inbox before it. */
   reactions: SharedReactions | null;
   /** Its Capabilities switches with the person's last flip of each (inbox-capability-set.ts); null from an Inbox before it. */
@@ -161,6 +166,8 @@ export interface PeerCards {
   threads: Record<string, (InboxListRow & { machine: string }) | null>;
   initiatives: InboxInitiative[];
   seen_seq: number | null;
+  /** The same for each of its other Inboxes' Boards. */
+  seen_in: Record<string, number>;
 }
 
 /** A linked machine's update, picked by name: a version that reads as one, and nothing it could point at (no URL, no command). */
@@ -200,6 +207,8 @@ export interface PeerLinkOptions {
   onAsk?: (threadId: string) => void;
   /** The subagents of one of its threads moved (`subagents`): a window here showing that thread reads them again. */
   onSubagents?: (threadId: string) => void;
+  /** Its list as this Inbox reads it: the Inbox each thing is in, with the held moves (inbox-several-linked.ts). */
+  placed?: InboxesLinked["list"];
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -724,11 +733,13 @@ export class PeerLink {
     this.indexRows();
   }
 
-  private draw(): void {
+  /** `list` made again from what that computer said and what waits for it. */
+  draw(): void {
     if (!this.said) return;
     for (const [key, { asked }] of this.landed) if (this.listGen > asked) this.landed.delete(key);
-    const held = [...[...this.landed.values()].map(({ entry }) => entry), ...this.options.outbox.list(this.id, "pending")].filter((entry) => !entry.auto && isMarkRoute(entry.route)).sort((a, b) => a.n - b.n);
-    this.list = withHeldMarks(this.said, held);
+    const held = [...[...this.landed.values()].map(({ entry }) => entry), ...this.options.outbox.list(this.id, "pending")].filter(isDrawnWrite).sort((a, b) => a.n - b.n);
+    const list = withHeldMarks(this.said, held.filter((entry) => isMarkRoute(entry.route)));
+    this.list = this.options.placed?.(list, held, () => this.options.outbox.list(this.id).filter((entry) => entry.state === "delivered" && isInboxMoveRoute(entry.route))) ?? list;
   }
 
   /** A held mark was made, or ended: one that landed stays drawn until a list read after it is here. */
@@ -907,6 +918,7 @@ export class PeerLink {
       session_titles: inboxPeerSessionNames(list.session_titles),
       show_archived: list.show_archived === undefined ? null : readShowArchived(list.show_archived),
       rules: readSharedRules(list.rules),
+      inbox_set: list.inbox_set && typeof list.inbox_set === "object" ? list.inbox_set : null,
       reactions: readSharedReactions(list.reactions),
       capability_set: readCapabilitySet(list.capability_set),
       artifact_pins: readFarArtifactPins(list.artifact_pins),
@@ -975,6 +987,7 @@ export class PeerLink {
       threads,
       initiatives: Array.isArray(model.initiatives) ? model.initiatives.filter((tag: unknown): tag is InboxInitiative => isInboxInitiativeRecord(tag)) : [],
       seen_seq: typeof model.seen_seq === "number" ? model.seen_seq : null,
+      seen_in: model.seen_in && typeof model.seen_in === "object" ? Object.fromEntries(Object.entries(model.seen_in as Json).filter(([, seq]) => typeof seq === "number")) : {},
     };
     return true;
   }
@@ -995,7 +1008,7 @@ export class PeerLink {
     const ask = new URLSearchParams(search);
     const project = ask.get("project");
     const longest = () =>
-      [...this.archived].filter(([key]) => new URLSearchParams(key).get("project") === project).reduce<FarArchived["page"]>((best, [, page]) => ((page?.threads.length ?? -1) > (best?.threads.length ?? -1) ? page : best), null);
+      [...this.archived].filter(([key]) => ["project", "inbox"].every((name) => new URLSearchParams(key).get(name) === ask.get(name))).reduce<FarArchived["page"]>((best, [, page]) => ((page?.threads.length ?? -1) > (best?.threads.length ?? -1) ? page : best), null);
     const held = this.archived.get(search) ?? longest();
     if (this.state !== "online") return { machine: this.id, page: held, away: true };
     try {
@@ -1003,7 +1016,7 @@ export class PeerLink {
       let page: FarArchived["page"] = null;
       for (let offset = 0; offset < count; offset += FAR_ARCHIVED_LIMIT_MAX) {
         const limit = Math.min(count - offset, FAR_ARCHIVED_LIMIT_MAX);
-        const part = `?${new URLSearchParams({ limit: String(limit), ...(offset ? { offset: String(offset) } : {}), ...(project ? { project } : {}) })}`;
+        const part = `?${new URLSearchParams({ limit: String(limit), ...(offset ? { offset: String(offset) } : {}), ...(project ? { project } : {}), ...(ask.get("inbox") ? { inbox: ask.get("inbox")! } : {}) })}`;
         const response = await this.request("threads/archived", part, { method: "GET", headers: {}, timeoutMs: FAR_ARCHIVED_WAIT_MS });
         if (response.status === 404) return { machine: this.id, page: null, away: false };
         if (!response.ok) return { machine: this.id, page: held, away: true };

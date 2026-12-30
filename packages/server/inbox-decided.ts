@@ -9,6 +9,7 @@ import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { inboxDecided, type InboxDecided } from "@plannotator/shared/inbox/decided";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxId, type InboxMessage, type InboxRuleSavedBy, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { farInbox } from "./inbox-several-linked";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
 
@@ -125,10 +126,11 @@ export async function mergedDecided(
   const away: string[] = [];
   const search = `?${new URLSearchParams({ limit: String(query.limit), ...(query.before ? { before: query.before } : {}) })}`;
   const read = async (peer: DecisionsPeer): Promise<InboxDecided[]> => {
-    if (!peer.list?.marks.includes(DECIDED_MARK)) return [];
+    const inbox = farInbox(peer.list, query.inbox);
+    if (!peer.list?.marks.includes(DECIDED_MARK) || !inbox) return [];
     try {
       if (peer.state !== "online") throw new Error("away");
-      const response = await peer.request("decided", search, { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
+      const response = await peer.request("decided", inbox === "all" ? search : `${search}&inbox=${inbox}`, { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
       const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
       if (text === null) throw new Error("no answer");
       return farDecidedOf(peer.id, JSON.parse(text));

@@ -182,7 +182,10 @@ export interface ArtifactPinMachines {
   /** Each linked machine's pins as its list last said, from a machine that takes the mark. */
   pinLists: () => { machine: string; pins: readonly InboxArtifactPin[] }[];
   /** Each linked machine's Wall page that takes the mark, asked with its own search. */
-  walls: (searchOf: (machine: string) => string, mark?: string) => Promise<FarWall[]>;
+  walls: (searchOf: (machine: string) => string | null, mark?: string) => Promise<FarWall[]>;
+  /** The Inbox a linked machine is asked for, null when none of it can be there; and whether its thread is in one. */
+  inboxAsk: (machine: string, inbox: InboxScope) => InboxScope | null;
+  inInbox: (inbox: InboxScope, machine: string, threadId: string) => boolean;
 }
 
 /** The Wall across linked machines: this Inbox's page from its own offset, and each machine's from its own. */
@@ -195,7 +198,13 @@ async function mergedArtifactsPage(store: InboxStore, url: URL, machines: Artifa
   const own = await inboxArtifactsPage(store, ownUrl, marks);
   // Key, Archived and Trash only from a linked Inbox that keeps them: an older one answers every row to any view.
   const view = url.searchParams.get("view");
-  const far = await machines.walls((machine) => farWallSearch(url, cursor.far.get(machine) ?? 0, limit), view && view !== "all" ? "artifact-marks" : undefined);
+  const inbox = store.inboxes.shown(url.searchParams.get("inbox"));
+  const searchOf = (machine: string) => {
+    const of = machines.inboxAsk(machine, inbox);
+    const search = farWallSearch(url, cursor.far.get(machine) ?? 0, limit);
+    return of && (of === "all" ? search : `${search}&inbox=${of}`);
+  };
+  const far = await machines.walls(searchOf, view && view !== "all" ? "artifact-marks" : undefined);
   return mergeWall(own, far, cursor, limit, (threadId) => store.message(threadId) !== null);
 }
 
@@ -213,6 +222,10 @@ export function createInboxArtifactPins(options: {
     const inbox = store.inboxes.shown(url.searchParams.get("inbox"));
     return store.artifactPins().filter((pin) => store.inboxes.holds(inbox, pin.thread_id));
   };
+  const farPins = (url: URL) => {
+    const inbox = store.inboxes.shown(url.searchParams.get("inbox"));
+    return machines!.pinLists().map(({ machine, pins }) => ({ machine, pins: pins.filter((pin) => machines!.inInbox(inbox, machine, pin.thread_id)) }));
+  };
   const merged = (url: URL) => machines !== undefined && url.searchParams.get("machines") === "1";
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
@@ -224,7 +237,7 @@ export function createInboxArtifactPins(options: {
     if (url.pathname !== INBOX_ARTIFACT_PINS_PATH) return null;
     if (req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      if (merged(url)) return json({ pins: mergeArtifactPins(pinsShown(url), machines!.pinLists(), (threadId) => store.message(threadId) !== null) });
+      if (merged(url)) return json({ pins: mergeArtifactPins(pinsShown(url), farPins(url), (threadId) => store.message(threadId) !== null) });
       return json({ pins: wire(pinsShown(url)) });
     }
     if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);

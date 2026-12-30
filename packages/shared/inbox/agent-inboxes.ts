@@ -111,7 +111,7 @@ export class AgentInboxes {
       const { joined, next: all } = this.with(session, inboxes);
       if (kept && all === joined) continue;
       const was = { in: [...joined], ...(kept?.last ? { last: kept.last } : {}) };
-      const moved = undoing ? (kept?.moved?.move === undoing ? kept.moved : undefined) : { move, was };
+      const moved = undoing ? (kept?.moved?.move === undoing ? kept.moved : undefined) : kept?.moved?.move === move ? kept.moved : { move, was };
       next.set(session, { ...was, in: [...all], ...(moved ? { moved } : {}) });
     }
     this.write(next);

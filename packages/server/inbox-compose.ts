@@ -150,7 +150,7 @@ export function createInboxCompose(options: {
     byChat: (thread: string) => InboxCoordinator | undefined;
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
-  farReplies?: () => Promise<InboxReplyDraftRow[]>;
+  farReplies?: (inbox: InboxScope) => Promise<InboxReplyDraftRow[]>;
   /** The Send with this key to a linked computer, as this Inbox holds it (its outbox); null: none. */
   heldSend?: (key: string) => Pick<OutboxEntry, "state"> | null;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
@@ -622,7 +622,7 @@ export function createInboxCompose(options: {
       // (reply words, picks, comments), for the Drafts page's "Replies not sent" and the sidebar's count.
       // A linked machine's threads too (its rows say `machine`), newest draft first across both.
       const [far, rawDrafts] = await Promise.all([
-        options.farReplies?.().catch(() => []) ?? Promise.resolve([]),
+        options.farReplies?.(store.inboxes.shown(url.searchParams.get("inbox"))).catch(() => []) ?? Promise.resolve([]),
         listInboxDraftsAsync(store.dir),
       ]);
       const { drafts, replies } = perfPhase("drafts", () => {

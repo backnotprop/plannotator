@@ -1,0 +1,131 @@
+/**
+ * Several Inboxes on two real Inboxes linked both ways. What can regress: two Inboxes of one name made apart staying
+ * two; a move of a linked computer's thread taken from a bare call; one made while that computer is away lost, not
+ * shown, or done there after its Undo; a New message landing in another Inbox than the one it was written in; an agent
+ * there not joining the Inbox its thread here moved to; a page of one Inbox showing that computer's other threads.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { startInboxServer } from "./inbox";
+realProcessTimeout();
+
+type Json = Record<string, any>;
+type World = Awaited<ReturnType<typeof startInboxServer>>;
+const box = (n: number): InboxBoxId => `box_${"0".repeat(25)}${n}`;
+const [WORK, WORK_B, HOME] = [box(1), box(2), box(3)];
+const envWas = { PLANNOTATOR_TEST_SANDBOX: process.env.PLANNOTATOR_TEST_SANDBOX, PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR };
+const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-several-linked-")));
+const dirs = { a: join(root, "a"), b: join(root, "b") };
+let [a, b]: World[] = [];
+let onB = "";
+
+const at = (one: World) => `http://127.0.0.1:${one.port}`;
+const get = async (one: World, path: string) => (await (await fetch(`${at(one)}/api/inbox/${path}`)).json()) as Json;
+let keys = 0;
+const press = async (one: World, path: string, body: Json, window = true) => {
+  const { serverSession } = await get(one, "health");
+  const response = await fetch(`${at(one)}/api/inbox/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(window ? { Origin: at(one) } : {}) },
+    body: JSON.stringify({ ...(window ? { serverSession } : {}), idempotency_key: `several-${++keys}`, ...body }),
+  });
+  return { status: response.status, json: (await response.json()) as Json };
+};
+const thread = (store: InboxStore, session: string, inbox: InboxBoxId, words = session): string => {
+  const project = store.ensureProject({ name: "work", root: store.dir });
+  store.inboxes.agents.join(session, inbox);
+  return store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, thread: words, subject: words, body: words }).message.thread_id;
+};
+const make = (store: InboxStore, id: InboxBoxId, name: string) => store.inboxes.places.create({ id, name, colour: "blue", created_at: "2026-01-01T00:00:00.000Z" }, () => store.threadIds("all"));
+const rowOn = async (one: World, id: string) => ((await get(one, "threads?machines=1")).sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((row) => row.thread_id === id);
+const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }) });
+
+beforeAll(async () => {
+  process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  process.env.PLANNOTATOR_DATA_DIR = dirs.a;
+  for (const dir of Object.values(dirs)) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true }));
+  }
+  [a, b] = [await start(dirs.a), await start(dirs.b)];
+  thread(a.store, "ses_a0", FIRST);
+  thread(b.store, "ses_b0", FIRST);
+  make(a.store, WORK, "Work");
+  make(b.store, WORK_B, "work");
+  make(b.store, HOME, "Home");
+});
+afterAll(() => {
+  a?.stop();
+  b?.stop();
+  for (const [name, was] of Object.entries(envWas)) {
+    if (was === undefined) delete process.env[name];
+    else process.env[name] = was;
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("two Inboxes of one name made apart are one once the computers are linked, with both computers' threads", async () => {
+  const there = thread(b.store, "ses_b1", WORK_B);
+  const offered = (await press(b, "machines/offer", {})).json;
+  expect((await press(a, "machines/link", { link: offered.link, address: at(b), back: at(a) })).status).toBe(201);
+  onB = b.store.inboxes.self;
+  const names = (one: World) => one.store.inboxes.places.list().map((inbox) => [inbox.id, inbox.name]);
+  await waitFor("the same Inboxes on both", () => JSON.stringify(names(a)) === JSON.stringify(names(b)) && names(a).length === 3, 15_000);
+  expect(new Map(names(a) as [string, string][])).toEqual(new Map([[FIRST, "Inbox"], [WORK, "Work"], [HOME, "Home"]]));
+  expect(b.store.inboxes.inboxOf(there)).toBe(WORK);
+  await waitFor("B's thread in Work on A", async () => (await rowOn(a, there))?.inbox === WORK, 15_000);
+});
+
+test("a move of a linked computer's thread: only from the window, done there, and one Inbox's pages follow", async () => {
+  const id = thread(b.store, "ses_b2", FIRST, "zebraword");
+  await waitFor("the thread on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
+  const go = (body: Json, window = true) => press(a, `m/${onB}/threads/inbox`, body, window);
+  expect((await go({ items: [{ id, after: null }], inbox: WORK, move: "move-far-1" }, false)).status).toBe(403);
+  expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
+  const done = await go({ items: [{ id, after: null }], inbox: WORK, move: "move-far-1" });
+  expect([done.status, done.json.moved]).toEqual([200, [{ id, from: FIRST }]]);
+  expect(b.store.inboxes.inboxOf(id)).toBe(WORK);
+  expect(await rowOn(a, id)).toMatchObject({ inbox: WORK, moved: "move-far-1" });
+  const found = async (inbox: InboxBoxId) => ((await get(a, `search?q=zebraword&machines=1&inbox=${inbox}`)).groups.threads as Json[]).length;
+  expect([await found(WORK), await found(FIRST)]).toEqual([1, 0]);
+  const project = async (inbox: InboxBoxId) => ((await get(a, `projects?machines=1&inbox=${inbox}`)).projects as Json[]).find((one) => one.machine === onB)!.listed;
+  expect([await project(WORK), await project(HOME)]).toEqual([2, 0]);
+});
+
+test("a thread here takes the linked computer's agent into its Inbox", async () => {
+  const id = thread(a.store, "ses_a1", FIRST);
+  const project = a.store.message(id)!.project_id;
+  a.store.sendMessage({ project_id: project, author: { kind: "agent", host: "claude-code", session: "ses_b1", name: "B", machine: onB } as never, thread: "ses_a1", subject: "ses_a1", body: "From there." });
+  await waitFor("the agent of B in the first Inbox too", () => b.store.inboxes.agents.of("ses_b1").includes(FIRST), 15_000);
+  expect(b.store.inboxes.agents.of("ses_b1")).toContain(WORK);
+  const moved = await press(a, "threads/inbox", { items: [{ id, after: null }], inbox: HOME, move: "move-here-1" });
+  expect(moved.json.moved).toEqual([{ id, from: FIRST }]);
+  await waitFor("the agent of B in Home", () => b.store.inboxes.agents.of("ses_b1").includes(HOME), 15_000);
+  await press(a, "threads/inbox", { undo: "move-here-1", move: "move-here-2" });
+  await waitFor("Undo takes it out", () => !b.store.inboxes.agents.of("ses_b1").includes(HOME), 15_000);
+  expect(a.store.inboxes.inboxOf(id)).toBe(FIRST);
+});
+
+test("while that computer is away a move is shown and waits, its Undo waits behind it, and both are done when it is back", async () => {
+  const [undone, stays] = [thread(b.store, "ses_b3", FIRST), thread(b.store, "ses_b4", FIRST)];
+  await waitFor("the threads on A", async () => (await rowOn(a, stays))?.inbox === FIRST && (await rowOn(a, undone))?.inbox === FIRST, 15_000);
+  b.stop();
+  await waitFor("B away", async () => ((await get(a, "machines")).machines as Json[]).find((one) => one.id === onB)?.state === "offline", 30_000);
+  const go = (body: Json) => press(a, `m/${onB}/threads/inbox`, body);
+  expect((await go({ items: [undone, stays].map((id) => ({ id, after: null })), inbox: WORK, move: "move-held-1" })).status).toBe(202);
+  expect([(await rowOn(a, undone))!.inbox, (await rowOn(a, stays))!.inbox]).toEqual([WORK, WORK]);
+  expect((await go({ undo: "move-held-1", move: "move-held-2" })).status).toBe(202);
+  expect([(await rowOn(a, undone))!.inbox, (await rowOn(a, stays))!.inbox]).toEqual([FIRST, FIRST]);
+  expect((await go({ items: [{ id: stays, after: "move-held-2" }], inbox: HOME, move: "move-held-3" })).status).toBe(202);
+  expect(await rowOn(a, stays)).toMatchObject({ inbox: HOME, moved: "move-held-3" });
+  b = await start(dirs.b);
+  await waitFor("the held moves on B", () => b.store.inboxes.inboxOf(stays) === HOME, 45_000);
+  expect([b.store.inboxes.inboxOf(undone), b.store.inboxes.places.lastMove(undone)]).toEqual([FIRST, "move-held-2"]);
+  await waitFor("A reads it from B", async () => (await rowOn(a, stays))?.inbox === HOME && (await rowOn(a, undone))?.inbox === FIRST, 15_000);
+});
