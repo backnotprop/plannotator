@@ -9,7 +9,6 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 
-const PATH = "/api/inbox/inboxes";
 const WINDOW_ONLY = { error: "Inboxes are changed from the Inbox window only.", code: "window_only" };
 
 const wrong = (field: string, message: string) => new InboxError("validation_error", message, { field });
@@ -41,14 +40,15 @@ export function createInboxInboxes(deps: {
 
     /** Null: not one of these paths, or the switch is off. */
     async route(req: Request, path: string): Promise<Response | null> {
-      if ((path !== PATH && !path.startsWith(`${PATH}/`)) || !on()) return null;
+      const all = path === "/api/inbox/inboxes", order = path === "/api/inbox/inboxes/order";
+      const one = path.match(/^\/api\/inbox\/inboxes\/([A-Za-z0-9_]+)$/)?.[1] ?? "";
+      if (!(all || order || one) || !on()) return null;
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      const rest = path.slice(PATH.length + 1);
-      if (req.method === "GET" && !rest) return answer();
+      if (req.method === "GET" && all) return answer();
       if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
       const body = await deps.readBody(req);
       if (!isWindowRequest(req, body, deps.serverSession)) return json(WINDOW_ONLY, 403);
-      if (!rest) {
+      if (all) {
         const { name, colour } = changeOf(body);
         if (name === undefined || colour === undefined) throw wrong(name === undefined ? "name" : "colour", "name and colour are required.");
         const id: InboxBoxId = `box_${ulid()}`;
@@ -56,12 +56,12 @@ export function createInboxInboxes(deps: {
         deps.changed();
         return answer({ id });
       }
-      if (rest === "order") {
+      if (order) {
         if (!Array.isArray(body.order) || !body.order.every(isInboxBoxId)) throw wrong("order", "order: the Inboxes' ids.");
         places.reorder(body.order);
       } else {
-        if (!isInboxBoxId(rest)) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "id" });
-        places.change(rest, changeOf(body));
+        if (!isInboxBoxId(one)) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "id" });
+        places.change(one, changeOf(body));
       }
       deps.changed();
       return answer();

@@ -64,6 +64,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-feedback.ts',
   'packages/server/inbox-guides.ts',
   'packages/server/inbox-icon-sets.ts',
+  'packages/server/inbox-inboxes.ts',
   'packages/server/inbox-launch.ts',
   'packages/server/inbox-later.ts',
   'packages/server/inbox-linear-key.ts',
