@@ -473,7 +473,7 @@ export const INBOX_HELP_REVIEW_ONLY_LINE =
   "On this computer the person uses the Inbox for code review only: use it for a review they ask you for, and to answer them in a review's thread; anything else, ask in the chat."
 
 /** The one-time dialogs that offer a full-Inbox feature: never offered while code review only. */
-export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
+export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['list_default', 'board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
 
 /** The agent actions a full-Inbox feature adds (the Board's `card`, the Checklist's `steps`): not listed while code review only, whatever the feature's own switch says. */
 export const INBOX_FULL_INBOX_ACTIONS: readonly string[] = ['card', 'steps']
@@ -675,6 +675,9 @@ export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with sev
 export const INBOX_ANSWERS_WAKE_LINE =
   'An answer that asks something back or thinks out loud is not a pick: read it back and wait for a yes. A yes covers that question only.'
 
+/** Where the agent reads the person's words: the one place it moved finished work to Done (10 of 10 runs, 0 of 10 from the tool's text alone). */
+export const INBOX_DONE_WAKE_LINE = 'When the work here is over, move the thread to Done with resolve_message. Not when you just sent something they may want changed.'
+
 /** A command's `steps` as the wake may print it, or null (absent, or not the Inbox's shape). */
 function wakeSteps(value: unknown): InboxStepsWake | null {
   if (!value || typeof value !== 'object') return null
@@ -715,6 +718,7 @@ export const INBOX_SEARCH_FIRST_RULE = 'Search before you say something was neve
 export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   send_message: "Message the person (markdown); with no reply_to or thread, it starts a new thread.",
   resolve_message: "Archive a thread once nothing in it is left to read or answer, or its questions moved (moved_to).",
+  // An Inbox through 0.29.61 archives on it: INBOX_DONE_LEAD is for one whose own words say Done.
   // What a read shows lives on `thread_id` (a field description does not count toward the 2,048).
   read_thread: 'Read a thread (thread_id); with no id, list your threads (asked_by "anyone": all).',
   search: 'Find messages by words, older ones too (read-only).',
@@ -722,6 +726,15 @@ export const INBOX_AGENT_ACTION_LEADS: Readonly<Record<string, string>> = {
   card: "A Board card for work that outlasts this reply: create it, then move it and say where it is as the work moves.",
   steps: INBOX_STEPS_ACTION_LINE,
 }
+
+/** resolve_message in the plugins' bundled list, used until an Inbox has run here: true of one that archives and of one that has Done. */
+export const INBOX_ARCHIVE_TOOL_DESCRIPTION =
+  'Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (moved_to). resolved: false reopens it.'
+
+/** resolve_message on an Inbox that moves the thread to Done. A plugin can be newer than its Inbox, so the Inbox's own words decide. */
+const INBOX_DONE_LEAD = 'Move a thread to Done: nothing left to do, wait for or ask; or its questions moved (moved_to).'
+const agentLeadOf = (tool: InboxToolInfo): string =>
+  tool.name === 'resolve_message' && tool.description.includes("the person's Done list") ? INBOX_DONE_LEAD : (INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description))
 
 /** A prototype is tried before it is sent (the owner approved these words 2026-11-15): after the option lines' `Prototype:`, and in --help's. */
 export const INBOX_PROTOTYPE_TRY_RULE = 'Open it and click through its main flow yourself before you send it.'
@@ -1334,7 +1347,7 @@ export function inboxAgentTool(
   const description = [
     words.lead,
     '',
-    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${INBOX_AGENT_ACTION_LEADS[tool.name] ?? leadOf(tool.description)}`),
+    ...tools.filter((tool) => !INBOX_AGENT_ACTIONS_NO_LINE.includes(tool.name)).map((tool) => `- ${tool.name}: ${agentLeadOf(tool)}`),
     ...(options.wakes === false ? [] : ['', INBOX_TOOL_WAKE_NOTE]),
     '',
     // The Board off: no card action, one line that it exists (nothing changes while it is on).
@@ -2066,6 +2079,8 @@ export interface InboxReplyCommand {
    * an older connection ignores it.
    */
   steps_start?: true
+  /** This Inbox moves a thread to Done on resolve_message (one before it archives): the wake adds INBOX_DONE_WAKE_LINE. */
+  done_known?: true
   /**
    * The person's rules changed since the receiving session last heard them
    * (server inbox-rules-told.ts): the wake adds this paragraph after the
@@ -2374,13 +2389,23 @@ export interface InboxHerdrPlace {
 }
 
 /** Where a session lives, as its connection says (INBOX_PLACE_POLL_FIELD). */
-export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string }
+export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string; hc?: InboxHcTerminal }
+
+/**
+ * A terminal that herdr-core (`hc`) runs, by its HC_TERMINAL_ID on the core at HC_TERMINAL_SOCKET. It rides on the
+ * terminal's own name, not as a kind of its own: an older Inbox still reads that name.
+ */
+export interface InboxHcTerminal {
+  terminal: string
+  socket: string
+}
 
 const REX_ID_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REX_SESSION_ID = new RegExp(`^session:${REX_ID_UUID}$`)
 const REX_BLOCK_ID = new RegExp(`^block:${REX_ID_UUID}$`)
 const HERDR_PANE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
 const HERDR_SOCKET = /^\/[^\u0000-\u001f\u007f]{1,1000}$/
+const HC_TERMINAL = /^t[0-9]{1,10}$/
 const TERMINAL_APP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/
 
 /** A place as a poll carried it, by its kind's own fields and nothing else; else null. */
@@ -2392,7 +2417,12 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
     return { kind: 'herdr', pane: place.pane, ...(typeof place.socket === 'string' && HERDR_SOCKET.test(place.socket) ? { socket: place.socket } : {}) }
   }
   if (place.kind === 'conductor') return { kind: 'conductor' }
-  if (place.kind === 'terminal') return typeof place.app === 'string' && TERMINAL_APP.test(place.app) ? { kind: 'terminal', app: place.app } : null
+  if (place.kind === 'terminal') {
+    if (typeof place.app !== 'string' || !TERMINAL_APP.test(place.app)) return null
+    const hc = place.hc as { terminal?: unknown; socket?: unknown } | null | undefined
+    const known = typeof hc?.terminal === 'string' && HC_TERMINAL.test(hc.terminal) && typeof hc.socket === 'string' && HERDR_SOCKET.test(hc.socket)
+    return { kind: 'terminal', app: place.app, ...(known ? { hc: { terminal: hc.terminal as string, socket: hc.socket as string } } : {}) }
+  }
   if (place.kind !== 'rex' || typeof place.block !== 'string' || !REX_BLOCK_ID.test(place.block)) return null
   if (place.session === undefined) return { kind: 'rex', block: place.block }
   return typeof place.session === 'string' && REX_SESSION_ID.test(place.session) ? { kind: 'rex', session: place.session, block: place.block } : null
@@ -2405,7 +2435,8 @@ export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
  * directly (TERM_PROGRAM is `rex`; REX_SERVER is never read). A tmux inside
  * either sets its own TERM_PROGRAM, and then it is that terminal, never their
  * pane: closing the pane would not end what runs in tmux. Then Conductor, and
- * any other terminal by the name it gives itself. Null when nothing says, and
+ * any other terminal by the name it gives itself, with its herdr-core id when
+ * that runs it (never inside a tmux there). Null when nothing says, and
  * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test run
  * from a pane never sends the person's pane.
  */
@@ -2416,6 +2447,8 @@ export function inboxPlaceFromEnv(env: {
   HERDR_ENV?: string | undefined
   HERDR_PANE_ID?: string | undefined
   HERDR_SOCKET_PATH?: string | undefined
+  HC_TERMINAL_ID?: string | undefined
+  HC_TERMINAL_SOCKET?: string | undefined
   CONDUCTOR_WORKSPACE_ID?: string | undefined
   NODE_ENV?: string | undefined
   PLANNOTATOR_TEST_SANDBOX?: string | undefined
@@ -2425,7 +2458,7 @@ export function inboxPlaceFromEnv(env: {
   if (app !== 'tmux' && env.HERDR_ENV === '1' && env.HERDR_PANE_ID) return parseInboxPlace({ kind: 'herdr', pane: env.HERDR_PANE_ID, socket: env.HERDR_SOCKET_PATH })
   if (app === 'rex') return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
   if (env.CONDUCTOR_WORKSPACE_ID) return { kind: 'conductor' }
-  return parseInboxPlace({ kind: 'terminal', app })
+  return parseInboxPlace({ kind: 'terminal', app, ...(app !== 'tmux' && env.HC_TERMINAL_ID ? { hc: { terminal: env.HC_TERMINAL_ID, socket: env.HC_TERMINAL_SOCKET } } : {}) })
 }
 
 /**
@@ -2602,6 +2635,8 @@ export type InboxBridgeStep =
   | { kind: 'tool'; id: string; name: string; input?: unknown }
   // `output`: the result's text; `diff`: the change as a unified patch. An older Inbox ignores both, and `plan`.
   | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string; output?: string; diff?: string }
+  // A file it edits, while the call is still being typed; `old`: the words it takes out. An older Inbox ignores it.
+  | { kind: 'edit'; id: string; path: string; old?: string }
   // The agent's whole checklist now: `{ content, status }` entries (`inboxRunPlan` reads `step`/`title` and `done` too).
   | { kind: 'plan'; entries: unknown[] }
 
@@ -2713,7 +2748,7 @@ export function inboxSubagentByPersonText(one: { id: string; name: string }, did
 
 /** The wake of a reply that goes straight to the subagent it is for: the session's own lines (its steps, its PRs) left out. */
 export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = Date.now()): string {
-  const { subagent: _subagent, steps: _steps, steps_start: _start, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
+  const { subagent: _subagent, steps: _steps, steps_start: _start, done_known: _done, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
   // When the session last wrote says nothing to its subagent.
   const { replying_to, last_agent_at: _last, ...details } = context ?? { messages: 0, open_questions: 0, open_actions: 0 }
   const target = replying_to ? (({ subagent: _by, ...own }) => own)(replying_to) : null
@@ -3088,9 +3123,9 @@ export function inboxWakeDetailsLine(threadId: unknown, context: unknown, option
   const questions = wakeCount(open_questions)
   const actions = wakeCount(open_actions)
   if (count === null || questions === null || actions === null) return ''
-  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes`}` : ''
+  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled ${questions === 1 ? 'it' : 'one'}, or it no longer matters, take it back: put its id in supersedes on your next message here`}` : ''
   const acting = actions > 0 ? `${wakePlural(actions, 'action item')} open` : ''
-  // The action count goes first: after "so its card closes" it would read as what closing the card leaves.
+  // The action count goes first: after the sentences it would read as part of them.
   const state = (options.reask ? [asked, acting] : [acting, asked]).filter(Boolean).join(', ') || (options.queued ? '' : 'nothing open')
   const ago = inboxWakeAgo(last_agent_at, options.now)
   return `[Thread ${thread}: ${wakePlural(count, 'message')}${state ? `, ${state}` : ''}${ago ? `. Your last message was ${ago}` : ''}]`
@@ -3196,6 +3231,7 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    done_known?: unknown
     rules_changed?: unknown
     late?: unknown
     context?: unknown
@@ -3232,7 +3268,7 @@ export function inboxWakeText(
   const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
   const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${command.done_known === true ? `\n\n${INBOX_DONE_WAKE_LINE}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   // Written to one subagent, and not handed to it: this session passes it on.
   const { id: forId, name: forName } = (command.subagent && typeof command.subagent === 'object' ? command.subagent : {}) as Record<string, unknown>

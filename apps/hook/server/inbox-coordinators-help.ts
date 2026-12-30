@@ -10,6 +10,8 @@ export const INBOX_COORDINATORS_HELP_SECTION = [
   "",
   "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to. You can also make, rename, set up, switch or end one for them: `plannotator inbox coordinators --help`.",
   "",
+  'When the person tells you to join a coordinator, run `plannotator inbox coordinators join "<name>" "<what you are working on, in one line>"`. It starts your thread under that coordinator, which looks after it from then on; keep posting in that thread as usual. If you already have a thread for this work, run `join "<name>" --thread <id>` instead.',
+  "",
   "`plannotator inbox machines` says how busy each of the person's computers is now, which coordinators it has and how many agents run there: `plannotator inbox machines --help`.",
 ] as const;
 

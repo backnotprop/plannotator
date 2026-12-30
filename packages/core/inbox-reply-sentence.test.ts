@@ -2,7 +2,7 @@
 // the answers section's "x of y answered" line. A Send made only of skips used
 // to open with "Answered 3 questions." above "0 of 3 questions answered.".
 import { describe, expect, test } from 'bun:test';
-import { composeInboxReplyBody, INBOX_STILL_OPEN_LINE, inboxStillOpenRevise } from './inbox-questions';
+import { composeInboxReplyBody, INBOX_STILL_OPEN_LINE, inboxOtherStillOpenLine, inboxStillOpenLine, inboxStillOpenRevise } from './inbox-questions';
 import type { InboxQuestionRecord } from './inbox-types';
 import type { QuestionAnswer } from './question-block';
 
@@ -83,6 +83,15 @@ describe('a reply that answers nothing (approval inbox-words-only-reply)', () =>
     const text = composeInboxReplyBody({ questions: [open('q0'), open('q1')], sent: [], earlier: [], words: 'Redo the designs.' });
     expect(text.split('\n\n')[1]).toContain('supersedes');
     expect(composeInboxReplyBody({ questions: [open('q0')], sent: [], earlier: [], words: 'Hm.' }).split('\n\n')[1]).toContain('supersedes');
+  });
+  test("every still-open line a reply stores is one the windows of 0.29.60 cut: a linked computer or a phone not updated never shows it as the person's words", () => {
+    // Copied from v0.29.60. New words for the agent go in its wake (connection.ts `inboxWakeDetailsLine`).
+    const RELEASED =
+      /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.)?$/;
+    for (const questions of [[open('q0')], [open('q0'), open('q1')]]) {
+      expect(inboxStillOpenLine(questions)).toMatch(RELEASED);
+      expect(inboxOtherStillOpenLine(questions)).toMatch(RELEASED);
+    }
   });
   test('a line a reply stored before the supersedes sentence came still reads as the store\'s, never as the person\'s words', () => {
     for (const old of [

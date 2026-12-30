@@ -81,10 +81,10 @@ export interface InboxRunRoutesOptions {
   computer: (viaDoor: boolean) => string;
   /** A path as the person reads it (`~/…`). */
   displayFolder: (path: string) => string;
-  /** Whether a terminal app can open on this computer (a Linux server has none): the card offers it only then. */
-  hasTerminal: () => boolean;
-  /** The person's own terminal, opened in a folder; the app's name, or why not. */
-  openTerminal: (folder: string) => Promise<{ ok: true; app: string } | { ok: false; error: string }>;
+  /** Whether a terminal can open for a message of this agent session (a Linux server has none, unless its agent runs in Herdr): the card offers it only then. */
+  hasTerminal: (session: string | null) => Promise<boolean>;
+  /** A Herdr tab beside that agent when it runs there, else the person's own terminal, opened in a folder; the app's name, or why not. */
+  openTerminal: (folder: string, session: string | null) => Promise<{ ok: true; app: string } | { ok: false; error: string; herdr?: boolean }>;
   /** A message's run state changed (null: every message): windows read those cards again. */
   changed?: (messageIds: readonly string[] | null) => void;
 }
@@ -138,6 +138,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     const message = store.message(id);
     return message && message.author.kind === "agent" ? message : null;
   };
+  const sessionOf = (message: InboxMessage): string | null => (message.author.kind === "agent" ? (message.author.session ?? null) : null);
   const rootOf = (message: InboxMessage): string | null => store.project(message.project_id)?.root ?? null;
 
   // An action item's commands go to the agent with the item's Done, Can't do it or Skip, each with its last run here
@@ -222,7 +223,8 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     };
   };
 
-  const state = (message: InboxMessage, viaDoor: boolean) => {
+  const state = async (message: InboxMessage, viaDoor: boolean) => {
+    const terminal = await options.hasTerminal(sessionOf(message));
     const saved = options.secrets.list(message.project_id);
     const savedNames = new Set(saved.map((s) => s.name));
     const asked = askedNames(message);
@@ -242,7 +244,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       store: inboxSecretStorePlace(options.vault.kind, !viaDoor),
       kept: inboxSecretKeptWords(options.vault.kind, computer),
       shell: shell?.name ?? null,
-      terminal: options.hasTerminal(),
+      terminal,
       blocks,
       runs: options.runs.views(message.id),
       secrets: saved,
@@ -359,9 +361,9 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       return json({ error: `That folder isn't on this computer: ${folder ? options.displayFolder(folder) : "the project has no folder"}.`, code: "run_folder_missing" }, 409);
     }
     if (op === "terminal") {
-      const opened = await options.openTerminal(folder);
+      const opened = await options.openTerminal(folder, sessionOf(message));
       // The launcher's own words name an app the person never chose ("Ghostty not found"): one plain sentence instead.
-      if (!opened.ok) return json({ error: `No terminal app could be opened on ${options.computer(viaDoor)}.`, code: "terminal_failed" }, 409);
+      if (!opened.ok) return json({ error: `${opened.herdr ? "Herdr didn't open a tab" : "No terminal app could be opened"} on ${options.computer(viaDoor)}.`, code: "terminal_failed" }, 409);
       // The command goes on this computer's clipboard, where the terminal opened, whichever device pressed.
       const copied = await options.copyToClipboard(block.command).catch(() => false);
       return json({ ok: true, terminal: opened.app, copied });
@@ -452,7 +454,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       if (req.method === "GET" && match[2] === "run") {
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
         if (!message) return json({ error: "No such agent message.", code: "message_not_found" }, 404);
-        return json(state(message, !!options.door(req)));
+        return json(await state(message, !!options.door(req)));
       }
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);

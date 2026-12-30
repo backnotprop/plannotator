@@ -435,6 +435,8 @@ export interface FieldTags {
   onChange: (ids: readonly string[]) => void;
   /** The sessions a kept draft's words tag: tagged again while their `@label` stands in the words. */
   restore?: readonly string[];
+  /** The names agents of the thread have or had (`MentionSource.fullNames`). */
+  fullNames?: ReadonlySet<string>;
   /** The one line under the field while the text tags an agent that does not own the thread. Absent: the Notes part. */
   note?: (props: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => ReactNode;
 }
@@ -442,6 +444,8 @@ export interface FieldTags {
 /** The `@` picker's pieces (Inbox `tags.ts`, `components/TagPicker.tsx`). The field needs both this part and `tags`. */
 export interface FieldTagsPart {
   people(options: readonly TagOption[]): MentionPerson[];
+  /** The part's own search and order (`MentionSource.match`). With it the first row is active once a letter is typed. Absent: the names that hold what was typed. */
+  match?(options: readonly TagOption[], query: string, tagged: ReadonlySet<string>): TagOption[];
   /** What the live region says when a row is picked. */
   pickedWords(option: TagOption): string;
   /** Said when a row on an older Plannotator is picked. */

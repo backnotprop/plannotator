@@ -48,6 +48,8 @@ export interface InboxTaggableSession {
    * every reader; absent when it has none, so an unnamed session reads as before.
    */
   label?: string;
+  /** The name the thread keeps for it (agent_names): never in `label`, which a window that numbers for itself shows as the agent's own. */
+  agent_name?: string;
   /** Where it works, or where it last wrote; null when unknown. */
   project: { id: string | null; name: string; root: string | null } | null;
   /** A live session's start; null for an MCP agent. */
@@ -72,6 +74,10 @@ export interface InboxTaggableSession {
   /** A session on another linked computer (inbox-far-tags.ts): that computer's Inbox id and its name here. */
   machine?: string;
   machine_name?: string;
+  /** The thread it last wrote in, by name: the window's list finds it by that too. */
+  thread?: string;
+  /** The thread this Inbox started it for, by name: what an agent with no name of its own reads by. */
+  started_thread?: string;
 }
 
 /** The far part of the route (inbox-far-tags.ts): each linked computer's agents this Inbox can wake there. */
@@ -115,12 +121,21 @@ export function createInboxTagsRoute(options: {
 
   type Wakeable = ReturnType<typeof live.allLive>[number] & { started?: true; resting?: true; name?: string | null };
   const startedNow = () => new Map(options.startedAgents?.().map((agent) => [agent.session, agent]));
+  /** The agents this Inbox started and wakes itself that have written nothing yet: nothing but their launch names them. */
+  const unheard = (launches?: ReturnType<typeof startedNow>): InboxStartedAgent[] => {
+    const wrote = store.latestAgentMessages();
+    const silent = (session: string | undefined) => !!session && !wrote.has(session) && options.started?.(session) === true;
+    if (!launches && !store.launchedRoots().some((root) => silent(root.to?.session))) return [];
+    return [...(launches ?? startedNow()).values()].filter((agent) => agent.resting && !agent.ended && silent(agent.session));
+  };
   /** The live sessions, and the agents this Inbox started that never poll: a tag wakes each. Given `all` of those agents, the `resting` ones too. */
   const wakeable = (all?: ReturnType<typeof startedNow>): Wakeable[] => {
     const now = live.allLive();
     const listed = new Set(now.map((entry) => entry.session));
     const agents = live.mcpAgents().filter((agent) => !listed.has(agent.session) && options.started?.(agent.session));
-    if (agents.length === 0 && !all) return now;
+    const known = new Set(agents.map((agent) => agent.session));
+    const silent = unheard(all).filter((agent) => !listed.has(agent.session) && !known.has(agent.session));
+    if (agents.length + silent.length === 0 && !all) return now;
     const launches = all ?? startedNow();
     const row = (session: string, host: string, projectId: string | null, lastAt: string, launch: InboxStartedAgent | undefined): Wakeable => ({
       session,
@@ -138,7 +153,10 @@ export function createInboxTagsRoute(options: {
       polls: false,
       started: true,
     });
-    const started = agents.flatMap((agent) => (agent.host ? [{ ...row(agent.session, agent.host, agent.project_id, agent.last_at, launches.get(agent.session)), name: agent.name }] : []));
+    const started = [
+      ...agents.flatMap((agent) => (agent.host ? [{ ...row(agent.session, agent.host, agent.project_id, agent.last_at, launches.get(agent.session)), name: agent.name }] : [])),
+      ...silent.map((agent) => row(agent.session, agent.host, null, agent.started_at, agent)),
+    ];
     if (!all) return [...now, ...started];
     for (const entry of started) listed.add(entry.session);
     const resting = [...launches.values()].filter((agent) => agent.resting && !agent.ended && !listed.has(agent.session));
@@ -162,12 +180,35 @@ export function createInboxTagsRoute(options: {
   // A hand-off (approval "inbox-tag-handoff") makes its new owner the owner, whoever writes after it.
   const ownerOf = (threadId: string): { host: string | null; session: string } | null => (store.thread(threadId) ? store.threadOwner(threadId, (session) => live.askerLive(session)) : null);
 
+  /** Each session's thread names, less the thread `here`, whose name the person is reading. */
+  const threadNames = (lastThreads: ReturnType<InboxStore["lastThreadsBySession"]>, here: string | null) => {
+    const startedFor = new Map(store.launchedRoots().flatMap((root) => (root.to ? [[root.to.session, root.thread_id] as const] : [])));
+    const nameOf = (id: string) => store.threadShortName(id) ?? store.threadSubject(id);
+    return (session: string): Pick<InboxTaggableSession, "thread" | "started_thread"> => {
+      const started = startedFor.get(session);
+      const startedName = started && started !== here ? nameOf(started) : null;
+      const last = lastThreads.get(session);
+      const name = last ? (last.id === here ? null : nameOf(last.id)) : startedName;
+      return { ...(name ? { thread: name } : {}), ...(startedName ? { started_thread: startedName } : {}) };
+    };
+  };
+
+  const agentNameIn = (threadId: string): ((session: string) => { agent_name?: string }) => {
+    const names = new Map((store.agentNames(threadId) ?? []).map((one) => [one.session, one.name]));
+    if (new Set(names.values()).size < 2) return () => ({});
+    return (session) => {
+      const name = names.get(session) ?? store.cameFrom(session).map((old) => names.get(old)).find((old) => old !== undefined);
+      return name ? { agent_name: name } : {};
+    };
+  };
   const taggable = (threadId: string, withLabels = false): { owner: { host: string | null; session: string } | null; sessions: InboxTaggableSession[] } => {
     const thread = store.thread(threadId);
     if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const owner = ownerOf(threadId);
     const writers = new Set(thread.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
     const lastThreads = store.lastThreadsBySession();
+    const threadOf = withLabels ? threadNames(lastThreads, threadId) : () => ({});
+    const nameIn = withLabels ? agentNameIn(threadId) : () => ({});
     const projectOfRoot = (root: string | null, session: string): InboxTaggableSession["project"] => {
       if (root !== null) {
         const known = store.projectByRoot(root);
@@ -190,12 +231,14 @@ export function createInboxTagsRoute(options: {
         kind: "live" as const,
         name: entry.name ?? null,
         ...(withLabels && entry.label ? { label: entry.label } : {}),
+        ...nameIn(entry.session),
         project,
         started_at: iso(entry.startedAt),
         last_at: iso(entry.lastSeen),
         busy: entry.busy,
         idle_since: entry.idleSince === null ? null : iso(entry.idleSince),
         taggable: entry.tags,
+        ...threadOf(entry.session),
         ...(entry.started ? { started: true as const } : {}),
         owner: isOwner,
         wrote_thread: writers.has(entry.session),
@@ -215,12 +258,14 @@ export function createInboxTagsRoute(options: {
           host: agent.host,
           kind: "mcp" as const,
           name: agent.name,
+          ...nameIn(agent.session),
           project: project ? { id: project.id, name: project.name, root: project.root } : null,
           started_at: null,
           last_at: agent.last_at,
           busy: null,
           idle_since: null,
           taggable: true,
+          ...threadOf(agent.session),
           owner: owner?.session === agent.session,
           wrote_thread: writers.has(agent.session),
         };
@@ -237,8 +282,9 @@ export function createInboxTagsRoute(options: {
    * so each gets that computer's wake.
    */
   const wokenHere = options.wokenHere ?? ((_session: string, host: string) => FAR_WOKEN_HOSTS.has(host));
-  const liveHere = (): InboxTaggableSession[] =>
-    wakeable(startedNow())
+  const liveHere = (): InboxTaggableSession[] => {
+    const threadOf = threadNames(store.lastThreadsBySession(), null);
+    return wakeable(startedNow())
       .filter((entry) => !entry.unlisted && (entry.polls || entry.resting || wokenHere(entry.session, entry.host)))
       .map((entry) => {
         const known = entry.root !== null ? store.projectByRoot(entry.root) : null;
@@ -259,12 +305,14 @@ export function createInboxTagsRoute(options: {
           ...(entry.resting ? { resting: true as const } : {}),
           ...(entry.sendNow ? { send_now: true } : {}),
           ...(entry.inboxOff ? { inbox_off: true } : {}),
+          ...threadOf(entry.session),
           owner: false,
           wrote_thread: false,
         };
       })
       // A linked computer takes a set number of rows: the ones resting last.
       .sort((a, b) => Number("resting" in a) - Number("resting" in b) || b.started_at.localeCompare(a.started_at) || a.session.localeCompare(b.session));
+  };
 
   /** The route; null when the path is not it. With linked computers, their agents follow this Inbox's own. */
   const route = (req: Request, path: string): Response | Promise<Response> | null => {
@@ -278,10 +326,11 @@ export function createInboxTagsRoute(options: {
     const writers = new Set(store.thread(match[1]!)?.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])) ?? []);
     return far.rows(match[1]!, here.owner?.session ?? null, writers).then((rows) => {
       const mine = new Set(here.sessions.map((s) => s.session));
-      const farRows = rows.filter((row) => !mine.has(row.session));
+      const nameIn = agentNameIn(match[1]!);
+      const farRows = rows.filter((row) => !mine.has(row.session)).map((row) => ({ ...row, ...nameIn(row.session) }));
       return json({ serverSession: options.serverSession, ...here, sessions: [...here.sessions, ...farRows], ...(farRows.length > 0 ? { machine: self } : {}) });
     });
   };
 
-  return { route, taggable, ownerOf, liveHere, offered };
+  return { route, taggable, ownerOf, liveHere, offered, unheard };
 }

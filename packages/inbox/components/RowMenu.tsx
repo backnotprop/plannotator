@@ -6,6 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
+import { DONE_ITEMS, doneActionOf } from '../doneMenu';
 import { PRIORITY_ITEMS } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
@@ -66,7 +67,7 @@ export interface ThreadRowMenuProps {
   /** A phone: the menu (a held row's, or a right-click's) is a sheet from the bottom edge, the thread's name over it. */
   phone?: boolean;
   /**
-   * Picking rows (rowPicks.ts): Select leads every row's menu, and a picked row's menu is the picks' own (Archive,
+   * Picking rows (rowPicks.ts): Select leads every row's menu, and a picked row's menu is the picks' own (Done,
    * Snooze, then the bar's ⋯ items), acting on every picked row. Absent: neither.
    */
   picks?: MenuPicks;
@@ -90,7 +91,7 @@ export interface BandMenu {
 }
 
 const BAND_LABELS: Record<BandMenuAction, { label: string; icon: IconName }> = {
-  read: { label: 'Mark all as read', icon: 'checkCircle' },
+  read: { label: 'Mark all as read', icon: 'mailOpen' },
   archive: { label: 'Archive all', icon: 'archive' },
 };
 
@@ -109,9 +110,10 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   'copy-id': { label: 'Copy thread ID', icon: 'hash' },
   snooze: { label: 'Snooze', icon: 'clock' },
   unsnooze: { label: 'Unsnooze', icon: 'inbox' },
-  read: { label: 'Mark read', icon: 'checkCircle' },
+  read: { label: 'Mark read', icon: 'mailOpen' },
   'mark-unread': { label: 'Mark unread', icon: 'envelope' },
   'hide-pulls': { label: 'Hide pull request', icon: 'eyeOff' },
+  ...DONE_ITEMS,
   archive: { label: 'Archive', icon: 'archive' },
   unarchive: { label: 'Unarchive', icon: 'archive' },
 };
@@ -136,7 +138,7 @@ function bandElementOf(target: EventTarget | null): HTMLElement | null {
  * the trigger), aimed at the row the right-click (or the platform's
  * context-menu key, or Shift+F10, on a focused row) lands on. Pin thread (or
  * Unpin thread), Add to Priority (Remove from Priority on one in it) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
- * (the menu swaps in place for its times), Mark read (or Mark unread) and Archive where they apply.
+ * (the menu swaps in place for its times), Mark read (or Mark unread), Done (or Not done) and Archive where they apply.
  * Anywhere else in the list the browser's own menu shows. Opening it never
  * opens the thread or moves the selection. Escape, Tab and an item put focus
  * on the row (wherever focus was before the right-click); a write that takes
@@ -177,12 +179,12 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now
     // in its slot.
     slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : listRowOrder(body.current), fallback: firstBand }),
-    // What a write (Mark read, Mark unread, Archive, Remove from) changes on a row: once it differs, the write has landed.
+    // What a write (Mark read, Mark unread, Done, Archive, Remove from) changes on a row: once it differs, the write has landed.
     stateOf: (id) => {
       const band = bandOf(id);
       if (band !== null) return bands?.stateOf(band) ?? '';
       const row = props.rowOf(id);
-      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
+      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.done?.at ?? ''}|${row.snoozed?.until ?? ''}|${row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
     },
     disabled: props.disabled,
     held: props.held,
@@ -202,9 +204,10 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const snoozeBlocked = target ? (props.snoozeBlockedOf?.(target) ?? null) : null;
   // A picked row: the menu is the picks' (acting on every picked row).
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
+  const pickedDone = picked ? doneActionOf(picked.act.rows) : null;
   const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-add' || a === 'priority-remove');
   const copies = actions.filter((a) => a === 'copy-thread' || a === 'copy-link' || a === 'copy-id');
-  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
+  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'done' || a === 'not-done' || a === 'archive' || a === 'unarchive');
   // Snooze swaps the menu in place for its times (approval "inbox-snooze"), and Add tag for its tags; the next menu
   // opens as the menu again.
   const [snoozeView, setSnoozeView] = useState<SnoozeView | null>(null);
@@ -248,7 +251,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     openTimes(request.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request?.id, request?.n]);
-  // The rows' hover actions (rowActs.ts): what this menu offers a row, its Archive, and its Snooze times.
+  // The rows' hover actions (rowActs.ts): what this menu offers a row, its Done or Not done, and its Snooze times.
   const latestActs = useRef({ props, follow: menu.follow, openTimes });
   useLayoutEffect(() => {
     latestActs.current = { props, follow: menu.follow, openTimes };
@@ -257,16 +260,16 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     () => ({
       offers: (row) => {
         const p = latestActs.current.props;
-        if (p.disabled) return { archive: false, snooze: false };
+        if (p.disabled) return { done: null, snooze: false };
         const canSnooze = p.onSnooze !== undefined && ((p.snoozesOf?.(row) ?? true) || !!p.snoozeBlockedOf?.(row));
         const offered = rowMenuActions(row, p.canMarkRead, null, p.sectionOf?.(row.thread_id) ?? null, canSnooze, false);
-        return { archive: offered.includes('archive'), snooze: offered.includes('snooze') };
+        return { done: offered.includes('done') ? 'done' : offered.includes('not-done') ? 'not-done' : null, snooze: offered.includes('snooze') };
       },
-      archive: (row) => {
+      done: (row, action) => {
         // The row leaves at once even beside an open thread (archiveLeave.ts), and no menu close puts focus back:
         // focus that fell with the button goes to the row in its slot.
         latestActs.current.follow(row.thread_id, true);
-        latestActs.current.props.onAction(row, 'archive');
+        latestActs.current.props.onAction(row, action);
       },
       snooze: (row, from) => {
         // A row whose machine must update first: the menu itself, whose Snooze says so (as a right-click shows it).
@@ -378,10 +381,10 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
               ) : (
                 <>
                   <WorkItems act={picked.act} anchor={() => (target ? body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(target.thread_id)}"]`) ?? null : null)} />
-                  {bulkTargets(picked.act.rows, 'archive', picked.act.rules).length > 0 && (
-                    <Menu.Item className="ib-pmi" label="Archive" data-bulk-action="archive" onClick={() => runBulk(picked.act, 'archive')}>
-                      <Icon name="archive" size={15} />
-                      Archive
+                  {pickedDone && (
+                    <Menu.Item className="ib-pmi" label={DONE_ITEMS[pickedDone].label} data-bulk-action={pickedDone} onClick={() => runBulk(picked.act, pickedDone)}>
+                      <Icon name={DONE_ITEMS[pickedDone].icon} size={15} />
+                      {DONE_ITEMS[pickedDone].label}
                     </Menu.Item>
                   )}
                   {picked.act.snoozes && bulkTargets(picked.act.rows, 'snooze', picked.act.rules).length > 0 && (

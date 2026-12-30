@@ -239,53 +239,53 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
     back_from_archive: false,
     agent_after_archive: false,
   } as unknown as Parameters<typeof rowMenuActions>[0];
-  expect(rowMenuActions(base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...base, section: 'quiet', read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
-  expect(rowMenuActions({ ...base, section: 'sent' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
+  expect(rowMenuActions(base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
+  expect(rowMenuActions({ ...base, section: 'quiet', read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'done', 'archive']);
+  expect(rowMenuActions({ ...base, section: 'sent' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'done', 'archive']);
   // Archived (held in place while a thread is open): only the copies.
   expect(rowMenuActions({ ...base, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   // An Inbox that keeps pins (approval "inbox-pinned-threads"): Pin or Unpin leads, an archived row's too.
-  expect(rowMenuActions(base, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
+  expect(rowMenuActions(base, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
   expect(rowMenuActions({ ...base, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true, true)).toEqual(['unpin', 'copy-thread', 'copy-link', 'copy-id']);
   // An Inbox that keeps snoozes (approval "inbox-snooze"): Snooze on a thread not archived, Unsnooze too on a snoozed one.
-  expect(rowMenuActions(base, true, null, null, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'snooze', 'read', 'archive']);
+  expect(rowMenuActions(base, true, null, null, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'snooze', 'read', 'done', 'archive']);
   const snoozedRow = { ...base, snoozed: { until: '2026-10-21T12:00:00Z', at: '2026-10-20T00:00:00Z' } } as typeof base;
-  expect(rowMenuActions(snoozedRow, true, null, null, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'snooze', 'unsnooze', 'read', 'archive']);
+  expect(rowMenuActions(snoozedRow, true, null, null, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'snooze', 'unsnooze', 'read', 'done', 'archive']);
   expect(rowMenuActions({ ...snoozedRow, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true, null, null, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   // A seen update the held list still draws in New keeps Mark read; drawn in Quiet, or marked read, or archived, it does not.
   const seen = { ...base, section: 'quiet' } as typeof base;
-  expect(rowMenuActions(seen, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions(seen, true, null, 'quiet')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  expect(rowMenuActions(seen, false, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  expect(rowMenuActions({ ...seen, read_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
+  expect(rowMenuActions(seen, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
+  expect(rowMenuActions(seen, true, null, 'quiet')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'done', 'archive']);
+  expect(rowMenuActions(seen, false, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'done', 'archive']);
+  expect(rowMenuActions({ ...seen, read_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'done', 'archive']);
   expect(rowMenuActions({ ...seen, resolved_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   // Mark unread (canMarkUnread): a read row an agent wrote last in (`sent` null), opened or marked read, and every row
   // marked read, where it is the way back to the top (the owner, 2026-12-01: no Move back item). Not where Mark read
   // is offered, not after the person's own reply (Sent) unless marked read, not archived.
   const read = { ...base, section: 'quiet', unread: false, sent: null } as typeof base;
-  expect(rowMenuActions(read, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
-  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
+  expect(rowMenuActions(read, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'done', 'archive']);
+  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'done', 'archive']);
   // Back in New with a Mark read standing (an older Inbox's Mark unread): Mark read gives the look back, Mark unread ends the read.
-  expect(rowMenuActions({ ...base, section: 'new', unseen: 1, unread: true, sent: null, read_at: '2026-10-20T00:00:00Z' } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'archive']);
+  expect(rowMenuActions({ ...base, section: 'new', unseen: 1, unread: true, sent: null, read_at: '2026-10-20T00:00:00Z' } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'done', 'archive']);
   // Held in New (a seen update): both, Mark read first.
-  expect(rowMenuActions(read, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'archive']);
+  expect(rowMenuActions(read, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'done', 'archive']);
   // A row that waits on the person takes Mark read only.
-  expect(rowMenuActions({ ...base, unread: true, sent: null } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...read, sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
+  expect(rowMenuActions({ ...base, unread: true, sent: null } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
+  expect(rowMenuActions({ ...read, sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'done', 'archive']);
+  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'done', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
-  expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
+  expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'done', 'archive']);
   // The Priority item right after Star: Add, or Remove on a row in it; none on an archived row, nor from an Inbox that keeps no Priority.
   const out = { ...base, priority: null } as typeof base;
-  expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
+  expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
+  expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'done', 'archive']);
 });
 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {
   await renderApp();
   await openMenu(ids.waiting);
   // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (tagsHiddenUntilUsed.test.tsx).
-  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Done', 'Archive']);
   expect(menu()!.querySelector('[role="separator"]')).not.toBeNull();
   // The row keeps a muted background while its menu is open; nothing opened, nothing selected.
   expect(rowWrap(ids.waiting)!.hasAttribute('data-menu')).toBe(true);
@@ -348,7 +348,7 @@ test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; t
   await until(() => !!rowButton(ids.waiting), 'the row');
   await openMenu(ids.waiting);
   // No Move back (the owner, 2026-12-01): Mark unread is the way back to the top.
-  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Done', 'Archive']);
   const before = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as { thread: { messages: { questions?: { state: string }[] }[] } };
   await choose('mark-unread');
   expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/mark-unread`)).toBe(true);

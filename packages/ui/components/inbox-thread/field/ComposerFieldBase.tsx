@@ -68,6 +68,8 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
   value: string;
   /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
   wordsAway?: boolean;
+  /** Which text this is, for a field that swaps between two (`useMentionAutocomplete`). */
+  textKey?: object;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -153,6 +155,7 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
   wordsAway = false,
+  textKey,
   onChange,
   onKeyDown,
   enterPicks = false,
@@ -242,6 +245,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const options = tagsPart ? tags?.options : undefined;
   const onTagsChange = tags?.onChange;
   const tagsRestore = tags?.restore;
+  const tagsFullNames = tags?.fullNames;
   const tagsNone = words?.tagsNone ?? REPLY_BOX_WORDS.tagsNone;
   const tagsCount = words?.tagsCount ?? REPLY_BOX_WORDS.tagsCount;
   const people = useMemo(() => (options && tagsPart ? tagsPart.people(options) : NO_PEOPLE), [options, tagsPart]);
@@ -252,18 +256,20 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
             people,
             kinds: ['agent'],
             matchDetail: false,
+            ...(tagsPart.match ? { match: (query: string, tagged: ReadonlySet<string>) => tagsPart.people(tagsPart.match!(options, query, tagged)) } : {}),
             // Only a bare `@` with nobody to offer says so; a query nobody matches closes the picker (prose after a tag).
             emptyNotice: options.length === 0 ? tagsNone : null,
             tokenClassName: TAG_TOKEN_CLASS,
             onMentionsChange: (ids) => onTagsChange?.(ids),
             ...(tagsRestore && tagsRestore.length > 0 ? { restoreIds: tagsRestore } : {}),
+            ...(tagsFullNames ? { fullNames: tagsFullNames } : {}),
             // A session on an older Plannotator: nothing is inserted; say why.
             onPickBlocked: (person) => setAnnounce(`${person.label}: ${tagsPart.updateWords}.`),
           }
         : undefined,
-    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
+    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore, tagsFullNames],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, textKey, firstActive: enterPicks || !!tagsPart?.match });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
   const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });
@@ -420,7 +426,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         mirrorClassName="ib-rmirror"
         skillReferences
         tokens={fieldTokens}
-        mentionChips={source ? { people: mention.mentions, tokenClassName: TAG_TOKEN_CLASS } : null}
+        mentionChips={source ? { people: mention.mentions, tokenClassName: TAG_TOKEN_CLASS, fullNames: tagsFullNames } : null}
         listboxId={listboxId}
         listboxOpen={skillMenuShown || hashMenuShown || threadMenuShown || tagMenuShown}
         activeOptionId={activeOption}

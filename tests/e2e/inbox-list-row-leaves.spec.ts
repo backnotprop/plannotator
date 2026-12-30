@@ -34,6 +34,8 @@ test.beforeAll(async ({ browser }) => {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
   for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n >> 2}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  // Each in Priority, for the tests that stand in it.
+  for (const { thread_id } of store.listRows()) store.setPriority(thread_id, true);
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -88,6 +90,17 @@ const archived = (ids: string[]) => page.evaluate(async (ids) => {
   const { threads } = await (await fetch('/api/inbox/threads/archived?limit=100')).json();
   return (threads as { thread_id: string }[]).map((t) => t.thread_id).filter((id) => ids.includes(id));
 }, ids);
+/** Which of these the person moved to Done. */
+const moved = (ids: string[]) => page.evaluate(async (ids) => {
+  const { sections } = await (await fetch('/api/inbox/threads?archived=exclude')).json();
+  return (sections as { threads: { thread_id: string; done?: { marked_at?: string } }[] }[]).flatMap((s) => s.threads).filter((t) => t.done?.marked_at && ids.includes(t.thread_id)).map((t) => t.thread_id);
+}, ids);
+const inPriority = async () => {
+  await load();
+  await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
+  await expect(body().locator('[data-priority-list]')).toBeVisible();
+  await middle();
+};
 /** The rows above `gone` are where they were, and the next one that stays is where the first of them was. */
 const closedUp = async (before: Seen[], gone: string[], at: string, listTop?: number) => {
   await expect.poll(async () => (await seen()).filter((row) => gone.includes(row.id)).length, { message: at, timeout: 15_000 }).toBe(0);
@@ -101,20 +114,20 @@ const closedUp = async (before: Seen[], gone: string[], at: string, listTop?: nu
   expect(Math.abs((now.get(next.id) ?? NaN) - before[first]!.top), `${at}: the next row`).toBeLessThanOrEqual(1);
 };
 
-test('Archive clicked again and again in one spot takes the next thread each time, and Undo puts the last one back there', async () => {
-  await load();
-  await middle();
+test('Done clicked again and again in one spot of Priority takes the next thread each time, and Undo puts the last one back there', async () => {
+  await inPriority();
   const before = await seen();
   const row = body().locator(`.ib-group [data-row="${before[5]!.id}"]`);
   await row.hover();
-  const spot = (await row.locator('[data-row-archive]').boundingBox())!;
+  const spot = (await row.locator('[data-row-done]').boundingBox())!;
   const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
-  for (let n = 0; n < 3; n++) {
+  const taken = before.slice(5, 8).map((r) => r.id);
+  for (const id of taken) {
     await page.mouse.click(x, y);
+    await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(250);
   }
-  const taken = before.slice(5, 8).map((r) => r.id);
-  await expect.poll(async () => (await archived(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
+  await expect.poll(async () => (await moved(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
   await closedUp(before, taken, 'three clicks');
   await page.locator('[data-toast-undo]').click();
   await expect(body().locator(`.ib-group [data-row="${taken[2]}"]`)).toHaveCount(1);
@@ -131,6 +144,10 @@ const menu = async (id: string, action: string) => {
 };
 const pick = async (ids: string[]) => {
   for (const id of ids) await rowOf(id).click({ modifiers: ['ControlOrMeta'] });
+};
+const archivePicked = async () => {
+  await page.locator('[data-pick-bar] [data-pick-menu="more"]').click();
+  await page.locator('[data-pick-popup="more"] [data-bulk-action="archive"]').click();
 };
 const post = (path: string, rest: object) => page.evaluate(async ({ path, rest }) => {
   const { serverSession } = await (await fetch('/api/inbox/threads')).json();
@@ -152,9 +169,10 @@ interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<un
 const plain = async () => (await load(), await middle());
 const ways: Way[] = [
   { at: 'the menu’s Archive', places: [5], act: ([id]) => menu(id!, 'archive') },
-  { at: 'Shift+E', places: [5], act: async ([id]) => (await rowOf(id!).focus(), await page.keyboard.press('Shift+E')) },
+  { at: 'Shift+E in Priority', places: [5], from: inPriority, act: async ([id]) => (await rowOf(id!).focus(), await page.keyboard.press('Shift+E')) },
   { at: 'Snooze', places: [5], act: async ([id]) => (await menu(id!, 'snooze'), await page.locator('[data-snooze-choice="tomorrow"]').click()) },
-  { at: 'several picked', places: [4, 7, 8], act: async (ids) => (await pick(ids), await page.locator('[data-pick-bar] [aria-label="Archive"]').click()) },
+  { at: 'Done on the row', places: [5], act: async ([id]) => (await rowOf(id!).hover(), await body().locator(`.ib-group [data-row="${id}"] [data-row-done]`).click()) },
+  { at: 'several picked, Done', places: [4, 7, 8], act: async (ids) => (await pick(ids), await page.locator('[data-pick-bar] [aria-label="Done"]').click()) },
   { at: 'the first row in view', places: [0], act: ([id]) => menu(id!, 'archive') },
   { at: 'its tag taken off in the tag’s list', places: [5], from: tagged, act: async ([id]) => (await rowOf(id!).click({ button: 'right' }), await page.locator('[data-tag-remove]').click()) },
   { at: 'Archive as news comes straight in', places: [5], act: async ([id]) => {
@@ -174,19 +192,8 @@ const ways: Way[] = [
   } },
 ];
 ways.push(
-  { at: 'archived in another tab', places: [3], act: async ([id]) => {
-    const other = await context.newPage();
-    try {
-      await other.goto(`${url}/#thread=${id}`);
-      await other.locator('section.ib-pane[data-thread-id] h2.ib-subject').first().waitFor({ timeout: 30_000 });
-      await other.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await other.keyboard.press('Shift+E');
-      await expect.poll(() => archived([id!]), { timeout: 15_000 }).toEqual([id]);
-    } finally {
-      await other.close();
-    }
-  } },
-  { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived in another window', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
+  { at: 'archived by an agent\'s command', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true, by: { host: 't3-code' } }) },
   ...[false, true].map((edge): Way => ({ at: `picked from far above the view to its first row${edge ? ', on its edge' : ''}`, places: [0], picking: true, from: async () => {
     await plain();
     await pick([(await seen())[0]!.id]);
@@ -198,10 +205,10 @@ ways.push(
     await page.waitForTimeout(400);
   }, act: async ([id]) => {
     await rowOf(id!).click({ modifiers: ['Shift'] });
-    await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+    await archivePicked();
     await expect.poll(() => page.evaluate(async () => (await (await fetch('/api/inbox/threads/archived?limit=100')).json()).threads.length), { timeout: 15_000 }).toBeGreaterThan(50);
   } })),
-  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
 );
 for (const { at, places, act, picking, from = plain } of ways)
   test(`${at}: the rows above stay and the next one comes up`, async () => {
@@ -213,9 +220,9 @@ for (const { at, places, act, picking, from = plain } of ways)
     await closedUp(before, gone, at, listTop);
   });
 
-test('Shift+E in an open thread: the list comes back with the next thread in its place', async () => {
-  for (const place of [3, 9, 15]) {
-    await plain();
+test('Shift+E in a thread open from Priority: the list comes back with the next thread in its place', async () => {
+  for (const place of [3, 9, 12]) {
+    await inPriority();
     const before = await seen();
     const { id } = before[place]!;
     await rowOf(id).click();
@@ -244,7 +251,7 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   const gone = before.filter((_, i) => agents[i] === third).map((row) => row.id);
   expect(gone).toHaveLength(4);
   await pick(gone);
-  await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+  await archivePicked();
   await closedUp(before, gone, 'a whole group');
   await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'list', url }]);
 });
@@ -326,7 +333,7 @@ test('the Agents view: Undo shows the first two threads of a group archived toge
     await pick([first, second]);
     await cutBy(first, 20);
     const place = await topOf(second);
-    await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+    await archivePicked();
     await inList(first, 0);
     await stays(next, place, 'the next row at the second one’s place');
     await page.locator('[data-toast-undo]').click();

@@ -633,7 +633,7 @@ describe("the Pi and OpenCode wake (agent-link) for a reply that tags", () => {
       piBusy = false;
       for (let i = 0; i < 200 && toPi.length === 0; i++) await Bun.sleep(50);
       expect(toPi).toHaveLength(1);
-      expect(withoutDetails(toPi[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: null, body: sent.body, also_tagged: ["OpenCode"] }));
+      expect(withoutDetails(toPi[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: null, body: sent.body, also_tagged: ["OpenCode"], done_known: true }));
       let message: InboxThread["messages"][number] | undefined;
       for (let i = 0; i < 100; i++) {
         message = (await thread(server, asked.thread_id)).messages.find((m) => m.id === sent.id);
@@ -651,6 +651,15 @@ describe("the Pi and OpenCode wake (agent-link) for a reply that tags", () => {
       piWake.dispose();
       ocWake.dispose();
     }
+  });
+
+  test("the name a thread keeps for an untitled agent comes apart from its label, which v0.29.60 shows as the agent's own title", async () => {
+    const { server, client, project } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    for (const session of ["ses-owner", "ses-two"]) await poll(server, session, "claude-code", project);
+    server.store.sendMessage({ project_id: server.store.message(asked.message_id)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses-two", name: null }, body: "Here too.", reply_to: asked.thread_id });
+    const { sessions } = (await (await fetch(`${base(server)}/api/inbox/threads/${asked.thread_id}/taggable`)).json()) as { sessions: { session: string; label?: string; agent_name?: string }[] };
+    expect(sessions.filter((s) => s.session.startsWith("ses-")).map((s) => [s.session, s.label, s.agent_name]).sort()).toEqual([["ses-owner", undefined, "Claude Code"], ["ses-two", undefined, "Claude Code 2"]]);
   });
 
   test("permission prompts (perm: sessions) never appear in taggable MCP agents", async () => {

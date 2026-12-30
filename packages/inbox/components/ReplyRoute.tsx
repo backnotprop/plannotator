@@ -216,7 +216,7 @@ export function AskerEndedNote({ asking, project, anyLive }: { asking: AskingSes
       <Icon name="info" size={15} />
       {anyLive ? (
         <span>
-          <b>This {asking.name} session has ended.</b> Send your reply to another session, or archive it if it's done.
+          <b>This {asking.name} session has ended.</b> Send your reply to another session, or move it to Done.
         </span>
       ) : (
         <span>

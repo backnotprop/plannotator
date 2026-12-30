@@ -54,6 +54,8 @@ export const COORDINATOR_RUN_LIMITS = {
 
 export interface CoordinatorRunAsk {
   verb: CoordinatorRunVerb;
+  /** `adopt` of a thread that joins (`coordinators join`), `computer` the linked one it is on; never from a request's body. */
+  handed?: boolean;
   /** Another agent that runs this on the coordinator, by every id its conversation had: a tell never goes back to it. */
   asker?: string[];
   thread?: string;
@@ -594,7 +596,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const names = others.length ? ` Agents there: ${others.map((one) => shellQuoted(one.name)).join(", ")}.` : "";
     if (to !== undefined) {
       const named = to.trim();
-      const one = others.find((agent) => agent.session === named) ?? others.find((agent) => agent.name.toLowerCase() === named.toLowerCase());
+      const is = (name: string) => name.trim().toLowerCase() === named.toLowerCase();
+      const by = [others.filter((agent) => agent.session === named), others.filter((agent) => is(agent.name)), others.filter((agent) => agent.also?.some(is))].find((found) => found.length > 0) ?? [];
+      if (by.length > 1) throw new InboxError("agent_ambiguous", `${shellQuoted(named)} means more than one agent in ${threadId}. Nothing was sent. Name one: ${by.map((agent) => (by.some((other) => other !== agent && is(other.name) && is(agent.name)) ? `${agent.session} (${shellQuoted(agent.name)})` : shellQuoted(agent.name))).join(", ")}.`);
+      const one = by[0];
       if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${shellQuoted(named)}. Nothing was sent.${names}`);
       return one;
     }
@@ -632,8 +637,31 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** A thread has one coordinator at a time: the second is told whose it is. */
   const heldError = (who: string, details: Record<string, unknown> = {}) => new InboxError("thread_held", `${who} looks after that thread. The person can ask it to release the thread.`, details);
 
+  /** A thread of a linked computer joins it: that computer records it, then it holds it as one it started there. */
+  const adoptLinked = async (ask: CoordinatorRunAsk, c: InboxCoordinator, machineId: string) => {
+    const threadId = ask.thread!;
+    const machine = deps.linked?.machines().find((m) => m.id === machineId);
+    if (!machine) throw new InboxError("machine_offline", "That thread is on a computer that is not linked to this one. Nothing was done.");
+    const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
+    if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
+    const refusal = addRefusal(deps.coordinators.list(), c.id, threadId);
+    if (refusal) {
+      const { code, message, ...details } = refusal;
+      throw new InboxError(code, message, details);
+    }
+    const answer = await deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb: "hand", thread: threadId, ...(only ? { only } : {}) });
+    const name = typeof (answer.json as { name?: unknown } | undefined)?.name === "string" ? ((answer.json as { name: string }).name) : threadId;
+    const at = new Date(deps.now());
+    const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
+    deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null, machine: machine.id, ...(ask.handed ? { handed: true } : {}) }, at);
+    if (!already) deps.coordinators.log(c.id, { kind: "adopted", thread_id: threadId, text: name }, at);
+    await deps.linked!.refresh(c.id);
+    return { text: `Adopted ${threadId} on ${machine.name}.`, json: { thread: threadId, state: "adopted", computer: machine.name } };
+  };
+
   const adopt = async (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
     const threadId = ask.thread!;
+    if (ask.handed && ask.computer && deps.linked) return adoptLinked(ask, c, ask.computer);
     const root = deps.root(threadId);
     if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer. A coordinator looks after this computer's threads only.`);
     if (root.ghost_of) throw new InboxError("ghost_thread", `${threadId} is another agent's copy of a thread (Swarm), not a thread of its own.`);
@@ -653,7 +681,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (far) throw heldError(`${far.name ? `The coordinator ${shellQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
     const at = new Date(deps.now());
-    deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);
+    deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null, ...(ask.handed ? { handed: true } : {}) }, at);
     if (!already) deps.coordinators.log(c.id, { kind: "adopted", thread_id: threadId, text: root.thread_name ?? root.subject ?? threadId }, at);
     return { text: already ? `You already look after ${threadId}.` : `Adopted ${threadId}.`, json: { thread: threadId, state: "adopted", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open } };
   };

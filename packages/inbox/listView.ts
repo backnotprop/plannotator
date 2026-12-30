@@ -1,7 +1,8 @@
 /**
- * The list's view: Simple list, every thread in one list newest first, or Agents (agentsView/). A choice in the list's
- * ⋮ menu, remembered per browser as a cookie through `storage`, never on the server. Smart groups, the list in section
- * bands, was removed on 2026-12-21: a browser that kept it ("grouped") reads as Simple list.
+ * The list's view: Simple list (the default), every thread in one list newest first; Smart groups (smartGroups.ts), All
+ * in section bands; or Agents (agentsView/). A choice in the list's ⋮ menu, remembered per browser as a cookie through
+ * `storage`, never on the server. Smart groups was away from 2026-12-21 to 2026-12-29: a browser that kept it from
+ * before ("grouped") reads as Simple list, so everyone starts on the default and picks Smart groups again themselves.
  *
  * The list never hides a thread: every section's rows are in it. Snoozed rows stay in their folded Snoozed band under
  * the list, and archived threads stay out.
@@ -22,7 +23,7 @@ import { foldedBand } from './held';
 import { countListViewSwitched } from './listUsage';
 import type { PriorityInfo } from './priorityView/model';
 
-export type ListView = 'list' | 'agents';
+export type ListView = 'list' | 'smart' | 'agents';
 
 export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
 
@@ -33,13 +34,15 @@ export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
 export const LIST_VIEW_LABEL = 'View';
 export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string }> = [
   { value: 'list', label: 'Simple list' },
+  { value: 'smart', label: 'Smart groups' },
   { value: 'agents', label: 'Agents' },
 ];
 
 /** The view this browser picked, else Simple list. */
 export function readListView(): ListView {
   try {
-    return storage.getItem(LIST_VIEW_COOKIE) === 'agents' ? 'agents' : 'list';
+    const kept = storage.getItem(LIST_VIEW_COOKIE);
+    return kept === 'agents' || kept === 'smart' ? kept : 'list';
   } catch {
     return 'list';
   }
@@ -102,6 +105,8 @@ export interface ListSort {
   by?: (row: InboxListRow) => string;
   /** The Priority view's (priorityView/): `by` is then a place, never a time, and each row draws as a Priority row. */
   priority?: ReadonlyMap<string, PriorityInfo>;
+  /** All: no folded band, Shipping's rows by their time too. */
+  whole?: boolean;
 }
 
 /** Each row's place in List: the time it is sorted by, and the group it had when it took it. */

@@ -93,7 +93,7 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
     door: (req) => doors.get(req),
     computer: (viaDoor) => (viaDoor ? "Studio Mac" : "your Mac"),
     displayFolder: (path) => path.replace(dir, "~"),
-    hasTerminal: () => true,
+    hasTerminal: async () => true,
     openTerminal: async () => ({ ok: true, app: "Terminal" }),
     changed: (ids) => void changed.push(ids),
   });
@@ -476,7 +476,7 @@ describe("the review's second round", () => {
       door: () => undefined,
       computer: () => "your Mac",
       displayFolder: (path) => path,
-      hasTerminal: () => true,
+      hasTerminal: async () => true,
       openTerminal: async () => ({ ok: false, error: "Ghostty not found" }),
     });
     const answer = (await routes.route(new Request(`http://${HOST}/api/inbox/messages/${w.message.id}/run`, { method: "POST", headers: { "Content-Type": "application/json", Host: HOST, Origin: `http://${HOST}` }, body: JSON.stringify({ key, op: "terminal", command: COMMAND, serverSession: SESSION }) }), `/api/inbox/messages/${w.message.id}/run`))!;

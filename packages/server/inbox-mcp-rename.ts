@@ -20,6 +20,8 @@ export interface InboxRenameMcpContext {
   /** A thread only a linked machine holds, through the forward and the outbox (as `snoozeOnMachine`). Null: no linked machine lists it. Absent: no machines here. */
   renameOnMachine?: (threadId: string, input: { name?: string; subject?: string; agent: { session: string | null; host: string | null } }) => Promise<MachineRenameAnswer | null>;
   /** `resolve_message` of a thread only a linked machine holds, as `renameOnMachine`. A message id there is taken too. */
+  /** A session runs now, here or on a linked computer: its checklist's open steps hold another agent's Done back (inbox-agent-done.ts). */
+  agentLive?: (session: string) => boolean;
   resolveOnMachine?: (id: string, resolved: boolean, agent: { session: string | null; host: string | null }) => Promise<MachineResolveAnswer | null>;
 }
 

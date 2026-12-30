@@ -1,0 +1,61 @@
+/* The dialog about the list's default (components/ListDefaultIntro.tsx). */
+dialog.ib-dlg.ib-ld { width: min(840px, calc(100vw - 32px)); }
+.ib-ld-head { padding: 22px 24px 0; }
+.ib-ld-head h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
+.ib-ld-head h2:focus { outline: none; }
+.ib-ld-head p { margin: 6px 0 0; max-width: 66ch; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.55; color: var(--muted-foreground); text-wrap: pretty; }
+
+.ib-ld-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 18px 24px 0; }
+.ib-ld-pick { position: relative; min-width: 0; }
+.ib-ld-name:focus-visible { outline: none; }
+.ib-ld-name:focus-visible::before, .ib-ld-line:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+
+/* The real list column, drawn wide and scaled down (--s), its foot fading out. */
+.ib-ld-pic { --s: 0.68; position: relative; height: 250px; overflow: hidden; border-radius: 10px; background: var(--background); box-shadow: 0 0 0 1px color-mix(in var(--pn-mix, oklab), var(--border) 85%, transparent); opacity: 0.55; }
+.ib-ld-pick:hover .ib-ld-pic { opacity: 0.8; }
+.ib-ld-pick[data-on] .ib-ld-pic { opacity: 1; }
+.ib-ld-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; text-align: left; pointer-events: none; }
+.ib-ld-frame::after { content: ""; position: absolute; inset: auto 0 0; height: 22%; background: linear-gradient(to bottom, transparent, var(--background)); }
+dialog.ib-ld .ib-ld-frame .ib-listcol.ib-ld-list { position: relative; inset: auto; visibility: visible; display: flex; flex: 1; flex-direction: column; width: auto; height: 100%; border-right: 0; background: var(--background); }
+.ib-ld-frame .ib-vsw { flex: none; padding-top: 4px; }
+.ib-ld-frame .ib-vsw-b[data-on] { color: var(--foreground); font-weight: 550; }
+.ib-ld-frame .ib-lbody { flex: 1; min-height: 0; overflow: hidden; padding-top: 4px; }
+.ib-ld-frame .ib-ract { display: none; }
+
+/* The name is the choice; its press covers the picture above it. */
+.ib-ld-name { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; text-align: left; cursor: pointer; }
+.ib-ld-name::before { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.ib-ld-now { font-weight: 450; color: var(--muted-foreground); }
+.ib-ld-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in var(--pn-mix, oklab), var(--foreground) 45%, transparent); }
+.ib-ld-pick[data-on] .ib-ld-dot { box-shadow: inset 0 0 0 4.5px var(--primary); }
+
+.ib-ld-hows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 4px 24px 0; }
+.ib-ld-how { padding-left: 21px; }
+.ib-ld-line { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 10px; width: 100%; padding: 3px 0; border: 0; border-radius: 4px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; text-align: left; }
+.ib-ld-how[data-of="smart"] .ib-ld-line { grid-template-columns: 92px minmax(0, 1fr); }
+.ib-ld-line > :first-child { color: var(--foreground); white-space: nowrap; }
+.ib-ld-line[aria-pressed="true"] { color: var(--foreground); }
+
+.ib-ld-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px; }
+.ib-ld .ib-ld-foot .ib-btn { min-height: 34px; padding: 0 14px; justify-content: center; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ib-ld-pic { transition: opacity 180ms ease; }
+  .ib-ld-dot { transition: box-shadow 140ms ease; }
+  .ib-ld-frame .ib-lbody { animation: ib-ld-swap 200ms ease-out; }
+  @keyframes ib-ld-swap { from { opacity: 0.35; } }
+}
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  dialog.ib-dlg.ib-ld.ib-ld-phone { margin: auto 8px calc(8px + env(safe-area-inset-bottom)); width: calc(100vw - 16px); max-width: none; }
+  .ib-ld-phone .ib-ld-head { padding: 18px 18px 0; }
+  .ib-ld-phone .ib-ld-picks { gap: 12px; margin: 14px 16px 0; }
+  .ib-ld-phone .ib-ld-pic { --s: 0.5; height: 190px; }
+  .ib-ld-phone .ib-ld-name { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; }
+  .ib-ld-phone .ib-ld-now { flex-basis: 100%; padding-left: 21px; }
+  .ib-ld-phone .ib-ld-hows { grid-template-columns: minmax(0, 1fr); margin: 8px 18px 0; }
+  .ib-ld-phone .ib-ld-how { padding-left: 0; }
+  .ib-ld-phone .ib-ld-line { padding: 6px 0; font-size: var(--ib-fs-14, 14px); line-height: 20px; }
+  .ib-ld-phone .ib-ld-foot { padding: 16px 16px 18px; }
+  .pn-inbox .ib-ld-phone .ib-ld-foot .ib-btn, .ib-ld-phone .ib-ld-foot .ib-btn { flex: 1; min-height: 44px; }
+}

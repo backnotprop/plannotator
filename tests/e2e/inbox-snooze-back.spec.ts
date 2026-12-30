@@ -630,7 +630,7 @@ test('an agent archives a snoozed thread and the time passes: no stale "Snoozed 
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   await page.goto(`${world.url}/#thread=${t.id}`);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
@@ -647,7 +647,7 @@ test('an agent archives a snoozed thread, the time passes, the person unarchives
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: false })).status).toBe(200);
   expect((await storeRow(t.id)).snooze_back).toBeFalsy();

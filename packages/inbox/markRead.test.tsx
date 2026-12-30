@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { resumeSingleKeys } from './shortcuts/guards';
 import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
@@ -148,6 +149,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resumeSingleKeys();
   // Which groups are closed is kept for the page (listGroups.ts): each test starts with Quiet and Snoozed closed.
   resetListGroupsForTests();
   root = null;

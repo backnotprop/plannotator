@@ -58,7 +58,7 @@ async function look(page: Page, id: string) {
   await expect(row(page, id)).not.toHaveClass(/ib-u\b/);
 }
 
-test('threads read in New are gone from Not seen, the open one too; one opened in Not seen stays until the next switch', async ({ browser }) => {
+test('threads read in All are gone from Not seen, the open one too; one opened in Not seen stays until the next switch', async ({ browser }) => {
   const read = await news('Read here');
   const far = await news('Read on the linked computer', there);
   const unread = await news('Not read yet');
@@ -93,8 +93,8 @@ test('what waits behind the bar comes in with any view', async ({ browser }) => 
   const turns: [string, () => Promise<void>][] = [
     ['Not seen', () => view(page, 'notSeen')],
     ['Not seen again', () => view(page, 'notSeen')],
-    ['New', () => plain(page)],
-    ['New again', () => plain(page)],
+    ['All', () => plain(page)],
+    ['All again', () => plain(page)],
   ];
   for (const [name, turn] of turns) {
     const come = await news(`Before ${name}`);

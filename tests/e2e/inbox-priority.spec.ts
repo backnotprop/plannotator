@@ -88,7 +88,6 @@ for (const scheme of ['light', 'dark'] as const)
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(world.url);
     await expect(row(page, world.ask)).toBeVisible();
-    await expect(priorityButton(page)).toHaveCount(0);
     await row(page, world.ask).click({ button: 'right' });
     await page.screenshot({ path: join(shots, `desktop-${scheme}-menu.png`) });
     await menu(page).getByRole('menuitem', { name: 'Add to Priority' }).click();
@@ -100,7 +99,7 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing in Priority. Add a thread from its menu.');
     await expect(priorityButton(page)).toHaveAttribute('aria-pressed', 'true');
     await page.locator('[data-view-switch-new]').click();
-    await expect(priorityButton(page)).toHaveCount(0);
+    await expect(priorityButton(page)).toHaveAttribute('aria-pressed', 'false');
 
     const ranked = await world.send(`Release plan, ${scheme}`, 'Please look it over.', `ses_ranked_${scheme}`);
     await rank(page, ranked);
@@ -166,14 +165,11 @@ for (const scheme of ['light', 'dark'] as const)
       const asked = await world.send(`Phone question, ${scheme}`, ASK, `ses_phone_ask_${scheme}`);
       await page.goto(world.url);
       await expect(row(page, target)).toBeVisible();
-      await expect(priorityButton(page)).toHaveCount(0);
       await hold(page, target);
       await page.screenshot({ path: join(shots, `iphone-${scheme}-sheet.png`) });
       await menu(page).locator('[data-row-action="priority-add"]').tap();
       await expect(toast(page)).toContainText('Added to Priority');
-      await expect(priorityButton(page)).toBeVisible();
       await post(page, target, { priority: false });
-      await expect(priorityButton(page)).toHaveCount(0);
 
       const remove = async (id: string, put: Promise<unknown>) => {
         await put;
@@ -190,11 +186,10 @@ for (const scheme of ['light', 'dark'] as const)
       await expect(row(page, target)).toHaveCount(0);
       await remove(asked, rank(page, asked));
       await expect(toast(page)).toContainText('Removed from Priority');
-      await expect(row(page, asked)).toHaveCount(0);
+      await expect(place(page, asked)).toHaveCount(0);
       await page.screenshot({ path: join(shots, `iphone-${scheme}-removed.png`) });
       await page.locator('[data-view-switch-new]').tap();
       await expect(row(page, asked)).toBeVisible();
-      await expect(priorityButton(page)).toHaveCount(0);
       expect(errors).toEqual([]);
       await context.close();
     } finally {

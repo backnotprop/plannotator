@@ -34,6 +34,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
 import { refuseInboxSnoozeUntil } from "@plannotator/shared/inbox/snoozes";
+import { AGENT_DONE_MARK, type AgentDoneAnswer } from "./inbox-agent-done";
 import { checkAgentRename } from "@plannotator/shared/inbox/agent-rename-check";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
@@ -186,6 +187,7 @@ export interface InboxMachinesContext {
   computerName: () => string;
   /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
   ownStepsWatched?: () => void;
+  ownFilesShown?: (ids: readonly string[]) => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -441,6 +443,8 @@ export interface MachineResolveAnswer {
   name: string;
   resolved_at: string | null;
   held: string | null;
+  /** That machine's answer to the agent's Done (inbox-agent-done.ts). */
+  done?: AgentDoneAnswer;
 }
 
 /** What a held write says, by its machine's state: the same words as the window's `heldWords` (packages/inbox/api.ts). A revoked machine is forgotten as it is revoked, so it never holds one here. */
@@ -572,7 +576,7 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
 }
 /** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
 const LAUNCH_ROUTE = /^(launch\/settings|launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
-/** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
+/** New message, and a reply sent to a new session in place of one that ended (both carry `to.launch`), or one that starts agents (`starts`). */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
 const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
@@ -585,8 +589,9 @@ const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete|restore))?)?$/;
  */
 export function startsAgentThere(route: string, body: Record<string, unknown>): boolean {
   if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route) || SUPER_WRITE.test(route)) return true;
-  const to = body.to;
-  return LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to;
+  if (!LAUNCHES_WITH_TO.test(route)) return false;
+  const { to, starts } = body;
+  return (!!to && typeof to === "object" && "launch" in to) || (Array.isArray(starts) && starts.length > 0);
 }
 /** A thread id the window names in `X-Plannotator-Thread`: kept on the outbox entry only, never sent on. */
 const THREAD_HINT = /^[A-Za-z0-9_-]{8,80}$/;
@@ -760,6 +765,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const runStepWatch = createMachineRunSteps({
     self: links.selfId,
     ownChanged: () => context.ownStepsWatched?.(),
+    ownFiles: (ids) => context.ownFilesShown?.(ids),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
@@ -1687,12 +1693,19 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
    * (`by`), so that machine writes it as the agent's archive. `agent` null: the person's own press (Stop coordinator),
-   * so no `by`. Null: no linked machine lists the thread.
+   * so no `by`, and an archive. Null: no linked machine lists the thread. An agent's is its Done, with the newest message known here;
+   * a machine too old to keep one would archive what the person has not read, so it is refused here, nothing sent.
    */
   const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null } | null): Promise<MachineResolveAnswer | null> => {
     const owner = linkedThreadOwner(threadId);
     if (!owner) return null;
-    const { machine, name } = owner;
+    const { peer, row, machine, name } = owner;
+    if (agent && peer.list!.marks.includes(AGENT_DONE_MARK)) {
+      const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/agent-done`, { done: resolved, agent, newest_at: row.last_at });
+      const done = body.done as Partial<AgentDoneAnswer> | undefined;
+      return { machine, name, resolved_at: null, held, ...(!held && typeof done?.text === "string" ? { done: { moved: done.moved === true, text: done.text } } : {}) };
+    }
+    if (agent && resolved) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: agents cannot move its threads to Done yet. Nothing changed.`);
     const by = !agent ? undefined : agent.session || agent.host ? { ...(agent.host ? { host: agent.host } : {}), ...(agent.session ? { session: agent.session } : {}) } : { name: "agent" };
     const { body, held } = await agentWriteThere(machine, name, threadId, `messages/${encodeURIComponent(threadId)}/resolve`, { resolved, ...(by ? { by } : {}) });
     const thread = body.thread as { resolved_at?: unknown } | undefined;
@@ -1805,6 +1818,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
         if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
+        if (body.verb === "hand" && given.hand !== true) throw older();
         if (body.verb === "take-back" && given.takeBack !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);

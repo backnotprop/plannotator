@@ -179,6 +179,8 @@ export interface ComposerMentionChips {
   readonly people: readonly MentionPerson[];
   /** Host class appended to each chip (see `MentionSource.tokenClassName`). */
   readonly tokenClassName?: string;
+  /** `MentionSource.fullNames`: a name the words make longer is no chip. */
+  fullNames?: ReadonlySet<string>;
 }
 
 /** A host's extra classes, appended after a space; nothing at all when absent (the default markup is unchanged). */
@@ -309,6 +311,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   // on for the whole life of a mention composer, not only once somebody is
   // tagged, so a pick never swaps the textarea element under the caret.
   const mentionPeople = mentionChips?.people;
+  const mentionNames = mentionChips?.fullNames;
   const highlight = skillReferences || mentionChips !== null;
 
   // The one list of spans the overlay paints, from every active source.
@@ -317,9 +320,9 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
     () =>
       mergeTokenRanges(value, [
         skillReferences ? skillTokenRanges(tokens) : [],
-        mentionPeople ? mentionTokenRanges(value, mentionPeople) : [],
+        mentionPeople ? mentionTokenRanges(value, mentionPeople, mentionNames) : [],
       ]),
-    [value, tokens, skillReferences, mentionPeople],
+    [value, tokens, skillReferences, mentionPeople, mentionNames],
   );
   // With nothing to paint, the textarea draws its own words (as during composition) and the mirror only lays out:
   // the words then sit exactly where the caret does, even where an engine lays a textarea out a little differently

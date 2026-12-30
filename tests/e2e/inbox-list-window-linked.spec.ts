@@ -8,7 +8,7 @@ import { expect, test, type Page } from './inbox-test';
 import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
+import { base, binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
 
 const EACH = 700;
 const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
@@ -81,8 +81,8 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     rows = await inView(page);
     const gone = rows.slice(4).find(({ words }) => words.includes(`${otherName} `))!;
     const before = await total(page);
-    await body(page).locator(`[data-row="${gone.id}"]`).hover();
-    await body(page).locator(`[data-row="${gone.id}"] [data-row-archive]`).click();
+    await body(page).locator(`[data-row="${gone.id}"] [data-thread-id]`).click({ button: 'right' });
+    await page.locator('[data-row-menu] [data-row-action="archive"]').click();
     await expect(body(page).locator(`[data-row="${gone.id}"]`)).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(() => total(page)).toBe(before - 1);
     await expect.poll(async () => (await read<{ sections: { threads: { thread_id: string }[] }[] }>(other, '/api/inbox/threads?archived=exclude')).sections.some((s) => s.threads.some((t) => t.thread_id === gone.id))).toBe(false);
@@ -92,7 +92,7 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     await page.waitForTimeout(400);
     rows = await inView(page);
     const at = rows.findIndex(({ words }, i) => i >= 2 && words.includes(`${otherName} `));
-    await agent.resolve(rows[at]!.id);
+    await fetch(`${base(other)}/api/inbox/messages/${rows[at]!.id}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolved: true }) });
     await expect(body(page).locator(`[data-row="${rows[at]!.id}"]`)).toHaveCount(0, { timeout: 20_000 });
     await page.waitForTimeout(400);
     const kept = await inView(page);

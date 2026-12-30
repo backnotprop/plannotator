@@ -6,6 +6,7 @@ import { listGroups } from './held';
 import { createListReader, listReadOrder } from './listRead';
 import { priorityAction, withoutMarks } from './priority';
 import { entriesOf, priorityInfos, priorityKeys, prioritySections } from './priorityView/model';
+import { broughtSections } from './super/quietList';
 
 const T = (n: number) => `2026-11-26T10:${String(n).padStart(2, '0')}:00.000Z`;
 const MARK = { priority: { person: true, at: T(1), ask: null } };
@@ -70,4 +71,23 @@ test('an older linked computer’s mark that an event’s frame carries draws no
     expect(view(list)).toEqual(view(first));
     expect(listReadOrder(list)).toBeGreaterThan(listReadOrder(first));
   }
+});
+
+test('what only waits on the person is in the folded band under Priority, never among the ranked: a question, a checklist step, an answer picked and not sent', () => {
+  const rows = [row('asks', 9), row('step', 4, 'quiet', { steps_waiting: true }), row('picked', 3, 'waiting', { answered_not_sent: true })];
+  const drawn = (now: ReturnType<typeof entriesOf>, band: boolean) => prioritySections(model(rows).sections, now, now).filter((s) => (s.id === 'waits') === band).flatMap((s) => s.threads).map((r) => r.thread_id);
+  expect(drawn(new Map(), false)).toEqual([]);
+  expect(drawn(new Map(), true)).toEqual(['asks', 'step', 'picked']);
+  expect(drawn(entriesOf([item('step', 'high')]), false)).toEqual(['step']);
+  expect(drawn(entriesOf([item('step', 'high')]), true)).toEqual(['asks', 'picked']);
+  // A curated super thread's list folds the groups into one; the band stays apart, as its rows have no place in the ranking.
+  const now = entriesOf([item('step', 'high')]);
+  const curated = broughtSections(prioritySections(model(rows).sections, now, now));
+  expect(curated.map((s) => [s.id, s.threads.map((r) => r.thread_id)])).toEqual([['new', ['step']], ['waits', ['asks', 'picked']]]);
+});
+
+test('answered, a thread leaves Priority at once, though the held list still has it among what waits', () => {
+  const answered = { ...row('late', 9), section: 'sent' } as InboxListRow;
+  const held = [{ id: 'waiting', label: 'waiting', threads: [answered] }] as InboxListSection[];
+  expect(prioritySections(held, new Map(), entriesOf([item('late', 'high')])).flatMap((s) => s.threads).map((r) => r.thread_id)).toEqual([]);
 });

@@ -840,6 +840,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    no fade or scale, so its rows are there on the frame after the press; a phone's sheet keeps a short rise (below). */
 .ib-pm-pos { z-index: 80; outline: none; }
 .ib-pm { min-width: 184px; padding: 4px; border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); transform-origin: var(--transform-origin, top left); outline: none; font-size: var(--ib-fs-13, 13px); }
+/* Taller than its room (a low pane, a short window): it stays inside the window and scrolls. */
+.ib-pm-pos:not([data-phone]) > .ib-pm:is([data-thread-menu], [data-row-menu], [data-message-menu]) { max-height: var(--available-height, 100vh); overflow-y: auto; overscroll-behavior: contain; }
 @keyframes ib-pm-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
 .ib-pmi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); font-size: var(--ib-fs-13, 13px); white-space: nowrap; text-align: left; cursor: default; outline: none; user-select: none; }
 .ib-pmi .ib-ic { width: 15px; height: 15px; color: var(--muted-foreground); flex: none; }
@@ -2630,6 +2632,42 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    the whole layer above the chrome while it is open, so it still covers the
    toolstrip and the bar like a dialog should. */
 .ib-docscroll, .ib-codeview { isolation: isolate; }
+/* An agent's edits in an open document (fileLive/): over the text, never in its layout. */
+::highlight(ib-live-hidden) { color: transparent; -webkit-text-fill-color: transparent; text-decoration-color: transparent; text-shadow: none; }
+::highlight(ib-live-old) { color: color-mix(in oklab, var(--foreground) 48%, transparent); -webkit-text-fill-color: color-mix(in oklab, var(--foreground) 48%, transparent); }
+.ib-live-layer { position: absolute; top: 0; left: 0; width: 100%; height: 0; z-index: 51; pointer-events: none; }
+.ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
+.ib-live-line[data-wait] { opacity: 0.45; }
+.ib-att-t, .ib-att-t .ib-fi { position: relative; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
+.ib-art-tile > .ib-art-cap { position: relative; }
+.ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
+.ib-att-text:has(.ib-card-words) { flex: 1 1 auto; }
+:is(.ib-kd, .ib-ch, .ib-art-kd):has(> .ib-card-words) { position: relative; color: transparent; }
+.ib-card-words { position: absolute; inset: 0; overflow: hidden; color: var(--primary); }
+.ib-card-words > span, .ib-card-words > span > span { display: block; height: 100%; overflow: hidden; }
+.ib-card-words > span > span { text-overflow: ellipsis; white-space: pre; }
+.ib-card-words > canvas { position: absolute; top: 0; left: 0; }
+.ib-card-build { position: absolute; inset: 0; opacity: 0; color: var(--primary); pointer-events: none; }
+.ib-card-build canvas { display: block; }
+.ib-live-presence { position: absolute; top: 0; left: 0; width: 8px; opacity: 0; transition: opacity 150ms ease-out; }
+.ib-live-presence[data-on] { opacity: 1; }
+.ib-live-dots { display: block; overflow: hidden; }
+.ib-live-dots > canvas { display: block; }
+.ib-live-agent { position: absolute; top: 1px; left: -20px; display: grid; place-items: center; width: 14px; height: 14px; }
+.ib-live-agent svg, .ib-live-agent img { width: 14px; height: 14px; }
+.pn-contents-rail .pn-contents-rail-marker[data-live] .pn-contents-rail-line,
+.ib-live-edge { height: 6px; background: radial-gradient(circle, var(--primary) 0.8px, transparent 1.15px) right 0 top 0 / 3px 3px; opacity: 1; }
+.ib-live-edge { position: absolute; right: 12px; width: 9px; z-index: 5; pointer-events: none; }
+.ib-live-edge[data-side="top"] { top: 12px; }
+.ib-live-edge[data-side="bottom"] { bottom: 12px; }
+@keyframes ib-live-tick { 50% { opacity: 0.35; } }
+.pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line,
+.ib-live-edge[data-live="editing"] { animation: ib-live-tick 560ms steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line, .ib-live-edge[data-live="editing"] { animation: none; }
+}
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a
@@ -4026,8 +4064,8 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 .ib-swa-trail { justify-content: flex-end; }
 .ib-swa-in { display: flex; align-items: center; justify-content: center; width: 96px; flex: none; }
 .ib-swa-v { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; line-height: 1.2; white-space: nowrap; }
-.ib-swa-lead .ib-swa-v { display: none; }
-.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"] { display: flex; }
+.ib-swa .ib-swa-v { display: none; }
+.ib-swl[data-lead="read"] .ib-swa-lead .ib-swa-v[data-v="read"], .ib-swl[data-lead="mark-unread"] .ib-swa-lead .ib-swa-v[data-v="mark-unread"], .ib-swl[data-trail="done"] .ib-swa-trail .ib-swa-v[data-v="done"], .ib-swl[data-trail="not-done"] .ib-swa-trail .ib-swa-v[data-v="not-done"] { display: flex; }
 .ib-swa-v svg { transition: scale 150ms ease-out; }
 .ib-swl[data-armed] .ib-swa-v svg { scale: 1.15; }
 /* The right swipe's look (Quiet): a calm neutral tint, quieter than Archive's. */
@@ -6534,6 +6572,34 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-tg-reader .ib-tg-on { font-weight: 550; }
 .ib-tg-blocked { cursor: default; }
 .ib-tg-blocked .ib-tg-on { color: var(--muted-foreground); }
+/* The `@` list: one line a row, the whole list the height it opened at while its rows are filtered (TagPicker `held`). */
+:is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
+.ib-at-rows { flex: 1 0 auto; padding: 6px; }
+.ib-at-opt { gap: 8px; height: 32px; padding: 0 10px; }
+.ib-at-opt[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.ib-at-opt > .ib-mk, .ib-at-new { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
+.ib-at-opt > .ib-mk > svg, .ib-at-opt > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
+.ib-at-new { display: inline-grid; place-items: center; color: var(--muted-foreground); }
+.ib-at-opt > .ib-tg-on { flex: 0 1 auto; min-width: 0; font-weight: 500; }
+.ib-at-opt > .ib-tg-od { flex: 0 100 auto; min-width: 0; }
+.ib-at-aside { flex: none; margin-left: auto; padding-left: 12px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-at-head { position: sticky; top: 0; z-index: 1; flex: none; background: var(--popover); }
+.ib-at-list { display: flex; flex-direction: column; flex: 1 0 auto; }
+.ib-at-foot { position: sticky; bottom: 0; flex: none; padding: 4px 6px 6px; background: var(--popover); box-shadow: 0 -1px 0 color-mix(in oklab, var(--border) 60%, transparent); }
+.ib-at-kinds { display: flex; align-items: center; height: 32px; padding-left: 10px; white-space: nowrap; }
+.ib-at-newword { flex: none; margin: 0 6px 0 8px; font-weight: 500; color: var(--foreground); }
+.ib-at-kind { flex: none; gap: 6px; height: 32px; padding: 0 8px 0 6px; }
+.ib-at :is(.ib-at-opt, .ib-at-kind):not([aria-selected="true"]):hover { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
+.ib-at-kind[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.ib-at-kind > .ib-mk { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
+.ib-at-kind > .ib-mk > svg, .ib-at-kind > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
+.ib-at-kindname { font-weight: 500; color: var(--foreground); }
+.ib-at-where { flex: none; padding-left: 8px; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { padding: 0 6px; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind .ib-at-kindname { display: none; }
+.ib-at-kinds:is([data-fit="names"], [data-fit="least"], [data-fit="tight"]) .ib-at-where, .ib-at-kinds[data-fit="tight"] .ib-at-newword { display: none; }
+.ib-at-kinds[data-fit="tight"] { overflow-x: auto; scrollbar-width: none; }
+.ib-tg-started { display: block !important; }
 .ib-tg-empty { padding: 10px; color: var(--muted-foreground); margin: 0; }
 
 /* Under the field: who it goes to, and the heads-ups. */
@@ -6667,6 +6733,10 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-tg-menu { left: -1px; right: -1px; margin-bottom: 10px; max-height: min(300px, calc(var(--ib-vvh, 100dvh) * 0.45), var(--ib-tg-room, 100dvh)); }
   .ib-tg-opt { min-height: 44px; }
+  :is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
+  .ib-at-opt, .ib-at-kinds, .ib-at-kind { height: 44px; }
+  .ib-at-kinds { font-size: var(--ib-fs-14, 14px); }
+  .ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { flex: 1 0 28px; padding: 0 4px; max-width: 44px; justify-content: center; }
   .ib-tg-on { font-size: var(--ib-fs-14, 14px); }
   .ib-tg-od { font-size: var(--ib-fs-12-5, 12.5px); }
   .ib-tg-goes { gap: 5px; }
@@ -6675,7 +6745,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .ib-tg-mode-link, .pn-inbox .ib-tmove-undo { min-height: 44px; }
 }
 @media (max-width: 360px) {
-  .ib-tg-opt { flex-wrap: wrap; row-gap: 2px; }
+  .ib-tg-opt:not(.ib-at-opt) { flex-wrap: wrap; row-gap: 2px; }
   .ib-tg-badge { margin-left: 36px; }
 }
 /*
@@ -11599,7 +11669,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* `archive`: Archive is in the thread's ⋯ sheet. `send`: "Send to…". The words it drops stay as hidden text, so
    the name is whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes the reply), as it
    does with `archive` when Archive was all it held. */
-.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+.ib-footrow[data-fit~="done"] [data-ended-done], .ib-footrow[data-fit~="done"] .ib-footended[data-done-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
 .ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 /* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
    before 17.4 drops. */
@@ -13478,11 +13548,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-prpop-st-closed { color: var(--ib-ref-closed); }
 .ib-prpop-bad { color: var(--ib-ref-closed); }
 .ib-prpop-foot { padding: 0 14px 8px; font-size: var(--ib-fs-11, 11px); color: var(--muted-foreground); }
-/* Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
-.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 7px 8px 0 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
-.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:focus-visible { opacity: 1; }
+/* Copy link and Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
+.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
+.ib-prpop-acts { flex: none; display: flex; margin: 7px 8px 0 0; }
+.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:is(:focus-visible, [data-copy-link='copied'], [data-copy-link='failed']) { opacity: 1; }
 .ib-prpop-rm:hover { background: var(--muted); color: var(--foreground); }
-@media (pointer: coarse) { .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; margin: 0 4px 0 0; } }
+@media (pointer: coarse) { .ib-prpop-acts { margin: 0 4px 0 0; } .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; } }
 .ib-prpop-empty { padding: 14px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 /* The card's foot: its row of actions, or the Add field in its place; Undo after a removal. On the card's 14 px edges,
    as its header and rows: the first control's box starts there and the last one's ends there. */
@@ -13720,8 +13791,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-tslot-sub { font-weight: 400; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tslot[data-hot] { background: color-mix(in srgb, var(--primary) 18%, var(--popover)); }
 .ib-tslot[data-hot] .ib-tslot-ic { background: var(--primary); color: var(--primary-foreground); }
-.ib-tslot[data-thread-place="archive"][data-hot] { background: color-mix(in srgb, var(--destructive) 15%, var(--popover)); }
-.ib-tslot[data-thread-place="archive"][data-hot] .ib-tslot-ic { background: var(--destructive); color: oklch(0.98 0 0); }
 .ib-tslot[data-refused] { color: var(--muted-foreground); }
 .ib-tslot[data-refused] .ib-tslot-ic { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {

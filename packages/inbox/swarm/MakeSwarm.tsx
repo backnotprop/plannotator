@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { InboxHeldError, type TagMode } from '../api';
+import { effectiveTagMode, type TagOption } from '../tags';
+import { isNewAgent } from '../thread/newAgents';
 import { useHeldWrite } from '../components/heldWrite';
 import { useSwarmSwitch } from './swarmOn';
 import { swarmApi } from './swarmApi';
+import { linkedMachineFacts, machineOf } from '../inboxUrl';
 
 /**
  * Make this a swarm (docs/agent-guides/inbox-swarm.md, "Turning a thread into a swarm"): a thread under way with two or
@@ -26,6 +29,8 @@ export interface SwarmAddLink {
   toggle: () => void;
   /** The thread's agents now: with the agents being added, two or more offer the link. */
   agents: readonly string[];
+  /** Its computer makes a swarm with the agents the reply starts. */
+  starts: boolean;
 }
 
 /** Whether a thread with `agents` that adds `adding` reaches the two agents a swarm needs. */
@@ -33,30 +38,42 @@ export function swarmAddReaches(agents: readonly string[], adding: readonly stri
   return new Set([...agents, ...adding]).size >= 2;
 }
 
+/** The link while the line under the box offers it for these agents, else null. Send asks it too, so it makes only what the line says. */
+export function swarmAddOffer(link: SwarmAddLink | undefined, tagged: readonly TagOption[], mode: TagMode): SwarmAddLink | null {
+  if (!link) return null;
+  const adds = tagged.filter((t) => !isNewAgent(t));
+  const reaches = adds.length > 0 ? effectiveTagMode(adds, mode) === 'add' : link.starts;
+  return reaches && swarmAddReaches(link.agents, (adds.length > 0 ? adds : tagged).filter((t) => !t.owner).map((t) => t.id)) ? link : null;
+}
+
 /**
  * The reply box's add line's link (Thread's composer): `link` while Swarm is on and the thread is not a swarm, else
- * undefined (the line is main's). `sent(mode)`, after a Send has landed: when the link was pressed and that Send added
- * the agents, the thread becomes a swarm, then `changed` reads it again.
+ * undefined (the line is main's). `sent(makes)`, after a Send has landed: when the line said that Send makes a swarm,
+ * the thread becomes one, then `changed` reads it again.
  */
 export function useSwarmAddLink(
   thread: { thread_id: string; swarm?: InboxThreadSwarm },
   participants: readonly { session: string }[],
   changed: () => unknown,
   failed: (message: string) => void,
-): { link: SwarmAddLink | undefined; sent: (mode: TagMode) => Promise<void> } {
+): { link: SwarmAddLink | undefined; sent: (makes: boolean, started?: boolean) => Promise<void> } {
   const on = useSwarmSwitch();
   const [armed, setArmed] = useState(false);
   const threadId = thread.thread_id;
   useEffect(() => setArmed(false), [threadId]);
   const shown = on && !thread.swarm;
-  const armedRef = useRef(armed);
-  armedRef.current = armed && shown;
+  const at = useRef(threadId);
+  at.current = threadId;
+  const machine = machineOf(threadId);
+  const starts = !machine || !!linkedMachineFacts(machine)?.marks.includes('swarm-starts');
   const agentsKey = participants.map((p) => p.session).join('\n');
   // Kept while nothing it says changes: Thread's composer memo lists it.
-  const link = useMemo<SwarmAddLink | undefined>(() => (shown ? { armed, toggle: () => setArmed((was) => !was), agents: agentsKey ? agentsKey.split('\n') : [] } : undefined), [shown, armed, agentsKey]);
-  const sent = async (mode: TagMode) => {
-    if (!armedRef.current || mode !== 'add') return;
-    setArmed(false);
+  const link = useMemo<SwarmAddLink | undefined>(() => (shown ? { armed, toggle: () => setArmed((was) => !was), agents: agentsKey ? agentsKey.split('\n') : [], starts } : undefined), [shown, armed, agentsKey, starts]);
+  /** `started`: the reply started new agents, and asked for the swarm itself where its computer takes that. */
+  const sent = async (makes: boolean, started = false) => {
+    if (!makes) return;
+    if (at.current === threadId) setArmed(false);
+    if (started && starts) return;
     try {
       await swarmApi.start(threadId).catch((cause: unknown) => {
         // Held for a linked computer that is away: on its way, not failed (as Swarm's Remove); it applies when that one is back.

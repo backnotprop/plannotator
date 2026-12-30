@@ -9,11 +9,17 @@
  *   window's life (at most 300 links, the oldest dropped first). Until the answer, and when there is none, the card
  *   shows the domain at the same size.
  * - Expand opens the page in the browser beside the thread (Plannotator Desktop); the card itself opens a new tab.
+ * - Its words can be selected (selectableLink.ts): a card that shows a bare address gives it whole, on one line. A pull
+ *   request's or an issue's card has Copy link.
  */
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { parseForgeRefUrl } from '@plannotator/core/forge-ref-card';
+import { parseLinearRefUrl } from '@plannotator/core/linear-ref-card';
+import { CopyLinkButton } from '@plannotator/ui/components/CopyLinkButton';
 import type { LinkCardRender, LoneLink } from '@plannotator/ui/components/linkCard';
 import { Icon } from './icons';
 import { inboxUrl } from './inboxUrl';
+import { selectableLink } from './selectableLink';
 import './linkCards.css';
 
 export interface LinkPreview {
@@ -143,20 +149,27 @@ export function LinkCard({ link, url }: { link: LoneLink; url: URL }) {
   const preview = entry?.state === 'ready' ? entry.preview : null;
   const title = preview?.title ?? link.label ?? host;
   const path = url.pathname === '/' ? '' : decodeURIComponentSafe(url.pathname + url.search);
-  const second = preview?.title || link.label ? host : path;
+  const named = !!(preview?.title || link.label);
+  const second = named ? host : path;
+  const isRef = !!(parseForgeRefUrl(href) ?? parseLinearRefUrl(href));
   return (
-    <div className="ib-lcard" ref={ref} data-link-card={entry?.state ?? 'waiting'}>
-      <a className="ib-lcard-go" href={link.href} target="_blank" rel="noopener noreferrer">
+    <div className="ib-lcard" ref={ref} data-link-card={entry?.state ?? 'waiting'} data-acts={isRef && openBeside ? 2 : undefined}>
+      <a className="ib-lcard-go" href={link.href} target="_blank" rel="noopener noreferrer" {...selectableLink}>
         <Tile key={href} url={href} entry={entry} host={host} />
-        <span className="ib-lcard-text">
+        <span className="ib-lcard-text" data-address={named ? undefined : ''}>
           <span className="ib-lcard-title">{title}</span>
           <span className="ib-lcard-host">{second || '\u00a0'}</span>
         </span>
       </a>
-      {openBeside ? (
-        <button type="button" className="ib-lcard-expand" aria-label="Open beside the thread" onClick={() => openBeside(href)}>
-          <Icon name="expand" />
-        </button>
+      {isRef || openBeside ? (
+        <span className="ib-lcard-acts">
+          {isRef ? <CopyLinkButton url={link.href} className="ib-lcard-copy" /> : null}
+          {openBeside ? (
+            <button type="button" className="ib-lcard-expand" aria-label="Open beside the thread" onClick={() => openBeside(href)}>
+              <Icon name="expand" />
+            </button>
+          ) : null}
+        </span>
       ) : null}
     </div>
   );
