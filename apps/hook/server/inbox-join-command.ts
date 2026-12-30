@@ -112,8 +112,10 @@ export async function runInboxJoinCommand(argv: readonly string[], deps: JoinCom
       const shell = inboxShellAgentOf(deps.env);
       return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).`);
     }
+    const shellSession = inboxShellSessionFromEnv(deps.env);
     body.by = caller.caller;
-    body.folder = inboxProjectFolderFor(inboxSessionProjectFromEnv(deps.env), inboxShellSessionFromEnv(deps.env), deps.cwd);
+    if (parsed.session !== null && caller.caller.session !== shellSession?.session) body.session_typed = true;
+    body.folder = inboxProjectFolderFor(inboxSessionProjectFromEnv(deps.env), shellSession, deps.cwd);
     try {
       route = localRouteFetch((await deps.ensureRunning()).port, REQUEST_TIMEOUT_MS);
     } catch (error) {

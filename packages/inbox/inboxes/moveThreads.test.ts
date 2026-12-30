@@ -30,7 +30,7 @@ test('each computer is asked for its own threads; what was left alone goes back,
     const body = JSON.parse(String(init?.body));
     asked.push({ path, body });
     if (path.includes(far)) return Response.json({ outbox: { key: 'k', machine: far, state: 'queued' }, machine: { name: 'Studio', state: 'offline' } }, { status: 202 });
-    return Response.json(body.undo ? { moved: [], skipped: [] } : { moved: [{ id: 'msg_here', from: INBOX_FIRST_ID }], skipped: ['msg_late'] });
+    return Response.json(body.undo ? { moved: [], skipped: [] } : { moved: [{ id: 'msg_here', from: INBOX_FIRST_ID }], skipped: [{ id: 'msg_late', why: 'a_later_reason' }] });
   }) as typeof fetch;
   const said: Omit<InboxToastModel, 'id'>[] = [];
   useInboxToasts((toast) => said.push(toast), (cause) => { throw cause; });

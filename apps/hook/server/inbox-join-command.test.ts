@@ -52,12 +52,12 @@ const call = async (one: World, session: string, name: string, args: Json) => {
 };
 const fieldsOf = async (one: World) => Object.fromEntries(((await rpc(one, "tools/list", {})).tools as Json[]).map((tool) => [tool.name, tool.inputSchema.properties as Json]));
 /** One of the commands as `session`'s shell runs it on that computer. */
-const shell = async (one: World, command: typeof runInboxJoinCommand | typeof runCardCommand, session: string, argv: string[]) => {
+const shell = async (one: World, command: typeof runInboxJoinCommand | typeof runCardCommand, session: string, argv: string[], env: Json = { CODEX_THREAD_ID: session }) => {
   process.env.PLANNOTATOR_DATA_DIR = one === a ? dirs.a : dirs.b;
   const said: string[] = [];
   const code = await command(argv, {
     cwd: folder,
-    env: { CODEX_THREAD_ID: session },
+    env,
     ensureRunning: async () => ({ port: one.port }) as never,
     out: (text: string) => void said.push(text),
     err: (text: string) => void said.push(text),
@@ -145,7 +145,7 @@ test("a new thread starts in the Inbox named, whatever the case; a name nobody h
   expect(a.store.inboxes.inboxOf(sent.it.thread_id)).toBe(WORK);
   expect((await call(a, A, "send_message", { body: "In Work.", thread: "export", inbox: "wORK", idempotency_key: "k1" })).it).toMatchObject({ thread_id: sent.it.thread_id, replayed: true });
   const was = count();
-  const names = `There are: "Inbox", "Work", "Home". Nothing was sent.`;
+  const names = `There are: "Inbox", "Work", "Home". Nothing was sent. Leave \`inbox\` out to send it in your own Inbox, and tell the person that name was not found.`;
   expect((await call(a, A, "send_message", { body: "Lost.", inbox: "Wrok" })).text).toBe(`inbox_not_found: No Inbox is named "Wrok". ${names}`);
   expect((await call(a, A, "send_message", { body: "Lost.", inbox: "Old" })).text).toBe(`inbox_not_found: No Inbox is named "Old". ${names}`);
   const only = "validation_error: inbox is for a new thread only. This one stays where the person keeps it. Nothing was sent.";
@@ -156,11 +156,30 @@ test("a new thread starts in the Inbox named, whatever the case; a name nobody h
 test("an agent joins by itself and stays where it was, one that wrote nothing yet too", async () => {
   expect(await joins(a, NEW)).toEqual({ code: 0, text: `The person's Inboxes: "Inbox" (you are in it), "Work", "Home".` });
   expect((await joins(a, NEW, "Wrok")).text).toBe(`inbox_not_found: No Inbox is named "Wrok". There are: "Inbox", "Work", "Home". Nothing changed.`);
-  expect(await joins(a, NEW, "work")).toEqual({ code: 0, text: `You are in "Work" now, and still in "Inbox".` });
-  expect(await joins(a, NEW, "Work")).toEqual({ code: 0, text: `You are already in "Work".` });
+  expect(await joins(a, NEW, "work")).toEqual({ code: 0, text: `You are in "Work" now, and still in "Inbox". Your new threads start in "Inbox".` });
+  expect(await joins(a, NEW, "Work")).toEqual({ code: 0, text: `You are already in "Work". Your new threads start in "Inbox".` });
   expect(a.store.inboxes.agents.of(NEW)).toEqual([FIRST, WORK]);
   for (const argv of [["Work", "Home"], ["--leave", "Work"]]) expect((await joins(a, NEW, ...argv)).code).toBe(2);
   expect([a.store.inboxes.agents.of(NEW), a.store.inboxes.places.list().length]).toEqual([[FIRST, WORK], 3]);
+});
+
+test("a join says where new threads really start: where the person last wrote to it", async () => {
+  a.store.inboxes.agents.join(NEW, WORK, { thread: "msg_person", far: true });
+  expect((await joins(a, NEW, "Work")).text).toBe(`You are already in "Work". Your new threads start in "Work".`);
+});
+
+test("an id typed after --session joins only when an agent here has it", async () => {
+  const typed = (session: string, env: Json, ...argv: string[]) => shell(a, runInboxJoinCommand, session, [...argv, "--session", session], env);
+  const unknown = { code: 1, text: expect.stringMatching(/^session_unknown: No agent here has the session "ses_nobody"\. Nothing changed\./) };
+  expect([await typed("ses_nobody", {}, "Home"), await typed("ses_nobody", {}), await typed("ses_nobody", { CLAUDECODE: "1" }, "Home")]).toEqual([unknown, unknown, unknown]);
+  expect(a.store.inboxes.agents.of("ses_nobody")).toEqual([]);
+  expect((await typed(A, {}, "Home")).code).toBe(0);
+  // Its own id, typed or not, before it wrote anything.
+  const [typedOwn, own] = [session(7), session(8)];
+  expect((await typed(typedOwn, { CODEX_THREAD_ID: typedOwn }, "Home")).code).toBe(0);
+  const claude = { CLAUDECODE: "1", CLAUDE_CODE_CHILD_SESSION: "1", CLAUDE_CODE_SESSION_ID: own };
+  expect((await shell(a, runInboxJoinCommand, own, ["Home"], claude)).code).toBe(0);
+  expect([a.store.inboxes.agents.of(typedOwn), a.store.inboxes.agents.of(own)]).toEqual([[FIRST, HOME], [FIRST, HOME]]);
 });
 
 test("the route takes an agent's command only, never a page's", async () => {
@@ -206,7 +225,7 @@ test("an agent on a linked computer names and joins the same Inboxes, and its ow
   const polled = await fetch(`${at(b)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session: B, host: "codex", waitMs: 0 }) });
   expect(polled.status).toBe(200);
   await waitFor("the agent on the other computer", () => a.store.inboxes.links!.inboxesOf(B)?.join() === FIRST, 15_000);
-  expect(await joins(b, B, "home")).toEqual({ code: 0, text: `You are in "Home" now, and still in "Inbox".` });
+  expect(await joins(b, B, "home")).toEqual({ code: 0, text: `You are in "Home" now, and still in "Inbox". Your new threads start in "Inbox".` });
   expect([b.store.inboxes.agents.of(B), a.store.inboxes.agents.of(B)]).toEqual([[FIRST, HOME], []]);
   await waitFor("the other computer sees it there", () => a.store.inboxes.links!.inboxesOf(B)?.includes(HOME) === true, 15_000);
   const sent = await call(b, B, "send_message", { body: "From there.", inbox: "Work" });

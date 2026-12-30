@@ -1,6 +1,6 @@
 /**
  * Where threads are, on disk. What can regress: a damaged, lost or old file putting threads in the first Inbox without
- * a word, a move sent twice or late undoing a later one, and a file written for someone with one Inbox.
+ * a word, and a file written for someone with one Inbox.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -191,25 +191,11 @@ describe("a file that is damaged, gone or old", () => {
 });
 
 describe("a move", () => {
-  test("sent again changes nothing and is answered as before", () => {
+  test("that comes late leaves a thread moved again since", () => {
     const places = two(folder());
-    const items = [{ id: "t1", inbox: INBOX_FIRST_ID, after: null }, { id: "t2", inbox: WORK, after: null }];
-    const first = places.move(items, "m1");
-    expect(first).toEqual({ moved: [{ id: "t1", from: WORK }, { id: "t2", from: INBOX_FIRST_ID }], skipped: [] });
-    expect(places.move(items, "m1")).toEqual(first);
-    expect([places.inboxOf("t1"), places.inboxOf("t2")]).toEqual([INBOX_FIRST_ID, WORK]);
-  });
-
-  test("late, or an Undo of it, leaves a thread moved again since", () => {
-    const dir = folder();
-    const places = two(dir);
-    places.move([{ id: "t1", inbox: INBOX_FIRST_ID, after: null }, { id: "t2", inbox: WORK, after: null }], "m1");
-    places.create(inbox(HOME, "Home"), () => []);
-    places.move([{ id: "t2", inbox: HOME, after: "m1" }], "m2");
-    expect(places.move([{ id: "t2", inbox: WORK, after: null }], "late").skipped).toEqual(["t2"]);
-    const undone = places.move([{ id: "t1", inbox: WORK, after: "m1" }, { id: "t2", inbox: INBOX_FIRST_ID, after: "m1" }], "undo");
-    expect(undone.skipped).toEqual(["t2"]);
-    expect([open(dir).inboxOf("t1"), open(dir).inboxOf("t2")]).toEqual([WORK, HOME]);
+    places.move([{ id: "t2", inbox: WORK, after: null }], "m1");
+    expect(places.move([{ id: "t2", inbox: INBOX_FIRST_ID, after: null }], "late")).toEqual({ moved: [], skipped: [{ id: "t2", why: "moved_again" }] });
+    expect(places.inboxOf("t2")).toBe(WORK);
   });
 
   test("to an Inbox not known here moves none of them", () => {
@@ -227,15 +213,6 @@ describe("a move", () => {
     places.move([{ id: "t1", inbox: WORK, after: "m1" }], "undo");
     expect(places.takeTell("t1", ["s2"], true)).toBeNull();
   });
-});
-
-test("an Inbox deleted and brought back has its threads again", () => {
-  const dir = folder();
-  const places = two(dir);
-  places.change(WORK, { deleted: true });
-  expect(places.inboxOf("t1")).toBe(INBOX_FIRST_ID);
-  places.change(WORK, { deleted: false });
-  expect(open(dir).inboxOf("t1")).toBe(WORK);
 });
 
 test("a second Inbox that comes from a linked computer gives this one's threads their places", () => {

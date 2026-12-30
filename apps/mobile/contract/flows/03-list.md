@@ -17,6 +17,8 @@ The list holds still, as the window's does: while the person reads the list, an 
 
 Differs from the window: no sidebar; the count on the app icon is the window's tab count: threads with agent messages the person has not looked at; Starred order is changed with press, hold and drag.
 
+Once there are several Inboxes, a row says which one it is in (`inbox`) and its last move between them (`moved`), and an agent says the ones it is in (`inboxes`). These are always the reader's own: where the person who reads keeps it, never where anybody else does.
+
 ## Checks
 
 - [list-01] The sections come in the Inbox's order with the Inbox's names (Stopped on you, Holding up work, Waiting on you, New since you looked, Sent, Quiet), then the Snoozed band under Quiet. Empty sections are not drawn. (packages/core/inbox-types.ts:1804; packages/inbox/held.ts:13; packages/inbox/components/InboxList.tsx:1279)

@@ -102,7 +102,7 @@ const heldUpWords = (held: TellHeldUp): string => {
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
   /** A thread it opens is in its chat's Inbox. Absent: the chat is on another computer. */
-  inboxes?: Pick<InboxStore["inboxes"], "inboxOf" | "keepWith" | "said" | "places">;
+  inboxes?: Pick<InboxStore["inboxes"], "realInboxOf" | "keepWith" | "said" | "places">;
   /** A thread's root on this computer (`store.message(threadId)` when it is a root), or null. */
   root: (threadId: string) => InboxMessage | null;
   /** The session the person's plain reply goes to (`store.threadOwner`): for the coordinator's own chat, and who writes where. */
@@ -305,7 +305,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** New thread's Send for a start or a send, held as `how` under the coordinator's newest chat message. */
   const opened = async (c: InboxCoordinator, session: string, t: number, how: "started" | "sent", send: () => ReturnType<CoordinatorRunDeps["start"]>) => {
     const from = deps.newestChatMessage(c.thread_id, session);
-    const was = deps.inboxes?.inboxOf(c.thread_id);
+    const was = deps.inboxes?.realInboxOf(c.thread_id);
     const sent = await send();
     deps.coordinators.add(c.id, { thread_id: sent.thread_id, how, from_message_id: from }, new Date(t));
     if (was && !sent.replayed) deps.inboxes!.keepWith(c.thread_id, sent.thread_id, was);
@@ -454,7 +454,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // With a list of projects, only that computer's ticked ones: it checks the start against them itself (`only`).
     const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
     if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
-    const inbox = deps.inboxes?.inboxOf(c.thread_id);
+    const inbox = deps.inboxes?.realInboxOf(c.thread_id);
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;

@@ -123,16 +123,21 @@ export function mergeInboxes(a: InboxSet, b: InboxSet): InboxSet {
   return joinSameNames({ inboxes, ...(order ? { order } : {}) });
 }
 
-/** The live Inbox an id means (a joined one is the one it joined); null for a deleted one, or one not known here. A join always names a smaller id, so this ends. */
-export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+/** The Inbox an id is really for, deleted or not: a joined one is the one it joined. A join always names a smaller id, so this ends. */
+export function realInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId {
   let id = inbox;
   for (;;) {
-    if (id === INBOX_FIRST_ID) return id;
     const record = inboxRecord(set, id);
-    if (!record || record.deleted?.value) return null;
-    if (!record.joined || record.joined >= id) return id;
+    if (id === INBOX_FIRST_ID || !record || record.deleted?.value || !record.joined || record.joined >= id) return id;
     id = record.joined;
   }
+}
+
+/** The live Inbox an id means; null for a deleted one, or one not known here. */
+export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+  const id = realInbox(set, inbox);
+  const record = inboxRecord(set, id);
+  return id === INBOX_FIRST_ID || (record && !record.deleted?.value) ? id : null;
 }
 
 /** The Inbox an entry means: with no entry, or none that stands, the first. */
@@ -141,7 +146,7 @@ export const inboxOf = (set: InboxSet, entry: InboxBoxId | null | undefined): In
 /** The live Inboxes in the person's order; one the order does not name (made on another computer meanwhile) is last. */
 export function orderedInboxes(set: InboxSet): InboxDef[] {
   const live = [INBOX_FIRST_ID, ...idsOf(set).filter((id) => id !== INBOX_FIRST_ID && isLive(set.inboxes[id]!))].sort();
-  const named = [...new Set(set.order?.value ?? [])].filter((id) => live.includes(id));
+  const named = [...new Set((set.order?.value ?? []).map((id) => standingInbox(set, id)))].filter((id) => id !== null && live.includes(id)) as InboxBoxId[];
   return [...named, ...live.filter((id) => !named.includes(id))].map((id) => {
     const { name, colour, created_at } = inboxRecord(set, id)!;
     return { id, name: name.value, colour: colour.value, created_at };

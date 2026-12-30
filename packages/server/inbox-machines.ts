@@ -2245,7 +2245,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const kept = bySession.get(group);
     if (kept) return kept;
     const found = new Map<string, readonly InboxBoxId[]>();
-    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) if (agent.inboxes) for (const session of [...(agent.continues ?? []), agent.session]) found.set(session, agent.inboxes as InboxBoxId[]);
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) if (agent.inboxes) for (const session of [...(agent.continues ?? []), agent.session]) found.set(session, (agent.inboxes_kept ?? agent.inboxes) as InboxBoxId[]);
     bySession.set(group, found);
     return found;
   };
@@ -2457,7 +2457,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     },
     inInbox,
     inboxAsk,
-    /** A linked computer's agent's Inboxes, as that computer said them last. */
+    /** A linked computer's agent's Inboxes as that computer keeps them, a deleted one as itself. */
     inboxesOf: (session: string): readonly InboxBoxId[] | null => {
       redraw();
       for (const peer of peers.values()) {

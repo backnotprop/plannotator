@@ -15,7 +15,8 @@ import { failedInbox, sayInbox } from './useInboxes';
 
 interface Answer {
   moved: { id: string; from: string }[];
-  skipped: string[];
+  /** `why`: "moved_again", "not_here", or one this window does not know. */
+  skipped: { id: string; why: string }[];
 }
 
 /** Its computer keeps several Inboxes. */
@@ -47,7 +48,7 @@ export async function moveThreads(asked: readonly InboxListRow[], along: readonl
       const back = (ids: Iterable<string>) => place([...ids].map((id) => [id, null] as const));
       try {
         const answer = await ask(machine, { items: rows.map((row) => ({ id: row.thread_id, after: row.moved ?? null })), inbox: to.id, move });
-        back(answer.skipped);
+        back(answer.skipped.map((one) => one.id));
         left += answer.skipped.length;
         went += answer.moved.filter(({ id }) => id.startsWith('msg_') && !rows.some((row) => row.thread_id === id)).length;
       } catch (cause) {

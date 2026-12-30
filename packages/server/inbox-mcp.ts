@@ -63,7 +63,7 @@ import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start"
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire, InboxPriorityItemInput } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
-import { movedThreadLine, movedThreadText } from "./inbox-moved-line";
+import { movedThread, movedThreadText } from "./inbox-moved-line";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadAuthor, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
@@ -1824,7 +1824,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const far = await farThreadRead(context, input, wholeTo, (machine, ids) => {
           const session = readerThere();
           if (session) context.noteReadOnMachine?.(session, machine, ids);
-        }, (threadId) => movedThreadLine(store, threadId, readerThere()));
+        }, (threadId) => movedThread(store, threadId, readerThere()));
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1839,7 +1839,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const subagent = subagentCaller(context, ctx, input.agent_session);
           const quiet = subagent !== null || (reader !== null && context.quietReaders?.().has(reader) === true);
           const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
-          const moved = [quiet ? null : movedThreadLine(store, threadId, reader)].filter((line) => line !== null);
+          const moved = movedThread(store, threadId, quiet ? null : reader);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1860,8 +1860,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
             const replies = thread.messages.filter((m) => isPersonAuthor(m.author)).length;
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved.map((line) => `\n${line}`).join("")}${naming?.line ?? ""}`,
-              { thread, url, ...(naming?.structured ?? {}) },
+              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved.text}${naming?.line ?? ""}`,
+              { thread, url, ...(naming?.structured ?? {}), ...moved.fields },
             );
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
@@ -1888,7 +1888,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
-          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...moved, ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs }));
+          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...(moved.text ? [moved.text.trim()] : []), ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs, ...moved.fields }));
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");

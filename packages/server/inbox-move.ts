@@ -5,8 +5,9 @@
  *   null for none), `move` a new id the window makes up. The same `move` sent again answers as it did.
  * - `{ undo, move }`: the move `undo` taken back, except what was moved again since.
  *
- * Answers `{ move, moved: [{ id, from }], skipped, threads }`: what is where it was sent, what went along included
- * (placement.ts `move`); what was left alone; the moved threads' rows. An item already in that Inbox is in neither.
+ * Answers `{ move, moved: [{ id, from }], skipped: [{ id, why }], threads? }`: what is where it was sent, what went along
+ * included (placement.ts `move`); what was left alone, `why` "moved_again" or "not_here"; the moved threads' rows, which an
+ * implementation may leave out (the window reads its list). An item already in that Inbox is in neither.
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxListRow } from "@plannotator/core/inbox-types";

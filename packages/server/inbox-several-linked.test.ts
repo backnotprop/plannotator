@@ -180,6 +180,49 @@ test("the person's tick for a linked computer's agent is written there; away, it
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
 });
 
+test("while an Inbox is deleted both computers show a linked computer's agent where its threads are, and only in its own once it is back", async () => {
+  const poll = (session: string) => {
+    const { token } = JSON.parse(readFileSync(join(dirs.b, "inbox", "inbox.json"), "utf8")) as Json;
+    return fetch(`${at(b)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: "claude-code", waitMs: 0 }) });
+  };
+  const all = ["ses_b_moved", "ses_b_undone", "ses_b_unticked", "ses_b_wrote"];
+  const [moved, undone, unticked] = all.slice(0, 3).map((session) => thread(b.store, session, WORK));
+  b.store.inboxes.agents.join("ses_b_unticked", HOME);
+  thread(b.store, "ses_b_wrote", HOME);
+  const here = thread(a.store, "ses_a_work", WORK);
+  for (const session of all) await poll(session);
+  const both = (what: string, ...expected: InboxBoxId[][]) =>
+    waitFor(what, () => all.every((session, i) => [a.store.inboxes.lookIn(session), b.store.inboxes.agents.of(session)].every((shown) => shown?.join() === expected[i]!.join())), 20_000);
+  await both("the agents on A", [WORK], [WORK], [WORK, HOME], [HOME]);
+  await press(a, `inboxes/${WORK}`, { deleted: true });
+  await both("the first stands in on both", [FIRST], [FIRST], [FIRST, HOME], [HOME]);
+  // One it starts on its own computer, and one it starts on this one.
+  const started = [a, b].map((one) => {
+    const project_id = one.store.ensureProject({ name: "work", root: one.store.dir }).id;
+    return one.store.sendMessage({ project_id, author: { kind: "agent", host: "claude-code", session: "ses_b_undone", name: "B", ...(one === a ? { machine: onB } : {}) } as never, thread: "started", subject: "started", body: "New." }).message.thread_id;
+  });
+  const startedIn = async (inbox: InboxBoxId) => (await Promise.all([a, b].map((one) => Promise.all(started.map(async (id) => (await rowOn(one, id))?.inbox === inbox))))).flat().every(Boolean);
+  await waitFor("both new threads in the first on both", () => startedIn(FIRST), 15_000);
+  thread(b.store, "ses_b_joins", WORK);
+  const joined = await fetch(`${at(b)}/api/inbox/join`, { method: "POST", headers: { "Content-Type": "application/json", "X-Plannotator-Reader": "agent" }, body: JSON.stringify({ by: { session: "ses_b_joins" }, name: "Home" }) });
+  expect(((await joined.json()) as Json).text).toBe('You are in "Home" now, and still in "Inbox". Your new threads start in "Inbox".');
+
+  const move = (body: Json) => press(a, `m/${onB}/threads/inbox`, body);
+  expect((await move({ items: [moved, undone].map((id) => ({ id, after: null })), inbox: HOME, move: "move-stand-1" })).status).toBe(200);
+  await both("moved to Home", [FIRST, HOME], [FIRST, HOME], [FIRST, HOME], [HOME]);
+  expect((await move({ undo: "move-stand-1", move: "move-stand-2" })).status).toBe(200);
+  expect((await move({ items: [{ id: moved, after: "move-stand-2" }], inbox: HOME, move: "move-stand-3" })).status).toBe(200);
+  expect((await press(a, `m/${onB}/agents/inboxes`, { session: "ses_b_unticked", inbox: FIRST, in: false })).json.inboxes).toEqual([HOME]);
+  expect((await press(a, `m/${onB}/agents/inboxes`, { session: "ses_b_undone", inbox: FIRST, in: false })).json.code).toBe("agent_last_inbox");
+  a.store.sendMessage({ project_id: a.store.message(here)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_b_wrote", name: "B", machine: onB } as never, thread: "ses_a_work", subject: "ses_a_work", body: "From there." });
+  await both("each where its threads are", [FIRST, HOME], [FIRST], [HOME], [HOME, FIRST]);
+
+  await press(b, `inboxes/${WORK}`, { deleted: false });
+  await both("each only in its own", [WORK, HOME], [WORK], [HOME], [HOME, WORK]);
+  await waitFor("the new threads with their agent", () => startedIn(WORK), 15_000);
+  await waitFor("their threads too", async () => (await rowOn(a, undone!))?.inbox === WORK && (await rowOn(a, unticked!))?.inbox === WORK && (await rowOn(a, moved!))?.inbox === HOME, 15_000);
+});
+
 test("all of a linked computer's agent's open threads moved from here: its next one there goes with them, and Undo takes that back", async () => {
   const session = "ses_b_all";
   const next = () => nextOnB(session);
@@ -261,18 +304,22 @@ test("an agent is told once that its thread moved, by its own computer, on its n
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { agent_session: session, ...args } } }),
     });
     const text = await response.text();
-    return (JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!) as Json).result.content.map((part: Json) => part.text).join("\n") as string;
+    return (JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!) as Json).result as Json;
   };
-  const told = (text: string) => {
+  // An agent may be shown the words or the data alone: each says it, and the data without the sentence.
+  const told = (result: Json) => {
+    const text = result.content.map((part: Json) => part.text).join("\n") as string;
     expect(text).toContain("msg_");
-    return /The person moved this thread[^\n]*/.exec(text)?.[0] ?? null;
+    const said = [...text.matchAll(/The person moved this thread to their "(.*?)" Inbox[^\n]*/g)];
+    expect([said.length < 2, said[0]?.[1], JSON.stringify(result.structuredContent)]).toEqual([true, result.structuredContent.person_moved_thread_to_inbox, expect.not.stringContaining("The person moved")]);
+    return said[0]?.[0] ?? null;
   };
   const id = thread(b.store, "ses_t1", FIRST);
   const project_id = b.store.message(id)!.project_id;
   // An agent of A in B's thread.
   b.store.sendMessage({ project_id, author: { kind: "agent", host: "claude-code", session: "ses_far", name: "A's", machine: onA } as never, reply_to: id, body: "From A." });
   await waitFor("the thread on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
-  const read = async (one: World, session: string) => told(await tool(one, session, "read_thread", { thread_id: id }));
+  const read = async (one: World, session: string, more: Json = {}) => told(await tool(one, session, "read_thread", { thread_id: id, ...more }));
   const send = async (one: World, session: string) => told(await tool(one, session, "send_message", { reply_to: id, body: "Going on.", project_path: b.store.dir, agent_host: "claude-code" }));
   let after: string | null = null;
   const move = async (inbox: InboxBoxId, name: string) => {
@@ -293,7 +340,7 @@ test("an agent is told once that its thread moved, by its own computer, on its n
   expect([await read(a, "ses_far"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([line("Home"), null, null]);
   await move(WORK, "move-tell-3");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-3"), 15_000);
-  expect([await read(b, "ses_t1"), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
+  expect([await read(b, "ses_t1", { format: "full" }), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
   await move(HOME, "move-tell-4");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-4"), 15_000);
   await undo("move-tell-4", "undo-tell-4");

@@ -21,6 +21,7 @@ import {
   nextStamp,
   orderedInboxes,
   readInboxSet,
+  realInbox,
   standingInbox,
   type InboxBoxId,
   type InboxColour,
@@ -71,8 +72,13 @@ export interface InboxMoveItem {
 export interface InboxMoved {
   /** Each item and where it was: what an Undo sends back. */
   moved: { id: string; from: InboxBoxId }[];
-  /** Moved again since the window looked: left where they are. */
-  skipped: string[];
+  skipped: InboxLeft[];
+}
+
+/** An item of a move left where it is: moved again since the window looked, or not movable here (deleted, or never here). */
+export interface InboxLeft {
+  id: string;
+  why: "moved_again" | "not_here";
 }
 
 const nameKey = (name: string): string => name.normalize("NFKC").toLowerCase();
@@ -170,6 +176,17 @@ export class InboxPlaces {
     return this.places ? inboxOf(this.set, this.places.get(item)?.inbox) : INBOX_FIRST_ID;
   }
 
+  /** The Inbox an item is kept in, also while that one is deleted and the first stands in for it. */
+  realInboxOf(item: string): InboxBoxId {
+    this.fresh(false);
+    return this.real(this.places?.get(item)?.inbox ?? INBOX_FIRST_ID);
+  }
+
+  real(inbox: InboxBoxId): InboxBoxId {
+    this.fresh(false);
+    return realInbox(this.set, inbox);
+  }
+
   /** The live Inbox an id kept elsewhere (an agent's) means; null for a deleted one. */
   stands(inbox: InboxBoxId): InboxBoxId | null {
     this.fresh(false);
@@ -259,7 +276,7 @@ export class InboxPlaces {
       const now = next.get(id);
       const from = now?.inbox ?? INBOX_FIRST_ID;
       if (now?.move === move) out.moved.push({ id, from: now.from ?? from });
-      else if ((now?.move ?? null) !== after) out.skipped.push(id);
+      else if ((now?.move ?? null) !== after) out.skipped.push({ id, why: "moved_again" });
       else {
         const to = inboxOf(this.set, inbox);
         goes(going, id, this.tagsAt(now), to);

@@ -1968,6 +1968,12 @@
             "type": "string"
           }
         },
+        "inboxes_kept": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "continues": {
           "type": "array",
           "items": {

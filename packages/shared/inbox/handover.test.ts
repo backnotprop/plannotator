@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxClaimName } from "./connection";
 import { INBOX_ASK_HOLD_MS } from "./handover";
 import { InboxStore } from "./store";
+import { joinSwarm, saySwarm, startSwarm } from "./swarm";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -68,6 +69,32 @@ describe("take back and the one hand-over step", () => {
     store.recordDelivery(tagged.id, { host: "pi", session: "ses_b" });
     expect(store.message(tagged.id)!.delivery ?? null).toBeNull();
     expect(store.handover.handedTo("ses_b")).toEqual([]);
+  });
+
+  test("a message sent to its agent again is listed as handed again, in the order first handed", () => {
+    const { store, reply } = setup();
+    const a = reply("Parquet.", "k1");
+    const b = reply("And gzip.", "k2");
+    store.handover.hand(a, "ses_a", "pi");
+    store.handover.hand(b, "ses_a", "pi");
+    store.recordDelivery(a.id, { host: "pi", session: "ses_a" });
+    expect(store.handover.handedTo("ses_a")).toEqual([b.id]);
+    store.sendAgain(a.id, "ses_a");
+    expect(store.handover.handedTo("ses_a")).toEqual([a.id, b.id]);
+  });
+
+  test("what a session has is read from what it has not taken: a long swarm already delivered costs the list nothing", () => {
+    const { store, asked } = setup();
+    startSwarm(store, asked.id);
+    for (const session of ["ses_a", "ses_b"]) joinSwarm(store, asked.id, { session, host: "pi", name: null });
+    const said = Array.from({ length: 40 }, (_, i) => saySwarm(store, asked.id, { session: "ses_a", host: "pi", name: null }, `Part ${i}`).message);
+    for (const message of said) store.handover.hand(message, "ses_b", "pi");
+    for (const message of said.slice(1)) store.recordDelivery(message.id, { host: "pi", session: "ses_b" });
+    const read = spyOn(store, "message");
+    expect(store.handover.handedTo("ses_b")).toEqual([said[0]!.id]);
+    expect(store.handover.handedTo("ses_a")).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
   });
 
   test("a connection's last ask holds what it listed until it claims one of them, and at most 10 s", () => {

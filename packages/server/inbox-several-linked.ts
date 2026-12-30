@@ -138,15 +138,17 @@ export function createInboxesLinked(deps: {
         }
       }
       const ticks = writes.filter(({ route }) => route === AGENT_ROUTE);
-      const agentOf = (agent: InboxAgentsGroup["agents"][number]) => {
-        let all = agent.inboxes?.length ? [...new Set(agent.inboxes.map(here))] : [INBOX_FIRST_ID];
+      const agentOf = ({ inboxes_kept, ...agent }: InboxAgentsGroup["agents"][number]) => {
+        const said = inboxes_kept ?? agent.inboxes;
+        let all = said?.length ? said.filter(isInboxBoxId) : [INBOX_FIRST_ID];
         for (const { body } of ticks) {
-          if (body.session !== agent.session) continue;
-          const rest = all.filter((one) => one !== here(body.inbox));
-          if (body.in === true) all = [...rest, here(body.inbox)];
+          if (body.session !== agent.session || !isInboxBoxId(body.inbox)) continue;
+          const rest = all.filter((one) => here(one) !== here(body.inbox));
+          if (body.in === true) all = [...rest, body.inbox];
           else if (rest.length > 0) all = rest;
         }
-        return { ...agent, inboxes: all };
+        const shown = [...new Set(all.map(here))];
+        return { ...agent, inboxes: shown, ...(all.every((one) => here(one) === one) ? {} : { inboxes_kept: all }) };
       };
       return {
         ...list,
