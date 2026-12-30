@@ -188,7 +188,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
         along: ids(body.along),
         joins: Object.fromEntries(joins),
         ...(tell.length > 0 ? { tell: Object.fromEntries(tell) } : {}),
-        ...(body.by_person === true ? { by_person: true as const } : {}),
+        by_person: text(body.by_person),
       });
       deps.tell();
       return { ok: true };

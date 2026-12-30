@@ -44,6 +44,14 @@ const thread = (store: InboxStore, session: string, inbox: InboxBoxId, words = s
   return store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, thread: words, subject: words, body: words }).message.thread_id;
 };
 const make = (store: InboxStore, id: InboxBoxId, name: string) => store.inboxes.places.create({ id, name, colour: "blue", created_at: "2026-01-01T00:00:00.000Z" }, () => store.threadIds("all"));
+/** Where the next thread of B's agent starts there; the thread goes again. */
+const nextOnB = (session: string): InboxBoxId => {
+  const project = b.store.ensureProject({ name: "work", root: b.store.dir });
+  const { id } = b.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, body: "Next." }).message;
+  const inbox = b.store.inboxes.inboxOf(id);
+  b.store.deleteThread(id);
+  return inbox;
+};
 const rowOn = async (one: World, id: string) => ((await get(one, "threads?machines=1")).sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((row) => row.thread_id === id);
 const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, scheduled: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }) });
 
@@ -109,11 +117,16 @@ test("a thread here takes the linked computer's agent into its Inbox", async () 
   a.store.sendMessage({ project_id: project, author: { kind: "agent", host: "claude-code", session: "ses_b1", name: "B", machine: onB } as never, thread: "ses_a1", subject: "ses_a1", body: "From there." });
   await waitFor("the agent of B in the first Inbox too", () => b.store.inboxes.agents.of("ses_b1").includes(FIRST), 15_000);
   expect(b.store.inboxes.agents.of("ses_b1")).toContain(WORK);
+  expect(nextOnB("ses_b1")).toBe(WORK);
+  a.store.sendReply(id, { words: "For you.", questions: [], idempotency_key: "tag-b1", tags: [{ host: "claude-code", session: "ses_b1", machine: onB, wakes: true }] } as never);
+  await waitFor("B's agent starts where the person wrote to it on A", () => nextOnB("ses_b1") === FIRST, 15_000);
   const moved = await press(a, "threads/inbox", { items: [{ id, after: null }], inbox: HOME, move: "move-here-1" });
   expect(moved.json.moved).toEqual([{ id, from: FIRST }]);
   await waitFor("the agent of B in Home", () => b.store.inboxes.agents.of("ses_b1").includes(HOME), 15_000);
+  expect(nextOnB("ses_b1")).toBe(HOME);
   await press(a, "threads/inbox", { undo: "move-here-1", move: "move-here-2" });
   await waitFor("Undo takes it out", () => !b.store.inboxes.agents.of("ses_b1").includes(HOME), 15_000);
+  expect(nextOnB("ses_b1")).toBe(FIRST);
   expect(a.store.inboxes.inboxOf(id)).toBe(FIRST);
 });
 
@@ -163,6 +176,20 @@ test("the person's tick for a linked computer's agent is written there; away, it
   b = await start(dirs.b);
   await waitFor("both ticks on B", () => b.store.inboxes.agents.of(session).join() === [WORK, HOME].join(), 45_000);
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
+});
+
+test("all of a linked computer's agent's open threads moved from here: its next one there goes with them, and Undo takes that back", async () => {
+  const session = "ses_b_all";
+  const next = () => nextOnB(session);
+  const ids = ["all one", "all two"].map((words) => thread(b.store, session, FIRST, words));
+  for (const id of ids) await waitFor("the threads on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
+  const go = (body: Json) => press(a, `m/${onB}/threads/inbox`, body);
+  expect((await go({ items: [{ id: ids[0], after: null }], inbox: WORK, move: "move-all-1" })).status).toBe(200);
+  expect(next()).toBe(FIRST);
+  expect((await go({ items: [{ id: ids[1], after: null }], inbox: WORK, move: "move-all-2" })).status).toBe(200);
+  expect([next(), b.store.inboxes.agents.of(session)]).toEqual([WORK, [FIRST, WORK]]);
+  expect((await go({ undo: "move-all-2", move: "move-all-3" })).status).toBe(200);
+  expect(next()).toBe(FIRST);
 });
 
 test("a card made for a linked computer's project starts in the Inbox it was made in, and is on that Inbox's Board alone", async () => {

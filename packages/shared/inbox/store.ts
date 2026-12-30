@@ -2021,6 +2021,7 @@ export class InboxStore {
     this.log = log(this.dir);
     this.inboxes = new InboxPlacement(this.dir, {
       threadsOfSession: (session) => this.threadsOfSession(session),
+      activityOf: (threadId) => ((row) => (row ? { open: row.resolved_at === null, at: row.last_at } : null))(this.summaryOf(threadId)?.row),
       openThreadsOf: (projectId) => this.threadsOf(projectId, "all").flatMap((thread) => (thread.resolved_at === null ? [thread.thread_id] : [])),
       continues: (session) => this.cameFrom(session),
       ghostParentOf: (threadId) => this.ghostParentOf(threadId),

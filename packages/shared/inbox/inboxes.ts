@@ -2,7 +2,7 @@
  * Multiple Inboxes on disk, beside the event log in the Inbox's folder:
  *
  *   inboxes.json         the Inboxes themselves, the same set on every linked computer (inbox-set.ts merges it)
- *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from?, tags? } } }
+ *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from?, at?, before?, tags? } } }
  *   moved-tell.json      the agents still to be told that the person moved their thread
  *
  * The first two are kept in two copies (two-copies.ts). Nothing is written until the person makes a second Inbox or
@@ -46,6 +46,9 @@ interface Place {
   /** Its last move, and where it was before it. */
   move?: string;
   from?: InboxBoxId;
+  /** When the person last moved it, and what that was before `move`, for its Undo. */
+  at?: string;
+  before?: string;
   /** Where its tags were last settled, when that is another than `inbox` (deleted, or joined to one). */
   tags?: InboxBoxId;
 }
@@ -85,7 +88,7 @@ function readPlaces(value: Record<string, unknown> | null): Map<string, Place> |
   const places = new Map<string, Place>();
   for (const [id, entry] of Object.entries(value.items)) {
     if (!plain(entry) || !isInboxBoxId(entry.inbox)) continue;
-    places.set(id, { inbox: entry.inbox, ...(typeof entry.move === "string" ? { move: entry.move } : {}), ...(isInboxBoxId(entry.from) ? { from: entry.from } : {}), ...(isInboxBoxId(entry.tags) ? { tags: entry.tags } : {}) });
+    places.set(id, { inbox: entry.inbox, ...(typeof entry.move === "string" ? { move: entry.move } : {}), ...(isInboxBoxId(entry.from) ? { from: entry.from } : {}), ...(typeof entry.at === "string" ? { at: entry.at } : {}), ...(typeof entry.before === "string" ? { before: entry.before } : {}), ...(isInboxBoxId(entry.tags) ? { tags: entry.tags } : {}) });
   }
   return places;
 }
@@ -178,6 +181,12 @@ export class InboxPlaces {
     return this.places?.get(item)?.move ?? null;
   }
 
+  /** When the person last moved it; null for never, or taken back. */
+  movedAt(item: string): string | null {
+    this.fresh(false);
+    return this.places?.get(item)?.at ?? null;
+  }
+
   /** `threads`: every thread there is, each given an entry in the first Inbox when this makes the second one. */
   create(inbox: { id: InboxBoxId; name: string; colour: InboxColour; created_at: string }, threads: () => Iterable<string>): void {
     this.fresh(true);
@@ -240,6 +249,7 @@ export class InboxPlaces {
   /** One write for them all, their tags settled before it. The same move sent again changes nothing and is answered as it was. */
   move(items: readonly InboxMoveItem[], move: string, undone = this.undone): InboxMoved {
     this.fresh(true);
+    const moment = new Date().toISOString();
     const next = new Map(this.places);
     const out: InboxMoved = { moved: [], skipped: [] };
     const going = new Map<string, Going>();
@@ -253,7 +263,8 @@ export class InboxPlaces {
       else {
         const to = inboxOf(this.set, inbox);
         goes(going, id, this.tagsAt(now), to);
-        next.set(id, { inbox, move, from, ...(to === inbox ? {} : { tags: to }) });
+        const at = now?.move && undone.includes(now.move) ? now.before : moment;
+        next.set(id, { inbox, move, from, ...(at ? { at } : {}), ...(now?.at ? { before: now.at } : {}), ...(to === inbox ? {} : { tags: to }) });
         out.moved.push({ id, from });
         changed = true;
       }

@@ -4,7 +4,7 @@
  *   agent-inboxes.json  { agents: { [session]: { in: [inbox], last?, moved? } | { as: session } } }, in two copies
  *
  * `moved` is the last move of its threads that changed them, and what they were, for its Undo; any later change drops it.
- * `in` is in the order it joined; `last` is where the person last wrote to it, once it is in several. A session that
+ * `in` is in the order it joined; `last` is where the person last wrote to it, and in which thread, once it is in several. A session that
  * continues another is the same agent (`as`). An agent with no entry (it was here before there was a second Inbox, or
  * the file is lost) is in its threads' Inboxes. One whose Inboxes are all deleted is in the first until one is back.
  */
@@ -16,9 +16,16 @@ import { plain, TwoCopies } from "./two-copies";
 export const AGENT_INBOXES_FILE = "agent-inboxes.json";
 const VERSION = 1;
 
+/** `far`: the thread is on a linked computer. */
+export interface LastWritten {
+  inbox: InboxBoxId;
+  thread: string;
+  far?: true;
+}
+
 interface Agent {
   in: InboxBoxId[];
-  last?: InboxBoxId;
+  last?: LastWritten;
   moved?: { move: string; was: Omit<Agent, "moved"> };
 }
 
@@ -34,7 +41,8 @@ export interface AgentInboxesOf {
 
 function readAgent(entry: unknown): Omit<Agent, "moved"> | null {
   if (!plain(entry) || !Array.isArray(entry.in) || entry.in.length === 0 || !entry.in.every(isInboxBoxId)) return null;
-  return { in: entry.in, ...(isInboxBoxId(entry.last) ? { last: entry.last } : {}) };
+  const last = entry.last;
+  return { in: entry.in, ...(plain(last) && isInboxBoxId(last.inbox) && typeof last.thread === "string" ? { last: { inbox: last.inbox, thread: last.thread, ...(last.far === true ? { far: true as const } : {}) } } : {}) };
 }
 
 function readAgents(value: Record<string, unknown> | null): Map<string, Agent | { as: string }> {
@@ -49,6 +57,8 @@ function readAgents(value: Record<string, unknown> | null): Map<string, Agent | 
   }
   return agents;
 }
+
+const sameLast = (a: LastWritten | undefined, b: LastWritten | undefined): boolean => a?.inbox === b?.inbox && a?.thread === b?.thread && a?.far === b?.far;
 
 export class AgentInboxes {
   private readonly file: TwoCopies;
@@ -71,21 +81,27 @@ export class AgentInboxes {
     return standing.length > 0 ? standing : [INBOX_FIRST_ID];
   }
 
-  /** Where a new thread of the agent's starts: its one Inbox, else where the person last wrote to it, else its first. */
+  /** Where the agent's new threads start by what is kept of it (`InboxPlacement` looks at its threads too): its one Inbox, else where the person last wrote to it, else its first. */
   startsIn(session: string): InboxBoxId | null {
-    const all = this.of(session);
-    const last = this.kept(session)?.agent.last;
-    const now = last && this.from.stands(last);
-    return now && all.includes(now) ? now : (all[0] ?? null);
+    const last = this.lastWritten(session);
+    return last ? this.from.stands(last.inbox) : (this.of(session)[0] ?? null);
   }
 
-  /** The agent is in this Inbox from now on, and still in its others. `byPerson`: the person wrote to it there. */
-  join(session: string, inbox: InboxBoxId, byPerson = false): void {
+  /** Where the person last wrote to it, while it is in that Inbox. */
+  lastWritten(session: string): LastWritten | null {
+    const all = this.of(session);
+    const last = this.kept(session)?.agent.last;
+    const now = last && this.from.stands(last.inbox);
+    return now && all.includes(now) ? last : null;
+  }
+
+  /** The agent is in this Inbox from now on, and still in its others. `wrote`: the thread the person wrote to it in there. */
+  join(session: string, inbox: InboxBoxId, wrote: Omit<LastWritten, "inbox"> | null = null): void {
     this.fresh(true);
     const kept = this.kept(session);
     const { joined, next } = this.with(session, [inbox]);
-    const last = byPerson && next.length > 1 ? inbox : kept?.agent.last;
-    if (kept && this.agents.has(session) && next === joined && last === kept.agent.last) return;
+    const last = wrote && next.length > 1 ? { inbox, ...wrote } : kept?.agent.last;
+    if (kept && this.agents.has(session) && next === joined && sameLast(last, kept.agent.last)) return;
     this.write(new Map([[session, { in: [...next], ...(last ? { last } : {}) }]]));
   }
 
@@ -101,18 +117,19 @@ export class AgentInboxes {
   /**
    * Threads of these agents are about to change Inbox: each joins the new one, and what it was in is written down, since
    * one with no entry is in its threads' and would leave the old one with them. One write. `undoing`: the move being
-   * undone, whose `was` is still to be put back.
+   * undone, whose `was` is still to be put back. `told`: the threads of a linked computer that moved, and their agents.
    */
-  follow(move: string, joins: ReadonlyMap<string, ReadonlySet<InboxBoxId>>, undoing: string | null = null): void {
+  follow(move: string, joins: ReadonlyMap<string, ReadonlySet<InboxBoxId>>, undoing: string | null = null, told: Readonly<Record<string, readonly string[]>> = {}): void {
     this.fresh(true);
     const next = new Map<string, Agent>();
     for (const [session, inboxes] of joins) {
       const kept = this.kept(session)?.agent;
       const { joined, next: all } = this.with(session, inboxes);
-      if (kept && all === joined) continue;
+      const went = kept?.last?.far && told[kept.last.thread]?.includes(session) ? [...inboxes][0] : undefined;
+      if (kept && all === joined && !went) continue;
       const was = { in: [...joined], ...(kept?.last ? { last: kept.last } : {}) };
       const moved = undoing ? (kept?.moved?.move === undoing ? kept.moved : undefined) : kept?.moved?.move === move ? kept.moved : { move, was };
-      next.set(session, { ...was, in: [...all], ...(moved ? { moved } : {}) });
+      next.set(session, { ...was, in: [...all], ...(went ? { last: { ...was.last!, inbox: went } } : {}), ...(moved ? { moved } : {}) });
     }
     this.write(next);
   }
@@ -125,7 +142,7 @@ export class AgentInboxes {
     const left = kept.in.filter((inbox) => stays(this.from.stands(inbox) ?? INBOX_FIRST_ID));
     if (left.length === 0 || left.length === kept.in.length) return;
     const { moved, ...was } = kept;
-    this.write(new Map([[session, { in: left, ...(was.last && left.includes(was.last) ? { last: was.last } : {}), moved: moved?.move === move ? moved : { move, was } }]]));
+    this.write(new Map([[session, { in: left, ...(was.last && left.includes(was.last.inbox) ? { last: was.last } : {}), moved: moved?.move === move ? moved : { move, was } }]]));
   }
 
   /** After the Undo of `move`: the agents it changed, and nothing since, are in what they were in and where they have threads still. */
@@ -150,7 +167,7 @@ export class AgentInboxes {
     const kept = this.kept(session);
     const left = (kept?.agent.in ?? all).filter((one) => this.from.stands(one) !== inbox);
     const last = kept?.agent.last;
-    this.write(new Map([[session, { in: left, ...(last && left.includes(last) ? { last } : {}) }]]));
+    this.write(new Map([[session, { in: left, ...(last && left.includes(last.inbox) ? { last } : {}) }]]));
   }
 
   private kept(session: string): { key: string; agent: Agent } | null {
