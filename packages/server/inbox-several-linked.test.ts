@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxId } from "@plannotator/core/inbox-types";
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -44,14 +45,14 @@ const thread = (store: InboxStore, session: string, inbox: InboxBoxId, words = s
 };
 const make = (store: InboxStore, id: InboxBoxId, name: string) => store.inboxes.places.create({ id, name, colour: "blue", created_at: "2026-01-01T00:00:00.000Z" }, () => store.threadIds("all"));
 const rowOn = async (one: World, id: string) => ((await get(one, "threads?machines=1")).sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((row) => row.thread_id === id);
-const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }) });
+const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, scheduled: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }) });
 
 beforeAll(async () => {
   process.env.PLANNOTATOR_TEST_SANDBOX = "1";
   process.env.PLANNOTATOR_DATA_DIR = dirs.a;
   for (const dir of Object.values(dirs)) {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true }));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true, experimental: { super: true } }));
   }
   [a, b] = [await start(dirs.a), await start(dirs.b)];
   thread(a.store, "ses_a0", FIRST);
@@ -151,6 +152,94 @@ test("a move to an Inbox that computer has not heard of yet arrives with it", as
   make(a.store, box(4), "New");
   expect((await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after: null }], inbox: box(4), move: "move-new-1" })).json.moved).toEqual([{ id, from: FIRST }]);
   expect(b.store.inboxes.inboxOf(id)).toBe(box(4));
+});
+
+test("every page of one Inbox shows only the linked computer's things that are in it, and all of them when given none", async () => {
+  const { store } = b;
+  const seeded: Record<string, string[]> = { alphaword: [], omegaword: [] };
+  const at = new Date().toISOString();
+  let n = 0;
+  for (const [word, inbox] of [["alphaword", FIRST], ["omegaword", HOME]] as const) {
+    const session = `ses_${word}`;
+    store.inboxes.agents.join(session, inbox);
+    const project_id = store.ensureProject({ name: "work", root: store.dir }).id;
+    const file = (name: string, kind: "image" | "markdown") => ({ id: inboxId("att"), path: `/work/shop/${name}`, named_path: null, name, kind, sent_sha256: String(++n).padStart(64, "0"), size: 1, sent_mtime: at, sent_at: at });
+    const send = (subject: string, body: string, more: Json = {}) => {
+      const { message } = store.sendMessage({ project_id, author: { kind: "agent", host: "codex", session, name: null }, thread: `${word} ${subject}`, subject: `${word} ${subject}`, body, ...more } as never);
+      seeded[word]!.push(message.id);
+      return message.id;
+    };
+    const plan = send("plan", `${word} words\n\nDecided: ${word} went first.`, { attachments: [file(`${word}.md`, "markdown")] });
+    store.setArtifactPinned(plan, store.message(plan)!.attachments![0]!.id, true);
+    store.saveReplyDraft(plan, { body: `${word} unsent`, idempotency_key: word } as never);
+    send("question", `:::question\nWhich ${word}?\n\n- [ ] One\n- [ ] Two\n:::`);
+    send("look", `![${word}](${word}.png)`, { look: { word: "finished", name: `${word} screen` }, inline_images: [{ ref: `${word}.png`, ...file(`${word}.png`, "image") }] });
+    const picked = send("picked", `:::question\nWhich ${word} box?\n\n- [ ] Line — ![Line](pick.png)\n- [ ] Bubbles\n:::`, { inline_images: [{ ref: "pick.png", ...file("pick.png", "image") }] });
+    const q = store.questionsOf(picked)[0]!;
+    store.sendReply(picked, { idempotency_key: `answer-${word}`, questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["Line"] } }] } as never);
+    store.resolveThread(send("old", `${word} is over`), true, "person");
+    const routine = (id: string, more: Json = {}) => store.putScheduledThread({ id: `sch_${"0".repeat(25)}${id}`, name: `${word} ${id}`, enabled: true, approved_at: at, prompt: "Check.", schedule: null, if_missed: "skip", runs_on: "this_computer", folder: { project_id }, agent: "claude-code", attachments: [], thread_id: null, handled_through: null, created_at: at, updated_at: at, ...more } as never, inbox);
+    routine(inbox === FIRST ? "1" : "2", { schedule: { kind: "daily", time: "09:00" } });
+    routine(inbox === FIRST ? "3" : "4", { triggers: [{ kind: "github" }] });
+  }
+  const says = (answer: Json) => {
+    const text = JSON.stringify(answer);
+    return Object.entries(seeded).filter(([word, ids]) => text.includes(word) || ids.some((id) => text.includes(id))).map(([word]) => word);
+  };
+  const pages = ["decisions", "decided", "approvals", "looks", "artifacts", "artifact-pins", "drafts", "threads/archived", "scheduled", "super"];
+  await waitFor("the seeded threads on A", async () => says(await get(a, "threads?machines=1")).length === 2, 15_000);
+  const of = async (page: string, inbox?: string) => says(await get(a, `${page}?machines=1${inbox ? `&inbox=${inbox}` : ""}`));
+  const seen = await Promise.all(pages.map(async (page) => [page, await of(page), await of(page, FIRST), await of(page, HOME), await of(page, WORK)]));
+  expect(seen).toEqual(pages.map((page) => [page, ["alphaword", "omegaword"], ["alphaword"], ["omegaword"], []]));
+});
+
+test("an agent is told once that its thread moved, by its own computer, on its next send or read there; never of a move taken back", async () => {
+  const line = (name: string) => `The person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`;
+  const tool = async (one: World, session: string, name: string, args: Json) => {
+    const response = await fetch(`${at(one)}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { agent_session: session, ...args } } }),
+    });
+    const text = await response.text();
+    return (JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!) as Json).result.content.map((part: Json) => part.text).join("\n") as string;
+  };
+  const told = (text: string) => {
+    expect(text).toContain("msg_");
+    return /The person moved this thread[^\n]*/.exec(text)?.[0] ?? null;
+  };
+  const id = thread(b.store, "ses_t1", FIRST);
+  const project_id = b.store.message(id)!.project_id;
+  // An agent of A in B's thread.
+  b.store.sendMessage({ project_id, author: { kind: "agent", host: "claude-code", session: "ses_far", name: "A's", machine: onA } as never, reply_to: id, body: "From A." });
+  await waitFor("the thread on A", async () => (await rowOn(a, id))?.inbox === FIRST, 15_000);
+  const read = async (one: World, session: string) => told(await tool(one, session, "read_thread", { thread_id: id }));
+  const send = async (one: World, session: string) => told(await tool(one, session, "send_message", { reply_to: id, body: "Going on.", project_path: b.store.dir, agent_host: "claude-code" }));
+  let after: string | null = null;
+  const move = async (inbox: InboxBoxId, name: string) => {
+    expect((await press(a, `m/${onB}/threads/inbox`, { items: [{ id, after }], inbox, move: name })).json.moved).toHaveLength(1);
+    after = name;
+  };
+  const undo = async (undone: string, name: string) => {
+    expect((await press(a, `m/${onB}/threads/inbox`, { undo: undone, move: name })).json.moved).toHaveLength(1);
+    after = name;
+  };
+  const owedOnA = () => Bun.file(join(dirs.a, "inbox", "moved-tell.json")).text().catch(() => "");
+
+  expect(await read(b, "ses_t1")).toBeNull();
+  await move(WORK, "move-tell-1");
+  await move(HOME, "move-tell-2");
+  await waitFor("A told of the last", async () => (await owedOnA()).includes("move-tell-2"), 15_000);
+  expect([await send(b, "ses_t1"), await read(b, "ses_t1"), await send(b, "ses_t1")]).toEqual([line("Home"), null, null]);
+  expect([await read(a, "ses_far"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([line("Home"), null, null]);
+  await move(WORK, "move-tell-3");
+  await waitFor("A told", async () => (await owedOnA()).includes("move-tell-3"), 15_000);
+  expect([await read(b, "ses_t1"), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
+  await move(HOME, "move-tell-4");
+  await waitFor("A told", async () => (await owedOnA()).includes("move-tell-4"), 15_000);
+  await undo("move-tell-4", "undo-tell-4");
+  await waitFor("A knows it was taken back", () => a.store.inboxes.places.wasUndone("move-tell-4"), 15_000);
+  expect([await read(b, "ses_t1"), await send(b, "ses_t1"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([null, null, null, null]);
 });
 
 test("a computer with one Inbox is in the first here: a move to another is refused, and nothing is held for it", async () => {

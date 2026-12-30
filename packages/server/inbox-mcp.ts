@@ -63,6 +63,7 @@ import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start"
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire, InboxPriorityItemInput } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
+import { movedThreadLine, movedThreadText } from "./inbox-moved-line";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadAuthor, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
@@ -1569,7 +1570,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
-          return farLong ? ok(`${farSent.text}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farSent.text, farSent.structured);
+          const farText = `${farSent.text}${movedThreadText(store, farSent.structured, input.agent_session)}`;
+          return farLong ? ok(`${farText}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farText, farSent.structured);
         }
         // The person's assistant into a thread another session owns: passed on to that owner as their reply is (inbox-assistant-relay.ts).
         const relay = assistantRelayTarget(store, context, input, (id) => ownMessageId(store, id));
@@ -1696,6 +1698,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
+          movedThreadText(store, sent.structured, input.agent_session),
           // A newer version of a file the person approved before: this one waits for their yes.
           sent.replayed ? "" : approvalSendLine(store, String(sent.structured.message_id)),
         ];
@@ -1809,7 +1812,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const far = await farThreadRead(context, input, wholeTo, (machine, ids) => {
           const session = readerThere();
           if (session) context.noteReadOnMachine?.(session, machine, ids);
-        });
+        }, (threadId) => movedThreadLine(store, threadId, readerThere()));
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1824,6 +1827,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const subagent = subagentCaller(context, ctx, input.agent_session);
           const quiet = subagent !== null || (reader !== null && context.quietReaders?.().has(reader) === true);
           const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          const moved = [quiet ? null : movedThreadLine(store, threadId, reader)].filter((line) => line !== null);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1844,7 +1848,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
             const replies = thread.messages.filter((m) => isPersonAuthor(m.author)).length;
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
+              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved.map((line) => `\n${line}`).join("")}${naming?.line ?? ""}`,
               { thread, url, ...(naming?.structured ?? {}) },
             );
           }
@@ -1872,7 +1876,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
-          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs }));
+          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...moved, ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs }));
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");

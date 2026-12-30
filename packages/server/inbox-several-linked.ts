@@ -168,6 +168,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
       const ids = (value: unknown) => (Array.isArray(value) && value.every((id) => typeof id === "string") ? (value as string[]) : undefined);
       const text = (value: unknown) => (typeof value === "string" && value.length <= 200 ? value : undefined);
       const joins = body.joins && typeof body.joins === "object" ? Object.entries(body.joins).filter((one): one is [string, InboxBoxId[]] => Array.isArray(one[1]) && one[1].every(isInboxBoxId)) : [];
+      const tell = body.tell && typeof body.tell === "object" ? Object.entries(body.tell).filter((one): one is [string, string[]] => ids(one[1]) !== undefined) : [];
       inboxes.followed({
         move: text(body.move),
         undo: text(body.undo),
@@ -175,6 +176,7 @@ export function createInboxesLinked(deps: { store: InboxStore; tell: () => void 
         ...(isInboxBoxId(body.from) ? { from: body.from } : {}),
         along: ids(body.along),
         joins: Object.fromEntries(joins),
+        ...(tell.length > 0 ? { tell: Object.fromEntries(tell) } : {}),
         ...(body.by_person === true ? { by_person: true as const } : {}),
       });
       deps.tell();

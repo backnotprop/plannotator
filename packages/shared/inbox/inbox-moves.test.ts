@@ -4,7 +4,7 @@
  * a later move, and a stop halfway that leaves a move half made.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "./inbox-set";
@@ -226,4 +226,18 @@ test("a move taken back is never made again: told late or twice by a linked comp
     expect([inboxes.inboxOf(a), inboxes.inboxOf(b), inboxes.agents.of("ses_a"), inboxes.agents.of("ses_b")]).toEqual([FIRST, FIRST, [FIRST], [FIRST]]);
   }
   expect(w.move([a], WORK).moved).toEqual([{ id: a, from: FIRST }]);
+});
+
+test("an agent is told of the last move once; with one Inbox nothing is kept", () => {
+  const w = open();
+  const id = w.thread("ses_a");
+  w.move([id], WORK);
+  w.move([id], HOME);
+  expect([w.inboxes.movedTo(id, "ses_b"), w.inboxes.movedTo(id, "ses_a"), w.inboxes.movedTo(id, "ses_a")]).toEqual([null, "Home", null]);
+  const { id: taken } = w.move([id], WORK);
+  w.inboxes.undoMove(taken, "undo-told");
+  expect(w.inboxes.movedTo(id, "ses_a")).toBeNull();
+  const one = world();
+  one.thread("ses_a");
+  expect(existsSync(join(one.store.dir, "moved-tell.json"))).toBe(false);
 });

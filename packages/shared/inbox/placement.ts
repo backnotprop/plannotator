@@ -49,6 +49,8 @@ export interface InboxFollow {
   from?: InboxBoxId;
   along?: string[];
   joins?: Record<string, InboxBoxId[]>;
+  /** The moved threads its agents are to be told of, by thread. */
+  tell?: Record<string, string[]>;
   by_person?: true;
 }
 
@@ -332,6 +334,7 @@ export class InboxPlacement {
     }
     if (items.size > 0) {
       this.agents.follow(move, this.joinsOf(items.values()));
+      this.places.owe(move, to, new Map([...items.keys()].flatMap((id) => ((sessions) => (sessions.length > 0 ? [[id, sessions] as const] : []))([...this.sessionsOf(id)]))));
       this.places.move([...items.values()], move);
     }
     const moved = this.places.movedBy(move);
@@ -345,16 +348,21 @@ export class InboxPlacement {
 
   /** The moved threads' agents on linked computers join there, and a coordinator's threads there move there. */
   private moveFar(moved: InboxMoveAnswer["moved"], inbox: InboxBoxId, move: string): void {
-    const joins = new Map<string, Record<string, InboxBoxId[]>>();
+    const agents = new Map<string, { joins: Record<string, InboxBoxId[]>; tell: Record<string, string[]> }>();
     for (const { id, from } of moved) {
-      for (const [session, machine] of this.store.farOf(id)) joins.set(machine, { ...joins.get(machine), [session]: [inbox] });
+      for (const [session, machine] of this.store.farOf(id)) {
+        const one = agents.get(machine) ?? { joins: {}, tell: {} };
+        one.joins[session] = [inbox];
+        (one.tell[id] ??= []).push(session);
+        agents.set(machine, one);
+      }
       const there = this.links?.heldFar(id) ?? [];
       for (const machine of new Set(there.map((one) => one.machine))) {
         const along = there.flatMap((one) => (one.machine === machine ? [one.thread] : []));
         this.links?.follow(machine, `move:${move}:${id}`, { move, inbox, from: this.means(from), along });
       }
     }
-    for (const [machine, one] of joins) this.links?.follow(machine, `move:${move}:${Object.keys(one).join()}`, { move, joins: one });
+    for (const [machine, one] of agents) this.links?.follow(machine, `move:${move}:${Object.entries(one.tell).join()}`, { move, inbox, ...one });
   }
 
   /** What a linked computer says of its move or message (`InboxFollow`), for this computer's own threads and agents. */
@@ -367,9 +375,22 @@ export class InboxPlacement {
       const along = (ask.along ?? []).filter((id) => this.store.movable(id) && this.inboxOf(id) === this.means(from));
       this.move(along.map((id) => ({ id, after: this.places.lastMove(id) })), inbox, move);
     }
+    if (move && inbox && ask.tell) this.places.owe(move, inbox, new Map(Object.entries(ask.tell)));
     const joins = Object.entries(ask.joins ?? {});
     if (move) this.agents.follow(move, new Map(joins.map(([session, inboxes]) => [session, new Set(inboxes.map((one) => this.means(one)))])));
     else for (const [session, inboxes] of joins) for (const one of inboxes) this.agents.join(session, one, ask.by_person);
+  }
+
+  /** The name of the Inbox this agent is to be told its thread was moved to, asked as it is told: null the next time. */
+  movedTo(threadId: string, session: string): string | null {
+    if (!this.said()) return null;
+    try {
+      const inbox = this.places.takeTell(threadId, [session, ...this.store.continues(session)], this.store.movable(threadId));
+      return inbox && (this.places.list().find((one) => one.id === this.means(inbox))?.name ?? null);
+    } catch {
+      // It cannot be written down that it was told: not said, so never said twice.
+      return null;
+    }
   }
 
   /** A coordinator's chat moved from `was` while this new thread of its was being started, here or on `machine`. It is of the chat's move, and goes back with it. */
