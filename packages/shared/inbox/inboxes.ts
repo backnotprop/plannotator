@@ -1,7 +1,7 @@
 /**
  * Multiple Inboxes on disk, beside the event log in the Inbox's folder:
  *
- *   inboxes.json         the Inboxes themselves, the same set on every linked computer (core/inbox-inboxes.ts merges it)
+ *   inboxes.json         the Inboxes themselves, the same set on every linked computer (inbox-set.ts merges it)
  *   thread-inboxes.json  where this computer's threads, routines and cards are: { items: { [id]: { inbox, move?, from? } } }
  *   moved-tell.json      the agents still to be told that the person moved their thread
  *
@@ -27,7 +27,7 @@ import {
   type InboxDef,
   type InboxRecord,
   type InboxSet,
-} from "@plannotator/core/inbox-inboxes";
+} from "./inbox-set";
 import { InboxError } from "./schema";
 
 export const INBOXES_FILE = "inboxes.json";

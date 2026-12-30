@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
-import { compareStamps, INBOX_FIRST_ID, inboxOf, inboxRecord, mergeInboxes, nextStamp, orderedInboxes, readInboxSet, type InboxSet } from "@plannotator/core/inbox-inboxes";
+import { compareStamps, INBOX_FIRST_ID, inboxOf, inboxRecord, mergeInboxes, nextStamp, orderedInboxes, readInboxSet, type InboxSet } from "./inbox-set";
 
 const box = (n: number) => `box_${String(n).padStart(26, "0")}`;
 const [WORK, HOME, PLAY] = [box(1), box(2), box(3)];

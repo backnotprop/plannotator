@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
+import { INBOX_FIRST_ID } from "./inbox-set";
 import { InboxError } from "./schema";
 import { InboxPlaces, INBOXES_FILE, THREAD_INBOXES_FILE } from "./inboxes";
 

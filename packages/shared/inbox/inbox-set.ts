@@ -1,8 +1,7 @@
 /**
  * Multiple Inboxes: the rules that need no disk. The set of Inboxes is the same on every linked computer, merged with
- * no clocks; `inboxOf` is the one rule for which Inbox an entry means. The files are packages/shared/inbox/inboxes.ts.
+ * no clocks; `inboxOf` is the one rule for which Inbox an entry means. The files are inboxes.ts.
  */
-import { INBOX_TAG_SWATCHES } from "./inbox-tag-colours";
 
 /** The same on every computer, so two that never met agree on it. It sorts before every other id. */
 export const INBOX_FIRST_ID = "box_00000000000000000000000000";
@@ -48,11 +47,6 @@ const FIRST: InboxRecord = {
 
 export const isInboxBoxId = (value: unknown): value is string => typeof value === "string" && BOX_ID.test(value);
 export const isInboxColour = (value: unknown): value is InboxColour => (INBOX_COLOURS as readonly unknown[]).includes(value);
-
-/** A colour's `#rrggbb` (the tag swatch of its hue). */
-export function inboxColourHex(colour: InboxColour): string {
-  return INBOX_TAG_SWATCHES.find((swatch) => swatch.name.toLowerCase() === colour)!.hex;
-}
 
 /** A name as typed: one line, at most INBOX_NAME_MAX characters; null when nothing is left. */
 export function cleanInboxName(value: unknown): string | null {
