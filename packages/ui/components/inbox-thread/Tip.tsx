@@ -63,6 +63,13 @@ export function Tip({
   open?: boolean;
 }) {
   const [container, setContainer] = useState<HTMLElement | null>(null);
+  // Opened without a hover, shouldOpen never named the trigger's root: the window's. Kept once it closes: a popup moved
+  // to another root while it fades is laid out anew there, widens a phone's page and never leaves.
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  if (open && root === null) {
+    const found = windowTooltipRoot();
+    if (found) setRoot(found);
+  }
   const shouldOpen = useCallback(
     (trigger: Element) => {
       if (content === null || content === undefined || content === '') return false;
@@ -96,8 +103,7 @@ export function Tip({
       wide={wide}
       delayDuration={TIP_DELAY_MS}
       shouldOpen={shouldOpen}
-      // Opened without a hover, shouldOpen never named the trigger's root: the window's.
-      container={container ?? (open ? windowTooltipRoot() : null)}
+      container={container ?? root}
       escapePassesThrough
       forceOpen={open}
     >

@@ -5,7 +5,7 @@
  *
  * What regresses: a drag over an address alone on its line carried the link away, so nothing could be selected; a
  * drag that selects opens the link when it ends; Copy link missing from, or putting another address on the clipboard
- * from, the card in a message, the hover card or the thread's list; its "Copied" drawn under the card it is on.
+ * from, the card in a message, the hover card or the thread's list; its "Copied" drawn under the card it is on, or widening a phone's page.
  *
  * Pictures go to .local/proof/copy-ref-link. Build the binary first (see inbox.spec.ts).
  */
@@ -150,6 +150,35 @@ async function press(page: Page, button: ReturnType<Page['locator']>, url: strin
   await expect.poll(() => said.evaluate((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit === null || el.contains(hit) || getComputedStyle(el).pointerEvents === 'none' ? 'on top' : hit.outerHTML.slice(0, 120); })).toBe('on top');
   await expect(said).toHaveCount(0);
 }
+
+test('on a phone, Copied fades without widening the page or moving the sheet it is on', async ({ browser }) => {
+  // With motion: the tooltip is on screen while it fades.
+  const { context, page } = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'no-preference' });
+  await page.locator(`[data-message-id] a[href="${RECEIPTS}"]`).tap();
+  await expect(hoverCard(page).locator('[data-ref-card-state]')).toBeVisible();
+  for (const button of [hoverCard(page).locator('[data-copy-link]'), lone(page, PULL).locator('[data-copy-link]')]) {
+    await page.evaluate(() => {
+      const seen = window as unknown as { widest: number; looking: number };
+      cancelAnimationFrame(seen.looking);
+      seen.widest = 0;
+      const look = () => {
+        seen.widest = Math.max(seen.widest, document.documentElement.scrollWidth, ...[...document.querySelectorAll('[data-pn-tooltip]')].map((el) => Math.ceil(el.getBoundingClientRect().right)));
+        seen.looking = requestAnimationFrame(look);
+      };
+      look();
+    });
+    await button.tap();
+    await expect(page.locator('[data-pn-tooltip]', { hasText: 'Copied' })).toBeVisible();
+    await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as unknown as { widest: number }).widest)).toBeLessThanOrEqual(390);
+    if (await hoverCard(page).count()) {
+      await page.keyboard.press('Escape');
+      await expect(hoverCard(page)).toHaveCount(0);
+    }
+  }
+  await context.close();
+});
 
 test('pictures', async ({ browser, browserName }) => {
   test.skip(browserName !== 'chromium');
