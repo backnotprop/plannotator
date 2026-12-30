@@ -60,3 +60,8 @@
 .pn-inbox .ib-ibx-title[data-long] .ib-lhead-tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: var(--ib-fs-15, 15px); line-height: 18px; letter-spacing: 0; }
 .pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-row { height: auto; padding-block: 6px; }
 .pn-inbox .ib-ibx-card[data-sheet] .ib-ibx-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+
+/* Move to Inbox's list, in any menu. */
+.pn-inbox .ib-ibx-move { max-width: 280px; }
+.pn-inbox .ib-pm-pos[data-phone] .ib-ibx-move { max-width: none; }
+.pn-inbox .ib-ibx-move > span:not(.ib-lm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

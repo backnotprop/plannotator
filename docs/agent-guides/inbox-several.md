@@ -42,6 +42,8 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 - **Requests** name the Inbox in one place: `readHere` and `writeHere`, called by `get` and `post` (`api.ts`). A page's new read or write goes in their lists. A linked computer is told it too; one that keeps a single Inbox is told the first for what is made there, and refuses a bulk change for another. Cards, Reviews, Decide's queue and the Archived group are read again on a switch.
 - **Routines and super threads** are read whole, since thread rows take their marks from them; their pages filter by `inbox`.
 - **A change** answers the whole list of Inboxes and sends `event: tags`, on which every window reads its list again.
+- **Move to Inbox** is in a thread's ⋯, a row's right-click menu, the picked rows' ⋯ and a coordinator's ⋯ (`inboxes/MoveToInbox.tsx`). The rows go at once: `current.ts` `place` draws the move over the lists until one names it. Each computer is asked for its own threads with one move id, and Undo goes to all of them (`moveThreads.ts`). A thread a coordinator runs, or one on a computer that keeps one Inbox, does not offer it.
+- **An agent's Inboxes** are ticked in its ⋯ in the sidebar (`AgentInboxes.tsx`, `agentHomes.ts`). Its last one stays ticked, and its row stays while the list is open.
 - **With one Inbox** the header is as it always was, with a + on hover; with several, the name and an arrow take the wordmark's place. A phone, and a window with its sidebar closed, switch from the list's title.
 
 ## Linked computers

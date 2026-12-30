@@ -8,7 +8,7 @@
  * (bulkWrites.ts). In a narrow list (beside an open thread) the bar keeps one line: Archive and
  * Snooze are their icons, named by a tooltip and for a screen reader.
  */
-import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
@@ -23,6 +23,7 @@ import { useToastAbove } from '../toastAbove';
 import { BulkTagList, useBulkTagsShown } from './BulkTags';
 import { TagIcon } from './InitiativePeek';
 import { Tip } from './Tip';
+import { MoveToInboxItem, MoveToInboxList } from '../inboxes/MoveToInbox';
 import { MentionMenuItem } from './MentionMenuItem';
 import { isPhone } from '../phone';
 import { hideKeysWords } from '../pulls/hiddenPulls';
@@ -148,15 +149,16 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
 
 /**
  * The ⋯'s items (and a picked row's menu's, after Done and Snooze): Mark read, Re-ask, Nudge, Mark unread, Star or Unstar,
- * Add to or Remove from Priority, Archive, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
+ * Add to or Remove from Priority, Move to Inbox, Archive, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
  * is not starred, Unstar once all are, and Priority's two the same way.
  */
-export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () => void; skip?: BulkAction }) {
+export function BulkItems({ act, onTags, onMove, skip }: { act: PickActions; onTags: () => void; onMove: () => void; skip?: BulkAction }) {
   const has = (action: BulkAction) => bulkTargets(act.rows, action, act.rules).length > 0;
   const shown = ITEMS.filter(({ action }) => action !== skip).filter(({ action }) =>
     action === 'unstar' ? !has('star') && has('unstar') : action === 'priority-remove' ? !has('priority-add') && has('priority-remove') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
   );
   const tags = useBulkTagsShown(act.rows);
+  const move = <MoveToInboxItem rows={act.rows} onOpen={onMove} />;
   return (
     <>
       {/* Mention 3 in reply (approval "inbox-drag-threads"): the picked rows, in the reply on screen. */}
@@ -179,12 +181,16 @@ export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () 
         const label =
           action === 'hide-pulls' ? hideKeysWords([...new Set(bulkTargets(act.rows, action, act.rules).flatMap((row) => row.hide_pulls ?? []))]) : action === 'nudge' ? `Nudge ${plural(bulkTargets(act.rows, action, act.rules).length, 'thread')}` : fixed;
         return (
-          <Menu.Item key={action} className="ib-pmi" label={label} data-bulk-action={action} onClick={() => runBulk(act, action)}>
-            <Icon name={icon} size={15} className={iconClass} />
-            {label}
-          </Menu.Item>
+          <Fragment key={action}>
+            {action === 'archive' && move}
+            <Menu.Item className="ib-pmi" label={label} data-bulk-action={action} onClick={() => runBulk(act, action)}>
+              <Icon name={icon} size={15} className={iconClass} />
+              {label}
+            </Menu.Item>
+          </Fragment>
         );
       })}
+      {!shown.some(({ action }) => action === 'archive') && move}
       {tags && shown.length > 0 && <Menu.Separator className="ib-pm-sep" />}
       {tags && (
         <Menu.Item className="ib-pmi" label="Add tag" closeOnClick={false} onClick={onTags} data-add-tag-item="">
@@ -206,6 +212,7 @@ function BarMenu({ kind, act, phone, trigger, label, className, skip }: { kind: 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SnoozeView>('times');
   const [tags, setTags] = useState(false);
+  const [moving, setMoving] = useState(false);
   const n = act.rows.length;
   return (
     <Menu.Root
@@ -215,6 +222,7 @@ function BarMenu({ kind, act, phone, trigger, label, className, skip }: { kind: 
         if (!next) {
           setView('times');
           setTags(false);
+          setMoving(false);
         }
       }}
       modal={false}
@@ -233,13 +241,15 @@ function BarMenu({ kind, act, phone, trigger, label, className, skip }: { kind: 
                 {phone && <div className="ib-pm-title" aria-hidden="true">{`Snooze ${n === 1 ? '1 thread' : `${formatCount(n)} threads`}`}</div>}
                 <SnoozeTimes view={view} onView={setView} onPick={(until) => runBulk(act, 'snooze', until)} onClose={() => setOpen(false)} />
               </>
+            ) : moving ? (
+              <MoveToInboxList rows={act.rows} onBack={() => setMoving(false)} onMoving={act.onGone} />
             ) : tags ? (
               <BulkTagList threadIds={act.rows.map((row) => row.thread_id)} onBack={() => setTags(false)} />
             ) : (
               <>
                 {phone && <div className="ib-pm-title" aria-hidden="true">{n === 1 ? '1 thread' : `${formatCount(n)} threads`}</div>}
                 {act.narrow && !phone && <WorkItems act={act} anchor={() => anchor.current} />}
-                <BulkItems act={act} onTags={() => setTags(true)} skip={skip} />
+                <BulkItems act={act} onTags={() => setTags(true)} onMove={() => setMoving(true)} skip={skip} />
               </>
             )}
           </Menu.Popup>

@@ -13,8 +13,8 @@ import { changeInbox, createInbox } from '../data/actions/inboxes';
 import { failedInbox, goInbox, saidDeleted, useInboxCounts, useInboxes } from './useInboxes';
 
 /** An Inbox's mark: the letter mark a project has in the rows, in the Inbox's colour. */
-export function InboxMark({ name, colour }: { name: string; colour: InboxColour }) {
-  return <LetterMark name={name} seed="" hue={INBOX_COLOURS.indexOf(colour)} size={24} letters={projectLetters(name)} className="ib-ibx-mark" />;
+export function InboxMark({ name, colour, size = 24 }: { name: string; colour: InboxColour; size?: 16 | 24 }) {
+  return <LetterMark name={name} seed="" hue={INBOX_COLOURS.indexOf(colour)} size={size} letters={projectLetters(name)} className="ib-ibx-mark" />;
 }
 function Colours({ value, onPick }: { value: InboxColour; onPick: (colour: InboxColour) => void }) {
   return (

@@ -8,7 +8,8 @@ import { writeRoute } from '../app/writeRoute';
 import type { InboxToastModel } from '../components/Toast';
 import { changeInbox } from '../data/actions/inboxes';
 import { useCoordinatorListIds } from '../coordinator/coordinatorStore';
-import { inboxesNow, inboxOfRow, showInbox, shownInbox, subscribeInboxes, type Inboxes } from './current';
+import { useAgentIn } from './agentHomes';
+import { inboxesNow, inboxOfRow, placedNow, showInbox, shownInbox, subscribeInboxes, type Inboxes } from './current';
 
 export function useInboxes(): Inboxes | null {
   return useSyncExternalStore(subscribeInboxes, inboxesNow, () => null);
@@ -17,7 +18,14 @@ export function useInboxes(): Inboxes | null {
 export const useShownInbox = (): InboxDef | null => shownInbox(useInboxes());
 
 let held: ListModel | null = null;
-let homes: ReadonlyMap<string, string> = new Map();
+let rows: ReadonlyMap<string, InboxListRow> = new Map();
+/** A thread's row in the list held; none without several Inboxes. */
+export const heldRow = (thread: string): InboxListRow | undefined => rows.get(thread);
+const homeOf = (thread: string): string | undefined => {
+  const row = rows.get(thread);
+  return row && inboxOfRow(row);
+};
+const usePlaced = () => useSyncExternalStore(subscribeInboxes, placedNow, placedNow);
 const heldListeners = new Set<() => void>();
 const subscribeHeld = (listener: () => void) => {
   heldListeners.add(listener);
@@ -27,7 +35,7 @@ const everyRow = (list: ListModel): InboxListRow[] => [...list.sections.flatMap(
 function hold(list: ListModel | null, inboxes: Inboxes | null): void {
   if (held === list) return;
   held = list;
-  homes = new Map(list && shownInbox(inboxes) ? everyRow(list).map((row) => [row.thread_id, inboxOfRow(row)]) : []);
+  rows = new Map(list && shownInbox(inboxes) ? everyRow(list).map((row) => [row.thread_id, row]) : []);
   for (const listener of [...heldListeners]) listener();
 }
 
@@ -35,6 +43,7 @@ function hold(list: ListModel | null, inboxes: Inboxes | null): void {
 export function useInboxHere(all: ListModel | null, allShown: InboxListSection[] | null, thread: string | null) {
   const inboxes = useInboxes();
   const here = shownInbox(inboxes)?.id ?? null;
+  const placed = usePlaced();
   useLayoutEffect(() => {
     if (!all) return;
     hold(all, inboxesNow());
@@ -42,7 +51,7 @@ export function useInboxHere(all: ListModel | null, allShown: InboxListSection[]
   const opened = useRef<string | null>(null);
   useEffect(() => {
     if (!thread) opened.current = null;
-    const home = thread && opened.current !== thread && here ? homes.get(thread) : undefined;
+    const home = thread && opened.current !== thread && here ? homeOf(thread) : undefined;
     if (!home) return;
     opened.current = thread;
     if (home !== here) showInbox(home as InboxDef['id']);
@@ -51,8 +60,8 @@ export function useInboxHere(all: ListModel | null, allShown: InboxListSection[]
     if (!all || !here) return all;
     const mine = (rows: InboxListRow[] | undefined) => rows?.filter((row) => inboxOfRow(row) === here);
     return { ...all, sections: sectionsIn(all.sections, here), snoozed: mine(all.snoozed), pins: mine(all.pins), coordinator_rows: mine(all.coordinator_rows) };
-  }, [all, here]);
-  const shown = useMemo(() => (allShown && here ? sectionsIn(allShown, here) : allShown), [allShown, here]);
+  }, [all, here, placed]);
+  const shown = useMemo(() => (allShown && here ? sectionsIn(allShown, here) : allShown), [allShown, here, placed]);
   return { latest, shown };
 }
 const sectionsIn = (sections: InboxListSection[], inbox: string): InboxListSection[] => sections.map((section) => ({ ...section, threads: section.threads.filter((row) => inboxOfRow(row) === inbox) }));
@@ -76,6 +85,7 @@ export function useInboxToasts(toast: Say, error: (cause: unknown) => unknown): 
   sayError = error;
 }
 export const failedInbox = (cause: unknown) => void sayError(cause);
+export const sayInbox: Say = (toast, ms) => say(toast, ms);
 export const saidDeleted = (inbox: InboxDef) =>
   void say({ icon: 'check', lead: 'Deleted', name: inbox.name, onUndo: () => changeInbox(inbox.id, { deleted: false }).catch(failedInbox) }, 6000);
 
@@ -89,6 +99,7 @@ export function goInbox(id: InboxDef['id']): void {
 export function useInboxCounts(): ReadonlyMap<string, { waiting: number; fresh: number }> {
   const list = useSyncExternalStore(subscribeHeld, () => held, () => null);
   const coordinators = useCoordinatorListIds();
+  const placed = usePlaced();
   return useMemo(() => {
     const counts = new Map<string, { waiting: number; fresh: number }>();
     for (const section of list?.sections ?? []) {
@@ -103,7 +114,7 @@ export function useInboxCounts(): ReadonlyMap<string, { waiting: number; fresh: 
       }
     }
     return counts;
-  }, [list, coordinators]);
+  }, [list, coordinators, placed]);
 }
 
 const EVERYWHERE = () => true;
@@ -111,13 +122,13 @@ const EVERYWHERE = () => true;
 export function useThreadHere(): (thread: string) => boolean {
   const here = useShownInbox()?.id;
   const list = useSyncExternalStore(subscribeHeld, () => (shownInbox() ? held : null), () => null);
-  return useMemo(() => (here ? (thread: string) => (homes.get(thread) ?? INBOX_FIRST_ID) === here : EVERYWHERE), [here, list]);
+  const placed = usePlaced();
+  return useMemo(() => (here ? (thread: string) => (homeOf(thread) ?? INBOX_FIRST_ID) === here : EVERYWHERE), [here, list, placed]);
 }
-
-const agentHere = (entry: { inboxes?: readonly string[] }, here: string) => (entry.inboxes ?? [INBOX_FIRST_ID]).includes(here);
 
 export function useAgentsHere(): readonly InboxAgentsGroup[] | null {
   const groups = useInboxAgents();
+  const agentHere = useAgentIn();
   const here = useShownInbox()?.id;
   return useMemo(() => {
     if (!groups || !here) return groups;
@@ -125,23 +136,25 @@ export function useAgentsHere(): readonly InboxAgentsGroup[] | null {
       const agents = group.agents.filter((agent) => agentHere(agent, here));
       return { ...group, agents, total: agents.length, ended_today: agents.filter((agent) => agent.state === 'ended').length };
     });
-  }, [groups, here]);
+  }, [groups, here, agentHere]);
 }
 
 /** New message's To list. */
 export function useSessionsHere(model: ComposeSessionsModel | null): ComposeSessionsModel | null {
+  const agentHere = useAgentIn();
   const here = useShownInbox()?.id;
-  return useMemo(() => (!model || !here ? model : { ...model, projects: model.projects.map((group) => ({ ...group, sessions: group.sessions.filter((entry) => agentHere(entry, here)) })) }), [model, here]);
+  return useMemo(() => (!model || !here ? model : { ...model, projects: model.projects.map((group) => ({ ...group, sessions: group.sessions.filter((entry) => agentHere(entry, here)) })) }), [model, here, agentHere]);
 }
 
 /** The @ list. Whoever the thread is with stays, and so does a session the agents list does not name. */
 export function useTaggableHere(model: TaggableModel | null): TaggableModel | null {
+  const agentHere = useAgentIn();
   const here = useShownInbox()?.id;
   return useMemo(() => {
     if (!model || !here) return model;
     const elsewhere = new Set((inboxAgentsNow() ?? []).flatMap((group) => group.agents).filter((agent) => !agentHere(agent, here)).map((agent) => agent.session));
     return { ...model, sessions: model.sessions.filter((entry) => entry.owner || entry.wrote_thread || !elsewhere.has(entry.session)) };
-  }, [model, here]);
+  }, [model, here, agentHere]);
 }
 
 /** Drafts, tags, routines: those of the shown Inbox. */

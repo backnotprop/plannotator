@@ -59,8 +59,23 @@ export function showInbox(id: InboxBoxId): void {
 /** The Inbox shown, once there is more than one to choose from; else null. */
 export const shownInbox = (inboxes: Inboxes | null = now): InboxDef | null => (inboxes && inboxes.list.length > 1 ? inboxes.current : null);
 
+type Placeable = { thread_id?: string; inbox?: string; moved?: string };
+/** A move just made here, until a list says it: `over`, the last moves of the row it stands over. */
+type Placed = { readonly inbox: string; readonly over: readonly (string | null)[] };
+let placed: ReadonlyMap<string, Placed> = new Map();
+export const placedNow = () => placed;
+export function place(moves: Iterable<readonly [string, Placed | null]>): void {
+  const next = new Map(placed);
+  for (const [id, to] of moves) to ? next.set(id, to) : next.delete(id);
+  placed = next;
+  for (const listener of [...listeners]) listener();
+}
+
 /** A row says its Inbox only once there were several: none is the first. */
-export const inboxOfRow = (row: { inbox?: string }): string => row.inbox ?? INBOX_FIRST_ID;
+export function inboxOfRow(row: Placeable): string {
+  const here = placed.size > 0 && row.thread_id ? placed.get(row.thread_id) : undefined;
+  return here?.over.includes(row.moved ?? null) ? here.inbox : (row.inbox ?? INBOX_FIRST_ID);
+}
 
 const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards)$/;
 const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator)=/;

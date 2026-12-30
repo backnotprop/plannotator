@@ -4,6 +4,7 @@ import { Menu } from '@base-ui/react/menu';
 import { inboxLaunchStops, type InboxAgent, type InboxListRow } from '@plannotator/core/inbox-types';
 import { agentAsListed, agentIsNamed } from '../agentsList';
 import { useAgentsHere } from '../inboxes/useInboxes';
+import { AgentInboxesItem, AgentInboxesList } from '../inboxes/AgentInboxes';
 import { ProjectNameField } from '../components/ProjectRow';
 import { Icon } from '../icons';
 import { awayLine, isAway, machineNotice, machineTakes, type MachinesModel } from '../machines';
@@ -167,6 +168,7 @@ const AgentRow = memo(
     const [menuOpen, setMenuOpen] = useState(false);
     const [contextOpen, setContextOpen] = useState(false);
     const [renaming, setRenaming] = useState(false);
+    const [inboxesOpen, setInboxesOpen] = useState(false);
     const more = useRef<HTMLButtonElement>(null);
     // Rename… picked: the closing menu leaves focus to the field. The field closed: ⋯ takes it.
     const toField = useRef(false);
@@ -257,7 +259,9 @@ const AgentRow = memo(
       if (action === 'delete') return onDelete?.(entry);
       void onRename?.(entry, null);
     };
-    const items = (
+    const items = inboxesOpen ? (
+      <AgentInboxesList agent={entry.agent} machine={entry.machine} onBack={() => setInboxesOpen(false)} />
+    ) : (
       <>
         {/* The popup is named by the agent already (aria-label): the title is for the eye only. */}
         <div className="ib-pm-title" dir="auto" aria-hidden="true">
@@ -287,6 +291,7 @@ const AgentRow = memo(
             Show in Rex
           </Menu.Item>
         )}
+        <AgentInboxesItem agent={entry.agent} machine={entry.machine} onOpen={() => setInboxesOpen(true)} />
         {(onNewMessage || onRename || onShowInRex) && cloudMove && <Menu.Separator className="ib-pm-sep" />}
         {cloudMove && (
           <Menu.Item className="ib-pmi" label={cloudMove.label} onClick={() => act('cloud')} data-agent-action={cloudMove.action}>
@@ -344,6 +349,7 @@ const AgentRow = memo(
             onOpenChange={(open) => {
               opened(open);
               setMenuOpen(open);
+              setInboxesOpen(false);
             }}
             modal={false}
           >
@@ -368,6 +374,7 @@ const AgentRow = memo(
         onOpenChange={(open) => {
           opened(open);
           setContextOpen(open);
+          setInboxesOpen(false);
         }}
       >
         <ContextMenu.Trigger render={row(content)} />
