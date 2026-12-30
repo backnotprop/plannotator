@@ -17,6 +17,7 @@ afterEach(() => {
 });
 const WORK: InboxBoxId = `box_${"0".repeat(25)}1`;
 const HOME: InboxBoxId = `box_${"0".repeat(25)}2`;
+const TEAM: InboxBoxId = `box_${"0".repeat(25)}3`;
 const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: "Claude Code" });
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
@@ -113,7 +114,7 @@ describe("an agent", () => {
     expect(again.inboxes.agents.of("first")).toEqual([WORK, FIRST]);
   });
 
-  test("taken out of its last Inbox is in the first, and is in its Inbox again when that is brought back", () => {
+  test("is never taken out of its last Inbox; a deleted one leaves it in its others, else in the first, until it is back", () => {
     const { inbox, send, store } = open();
     inbox(WORK, "Work");
     send("ses_a");
@@ -123,14 +124,18 @@ describe("an agent", () => {
     places.change(WORK, { deleted: true });
     expect(agents.of("ses_a")).toEqual([FIRST]);
     agents.join("ses_a", FIRST);
+    expect(() => agents.leave("ses_a", FIRST)).toThrow("at least one");
+    places.change(WORK, { deleted: false });
+    expect(agents.of("ses_a")).toEqual([WORK]);
+    expect(() => agents.leave("ses_a", WORK)).toThrow("at least one");
     inbox(HOME, "Home");
     agents.join("ses_a", HOME);
-    expect(agents.of("ses_a")).toEqual([FIRST, HOME]);
-    places.change(WORK, { deleted: false });
-    expect(agents.of("ses_a")).toEqual([WORK, HOME]);
-    agents.leave("ses_a", HOME);
-    agents.leave("ses_a", WORK);
-    expect(agents.of("ses_a")).toEqual([FIRST]);
+    places.change(WORK, { deleted: true });
+    expect(agents.of("ses_a")).toEqual([HOME]);
+    places.change(HOME, { deleted: true });
+    inbox(TEAM, "Team");
+    agents.join("ses_a", TEAM);
+    expect(agents.of("ses_a")).toEqual([FIRST, TEAM]);
   });
 
   test("whose file is lost is in its threads' Inboxes", () => {

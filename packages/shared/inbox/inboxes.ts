@@ -21,6 +21,7 @@ import {
   nextStamp,
   orderedInboxes,
   readInboxSet,
+  standingInbox,
   type InboxBoxId,
   type InboxColour,
   type InboxDef,
@@ -120,10 +121,10 @@ export class InboxPlaces {
     return this.places ? inboxOf(this.set, this.places.get(item)?.inbox) : INBOX_FIRST_ID;
   }
 
-  /** The live Inbox an id kept elsewhere (an agent's) means. */
-  means(inbox: InboxBoxId): InboxBoxId {
+  /** The live Inbox an id kept elsewhere (an agent's) means; null for a deleted one. */
+  stands(inbox: InboxBoxId): InboxBoxId | null {
     this.fresh(false);
-    return inboxOf(this.set, inbox);
+    return standingInbox(this.set, inbox);
   }
 
   lastMove(item: string): string | null {

@@ -125,19 +125,20 @@ export function mergeInboxes(a: InboxSet, b: InboxSet): InboxSet {
   return joinSameNames({ inboxes, ...(order ? { order } : {}) });
 }
 
-/**
- * The Inbox an entry means: a joined one is the one it joined, and no entry, a deleted Inbox or one not known here is
- * the first. A join always names a smaller id, so this ends.
- */
-export function inboxOf(set: InboxSet, entry: InboxBoxId | null | undefined): InboxBoxId {
-  let id = entry ?? INBOX_FIRST_ID;
+/** The live Inbox an id means (a joined one is the one it joined); null for a deleted one, or one not known here. A join always names a smaller id, so this ends. */
+export function standingInbox(set: InboxSet, inbox: InboxBoxId): InboxBoxId | null {
+  let id = inbox;
   for (;;) {
+    if (id === INBOX_FIRST_ID) return id;
     const record = inboxRecord(set, id);
-    if (id === INBOX_FIRST_ID || !record || record.deleted?.value) return INBOX_FIRST_ID;
+    if (!record || record.deleted?.value) return null;
     if (!record.joined || record.joined >= id) return id;
     id = record.joined;
   }
 }
+
+/** The Inbox an entry means: with no entry, or none that stands, the first. */
+export const inboxOf = (set: InboxSet, entry: InboxBoxId | null | undefined): InboxBoxId => (entry && standingInbox(set, entry)) || INBOX_FIRST_ID;
 
 /** The live Inboxes in the person's order; one the order does not name (made on another computer meanwhile) is last. */
 export function orderedInboxes(set: InboxSet): InboxDef[] {

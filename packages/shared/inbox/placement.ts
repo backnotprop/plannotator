@@ -51,7 +51,7 @@ export class InboxPlacement {
   ) {
     this.places = new InboxPlaces(dir, () => this.self);
     this.agents = new AgentInboxes(dir, {
-      means: (inbox) => this.places.means(inbox),
+      stands: (inbox) => this.places.stands(inbox),
       ofThreads: (session) => [...store.threadsOfSession(session)].map((thread) => this.inboxOf(thread)),
       continues: (session) => store.continues(session),
     });

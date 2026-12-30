@@ -5,10 +5,11 @@
  *
  * `in` is in the order it joined; `last` is where the person last wrote to it, once it is in several. A session that
  * continues another is the same agent (`as`). An agent with no entry (it was here before there was a second Inbox, or
- * the file is lost) is in its threads' Inboxes.
+ * the file is lost) is in its threads' Inboxes. One whose Inboxes are all deleted is in the first until one is back.
  */
 import { join } from "node:path";
 import { INBOX_FIRST_ID, isInboxBoxId, type InboxBoxId } from "./inbox-set";
+import { InboxError } from "./schema";
 import { plain, TwoCopies } from "./two-copies";
 
 export const AGENT_INBOXES_FILE = "agent-inboxes.json";
@@ -21,7 +22,8 @@ interface Agent {
 
 /** What the agents' Inboxes are worked out from. */
 export interface AgentInboxesOf {
-  means(inbox: InboxBoxId): InboxBoxId;
+  /** The live Inbox an id means; null for a deleted one. */
+  stands(inbox: InboxBoxId): InboxBoxId | null;
   /** The Inboxes of the threads a session is in, in the order those began. */
   ofThreads(session: string): readonly InboxBoxId[];
   /** The sessions this one continues. */
@@ -54,15 +56,17 @@ export class AgentInboxes {
   /** The Inboxes the agent is in, the first it joined first; none for an agent nobody here has met. */
   of(session: string): readonly InboxBoxId[] {
     this.fresh(false);
-    const kept = this.kept(session)?.agent.in ?? [session, ...this.from.continues(session)].flatMap((one) => this.from.ofThreads(one));
-    return [...new Set(kept.map((inbox) => this.from.means(inbox)))];
+    const kept = this.kept(session)?.agent.in;
+    if (!kept) return [...new Set([session, ...this.from.continues(session)].flatMap((one) => this.from.ofThreads(one)))];
+    const standing = [...new Set(kept.flatMap((inbox) => this.from.stands(inbox) ?? []))];
+    return standing.length > 0 ? standing : [INBOX_FIRST_ID];
   }
 
   /** Where a new thread of the agent's starts: its one Inbox, else where the person last wrote to it, else its first. */
   startsIn(session: string): InboxBoxId | null {
     const all = this.of(session);
     const last = this.kept(session)?.agent.last;
-    const now = last && this.from.means(last);
+    const now = last && this.from.stands(last);
     return now && all.includes(now) ? now : (all[0] ?? null);
   }
 
@@ -72,21 +76,23 @@ export class AgentInboxes {
     const kept = this.kept(session);
     const all = this.of(session);
     const joined = kept?.agent.in ?? all;
-    const next = all.includes(inbox) ? joined : [...joined, inbox];
+    // In the first only because its own was deleted: it stays there beside the one it joins.
+    const next = all.includes(inbox) ? joined : [...joined, ...all.filter((one) => !joined.some((id) => this.from.stands(id) === one)), inbox];
     const last = byPerson && next.length > 1 ? inbox : kept?.agent.last;
     if (kept && this.agents.has(session) && next === joined && last === kept.agent.last) return;
     this.write(session, kept?.key, { in: [...next], ...(last ? { last } : {}) });
   }
 
-  /** Out of its last one, it is in the first Inbox. */
+  /** Refused for its last one: an agent is always in at least one. */
   leave(session: string, inbox: InboxBoxId): void {
     this.fresh(true);
     const all = this.of(session);
     if (!all.includes(inbox)) return;
+    if (all.length === 1) throw new InboxError("agent_last_inbox", "An agent is always in at least one Inbox.", { field: "inbox" });
     const kept = this.kept(session);
-    const left = (kept?.agent.in ?? all).filter((one) => this.from.means(one) !== inbox);
+    const left = (kept?.agent.in ?? all).filter((one) => this.from.stands(one) !== inbox);
     const last = kept?.agent.last;
-    this.write(session, kept?.key, { in: left.length > 0 ? left : [INBOX_FIRST_ID], ...(last && left.includes(last) ? { last } : {}) });
+    this.write(session, kept?.key, { in: left, ...(last && left.includes(last) ? { last } : {}) });
   }
 
   private kept(session: string): { key: string; agent: Agent } | null {
