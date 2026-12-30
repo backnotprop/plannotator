@@ -2683,6 +2683,7 @@ export class InboxStore {
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean, kept: InboxKept): void {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.cache.set("message", kept.thread, record.id, record, kept.bytes);
+    this.handover.changed(record);
     if (this.firstSessionAt.has(record.id)) this.firstSessionAt.set(record.id, record.created_at);
     const owner = this.latestAgentOwners.get(record.id);
     if (owner !== undefined) {
