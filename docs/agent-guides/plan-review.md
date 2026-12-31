@@ -383,12 +383,15 @@ never a pre-filled editor. A new kind of open Plannotator work must be added
 to `plannotatorBusy`. See `PLANNOTATOR_AUTO_RELOAD` in
 [environment.md](environment.md); tests: `auto-reload.test.ts`.
 
-**The checklist widget scrolls (#1412).** Pi draws at most 10 lines of a
-widget (`InteractiveMode.MAX_WIDGET_LINES`), so `updateWidget` sends
-`checklistWindow(checklistItems)` (`apps/pi-extension/checklist-window.ts`):
-all items when there are 10 or fewer, else 10 items ending on the first open
-one (the first 10 until it is past them), and the last 10 once everything is
-done. `setWidget` only; the status line keeps the full count.
+**The checklist widget scrolls (#1412, #6739).** `checklistWindow` in
+`apps/pi-extension/checklist-window.ts` keeps the next open step in a
+window of at most ten items. The window starts at the first step until the
+next open step passes step ten, then ends on that open step. Once all
+steps are complete it shows the last ten. In Pi and Oh My Pi terminals a
+widget component fits each label to one row at the current panel width.
+RPC receives the full strings because it ignores component factories.
+Only the widget shortens labels. The status line keeps the full count and
+the approved plan keeps the full text.
 
 **A prompt waiting in the terminal (Inbox).** While any blocking UI prompt is
 up (`ui_prompt_start` / `ui_prompt_end`, Pi 0.84+: an extension's confirm,

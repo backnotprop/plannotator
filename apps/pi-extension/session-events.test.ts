@@ -22,6 +22,7 @@
  *  - the checklist widget sends more than Pi's 10 lines, or loses the next
  *    open item.
  */
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -97,7 +98,17 @@ function fakeSession<T>(url: string): { session: BrowserDecisionSession<T>; deci
 	return { session: { url, waitForDecision: () => decision, stop }, decide, stop };
 }
 
-function createPi(options: { busWorks?: boolean } = {}) {
+type Widget = string[] | (() => { render(width: number): string[] });
+
+// Pi wraps string widgets with a cell of padding on each side. Components
+// instead receive the available width every time the terminal resizes.
+function draw(widget: Widget) {
+	if (Array.isArray(widget)) return (width: number) => widget.flatMap((line) => new Text(line, 1, 0).render(width));
+	const component = widget();
+	return (width: number) => component.render(width);
+}
+
+function createPi(options: { busWorks?: boolean; mode?: "tui" | "rpc" } = {}) {
 	const busWorks = options.busWorks ?? true;
 	const cwd = makeTempDir("plannotator-session-events-");
 	writeFileSync(join(cwd, "notes.md"), "# Notes\n\nSome text.\n");
@@ -114,7 +125,7 @@ function createPi(options: { busWorks?: boolean } = {}) {
 	const requests: string[] = [];
 	/** Every message the extension put into the conversation (what the model reads), in order. */
 	const conversation: unknown[] = [];
-	const widgets: Array<string[] | undefined> = [];
+	const widgets: Array<Widget | undefined> = [];
 	const reviews: Array<{ kind: string; decide: Decide<any>; stop: () => void }> = [];
 	let tools = new Map<string, ToolDefinition>();
 	let handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
@@ -152,7 +163,7 @@ function createPi(options: { busWorks?: boolean } = {}) {
 	const ctx = {
 		cwd,
 		hasUI: true,
-		mode: "tui",
+		mode: options.mode ?? "tui",
 		isProjectTrusted: () => true,
 		isIdle: () => true,
 		hasPendingMessages: () => false,
@@ -169,7 +180,7 @@ function createPi(options: { busWorks?: boolean } = {}) {
 		ui: {
 			notify: () => undefined,
 			setStatus: () => undefined,
-			setWidget: (key: string, lines: string[] | undefined) => {
+			setWidget: (key: string, lines: Widget | undefined) => {
 				if (key === "plannotator-progress") widgets.push(lines);
 			},
 			theme: {
@@ -590,6 +601,38 @@ describe("the checklist widget keeps the next open item in view (#1412)", () => 
 		expect(steps(checklistWindow(list))).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 	});
 
+	test("long checklist items stay on one row through terminal resizes (#6739)", async () => {
+		const pi = createPi();
+		const detail = "检查通知 👩🏽‍💻 é src/**/tests/**/*.ts" + " and verify delivery".repeat(12);
+		const plan = Array.from({ length: 12 }, (_, i) => `- [ ] **Step ${i + 1}** ${detail}`).join("\n");
+		writeFileSync(join(pi.ctx.cwd, "PLAN.md"), plan);
+		await pi.start();
+		await pi.command("plannotator-plan-mode");
+		await pi.tool("plannotator_submit_plan", { filePath: "PLAN.md" });
+		await pi.decide(0, { approved: true });
+		await pi.tool("plannotator_mark_done", { step: 1 });
+		const render = draw(pi.widgets.at(-1)!);
+		for (const width of [40, 16, 3, 1, 80]) {
+			const rows = render(width);
+			expect(rows).toHaveLength(10);
+			expect(rows.every((row) => visibleWidth(row) <= width)).toBe(true);
+		}
+		expect(render(40)[0]).toContain("☑ Step 1");
+		expect(render(40)[1]).toContain("☐ Step 2");
+		expect(render(40)[1]).toEndWith("…");
+		expect(render(500)[1]).toContain(detail);
+	});
+
+	test("RPC still receives the checklist as strings, the only widget format it forwards", async () => {
+		const pi = createPi({ mode: "rpc" });
+		writeFileSync(join(pi.ctx.cwd, "PLAN.md"), "- [ ] Check delivery\n");
+		await pi.start();
+		await pi.command("plannotator-plan-mode");
+		await pi.tool("plannotator_submit_plan", { filePath: "PLAN.md" });
+		await pi.decide(0, { approved: true });
+		expect(pi.widgets.at(-1)).toEqual(["☐ Check delivery"]);
+	});
+
 	test("in a running plan: at most 10 widget lines, the next open step always among them, nothing sent", async () => {
 		const pi = createPi();
 		const plan = `# Plan\n\n${Array.from({ length: 15 }, (_, index) => `- [ ] Item ${String(index + 1).padStart(2, "0")}`).join("\n")}\n`;
@@ -601,12 +644,12 @@ describe("the checklist widget keeps the next open item in view (#1412)", () => 
 		const sentBefore = pi.conversation.length;
 
 		for (let step = 1; step <= 12; step += 1) {
-			const lines = pi.widgets.at(-1)!;
+			const lines = draw(pi.widgets.at(-1)!)(80);
 			expect(lines.length).toBeLessThanOrEqual(10);
-			expect(lines.some((line) => line.startsWith("☐ ") && line.includes(`Item ${String(step).padStart(2, "0")}`))).toBe(true);
+			expect(lines.some((line) => line.trimStart().startsWith("☐ ") && line.includes(`Item ${String(step).padStart(2, "0")}`))).toBe(true);
 			await pi.tool("plannotator_mark_done", { step });
 		}
-		const lines = pi.widgets.at(-1)!;
+		const lines = draw(pi.widgets.at(-1)!)(80);
 		expect(lines).toHaveLength(10);
 		expect(lines[0]).toContain("Item 04");
 		expect(lines.at(-1)).toContain("☐ Item 13");
