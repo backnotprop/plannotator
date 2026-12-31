@@ -42,7 +42,8 @@ const TELL_VERSION = 1;
 /** Moves taken back that are remembered: a repeat of one comes from an outbox, which keeps far fewer. */
 const UNDONE_KEPT = 1000;
 
-interface Place {
+/** Where an item is and how it got there: what its Undo, its next move and the word to its agent are checked against. */
+export interface InboxPlaceMark {
   inbox: InboxBoxId;
   /** Its last move, and where it was before it. */
   move?: string;
@@ -50,6 +51,9 @@ interface Place {
   /** When the person last moved it, and what that was before `move`, for its Undo. */
   at?: string;
   before?: string;
+}
+
+interface Place extends InboxPlaceMark {
   /** Where its tags were last settled, when that is another than `inbox` (deleted, or joined to one). */
   tags?: InboxBoxId;
 }
@@ -89,12 +93,20 @@ export const inboxNamesIn = (dir: string): string[] => orderedInboxes(settled(re
 /** The set in its one form, same-named Inboxes joined. */
 const settled = (set: InboxSet): InboxSet => mergeInboxes(set, set);
 
+/** A mark kept elsewhere, picked by name; null for one that names no Inbox. */
+export function readPlaceMark(value: unknown): InboxPlaceMark | null {
+  if (!plain(value) || !isInboxBoxId(value.inbox)) return null;
+  const { inbox, move, from, at, before } = value;
+  return { inbox, ...(typeof move === "string" ? { move } : {}), ...(isInboxBoxId(from) ? { from } : {}), ...(typeof at === "string" ? { at } : {}), ...(typeof before === "string" ? { before } : {}) };
+}
+
 function readPlaces(value: Record<string, unknown> | null): Map<string, Place> | null {
   if (!value || !plain(value.items)) return null;
   const places = new Map<string, Place>();
   for (const [id, entry] of Object.entries(value.items)) {
-    if (!plain(entry) || !isInboxBoxId(entry.inbox)) continue;
-    places.set(id, { inbox: entry.inbox, ...(typeof entry.move === "string" ? { move: entry.move } : {}), ...(isInboxBoxId(entry.from) ? { from: entry.from } : {}), ...(typeof entry.at === "string" ? { at: entry.at } : {}), ...(typeof entry.before === "string" ? { before: entry.before } : {}), ...(isInboxBoxId(entry.tags) ? { tags: entry.tags } : {}) });
+    const mark = readPlaceMark(entry);
+    const tags = plain(entry) ? entry.tags : null;
+    if (mark) places.set(id, { ...mark, ...(isInboxBoxId(tags) ? { tags } : {}) });
   }
   return places;
 }
@@ -255,6 +267,20 @@ export class InboxPlaces {
     if (!this.active()) return;
     this.known(inbox);
     this.savePlaces(new Map(this.places).set(item, { inbox }), false);
+  }
+
+  /** All that is kept of where an item is, a deleted Inbox as itself; null for one with no entry. */
+  markOf(item: string): InboxPlaceMark | null {
+    this.fresh(false);
+    return readPlaceMark(this.places?.get(item));
+  }
+
+  /** An item that left this store and is back: where it was, with its last move. The Inbox must be known here (`take` the set first). */
+  putBack(item: string, mark: InboxPlaceMark): void {
+    this.fresh(true);
+    if (!this.active()) return;
+    this.known(mark.inbox);
+    this.savePlaces(new Map(this.places).set(item, readPlaceMark(mark)!), true);
   }
 
   /** The items whose last move is this one, and where each was before it. */
