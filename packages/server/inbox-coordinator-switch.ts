@@ -23,7 +23,7 @@ import { coordinatorSwitchBody } from "@plannotator/shared/inbox/coordinator-swi
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
-import { pendingCoordinatorLaunch, type InboxCoordinatorStore } from "./inbox-coordinators";
+import { coordinatorChatOwner, pendingCoordinatorLaunch, type InboxCoordinatorStore } from "./inbox-coordinators";
 import type { InboxLaunch } from "./inbox-launch";
 
 type Owner = { host: string | null; session: string };
@@ -91,10 +91,10 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
 
   /** Why a running session cannot be this coordinator's agent, or null. */
   const refusalFor = (c: InboxCoordinator, session: string): InboxError | null => {
-    if (store.threadOwner(c.thread_id)?.session === session) return new InboxError("already_its_agent", "That agent runs this coordinator already.");
+    if (coordinatorChatOwner(store, c)?.session === session) return new InboxError("already_its_agent", "That agent runs this coordinator already.");
     for (const other of deps.coordinators.list().filter(isLiveCoordinator)) {
       // One session runs one coordinator at most: its commands could not tell two apart.
-      if (other.id !== c.id && store.threadOwner(other.thread_id)?.session === session) return new InboxError("already_coordinator", "That agent runs another coordinator.", { coordinator_id: other.id });
+      if (other.id !== c.id && coordinatorChatOwner(store, other)?.session === session) return new InboxError("already_coordinator", "That agent runs another coordinator.", { coordinator_id: other.id });
       const held = other.managed.find((m) => isLiveEntry(m) && store.threadOwner(m.thread_id)?.session === session);
       if (held) return new InboxError("agent_at_work", other.id === c.id ? "That agent works on one of this coordinator's threads." : "That agent works on another coordinator's thread.", { thread: held.thread_id });
     }
@@ -117,7 +117,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     if (!found) throw new InboxError("session_not_live", "That agent isn't running here now. Pick another, or start a new one.");
     const waiting = waitingOf(c);
     if (waiting) cancelNote(waiting.note);
-    store.switchCoordinatorAgent(c.thread_id, { ...noteFor(c, { host: found.host, session }, store.threadOwner(c.thread_id)), ...(key ? { idempotency_key: key } : {}) });
+    store.switchCoordinatorAgent(c.thread_id, { ...noteFor(c, { host: found.host, session }, coordinatorChatOwner(store, c)), ...(key ? { idempotency_key: key } : {}) });
   };
 
   const toNew = async (c: InboxCoordinator, asked: Record<string, unknown>, key: string | undefined) => {
@@ -144,7 +144,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
       const now = liveOf(c.id);
       const waiting = waitingOf(now);
       if (waiting) cancelNote(waiting.note);
-      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, store.threadOwner(now.thread_id), launch), launch, ...(key ? { idempotency_key: key } : {}) });
+      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, coordinatorChatOwner(store, now), launch), launch, ...(key ? { idempotency_key: key } : {}) });
     } catch (error) {
       deps.launch.abandon(launch, prepared.project);
       throw error;

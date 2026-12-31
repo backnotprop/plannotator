@@ -591,7 +591,7 @@ import { AGENT_DONE_MARK, agentDone, agentNotDone } from "./inbox-agent-done";
 import { createInboxDoneRemind } from "./inbox-done-remind";
 import { createInboxPullEnds } from "./inbox-pull-ends";
 import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
-import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
+import { coordinatorChatOwner, coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
@@ -2306,7 +2306,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   };
   const coordinatorChatWorking = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
-    const owner = store.threadOwner(c.thread_id);
+    const owner = coordinatorChatOwner(store, c);
     const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
     const run = readCoordinatorRun(c.thread_id)?.run?.state;
     return agent?.state === "working" || run === "starting" || run === "working" || run === "waiting_answer" || run === "waiting_terminal";
@@ -2775,7 +2775,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     coordinates: (threadId, session) => {
       const c = coordinatorOn() ? coordinatorOfChat(coordinators.list(), threadId) : null;
-      return !!c && coordinatorManages(c) && store.threadOwner(threadId)?.session === session;
+      return !!c && coordinatorManages(c) && coordinatorChatOwner(store, c)?.session === session;
     },
     subagentsOn: () => subagentsOn(),
     subagentThread: (session, id) => subagents.threadOf(session, id),
@@ -6670,7 +6670,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A switch's note goes to the agent that takes the chat as it is delivered.
     const toCoordinator = recap !== null || (reply.coordinator_note?.kind === "watch" && !another) || reply.coordinator_note?.kind === "switch";
     const hides = receiver !== null && rulesTold.wakesHide(receiver);
-    const onlyRules = hides && toCoordinator && inCoordinatorChat(reply.id) ? coordinatorRuleUnits(inboxCoordinatorRulesFor(loadConfig(), reply.to?.host ?? store.threadOwner(reply.thread_id)?.host ?? null)) : [];
+    const onlyRules = hides && toCoordinator && inCoordinatorChat(reply.id) ? coordinatorRuleUnits(inboxCoordinatorRulesFor(loadConfig(), reply.to?.host ?? coordinatorChatOwner(store, reply)?.host ?? null)) : [];
     const only = onlyRules.length ? coordinatorRulesLines(onlyRules) : "";
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
@@ -8900,7 +8900,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Whether a coordinator chat's agent is live now: a person-authored note to one that is not would start it again
   // (the launch engine's respawn), so the watch and the made note write none then.
   const coordinatorChatLive = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
-    const owner = store.threadOwner(c.thread_id);
+    const owner = coordinatorChatOwner(store, c);
     const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
     const run = readCoordinatorRun(c.thread_id)?.run?.state;
     return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
@@ -9083,7 +9083,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     said: (session) => live.saidPlaceOf(session),
     lastPoll: (session) => live.lastPollOf(session),
     pending: (session) => store.pendingReplies(session).length > 0 || farWakes.pendingFor(session).length > 0,
-    coordinates: (sessions) => coordinators.list().some((c) => !c.ended_at && sessions.includes(store.threadOwner(c.thread_id)?.session ?? "")),
+    coordinates: (sessions) => coordinators.list().some((c) => !c.ended_at && sessions.includes(coordinatorChatOwner(store, c)?.session ?? "")),
     owes: owesHere,
     owesElsewhere,
     rex,
@@ -9210,7 +9210,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorUnread = createCoordinatorUnread({
     store,
     coordinator: (id) => coordinators.get(id),
-    ask: (machine, c, body) => machines.askCoordinatorLinked(machine, { op: "run", verb: "take-back", coordinator: { id: c.id, name: c.name ?? null, host: store.threadOwner(c.thread_id)?.host ?? null }, ...body }),
+    ask: (machine, c, body) => machines.askCoordinatorLinked(machine, { op: "run", verb: "take-back", coordinator: { id: c.id, name: c.name ?? null, host: coordinatorChatOwner(store, c)?.host ?? null }, ...body }),
     farOf: (message) => {
       const session = message.to?.session ?? store.threadOwner(message.thread_id)?.session ?? "";
       const far = store.farSessions(message.thread_id).get(session);
@@ -9218,7 +9218,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     nameOf: (machine) => machines.nameOf(machine) ?? "the linked computer",
     tell: (c, body) => {
-      const to = c.ended_at ? null : store.threadOwner(c.thread_id);
+      const to = c.ended_at ? null : coordinatorChatOwner(store, c);
       if (to?.host) store.tellAsCoordinator(c.thread_id, { body, to: { host: to.host, session: to.session }, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } });
     },
   });
@@ -9465,7 +9465,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       readings: linkedThreads,
       coordinators,
       nameOf: (machine) => machines.nameOf(machine),
-      host: (c) => store.threadOwner(c.thread_id)?.host ?? null,
+      host: (c) => coordinatorChatOwner(store, c)?.host ?? null,
       ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
     }),
     computerOf: (entry) => (entry.machine ? { name: machines.nameOf(entry.machine) ?? "a computer no longer linked", away: !machines.isOnline(entry.machine) } : null),
@@ -9538,11 +9538,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.
     chatEnded: (c, list) => {
-      const owner = store.threadOwner(c.thread_id);
+      const owner = coordinatorChatOwner(store, c);
       const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
       return readCoordinatorRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
     },
-    chat: (c) => ({ thread: readCoordinatorThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
+    chat: (c) => ({ thread: readCoordinatorThread(c.thread_id), session: coordinatorChatOwner(store, c)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
     personWroteAt: (c) => Date.parse(store.personLastSentAt(c.thread_id) ?? "") || null,
     personWords: (c, from, to) => store.coordinatorPersonWords(c.thread_id, from, to),
     personWaits: (c, from, to) => store.coordinatorPersonWaits(c.thread_id, from, to),
@@ -9572,7 +9572,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Its setup is given once, as the rules are (inbox-rules-told.ts); under each recap only for an older connection,
     // whose wakes never show that paragraph.
     setup: (c) => {
-      const owner = store.threadOwner(c.thread_id);
+      const owner = coordinatorChatOwner(store, c);
       return owner?.session && rulesTold.wakesHide(owner.session) ? coordinatorSetup(c) : "";
     },
     log: (line) => process.stderr.write(`${line}\n`),
