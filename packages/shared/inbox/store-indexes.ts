@@ -52,7 +52,9 @@ export class InboxKeyIndex {
         if (this.next[at]! < 0) break;
         at = this.next[at]!;
       }
-      this.next[at] = this.push(high, low, entry);
+      // `push` can replace `this.next`, so read the array after the call.
+      const added = this.push(high, low, entry);
+      this.next[at] = added;
       return;
     }
     if ((this.count + 1) * 2 > this.slots.length) this.rehash(this.slots.length * 2);
