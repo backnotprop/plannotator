@@ -67,6 +67,8 @@ function world(mode: 'main' | 'other', { shown, name = 'Studio' }: { shown: bool
   expect(seeded.status, seeded.stderr + seeded.stdout).toBe(0);
   writeFileSync(join(root, 'data', 'update-state.json'), JSON.stringify({ inboxVersion: VERSION }));
   writeFileSync(join(root, 'data', 'config.json'), JSON.stringify(config(shown)));
+  mkdirSync(join(root, 'data', 'inbox'), { recursive: true });
+  writeFileSync(join(root, 'data', 'inbox', 'turned-on'), '{"on":true,"by":"command"}\n');
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(join(root, 'data'));
