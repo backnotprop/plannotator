@@ -37,6 +37,8 @@ export function applyStreamRecord(client: QueryClient, event: InboxEvent | null)
     staleThreads(client);
     return { threadId: null, kind: 'any' };
   }
+  // Nor does a read on its way miss anything by it.
+  if (event.kind === 'swarm' && event.quiet) return { threadId, kind: 'none' };
   const held = heldThread(client, threadId);
   if (!held || isThreadStale(client, threadId)) {
     ahead.delete(threadId);
