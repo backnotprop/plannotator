@@ -1,0 +1,44 @@
+/* The thread's pull requests, one line each. Scoped to the card: prs.css styles the same class names for its own page. */
+.ib-prpop[data-pr-popover] .ib-prpop-head { padding: 14px 16px 8px; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-prpop[data-pr-popover] .ib-prpop-rows { padding: 0 6px 8px; }
+/* A stack, then the others: room on both sides of the divider. */
+.ib-prpop[data-pr-popover] .ib-prpop-group + .ib-prpop-group > .ib-prpop-rows:first-child { padding-top: 8px; }
+.ib-prpop[data-pr-popover] .ib-prpop-gh { padding: 6px 16px 4px; }
+.ib-prpop[data-pr-popover] .ib-prpop-row { align-items: center; border: 0; border-radius: 6px; }
+.ib-prpop[data-pr-popover] .ib-prpop-link { padding: 7px 10px; background: none; }
+.ib-prpop[data-pr-popover] .ib-prpop-row:has(> .ib-prpop-link:hover, > .ib-prpop-acts:hover) { background: color-mix(in oklab, var(--muted) 60%, transparent); }
+.ib-prpop[data-pr-popover] .ib-prpop-ic { padding-top: 1px; }
+.ib-prpop[data-pr-popover] .ib-prpop-main { flex: 1; flex-direction: row; align-items: baseline; gap: 12px; font-size: var(--ib-fs-13, 13px); line-height: 18px; }
+.ib-prpop[data-pr-popover] .ib-prpop-title { display: block; flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--foreground); }
+.ib-prpop[data-pr-popover] .ib-prpop-sub { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-prpop[data-pr-popover] .ib-prpop-sub:not(:has(> :not(.ib-sr))) { position: absolute; }
+/* As wide as Copy link and Remove, which take its place: nothing on the line moves. */
+.ib-prpop[data-pr-popover] .ib-prpop-num { flex: none; min-width: 48px; text-align: end; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-prpop[data-pr-popover] .ib-prpop-acts { flex-wrap: nowrap; gap: 0; margin: 0; }
+@media (pointer: fine) {
+  .ib-prpop[data-pr-popover] .ib-prpop-acts { position: absolute; top: 2px; right: 4px; }
+  .ib-prpop[data-pr-popover] .ib-prpop-row:is(:hover, :has(.ib-prpop-acts :is(:focus-visible, [data-copy-link='copied'], [data-copy-link='failed']))) .ib-prpop-num { visibility: hidden; }
+}
+/* The hairline of a stack: from one mark to the next. */
+.ib-prpop[data-pr-popover] .ib-prpop-stack .ib-prpop-row:not(:last-child) .ib-prpop-ic::after { top: 19px; bottom: -13px; }
+.ib-prpop[data-pr-popover] .ib-prpop-stack .ib-prpop-row[data-rv]:not(:last-child) .ib-prpop-ic::after { bottom: -40px; }
+.ib-prpop[data-pr-popover] .ib-prpop-rv { margin-left: 30px; }
+.ib-prpop[data-pr-popover] .ib-prpop-body:not(:has([data-pr-one])) .ib-prpop-edit { padding: 8px 16px; border-top-color: var(--ib-hair, var(--border)); }
+/* No fill at rest, so the first button's icon, not its box, stands on the card's edge. */
+.ib-prpop[data-pr-popover] [data-pr-actions='several'] { margin-inline-start: -8px; }
+.ib-prpop[data-pr-popover] [data-pr-actions='several'] .ib-prpa-btn { font-weight: 500; color: var(--muted-foreground); }
+.ib-prpop[data-pr-popover] [data-pr-actions='several'] .ib-prpa-btn:not(:hover, [data-popup-open]) { background: none; }
+@media (pointer: coarse) {
+  .ib-prpop[data-pr-popover] .ib-prpop-link { padding-block: 13px; }
+  .ib-prpop[data-pr-popover] .ib-prpop-stack .ib-prpop-row:not(:last-child) .ib-prpop-ic::after { bottom: -24px; }
+  .ib-prpop[data-pr-popover] .ib-prpop-stack .ib-prpop-row[data-rv]:not(:last-child) .ib-prpop-ic::after { bottom: -66px; }
+}
+/* A phone's sheet keeps the line for the title; the number and the state stand under it. */
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-link { padding-block: 8px; }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-main { flex-wrap: wrap; gap: 1px 8px; }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-title { flex: 1 0 100%; font-size: var(--ib-fs-14, 14px); }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-num { order: 1; min-width: 0; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-sub { order: 2; max-width: 70%; }
+.ib-prpop-sheet[data-pr-popover] [data-pr-actions='several'] { margin-inline-start: -14px; }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-stack .ib-prpop-row:not(:last-child) .ib-prpop-ic::after { bottom: -16px; }
+.ib-prpop-sheet[data-pr-popover] .ib-prpop-stack .ib-prpop-row[data-rv]:not(:last-child) .ib-prpop-ic::after { bottom: -58px; }

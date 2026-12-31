@@ -13538,8 +13538,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 /* A stack: a hairline joins the layers' icons, base first. */
 .ib-prpop-stack .ib-prpop-row:not(:last-child) .ib-prpop-ic::after { content: ''; position: absolute; left: 7.5px; top: 21px; bottom: -19px; width: 1px; background: var(--border); }
 .ib-prpop-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ib-prpop-t { font-size: var(--ib-fs-13, 13px); font-weight: 600; line-height: 1.35; color: var(--foreground); overflow-wrap: anywhere; }
-.ib-prpop-num { font-weight: 400; color: var(--muted-foreground); }
 .ib-prpop-sub { font-size: var(--ib-fs-11-5, 11.5px); color: var(--muted-foreground); }
 .ib-prpop-st-open { color: var(--ib-ref-open); }
 .ib-prpop-st-merged { color: var(--ib-ref-merged); }
