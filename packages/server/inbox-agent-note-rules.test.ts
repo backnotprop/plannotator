@@ -22,7 +22,9 @@ import {
   INBOX_NOTE_BLOCK,
   INBOX_NOTE_BODY,
   INBOX_NOTE_EARLIER_BLOCKS,
+  INBOX_NOTE_END,
   INBOX_NOTE_START,
+  INBOX_NOTE_VERSION,
   inboxNoteBlockFor,
   inboxNoteBlockWith,
   inboxNoteBodyWith,
@@ -324,13 +326,37 @@ describe("rules change: the notes follow", () => {
     expect(read(CODEX_FILE())).toBe(before);
   });
 
+  const recordCodexNote = (block: string, version: number) => {
+    write(CODEX_FILE(), `Mine.\n\n${block}\n`);
+    const codex = { path: realpathSync(CODEX_FILE()), created: false, version, block_sha256: sha(block), at: "2026-11-29T00:00:00.000Z" };
+    write(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex } }));
+  };
+
   test("an earlier version Plannotator wrote moves to this version with the rules in one write", () => {
-    const v8 = INBOX_NOTE_EARLIER_BLOCKS[7]!;
-    write(CODEX_FILE(), `Mine.\n\n${v8}\n`);
-    mkdirSync(join(dataDir, "inbox"), { recursive: true });
-    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: false, version: 8, block_sha256: sha(v8), at: "2026-11-02T00:00:00.000Z" } } }));
+    recordCodexNote(INBOX_NOTE_EARLIER_BLOCKS[7]!, 8);
     expect(refreshInboxNotes(dataDir, e, { config: shared() }).map((r) => r.result)).toEqual(["refreshed"]);
     expect(read(CODEX_FILE())).toBe(`Mine.\n\n${inboxNoteBlockWith(RULES)}\n`);
+  });
+
+  const v9WithRules = INBOX_NOTE_EARLIER_BLOCKS[8]!.replace(INBOX_NOTE_END, `\n${INBOX_RULES_LEAD}\n${RULES}\n${INBOX_NOTE_END}`);
+
+  test("a recorded v9 note with rules picks up both the new guidance and an additional rule", () => {
+    recordCodexNote(v9WithRules, 9);
+    const rules = `${RULES}\n${OTHER}`;
+    const config = shared(rules);
+    expect(refreshInboxNotes(dataDir, e, { config }).map((r) => r.result)).toEqual(["refreshed"]);
+    expect(read(CODEX_FILE())).toBe(`Mine.\n\n${inboxNoteBlockWith(rules)}\n`);
+    expect(readInboxAgentNotes(dataDir).notes.codex).toMatchObject({ version: INBOX_NOTE_VERSION, block_sha256: sha(inboxNoteBlockWith(rules)) });
+    expect(refreshInboxNotes(dataDir, e, { config }).map((r) => r.result)).toEqual(["current"]);
+  });
+
+  test("a hand edit to the rules in a v9 note keeps the whole file as edited", () => {
+    recordCodexNote(v9WithRules, 9);
+    const edited = read(CODEX_FILE()).replace(RULES, "My hand-written rule.");
+    write(CODEX_FILE(), edited);
+    expect(refreshInboxNotes(dataDir, e, { config: shared(OTHER) }).map((r) => r.result)).toEqual(["edited"]);
+    expect(read(CODEX_FILE())).toBe(edited);
+    expect(readInboxAgentNotes(dataDir).notes.codex?.block_sha256).toBe(sha(v9WithRules));
   });
 
   test("a record left ahead of its note (a crash between the two writes) still owns the block before", () => {
@@ -346,13 +372,11 @@ describe("rules change: the notes follow", () => {
     expect(read(CODEX_FILE())).toBe(`${inboxNoteBlockWith(OTHER)}\n`);
   });
 
-  test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v14", "start v15");
-    write(CODEX_FILE(), `${newer}\n`);
-    mkdirSync(join(dataDir, "inbox"), { recursive: true });
-    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 14, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
+  test.each(["v9x", "v0", `v${INBOX_NOTE_VERSION + 1}`])("a malformed or newer version (%s) is left alone even with a matching hash", (version) => {
+    const block = v9WithRules.replace("start v9", `start ${version}`);
+    recordCodexNote(block, 9);
     expect(refreshInboxNotes(dataDir, e, { config: shared(OTHER) }).map((r) => r.result)).toEqual(["edited"]);
-    expect(read(CODEX_FILE())).toBe(`${newer}\n`);
+    expect(read(CODEX_FILE())).toBe(`Mine.\n\n${block}\n`);
   });
 
   test("a file two agents read carries the rules they share: Pi's own rules then go by its reminder", () => {

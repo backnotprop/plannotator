@@ -542,8 +542,9 @@ const isPlannotatorBlock = (hash: string) => hash === sha256(INBOX_NOTE_BLOCK) |
 const ownedBy = (record: Pick<InboxAgentNoteRecord, "block_sha256" | "prior_sha256">, hash: string) =>
   record.block_sha256 === hash || record.prior_sha256 === hash || (record.block_sha256 === sha256(INBOX_NOTE_BLOCK) && EARLIER_BLOCK_HASHES.has(hash));
 
-/** A block this version writes (its start line), whatever rules it carries: one a newer Plannotator wrote is never rewritten here. */
-const thisVersion = (block: string) => block.replace(/\r\n/g, "\n").startsWith(`${INBOX_NOTE_START}\n`);
+/** Rules change a block's hash, but its start line still identifies the version that wrote it. */
+const noteStartLine = (block: string) => block.split(/\r?\n/, 1)[0]!;
+const KNOWN_NOTE_STARTS = new Set([...INBOX_NOTE_EARLIER_BLOCKS, INBOX_NOTE_BLOCK].map(noteStartLine));
 
 /** Where a path leads, as far as it exists (a symlinked folder on its way included). */
 function resolved(path: string): string {
@@ -1225,8 +1226,8 @@ function refreshNoteFileWith(
   const moves = afterMemorySection(read.text, found.start);
   const current = hash === sha256(block);
   if (current && (!moves || !recorded.some((r) => r.block_sha256 === hash))) return "current";
-  // A block this version wrote with other rules counts as Plannotator's only through its record.
-  const untouched = (current || EARLIER_BLOCK_HASHES.has(hash) || thisVersion(found.block)) && recorded.some((r) => ownedBy(r, hash));
+  // Require both a known version (never downgrade a newer note) and a record that owns the whole block.
+  const untouched = KNOWN_NOTE_STARTS.has(noteStartLine(found.block)) && recorded.some((r) => ownedBy(r, hash));
   // The one exception for a block the person edited: the exact retired sentence inside the block is
   // swapped, every other byte and the record kept (so it still reads as edited, and a second run finds nothing).
   const patchedBlock = untouched ? null : found.block.split(RETIRED_REPLY_PHRASE).join(CURRENT_REPLY_PHRASE);
