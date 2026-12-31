@@ -48,8 +48,9 @@ test("a tag is one Inbox's: the same name twice, each thread in its own, and non
   for (const id of [here, there]) w.say(id, "This is a #bug");
   expect([w.store.threadTags(here), w.store.threadTags(there)]).toEqual([[first.id], [work.id]]);
   expect([...w.store.allThreadTags()].sort()).toEqual([[here, [first.id]], [there, [work.id]]].sort() as [string, string[]][]);
-  expect(() => w.store.setThreadTag(here, work.id, true)).toThrow("initiative");
+  expect(w.store.setThreadTag(here, work.id, true)).toEqual([first.id]);
   w.store.renameInitiative(work.id, "Defect");
+  expect(() => w.store.setThreadTag(here, work.id, true)).toThrow("initiative");
   expect([w.tags(here), w.tags(there)]).toEqual([["Bug"], ["Defect"]]);
   expect(w.store.threadTagMarkList().map((mark) => mark.thread_id)).toEqual([there]);
 });
@@ -70,6 +71,19 @@ describe("a moved thread", () => {
     expect(w.live(WORK)).toEqual(["Bug", "Later"]);
     expect(w.store.tagLook(w.store.threadTags(id)[0]!)?.colour).toBe("#123456");
     expect(w.reopen().threadTags(id)).toHaveLength(1);
+  });
+
+  test("loses a tag, and gets it back, by the id a window has from before the move", () => {
+    const w = open();
+    w.inbox(WORK, "Work");
+    const id = w.thread();
+    w.move(id, WORK);
+    const bug = w.store.setThreadTagNamed(id, "Bug", true)[0]!;
+    w.move(id, FIRST);
+    expect(w.tags(id)).toEqual(["Bug"]);
+    expect(w.store.setThreadTag(id, bug, false)).toEqual([]);
+    w.store.setThreadTag(id, bug, true);
+    expect(w.tags(id)).toEqual(["Bug"]);
   });
 
   test("goes back by Undo with what it has now, and leaves no tag behind", () => {

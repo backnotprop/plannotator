@@ -18,6 +18,7 @@ import { tagWrites } from './tagWrites';
 import { tagActivity } from './tagSort';
 import type { ProjectFolder } from './api';
 import { because } from './readCauses';
+import { errorToast } from './toastError';
 
 const NO_PROJECTS: readonly ProjectFolder[] = [];
 
@@ -111,7 +112,10 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
       await inboxApi.setThreadTag(threadId, tagWrite(tag, machineOf(threadId), machines.self), on);
     } catch (cause) {
       unpatch();
-      return showError(cause);
+      showToast(errorToast(cause, 'The thread did not change.', { plain: true }));
+      // The tag may have changed elsewhere since: the list says what it is now.
+      because('own-act'); await refreshList(false);
+      return;
     }
     if (on) setSidebarSectionOpen('tags', true);
     // A thread the list leaves out (archived) is not read again with it: its write stays drawn.

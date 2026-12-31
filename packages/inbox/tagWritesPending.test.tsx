@@ -119,6 +119,16 @@ test.skipIf(!hasDom)("two quick ticks on a thread: the first write's list read d
   expect(threadTicks('msg_a').sort()).toEqual(['ini_personal', 'ini_work']);
 });
 
+test.skipIf(!hasDom)('a refused tick is taken back, said in plain words, and the list is read again', async () => {
+  globalThis.fetch = (async () => Response.json({ error: 'No initiative ini_work in this Inbox.', code: 'initiative_not_found' }, { status: 404 })) as unknown as typeof fetch;
+  mount([row('msg_a', SELF, ['ini_work'])], []);
+  act(() => hosted!.threadTagsHost!.set('msg_a', WORK, false));
+  await settle();
+  expect(threadTicks('msg_a')).toEqual(['ini_work']);
+  expect(toasts.map((toast) => toast.lead)).toEqual(['The thread did not change.']);
+  expect(reads.length).toBe(1);
+});
+
 test.skipIf(!hasDom)('two quick ticks on a project: the second stays while its write is in flight', async () => {
   globalThis.fetch = (async () => Response.json({ tags: [] })) as unknown as typeof fetch;
   mount([], [project('prj_bill', SELF)]);
