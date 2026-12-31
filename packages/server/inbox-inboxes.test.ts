@@ -16,7 +16,7 @@ const envWas = { PLANNOTATOR_TEST_SANDBOX: process.env.PLANNOTATOR_TEST_SANDBOX,
 let root = "";
 let server: InboxServer;
 
-const turn = (on: boolean) => writeFileSync(join(root, "data", "config.json"), JSON.stringify(on ? { inboxMultipleInboxes: true } : {}));
+const turn = (on: boolean) => writeFileSync(join(root, "data", "config.json"), JSON.stringify({ inboxMultipleInboxes: on }));
 const url = (path: string) => `http://127.0.0.1:${server.port}/api/inbox/${path}`;
 const get = async (path: string) => {
   const response = await fetch(url(path));

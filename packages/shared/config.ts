@@ -816,8 +816,8 @@ export interface PlannotatorConfig {
    */
   inboxBranchReviews?: boolean;
   /**
-   * Several Inboxes in one window (docs/agent-guides/inbox-several.md). Off unless `true`: no window offers one, and the
-   * list read (`GET /api/inbox/threads`) carries `inboxes` only while on. Config only, no Settings row. Read on every request.
+   * Several Inboxes in one window (docs/agent-guides/inbox-several.md). On unless `false`: then no window offers one,
+   * and the list read (`GET /api/inbox/threads`) carries no `inboxes`. Config only, no Settings row. Read on every request.
    */
   inboxMultipleInboxes?: boolean;
   /**

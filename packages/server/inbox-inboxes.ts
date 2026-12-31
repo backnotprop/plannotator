@@ -1,6 +1,6 @@
 /**
  * The list of Inboxes in the window (docs/agent-guides/inbox-several.md): read, make, rename, colour, reorder, delete
- * and bring back. Only while config.json `inboxMultipleInboxes` is true; off, every route is as if it were not there
+ * and bring back. Only while config.json `inboxMultipleInboxes` is not false; off, every route is as if it were not there
  * and the list read says nothing of Inboxes. Each change tells every window to read its list again.
  */
 import { ulid } from "@plannotator/core/inbox-types";
