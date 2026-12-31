@@ -43,9 +43,12 @@ export interface InboxDef {
   created_at: string;
 }
 
+/** The first Inbox's name until the person gives it one: with one Inbox it is never shown. */
+export const INBOX_FIRST_NAME = "Inbox";
+
 const FIRST: InboxRecord = {
   created_at: "1970-01-01T00:00:00.000Z",
-  name: { value: "Inbox", rev: 0, by: "" },
+  name: { value: INBOX_FIRST_NAME, rev: 0, by: "" },
   colour: { value: "violet", rev: 0, by: "" },
 };
 

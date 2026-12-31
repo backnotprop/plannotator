@@ -158,6 +158,7 @@ packages/inbox/replyFileLinks.test.tsx
 packages/inbox/replyFeedback.test.tsx
 packages/inbox/replySameAnswers.test.tsx
 packages/inbox/replyFocusOnOpen.test.tsx
+packages/inbox/oneInboxName.test.tsx
 packages/inbox/permissionFocus.test.tsx
 packages/inbox/replyBoxTyping.test.tsx
 packages/inbox/paneFailureKeepsReply.test.tsx

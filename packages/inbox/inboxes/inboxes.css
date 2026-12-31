@@ -14,6 +14,16 @@
 }
 .pn-inbox .ib-ibx-plus[data-popup-open] { background: var(--muted); color: var(--foreground); }
 
+/* One Inbox's name, a button drawn as the word was. The line cuts what is outside it, so while the button shows its ring it does not, and "Inbox" goes. */
+.pn-inbox .ib-ibx-one { min-width: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pn-inbox .ib-ibx-one:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-ibx-one > b { display: block; }
+.pn-inbox .ib-brand-name:has(> .ib-ibx-one:focus-visible) { flex-wrap: nowrap; overflow: visible; }
+.pn-inbox .ib-brand-name:has(> .ib-ibx-one:focus-visible) .ib-brand-word { display: none; }
+/* A name of the person's own is cut where it does not fit; the wordmark goes whole. */
+.pn-inbox .ib-brand-name[data-own] { flex-wrap: nowrap; }
+.pn-inbox .ib-brand-name[data-own] b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 /* Two or more: the character, the name and the arrow are one button, drawn where the wordmark was. */
 .pn-inbox .ib-ibx-at { flex: 1 1 0; min-width: 0; display: flex; container-type: inline-size; }
 .pn-inbox .ib-ibx-head { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% + 4px); padding: 2px 6px 2px 4px; margin: -2px 0 -2px -4px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

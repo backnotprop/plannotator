@@ -3,7 +3,7 @@
  * (`inboxes`, only while the switch is on); with none, or with one, nothing here changes a request or a row.
  * Which one shows is this window's own: sessionStorage, so a reload keeps it. A new window opens where the last was.
  */
-import { INBOX_FIRST_ID, type InboxBoxId, type InboxDef } from '../../shared/inbox/inbox-set';
+import { INBOX_FIRST_ID, INBOX_FIRST_NAME, type InboxBoxId, type InboxDef } from '../../shared/inbox/inbox-set';
 import { storage } from '@plannotator/ui/utils/storage';
 import { inboxUrl, linkedMachineFacts, localRoute } from '../inboxUrl';
 
@@ -61,6 +61,9 @@ export const openNextIn = (id: InboxBoxId): void => storage.setItem(SHOWN_KEY, i
 
 /** The Inbox shown, once there is more than one to choose from; else null. */
 export const shownInbox = (inboxes: Inboxes | null = now): InboxDef | null => (inboxes && inboxes.list.length > 1 ? inboxes.current : null);
+
+/** The name the person gave an Inbox; null while it has only the one it came with, which one Inbox never shows. */
+export const givenName = (inbox: InboxDef | undefined): string | null => (!inbox || (inbox.id === INBOX_FIRST_ID && inbox.name === INBOX_FIRST_NAME) ? null : inbox.name);
 
 type Placeable = { thread_id?: string; inbox?: string; moved?: string };
 /** A move just made here, until a list says it: `over`, the last moves of the row it stands over. */

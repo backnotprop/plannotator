@@ -8,8 +8,9 @@ import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMe
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
 import { LetterMark, projectLetters } from '../letterMarks';
-import { INBOX_COLOURS, INBOX_FIRST_ID, INBOX_NAME_MAX, type InboxColour, type InboxDef } from '../../shared/inbox/inbox-set';
+import { INBOX_COLOURS, INBOX_FIRST_ID, INBOX_FIRST_NAME, INBOX_NAME_MAX, type InboxColour, type InboxDef } from '../../shared/inbox/inbox-set';
 import { changeInbox, createInbox } from '../data/actions/inboxes';
+import { givenName } from './current';
 import { keepFocus } from './focus';
 import { failedInbox, goInbox, saidDeleted, useInboxCounts, useInboxes } from './useInboxes';
 
@@ -81,18 +82,21 @@ function NewInbox({ onMade }: { onMade: () => void }) {
   );
 }
 
-/** One Inbox while editing. Its colours and Delete show while it has focus. */
-function EditInbox({ inbox, open, onOpen, autoFocus, onDelete }: { inbox: InboxDef; open: boolean; onOpen: () => void; autoFocus: boolean; onDelete?: () => void }) {
-  const [name, setName] = useState(inbox.name);
-  const back = () => setName(inbox.name);
+/** One Inbox while editing. Its colours and Delete show while it has focus. `only`: there is no other, so an empty name is the one it came with. */
+function EditInbox({ inbox, open, onOpen, autoFocus, onDelete, only }: { inbox: InboxDef; open: boolean; onOpen?: () => void; autoFocus: boolean; onDelete?: () => void; only?: { onDone: () => void } }) {
+  const kept = only ? (givenName(inbox) ?? '') : inbox.name;
+  // Null until typed in: leaving the card never writes an old name over one given meanwhile elsewhere.
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? kept;
   const save = () => {
-    const next = name.trim();
-    if (!next || next === inbox.name) return back();
-    changeInbox(inbox.id, { name: next }).catch((cause: unknown) => (back(), failedInbox(cause)));
+    if (typed === null) return;
+    const next = typed.trim() || (only ? INBOX_FIRST_NAME : '');
+    if (!next || next === inbox.name) return setTyped(null);
+    changeInbox(inbox.id, { name: next }).catch((cause: unknown) => (setTyped(null), failedInbox(cause)));
   };
   return (
     <div className="ib-ibx-new" onFocus={onOpen} onBlur={save}>
-      <NameField inbox={{ name, colour: inbox.colour }} onName={setName} onEnter={save} autoFocus={autoFocus} label={`Name of ${inbox.name}`} />
+      <NameField inbox={{ name, colour: inbox.colour }} onName={setTyped} onEnter={() => (save(), only?.onDone())} autoFocus={autoFocus} label={`Name of ${inbox.name}`} />
       {open && (
         <div className="ib-ibx-foot">
           <Colours value={inbox.colour} onPick={(colour) => void changeInbox(inbox.id, { colour }).catch(failedInbox)} />
@@ -128,7 +132,7 @@ export function useWhileOpen<T>(value: T, open: boolean): T {
   return kept.current;
 }
 
-export type CardMode = 'list' | 'new' | 'edit';
+export type CardMode = 'list' | 'new' | 'edit' | 'only';
 
 /** `sheet`: a phone's, `open` or on its way out with what it held. It closes on Delete, whose Undo it would cover. */
 export function InboxCardBody({ mode, setMode, onDone, sheet }: { mode: CardMode; setMode: (mode: CardMode) => void; onDone: () => void; sheet?: { open: boolean } }) {
@@ -138,6 +142,7 @@ export function InboxCardBody({ mode, setMode, onDone, sheet }: { mode: CardMode
   const [editing, setEditing] = useState<string | null>(null);
   if (!inboxes) return null;
   const { list, current } = inboxes;
+  if (mode === 'only') return <EditInbox inbox={current} open autoFocus only={{ onDone }} />;
   // One Inbox: there is nothing to choose between, so the card is the new one's name and colour.
   if (list.length < 2) return <NewInbox onMade={onDone} />;
   if (mode === 'edit') {
@@ -218,10 +223,10 @@ function onCardKeys(event: KeyboardEvent<HTMLDivElement>) {
   items[event.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1]?.focus();
 }
 
-/** A button and the card under it. `under`: the card hangs from that ancestor's left edge, not the button's. */
-export function InboxCardButton({ className, label, under, children }: { className: string; label: string; under?: string; children: ReactNode }) {
+/** A button and the card under it. `under`: the card hangs from that ancestor's left edge, not the button's. `only`: the card is the one Inbox's name. */
+export function InboxCardButton({ className, label, under, only = false, children }: { className: string; label: string; under?: string; only?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<CardMode>('list');
+  const [mode, setMode] = useState<CardMode>(only ? 'only' : 'list');
   const button = useRef<HTMLButtonElement>(null);
   /** Moving by keyboard now: only then does the button show its ring when focus comes back to it. Typing a name is not moving. */
   const moving = useRef(false);
@@ -230,13 +235,13 @@ export function InboxCardButton({ className, label, under, children }: { classNa
   const change = (next: boolean, event?: Event) => {
     setOpen(next);
     if (!next) return;
-    setMode('list');
+    setMode(only ? 'only' : 'list');
     moving.current = event instanceof MouseEvent && event.detail === 0;
   };
   const ringed = () => button.current?.removeAttribute('data-unringed');
   useNewInboxOpener(() => {
     const box = button.current?.getBoundingClientRect();
-    if (!box?.width || box.right <= 0) return false;
+    if (only || !box?.width || box.right <= 0) return false;
     moving.current = false;
     setMode('new');
     setOpen(true);
@@ -249,7 +254,7 @@ export function InboxCardButton({ className, label, under, children }: { classNa
       </Popover.Trigger>
       <Popover.Portal container={root ?? undefined}>
         <Popover.Positioner className="ib-pm-pos" anchor={() => (under ? button.current?.closest(under) : null) ?? button.current} side="bottom" align="start" sideOffset={6} collisionPadding={8}>
-          <Popover.Popup className="ib-pm ib-ibx-card" aria-label="Inboxes" data-ibx-card=""
+          <Popover.Popup className="ib-pm ib-ibx-card" aria-label={only ? 'Rename Inbox' : 'Inboxes'} data-ibx-card=""
             onKeyDown={(event) => {
               if (['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) moving.current = true;
               else if (event.key.length === 1 && event.target instanceof HTMLInputElement) moving.current = false;

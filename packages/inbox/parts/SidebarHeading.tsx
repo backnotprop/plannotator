@@ -2,9 +2,9 @@
 // right end. With the heading hidden in Customize the two icons move to the window strip's row (useStripActs).
 
 import { TaterMark } from '../components/TaterMark';
-import { IN_DESKTOP, useStripActs, type StripActs } from '../shell/WindowStrip';
+import { useStripActs, type StripActs } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from './ListHeadSearchCompose';
-import { InboxHeadSwitch, NewInboxPlus } from '../inboxes/InboxHead';
+import { InboxHeadSwitch, InboxOneName, NewInboxPlus } from '../inboxes/InboxHead';
 import { useShownInbox } from '../inboxes/useInboxes';
 import { usePhone } from '../phone';
 
@@ -17,14 +17,7 @@ export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & 
   return (
     <div className="ib-brand" data-sidebar-item="logo">
       {several ? <InboxHeadSwitch /> : <TaterMark />}
-      {several ? null : IN_DESKTOP ? (
-        <b className="ib-brand-desk">Plannotator Desktop</b>
-      ) : (
-        <div className="ib-brand-name">
-          <b>Plannotator</b>
-          <span className="ib-brand-word">Inbox</span>
-        </div>
-      )}
+      {!several && <InboxOneName phone={phone} />}
       {!phone && <NewInboxPlus />}
       {acts && (
         <div className="ib-head-acts">

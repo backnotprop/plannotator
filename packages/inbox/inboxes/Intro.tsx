@@ -16,7 +16,7 @@ import { introFills } from '../listDefaultIntro';
 import { listLookClasses, useListLook } from '../listLook';
 import { soonMayClaim, useLineReveal } from '../reveal';
 import { prefersReducedMotion } from '../settle';
-import { inboxesNow } from './current';
+import { givenName, inboxesNow } from './current';
 import { InboxMark, requestNewInbox, Waits } from './InboxCard';
 import { IntroTip } from './IntroTip';
 import { introFinances, introSplit, introWaits } from './introPicture';
@@ -155,7 +155,7 @@ function Picture({ phone, sections, names }: PictureProps) {
           <div className="ib-in-side">
             <div className="ib-brand">
               <TaterMark />
-              {swap(!since('made'), 'ib-in-name', <><b>Plannotator</b><span className="ib-in-tail" data-plus={step === 'naming' ? '' : undefined}><span>Inbox</span><i className="ib-in-plus"><Icon name="plus" size={16} /></i></span></>)}
+              {swap(!since('made'), 'ib-in-name', <><b>{givenName(mine) ?? 'Plannotator'}</b><span className="ib-in-tail" data-plus={step === 'naming' ? '' : undefined}><span>{givenName(mine) ? '' : 'Inbox'}</span><i className="ib-in-plus"><Icon name="plus" size={16} /></i></span></>)}
               {swap(since('made') && showing === 'mine', 'ib-in-name', <><b>{mine.name}</b><Icon name="chevD" size={14} /></>)}
               {swap(showing === 'finances', 'ib-in-name', <><b>{more[0]!.name}</b><Icon name="chevD" size={14} /></>)}
             </div>

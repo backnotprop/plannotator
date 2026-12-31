@@ -5,7 +5,9 @@ import { BottomSheet } from '../components/BottomSheet';
 import { TaterMark } from '../components/TaterMark';
 import { Icon } from '../icons';
 import { useSidebar } from '../shell/sidebar';
+import { IN_DESKTOP } from '../shell/WindowStrip';
 import { InboxCardBody, InboxCardButton, requestNewInbox, useNewInboxOpener, useWhileOpen, type CardMode } from './InboxCard';
+import { givenName } from './current';
 import { useInboxes } from './useInboxes';
 
 const Arrow = () => <Icon name="chevD" size={14} className="ib-ibx-arrow" />;
@@ -20,6 +22,22 @@ export function NewInboxPlus() {
         <Icon name="plus" size={16} />
       </InboxCardButton>
     </span>
+  );
+}
+
+/** One Inbox: the wordmark, until the person names it. The name is the button that opens its card; plain on a phone, and with the switch off. */
+export function InboxOneName({ phone }: { phone: boolean }) {
+  const inbox = useInboxes()?.current;
+  const own = givenName(inbox);
+  const word = own ?? (IN_DESKTOP ? 'Plannotator Desktop' : 'Plannotator');
+  const text = <b className={IN_DESKTOP ? 'ib-brand-desk' : undefined} dir={own ? 'auto' : undefined}>{word}</b>;
+  const name = inbox && !phone ? <InboxCardButton className="ib-ibx-one" label={`${word}, rename Inbox`} under=".ib-brand" only>{text}</InboxCardButton> : text;
+  if (IN_DESKTOP) return name;
+  return (
+    <div className="ib-brand-name" data-own={own ? '' : undefined}>
+      {name}
+      {!own && <span className="ib-brand-word">Inbox</span>}
+    </div>
   );
 }
 
