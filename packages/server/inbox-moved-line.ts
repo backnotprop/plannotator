@@ -1,6 +1,7 @@
 /**
  * The one line an agent is told when the person moved its thread to another Inbox: on its next send there or its next
- * read_thread of it, once per move (placement.ts `movedTo`). On a linked computer its own computer says it.
+ * read_thread of it, once per move (placement.ts `movedTo`). On a linked computer its own computer says it. The Inbox is
+ * not named: an agent does not need it, and may repeat it in what it writes next.
  */
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -12,9 +13,8 @@ export interface MovedThreadTold {
 
 export function movedThread(store: InboxStore, threadId: string, session: string | null | undefined): MovedThreadTold {
   const who = session?.trim();
-  const name = who ? store.inboxes.movedTo(threadId, who) : null;
-  if (!name) return { text: "", fields: {} };
-  return { text: `\nThe person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`, fields: { person_moved_thread_to_inbox: name } };
+  if (!who || !store.inboxes.movedTo(threadId, who)) return { text: "", fields: {} };
+  return { text: "\nThe person moved this thread to another of their Inboxes. Nothing changes for you: keep replying here.", fields: { person_moved_thread_to_inbox: "another of their Inboxes" } };
 }
 
 /** The same for a send's answer, whose data it is added to. */

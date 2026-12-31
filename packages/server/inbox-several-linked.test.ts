@@ -296,7 +296,7 @@ test("every page of one Inbox shows only the linked computer's things that are i
 });
 
 test("an agent is told once that its thread moved, by its own computer, on its next send or read there; never of a move taken back", async () => {
-  const line = (name: string) => `The person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`;
+  const line = "The person moved this thread to another of their Inboxes. Nothing changes for you: keep replying here.";
   const tool = async (one: World, session: string, name: string, args: Json) => {
     const response = await fetch(`${at(one)}/mcp`, {
       method: "POST",
@@ -310,7 +310,8 @@ test("an agent is told once that its thread moved, by its own computer, on its n
   const told = (result: Json) => {
     const text = result.content.map((part: Json) => part.text).join("\n") as string;
     expect(text).toContain("msg_");
-    const said = [...text.matchAll(/The person moved this thread to their "(.*?)" Inbox[^\n]*/g)];
+    expect(JSON.stringify(result)).not.toMatch(/\b(Home|Work)\b/);
+    const said = [...text.matchAll(/The person moved this thread to (another of their Inboxes)[^\n]*/g)];
     expect([said.length < 2, said[0]?.[1], JSON.stringify(result.structuredContent)]).toEqual([true, result.structuredContent.person_moved_thread_to_inbox, expect.not.stringContaining("The person moved")]);
     return said[0]?.[0] ?? null;
   };
@@ -336,11 +337,11 @@ test("an agent is told once that its thread moved, by its own computer, on its n
   await move(WORK, "move-tell-1");
   await move(HOME, "move-tell-2");
   await waitFor("A told of the last", async () => (await owedOnA()).includes("move-tell-2"), 15_000);
-  expect([await send(b, "ses_t1"), await read(b, "ses_t1"), await send(b, "ses_t1")]).toEqual([line("Home"), null, null]);
-  expect([await read(a, "ses_far"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([line("Home"), null, null]);
+  expect([await send(b, "ses_t1"), await read(b, "ses_t1"), await send(b, "ses_t1")]).toEqual([line, null, null]);
+  expect([await read(a, "ses_far"), await read(a, "ses_far"), await send(a, "ses_far")]).toEqual([line, null, null]);
   await move(WORK, "move-tell-3");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-3"), 15_000);
-  expect([await read(b, "ses_t1", { format: "full" }), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line("Work"), line("Work"), null, null]);
+  expect([await read(b, "ses_t1", { format: "full" }), await send(a, "ses_far"), await read(b, "ses_t1"), await read(a, "ses_far")]).toEqual([line, line, null, null]);
   await move(HOME, "move-tell-4");
   await waitFor("A told", async () => (await owedOnA()).includes("move-tell-4"), 15_000);
   await undo("move-tell-4", "undo-tell-4");
