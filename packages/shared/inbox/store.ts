@@ -15003,6 +15003,12 @@ export class InboxStore {
     return found;
   }
 
+  /** A tag of another Inbox, as a window that has not heard of the thread's move names it: the one of its name in this Inbox. */
+  private tagBefore(id: unknown, inbox: InboxBoxId): InboxInitiative | undefined {
+    const named = isInboxInitiativeId(id) ? this.initiativesById.get(id) : undefined;
+    return named && (named.inbox ?? INBOX_FIRST_ID) !== inbox ? this.tagOfName(named.name, inbox) : undefined;
+  }
+
   /** A live tag of that Inbox. */
   private tagIn(id: unknown, inbox: InboxBoxId): InboxInitiative {
     const tag = this.liveInitiative(id);
@@ -15404,7 +15410,8 @@ export class InboxStore {
    */
   setThreadTag(threadId: string, tagId: unknown, on: boolean): string[] {
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-    const tag = this.tagIn(tagId, this.inboxes.inboxOf(threadId));
+    const inbox = this.inboxes.inboxOf(threadId);
+    const tag = this.tagBefore(tagId, inbox) ?? this.tagIn(tagId, inbox);
     if (this.threadTags(threadId).includes(tag.id) === on) return this.threadTags(threadId);
     this.commitThreadTagMarks([{ thread_id: threadId, tag: tag.id, on, seq: this.seq, at: this.stamp() }]);
     return this.threadTags(threadId);
