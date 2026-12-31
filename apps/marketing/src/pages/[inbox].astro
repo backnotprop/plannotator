@@ -36,7 +36,7 @@ const structuredData = JSON.stringify({
   name: 'Plannotator Inbox',
   description,
   url: 'https://plannotator.ai/inbox/',
-  image: 'https://plannotator.ai/assets/inbox/inbox-og.jpg',
+  image: 'https://plannotator.ai/assets/inbox/inbox-og-v2.jpg',
   applicationCategory: 'DeveloperApplication',
   operatingSystem: 'macOS, Linux, Windows',
   sameAs: github,
@@ -78,7 +78,7 @@ const steps = [
 <Base
   title={title}
   description={description}
-  ogImage="https://plannotator.ai/assets/inbox/inbox-og.jpg"
+  ogImage="https://plannotator.ai/assets/inbox/inbox-og-v2.jpg"
 >
   <script slot="head" type="application/ld+json" is:inline set:html={structuredData} />
   <div class="min-h-screen bg-background text-foreground">
@@ -87,7 +87,7 @@ const steps = [
     <main class="max-w-6xl mx-auto px-6 md:px-8">
       <!-- ── 1. Hero ── -->
       <header class="ib-hero">
-        <!-- Laid out like the share image (apps/marketing/inbox-og.html): the
+        <!-- Laid out like the share image (apps/marketing/share-images/template.html): the
              wordmark at the top right, its cap top on the headline's first line
              and its right edge on the frames below. -->
         <div class="ib-hero-head">
@@ -724,7 +724,7 @@ const steps = [
     gap: 1.25rem;
   }
 
-  /* The share image's type (inbox-og.html): the headline in Instrument Sans
+  /* The share image's type (share-images/template.html): the headline in Instrument Sans
      700 at line-height 1.02, the wordmark in Instrument Sans 600 at 24/76 of
      the headline's size, "Plannotator" in the text colour and "Inbox" in the
      muted grey. No mono. */
