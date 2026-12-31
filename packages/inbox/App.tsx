@@ -184,7 +184,7 @@ import { adoptVoiceSettings } from './voice';
 import { useVoiceIntro, VOICE_INTRO_MIN_WORDS, VOICE_INTRO_MOMENT_MS } from './voiceIntro';
 import { SnoozeIntro } from './components/SnoozeIntro';
 import { oneTimeDialogShownThisLoad, snoozeIntroBlockedBy, useSnoozeIntro } from './snoozeIntro';
-import { useLineLatch, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStarReveal } from './reveal';
+import { busy, useLineLatch, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStarReveal } from './reveal';
 import { useIdleClock } from './idleClock';
 import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
@@ -3697,7 +3697,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, themeChooser.stage, listDefault.stage, inboxesIntro.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const otherRevealActive = busy(snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, themeChooser.stage, listDefault.stage, inboxesIntro.stage);
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3739,25 +3739,8 @@ function Inbox() {
     askLinesFree &&
     // The list options and voice wait for their own moments (back on the list; a long reply sent), only while that moment is here.
     (!listIntroWant || listIntroDecided || !listOptionsClear) &&
-    listIntro !== 'open' &&
-    listIntro !== 'claimed' &&
     (!voiceIntro.wanted || voiceIntro.decided || !voiceMoment) &&
-    voiceIntro.stage !== 'open' &&
-    voiceIntro.stage !== 'claimed' &&
-    snoozeIntro.stage !== 'open' && snoozeIntro.stage !== 'claimed' &&
-    boardReveal.stage !== 'open' && boardReveal.stage !== 'claimed' &&
-    broReveal.stage !== 'open' && broReveal.stage !== 'claimed' &&
-    agentRulesReveal.stage !== 'open' && agentRulesReveal.stage !== 'claimed' &&
-    routinesReveal.stage !== 'open' && routinesReveal.stage !== 'claimed' &&
-    gridNoticeReveal.stage !== 'open' && gridNoticeReveal.stage !== 'claimed' &&
-    personalAgentsReveal.stage !== 'open' && personalAgentsReveal.stage !== 'claimed' &&
-    grillMeTipReveal.stage !== 'open' &&
-    grillMeTipReveal.stage !== 'claimed' &&
-    starReveal.stage !== 'open' &&
-    starReveal.stage !== 'claimed' &&
-    themeChooser.stage !== 'open' &&
-    themeChooser.stage !== 'claimed' && listDefault.stage !== 'open' && listDefault.stage !== 'claimed' &&
-    inboxesIntro.stage !== 'open' && inboxesIntro.stage !== 'claimed';
+    !busy(listIntro, voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, starReveal.stage, themeChooser.stage, listDefault.stage, inboxesIntro.stage);
   // Settings → Rows' "Your list" (approval "inbox-rows-settings-page"): the person's newest rows, whatever their group.
   const rowsPageOpen = route.page === 'settings' && route.section === 'rows';
   const rowsPagePreview = useMemo(() => {
@@ -4199,7 +4182,7 @@ function Inbox() {
   );
   const listLine = usePlacedListLine(listAsk && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? listAsk !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), { ...listPlace, away: false });
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, themeChooser.stage, listDefault.stage, inboxesIntro.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'claimed' || stage === 'open');
+  const stagesBusy = busy(voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, themeChooser.stage, listDefault.stage, inboxesIntro.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage);
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
   // The agent-note dialog's moment (approval "inbox-one-time-dialogs": day 0 is setup, one after another): once the
   // tour's screens are gone (the entry screen, its intro, the tour itself), and only when the Inbox's line says this
