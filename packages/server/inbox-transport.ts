@@ -5,16 +5,16 @@
  * does goes through these two; nothing outside a transport's own file knows
  * how the bytes travel.
  *
- * One transport today: `tailnet`, HTTPS over the person's tailnet to the
- * door Tailscale publishes on 8443 (inbox-transport-tailnet.ts). A later one
- * (the relay, or a server reached only over SSH) is one more file and one
- * more `kind` here; the link, the outbox and the routes do not change.
+ * `tailnet` reaches the Tailscale door over HTTPS or a local Inbox over
+ * loopback. `lan` reaches an explicitly configured LAN machine door over
+ * HTTP. The link, the outbox and the routes work the same on both.
  */
 
-import { tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { httpDoorTransport, tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { machineLanOrigin } from "./inbox-machine-lan";
 
 /** How a link reaches its machine, as `machines.json` keeps it. */
-export type InboxTransportSpec = { kind: "tailnet"; url: string };
+export type InboxTransportSpec = { kind: "tailnet"; url: string } | { kind: "lan"; url: string };
 
 export interface InboxDoorRequest {
   method: "GET" | "POST";
@@ -34,8 +34,10 @@ export interface InboxPeerTransport {
   describe(): string;
 }
 
-export function openTransport(spec: InboxTransportSpec): InboxPeerTransport {
+export function openTransport(spec: InboxTransportSpec, canReachLan: (origin: string) => boolean = () => false): InboxPeerTransport {
   switch (spec.kind) {
+    case "lan":
+      return httpDoorTransport(spec, true, canReachLan);
     case "tailnet":
       return tailnetTransport(spec);
   }
@@ -48,7 +50,12 @@ export function openTransport(spec: InboxTransportSpec): InboxPeerTransport {
 export function parseTransportSpec(value: unknown, source: AddressSource): InboxTransportSpec | null {
   if (!value || typeof value !== "object") return null;
   const spec = value as Record<string, unknown>;
-  if (spec.kind === "tailnet" && typeof spec.url === "string") {
+  if (typeof spec.url !== "string") return null;
+  if (spec.kind === "lan" && source === "kept") {
+    const url = machineLanOrigin(spec.url);
+    return url ? { kind: "lan", url } : null;
+  }
+  if (spec.kind === "tailnet") {
     const url = checkTailnetAddress(spec.url, source);
     return url ? { kind: "tailnet", url } : null;
   }

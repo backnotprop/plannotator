@@ -16,13 +16,13 @@ afterEach(() => {
 });
 
 /** A running Inbox that answers the offer with no tailnet address, and the error it saw (if any). */
-function offerWithoutAddress(tailnetError: string | null): () => Promise<InboxRegistryEntry> {
+function offerWithoutAddress(tailnetError: string | null, lan?: string): () => Promise<InboxRegistryEntry> {
   inbox = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: () =>
       Response.json(
-        { link: "plannotator://link?v=1&id=ibx_x&name=Mac&secret=s&code=123456", code: "123456", expires_at: "", machine: {}, tailnet: null, tailnet_error: tailnetError },
+        { link: "plannotator://link?v=1&id=ibx_x&name=Mac&secret=s&code=123456", code: "123456", expires_at: "", machine: {}, tailnet: null, tailnet_error: tailnetError, lan },
         { status: 201 },
       ),
   });
@@ -47,6 +47,13 @@ async function run(args: string[], ensure: () => Promise<InboxRegistryEntry>): P
     process.stdout.write = writeOut;
   }
 }
+
+test("a LAN offer tells the other Inbox to use the LAN address rather than publishing on Tailscale", async () => {
+  const { code, err } = await run(["link", "--offer"], offerWithoutAddress(null, "http://192.168.1.2:4310"));
+  expect(code).toBe(0);
+  expect(err).toContain("--address http://192.168.1.2:4310");
+  expect(err).not.toContain("--tailscale");
+});
 
 describe("inbox link --offer with no tailnet address", () => {
   test("after --tailscale could not publish the door, it names that failure, and never says to run it with --tailscale again", async () => {

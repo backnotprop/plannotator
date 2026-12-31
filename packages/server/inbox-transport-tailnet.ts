@@ -85,17 +85,24 @@ export function decodedAnswer(response: Response): Response {
 }
 
 export function tailnetTransport(spec: Extract<InboxTransportSpec, { kind: "tailnet" }>): InboxPeerTransport {
+  return httpDoorTransport(spec, isSameComputerAddress(spec.url));
+}
+
+export function httpDoorTransport(spec: InboxTransportSpec, directOnly: boolean, available?: (origin: string) => boolean): InboxPeerTransport {
   const origin = spec.url;
-  const url = (route: string, search: string) => `${origin}${DOOR}${route}${search}`;
-  // An Inbox on this computer is reached directly, never through a proxy the shell exports (loopback-proxy.ts).
-  const direct = isSameComputerAddress(origin) ? directFetchInit : <T extends object>(init: T) => init;
+  const url = (route: string, search: string) => {
+    if (available && !available(origin)) throw new Error("That address is not on this Inbox's enabled LAN.");
+    return `${origin}${DOOR}${route}${search}`;
+  };
+  // Local and LAN requests never send credentials through a proxy the shell exports.
+  const direct = directOnly ? directFetchInit : <T extends object>(init: T) => init;
   return {
     spec,
     request: async (route: string, search: string, init: InboxDoorRequest) =>
       decodedAnswer(
         await fetch(url(route, search), direct({ method: init.method, headers: { "Accept-Encoding": DOOR_ACCEPT_ENCODING, ...init.headers }, body: init.body ?? undefined, signal: init.signal, redirect: "error" as const })),
       ),
-    events: (headers: Record<string, string>, search: string, signal: AbortSignal) =>
+    events: async (headers: Record<string, string>, search: string, signal: AbortSignal) =>
       fetch(url("events", search), direct({ method: "GET", headers: { Accept: "text/event-stream", ...headers }, signal, redirect: "error" as const })),
     describe: () => new URL(origin).host,
   };
