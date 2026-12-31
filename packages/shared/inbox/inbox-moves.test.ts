@@ -133,3 +133,39 @@ test("with one Inbox nothing is kept to tell an agent", () => {
   w.thread("ses_a");
   expect(existsSync(join(w.store.dir, "moved-tell.json"))).toBe(false);
 });
+
+test("a thread put back with its mark is moved, undone and told of as if it had never left; with the Inbox alone it is not", () => {
+  const w = open();
+  const { places } = w.inboxes;
+  const [id, bare] = [w.thread("ses_a"), w.thread("ses_b")];
+  const first = w.move([id, bare], HOME);
+  const last = w.move([id, bare], WORK);
+  const [mark, inbox] = [places.markOf(id)!, places.markOf(bare)!.inbox];
+  expect(mark).toEqual({ inbox: WORK, move: last.id, from: HOME, at: expect.any(String), before: expect.any(String) });
+  places.forget([id, bare]);
+  expect(places.markOf(id)).toBeNull();
+  places.putBack(id, mark);
+  places.putBack(bare, { inbox });
+
+  const again = InboxStore.open(w.dataDir).inboxes;
+  expect(again.places.markOf(id)).toEqual(mark);
+  expect([again.movedTo(id, "ses_a"), again.movedTo(bare, "ses_b")]).toEqual(["Work", null]);
+  again.undoMove(last.id, "undo-last");
+  expect([again.inboxOf(id), again.inboxOf(bare)]).toEqual([HOME, WORK]);
+  expect(again.places.movedAt(id)).toBe(mark.before!);
+  expect(first.moved).toHaveLength(2);
+});
+
+test("a thread is not put back in an Inbox no file names, and one put back in a deleted Inbox is there again once that is back", () => {
+  const w = open();
+  const { places } = w.inboxes;
+  const id = w.thread("ses_a", { inbox: WORK });
+  const mark = places.markOf(id)!;
+  places.forget([id]);
+  expect(() => places.putBack(id, { inbox: `box_${"0".repeat(25)}9` })).toThrow("No such Inbox.");
+  places.change(WORK, { deleted: true });
+  places.putBack(id, mark);
+  expect([places.inboxOf(id), places.markOf(id)]).toEqual([FIRST, mark]);
+  places.change(WORK, { deleted: false });
+  expect(places.inboxOf(id)).toBe(WORK);
+});
