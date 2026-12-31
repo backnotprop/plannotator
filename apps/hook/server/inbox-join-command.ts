@@ -22,7 +22,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Whether the person keeps several Inboxes on this computer, read from its files: asking starts no Inbox. */
 export function severalInboxesHere(config: PlannotatorConfig = loadConfig({ quiet: true })): boolean {
-  return config.inboxMultipleInboxes === true && inboxNamesIn(inboxDir(getPlannotatorDataDir())).length > 1;
+  return config.inboxMultipleInboxes !== false && inboxNamesIn(inboxDir(getPlannotatorDataDir())).length > 1;
 }
 
 const USAGE = [

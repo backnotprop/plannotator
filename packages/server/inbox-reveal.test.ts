@@ -120,6 +120,8 @@ interface Options {
   viewChoice?: "open";
   /** "open": the list's new default (`list_default`) never shown. Default: shown 3 days ago. */
   listDefault?: "open";
+  /** "open": the introduction to several Inboxes (`inboxes`) never shown. Default: shown 3 days ago. */
+  severalInboxes?: "open";
   /** "open": Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`) never shown. Default: shown 3 days ago. */
   simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
@@ -180,7 +182,7 @@ async function world(options: Options = {}) {
   };
   // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
   const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
-  if (options.listDefault !== "open" || options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  if (options.listDefault !== "open" || options.severalInboxes !== "open" || options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.severalInboxes !== "open" ? { inboxes: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -443,7 +445,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", listDefault: "open", viewChoice: "open", simpleIntro: "open" });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", severalInboxes: "open", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -464,6 +466,7 @@ describe("the Board reveal at day 4", () => {
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
       listDefault: "open",
+      severalInboxes: "open",
       viewChoice: "open",
       simpleIntro: "open",
     });
@@ -507,7 +510,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", listDefault: "open", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", severalInboxes: "open", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -572,13 +575,13 @@ describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s
 });
 
 test("the introduction to several Inboxes is due only with the switch on, one Inbox and three threads", async () => {
-  const on = await world({ threads: 3, days: 0, config: { inboxMultipleInboxes: true } });
+  const on = await world({ severalInboxes: "open", threads: 3, days: 0 });
   expect(await on.next()).toBe("inboxes");
   await on.post("/api/inbox/inboxes", { name: "Work", colour: "blue" });
   expect(await on.next()).not.toBe("inboxes");
-  const off = await world({ threads: 3, days: 0 });
+  const off = await world({ severalInboxes: "open", threads: 3, days: 0, config: { inboxMultipleInboxes: false } });
   expect(await off.next()).not.toBe("inboxes");
-  const fresh = await world({ threads: 2, days: 0, config: { inboxMultipleInboxes: true } });
+  const fresh = await world({ severalInboxes: "open", threads: 2, days: 0 });
   expect(await fresh.next()).not.toBe("inboxes");
 });
 

@@ -1,6 +1,6 @@
 # Several Inboxes
 
-Built in pieces and not offered yet (config.json `inboxMultipleInboxes`, off unless `true`). With one Inbox nothing here is written, and every read answers as before. With the switch off no answer names an Inbox (`store.inboxes.said()`), and where things are is kept all the same.
+On for everyone; config.json `inboxMultipleInboxes: false` turns it off. With one Inbox nothing here is written, and every read answers as before. With the switch off no answer names an Inbox (`store.inboxes.said()`), and where things are is kept all the same.
 
 A computer has one store. Which Inbox a thread or an agent is in is kept beside it, in the Inbox's data folder, never in the event log:
 

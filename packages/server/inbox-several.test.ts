@@ -28,7 +28,7 @@ let server: InboxServer;
 let project = "";
 const threads: Record<string, string[]> = { alphaword: [], omegaword: [] };
 
-const turn = (on: boolean, more: Json = {}) => writeFileSync(join(root, "data", "config.json"), JSON.stringify(on ? { inboxMultipleInboxes: true, ...more } : {}));
+const turn = (on: boolean, more: Json = {}) => writeFileSync(join(root, "data", "config.json"), JSON.stringify({ inboxMultipleInboxes: on, ...more }));
 const url = (path: string) => `http://127.0.0.1:${server.port}/api/inbox/${path}`;
 const get = async (path: string) => (await (await fetch(url(path))).json()) as Json;
 const post = async (path: string, body: Json) => {

@@ -3291,7 +3291,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const inboxes = createInboxInboxes({
     store,
-    on: () => loadConfig().inboxMultipleInboxes === true,
+    on: () => loadConfig().inboxMultipleInboxes !== false,
     serverSession,
     json,
     readBody: (req) => readBody(req),
@@ -14374,7 +14374,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
     store.inboxes.self = machines.selfId;
     store.inboxes.start();
-    store.inboxes.on = onceATurn(() => loadConfig().inboxMultipleInboxes === true);
+    store.inboxes.on = onceATurn(() => loadConfig().inboxMultipleInboxes !== false);
     store.inboxes.links = placementLinks({
       store,
       coordinators: () => coordinators.list(),
