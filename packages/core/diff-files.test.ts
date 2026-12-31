@@ -86,10 +86,36 @@ describe("countPatchChanges", () => {
       "",
     ].join("\n");
     expect(countPatchChanges(combined)).toEqual({ additions: 4, deletions: 0 });
+    expect(parseDiffToFiles(combined)).toMatchObject([
+      { path: "f.md", patch: combined, additions: 4, deletions: 0 },
+    ]);
   });
 });
 
 describe("parseDiffToFiles", () => {
+  it("keeps a combined diff separate from its neighbor and stops reading paths at @@@", () => {
+    const ordinary = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    const merge = [
+      "diff --combined a file.txt",
+      "--- a/a file.txt",
+      "+++ b/a file.txt",
+      "@@@ -1 -1 +1 @@@",
+      "- left",
+      " -right",
+      "+++ b/content",
+      "",
+    ].join("\n");
+    expect(parseDiffToFiles(ordinary + merge)).toMatchObject([
+      { path: "x", patch: ordinary, additions: 1, deletions: 1 },
+      { path: "a file.txt", patch: merge, additions: 1, deletions: 1 },
+    ]);
+  });
+
+  it("uses the single unprefixed path of a colorized binary conflict", () => {
+    const patch = '\x1b[1mdiff --cc "a/one\\ttwo"\x1b[m\r\nBinary files differ\r\n';
+    expect(parseDiffToFiles(patch)).toMatchObject([{ path: "a/one\ttwo", status: "modified" }]);
+  });
+
   it("counts lines beginning with patch-marker text inside a hunk", () => {
     const [file] = parseDiffToFiles([
       "diff --git a/notes.txt b/notes.txt",
