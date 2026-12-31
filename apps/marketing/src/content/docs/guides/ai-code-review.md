@@ -1,6 +1,7 @@
 ---
 title: "AI Code Review Agents"
 description: "Automated code review using Codex and Claude Code agents with live findings, severity classification, and full prompt transparency."
+ogImage: "https://plannotator.ai/assets/code-review-og-v2.jpg"
 sidebar:
   order: 26
 section: "Guides"

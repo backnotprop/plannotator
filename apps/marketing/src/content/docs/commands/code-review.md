@@ -1,6 +1,7 @@
 ---
 title: "Code Review"
 description: "The /plannotator-review slash command for reviewing local changes, comparing branches, or reviewing GitHub pull requests."
+ogImage: "https://plannotator.ai/assets/code-review-og-v2.jpg"
 sidebar:
   order: 11
 section: "Commands"

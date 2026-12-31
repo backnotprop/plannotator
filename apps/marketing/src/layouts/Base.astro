@@ -13,7 +13,7 @@ interface Props {
 const {
   title,
   description = 'Free, open-source review tooling for Claude Code, OpenCode, Codex, Pi, and Droid. The Plannotator Inbox is a decision inbox for your coding agents. Review agent plans before they execute, annotate agent-written code, and send structured feedback back locally.',
-  ogImage = 'https://plannotator.ai/assets/plannotator-generic-og-v1.jpg',
+  ogImage = 'https://plannotator.ai/assets/plannotator-og.jpg',
   canonicalUrl,
   noindex = false,
   viewport = 'width=device-width, initial-scale=1.0',
@@ -23,14 +23,18 @@ const canonical = canonicalUrl || Astro.url.href;
 
 // What each share image shows, for og:image:alt and twitter:image:alt.
 const ogImageAlts: Record<string, string> = {
-  'https://plannotator.ai/assets/plannotator-generic-og-v1.jpg':
-    'Plannotator: review plans, documents, and code with people and agents. A markdown plan next to a diff.',
-  'https://plannotator.ai/assets/inbox/inbox-og.jpg':
+  'https://plannotator.ai/assets/plannotator-og.jpg':
+    'Plan and code review for your agents: a plan open in Plannotator with two comments on it',
+  'https://plannotator.ai/assets/inbox/inbox-og-v2.jpg':
     'Plannotator Inbox: an inbox to stay on top of your agents, with the Inbox list below',
-  'https://plannotator.ai/assets/inbox/inbox-review-og.jpg':
-    'Plannotator Inbox: an inbox to stay on top of code review, with a guided review and the Reviews list',
-  'https://plannotator.ai/assets/code-review-og.jpg':
-    'A guided code review in Plannotator: a section summary next to its diff',
+  'https://plannotator.ai/assets/inbox/inbox-review-og-v2.jpg':
+    'Plannotator Inbox: an inbox to stay on top of code review, with a guided review open',
+  'https://plannotator.ai/assets/code-review-og-v2.jpg':
+    'Code review for the modern era: a diff open in Plannotator with a comment on a line',
+  'https://plannotator.ai/assets/sem-jiff-og.jpg':
+    'Semantic and structural diffs: a diff with its moved, renamed and extracted code labeled',
+  'https://plannotator.ai/assets/spaces-og.jpg':
+    'Plannotator Spaces: a space for your team and your agents to decide together',
 };
 const ogImageAlt = ogImageAlts[ogImage];
 
