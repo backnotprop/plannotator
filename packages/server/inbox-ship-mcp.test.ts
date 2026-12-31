@@ -3,7 +3,8 @@
  * own handler. What regresses here:
  *  - a note or the stop line going to the thread's latest agent instead of the one shipping (a reviewer told to push);
  *  - a Ship note read as the person's reply (the thread's "You", the list's Sent);
- *  - a session that is not shipping writing the ship log, marking it stuck, or hiding a real push behind `told`.
+ *  - a session that is not shipping writing the ship log, marking it stuck, or hiding a real push behind `told`;
+ *  - a late report on a pull request shipping another thread its session was sent `/ship` in.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
@@ -12,10 +13,12 @@ import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { shipStopLine, type InboxShipRead } from "@plannotator/core/inbox-pull-handoff";
+import { shipItOn } from "@plannotator/core/inbox-ship-it";
 import { isInboxNote, type InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { registerInboxThreadPullsTool, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
+import { createInboxShipIt } from "./inbox-ship-it";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch } from "./inbox-ship-watch";
 import { inboxAgentTool } from "@plannotator/shared/inbox/connection";
@@ -56,7 +59,8 @@ function world(bound = true) {
   });
   closers.push(() => watch.close());
   const ship = watch.start({ key: KEY, platform: "github", url: "https://github.com/harbor/fern-api/pull/614", title: "Receipts", number: 614, repo: "harbor/fern-api", host: "github.com", thread_id: thread, project_id: project.id, agent: { host: "claude-code", session: "ses_ship", name: "Claude Code" }, bound });
-  const context: InboxPullsMcpContext = { store, shipStep: (threadId, step, session) => watch.step(threadId, step, session) };
+  const shipIt = createInboxShipIt({ store, agents: deps, live: (s) => live.has(s), hasPullShip: (id) => ships.ofThread(id) !== null });
+  const context: InboxPullsMcpContext = { store, shipStep: (threadId, step, session) => watch.step(threadId, step, session), shipItReport: shipIt.report };
   let handler: ((input: Record<string, unknown>) => Promise<Result>) | null = null;
   let inputSchema: z.ZodType | null = null;
   const fake = {
@@ -68,7 +72,7 @@ function world(bound = true) {
   registerInboxThreadPullsTool(fake, context);
   const call = (input: Record<string, unknown>) => handler!(input);
   const notes = () => store.threadMessageIds(thread).map((id) => store.message(id)!).filter((m) => !!m.ship_note);
-  return { store, thread, ships, watch, ship, call, schema: () => inputSchema!, notes, deps, live, set: (next: InboxShipRead) => (read = next) };
+  return { store, thread, ships, watch, ship, shipIt, call, schema: () => inputSchema!, notes, deps, live, set: (next: InboxShipRead) => (read = next) };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -132,6 +136,24 @@ describe("thread_pulls ship", () => {
     const elsewhere = w.store.sendMessage({ project_id: project, author: SHIPPER, body: "Another thing.", subject: "Docs", wakes: true }).message.id;
     const result = await w.call({ thread_id: elsewhere, ship: { kind: "step", text: "Pushed" }, agent_session: "ses_ship", agent_host: "claude-code", agent_name: "Claude Code" });
     expect(textOf(result)).toContain("Nothing is shipping in this thread; nothing was logged.");
+  });
+
+  test.each(["merged", "was shipped again from another thread"])("a late report on a pull request that %s leaves the /ship thread of its session alone", async (end) => {
+    const w = world();
+    await settle();
+    const project_id = w.store.message(w.thread)!.project_id;
+    const other = w.store.sendMessage({ project_id, author: SHIPPER, body: "The docs are ready.", subject: "Docs", wakes: true }).message.id;
+    w.shipIt.press(other, "press-1");
+    if (end === "merged") {
+      w.set(green({ state: "merged", merged_at: "2026-12-13T09:00:00Z" }));
+      await w.watch.tick();
+    } else {
+      const review = w.store.sendMessage({ project_id, author: REVIEWER, body: "Reviewed #614.", subject: "Review", wakes: true }).message.id;
+      w.watch.start({ key: KEY, platform: "github", url: w.ship.url, title: "Receipts", number: 614, repo: "harbor/fern-api", host: "github.com", thread_id: review, project_id, agent: { host: "codex", session: "ses_review", name: "Codex" }, bound: true });
+    }
+    const late = await w.call({ thread_id: w.thread, ship: { kind: "merged", text: "Merged #614" }, agent_session: "ses_ship", agent_host: "claude-code", agent_name: "Claude Code" });
+    expect(textOf(late)).toContain("Nothing is shipping in this thread; nothing was logged.");
+    expect(shipItOn(w.store.message(other)!.ship_it)).toBe(true);
   });
 
   test("shipped again to a new session: the first shipper's late call is told to stop and never takes the new ship", async () => {

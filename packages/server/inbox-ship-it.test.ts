@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
-import { SHIP_IT_REMIND_MS } from "@plannotator/core/inbox-ship-it";
+import { SHIP_IT_REMIND_MS, shipItOn } from "@plannotator/core/inbox-ship-it";
 import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCompose } from "./inbox-compose";
@@ -183,6 +183,43 @@ describe("Ship it on a thread", () => {
     expect(w.reminders()).toHaveLength(0);
     // Shipped, the archived thread is no one's: the next message starts a new thread.
     expect(w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Anything else?" }).message.thread_id).not.toBe(w.thread);
+  });
+
+  test.each(["shipped", "stopped"])("a late report on a %s thread leaves the other thread its session ships alone", async (end) => {
+    const w = world();
+    const other = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "The cache fix is ready.", subject: "Cache fix" }).message.thread_id;
+    w.control.press(w.thread, "press-1");
+    w.control.press(other, "press-2");
+    if (end === "shipped") await w.ship("merged", "Merged harbor#12");
+    else w.control.stop(w.thread);
+    expect(await w.ship("merged", "Merged harbor#12")).toContain("Nothing is shipping in this thread");
+    expect(shipItOn(w.store.message(other)!.ship_it)).toBe(true);
+  });
+
+  test("a resumed session reports for the thread it ships, not one it only wrote in", async () => {
+    const w = world();
+    const docs = { ...AGENT, session: "ses_docs" };
+    const resumed = { ...AGENT, session: "ses_resumed" };
+    const guide = w.store.sendMessage({ project_id: w.project.id, author: docs, body: "The guide is ready.", subject: "Guide" }).message.thread_id;
+    w.control.press(guide, "press-1");
+    w.control.press(w.thread, "press-2");
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => true, standsInFor: (session) => (session === "ses_resumed" ? ["ses_docs"] : []) });
+    for (const thread of [guide, w.thread]) w.store.sendMessage({ project_id: w.project.id, author: resumed, body: "The docs match.", reply_to: thread });
+    const other = w.store.sendMessage({ project_id: w.project.id, author: resumed, body: "Docs build is green.", subject: "Docs" }).message.thread_id;
+    await w.ship("merged", "Merged harbor#13", "ses_resumed", other);
+    expect(w.store.message(guide)!.ship_it?.shipped?.text).toBe("Merged harbor#13");
+    expect(shipItOn(w.store.message(w.thread)!.ship_it)).toBe(true);
+  });
+
+  test("a report from another thread by a session that ships two marks neither", async () => {
+    const w = world();
+    // One of them sent without a host, as `agent_host` may be left out: it counts all the same.
+    const cache = w.store.sendMessage({ project_id: w.project.id, author: { ...AGENT, host: null }, body: "The cache fix is ready.", subject: "Cache fix" }).message.thread_id;
+    const other = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Docs build is green.", subject: "Docs" }).message.thread_id;
+    w.control.press(cache, "press-1");
+    w.control.press(w.thread, "press-2");
+    expect(await w.ship("merged", "Merged harbor#12", "ses_harbor", other)).toContain("Nothing is shipping in this thread");
+    for (const id of [w.thread, cache]) expect(shipItOn(w.store.message(id)!.ship_it)).toBe(true);
   });
 
   test("after a restart, an archived shipping thread is still its agent's: a message without reply_to lands there, in the older of two", () => {

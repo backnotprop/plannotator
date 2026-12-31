@@ -27,7 +27,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentDone } from "./inbox-agent-done";
-import { shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
+import { shipLaunchFailed, shipSession, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { syncSection } from "./inbox-perf";
 
 /** How often the clock looks; a reminder is due by `SHIP_IT_REMIND_MS`, so it is at most this late. */
@@ -40,6 +40,8 @@ export interface InboxShipItDeps {
   agents: InboxShipAgentDeps;
   /** The session runs now, here or on a linked computer. */
   live: (session: string) => boolean;
+  /** The thread has a PR Ship record, ended or not (inbox-ship-store.ts). Absent: no Ship. */
+  hasPullShip?: (threadId: string) => boolean;
   now?: () => number;
 }
 
@@ -125,15 +127,32 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     return said?.kind === "agent" ? said : { kind: "agent" as const, host: shipIt.agent.host, session, name: null };
   };
 
+  /** The one thread this session ships, under its own id or the one its conversation goes on from; null for none or several. */
+  const shipsOne = (session: string): string | null => {
+    const mine = [session, ...store.cameFrom(session)];
+    let found: string | null = null;
+    for (const id of shipping) {
+      const shipIt = store.threadShipIt(id);
+      const by = shipItOn(shipIt) ? shipSession(deps.agents, asShip(id, shipIt)) : null;
+      if (!by || !mine.includes(by)) continue;
+      if (found) return null;
+      found = id;
+    }
+    return found;
+  };
+
+  /** Ship was started on this thread's PR. Shipped from another thread since, its record is there; the notes stay here. */
+  const pullShipped = (threadId: string): boolean => !!deps.hasPullShip?.(threadId) || messages(threadId).some((m) => m.ship_note?.kind === "watch" || m.ship_note?.kind === "stop");
+
   /**
    * The agent's `thread_pulls` `ship` in a Ship it thread: its answer, or null when the thread ships nothing here. Only
    * a session in the thread changes it. Stuck, its words are its question in the thread, so the thread comes back to
    * the person as any that asks them: its group, bold, notified; once, while that question is open. `elsewhere`: a
-   * thread that ships nothing here (no PR Ship either) reports for the thread this session ships, so a report made from
-   * a thread it started by mistake still lands.
+   * thread never set to Ship it (nor its PR to Ship) reports for the one thread this session ships, so a report made
+   * from a thread it started by mistake still lands. A shipped or stopped thread never reports for another.
    */
   const report = (named: string, kind: "step" | "stuck" | "merged", text: string, session: string | null, elsewhere = false): string | null => {
-    const threadId = elsewhere && session && !shipItOn(store.message(named)?.ship_it) ? ([...shipping].reverse().find((id) => store.isThreadMember(id, session)) ?? named) : named;
+    const threadId = elsewhere && session && store.threadShipIt(named) === undefined && !pullShipped(named) ? (shipsOne(session) ?? named) : named;
     const root = store.message(threadId);
     const shipIt = root?.ship_it;
     if (!shipItOn(shipIt)) return null;

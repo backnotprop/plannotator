@@ -57,13 +57,18 @@ export function shipLaunchFailed(deps: Pick<InboxShipAgentDeps, "message">, ship
 }
 
 /**
- * The shipping session as it stands; null when none is known yet (nothing is sent to anyone else: its notes wait). A
- * bound ship's is its record's (the person's choice, or the session it was bound to); else the first of `shipBinds`.
+ * The session that ships; null when none is known yet. A bound ship's is its record's (the person's choice, or the
+ * session it was bound to); else the first of `shipBinds`.
  */
+export function shipSession(deps: Pick<InboxShipAgentDeps, "message">, ship: Ship): string | null {
+  return ship.bound ? ship.agent.session : (shipBinds(deps, ship)[0] ?? null);
+}
+
+/** `shipSession` and its host, to send to; null while either is unknown (nothing is sent to anyone else: its notes wait). */
 export function shipShipper(deps: InboxShipAgentDeps, ship: Ship): { host: string; session: string } | null {
   const carried = ship.instruction_id ? deps.message(ship.instruction_id) : null;
   const host = ship.agent.host ?? carried?.to?.host ?? null;
-  const session = ship.bound ? ship.agent.session : (shipBinds(deps, ship)[0] ?? null);
+  const session = shipSession(deps, ship);
   return session && host ? { host, session } : null;
 }
 
