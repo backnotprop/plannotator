@@ -54,7 +54,7 @@ import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
 import { Tip } from '../components/Tip';
 import { selectableLink } from '../selectableLink';
 
-const WIDTH = 400;
+const WIDTH = 400, LIST_WIDTH = 480;
 const EDGE = 12;
 const GAP = 6;
 
@@ -214,7 +214,7 @@ function usePopover() {
 }
 
 /** The floating card (or the sheet), beside its anchor: below and right-aligned, above when there is no room. */
-export function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
+export function PullsPopover({ anchor, sheet, label, onClose, cardHover, width = WIDTH, children }: { anchor: HTMLElement; sheet: boolean; width?: number; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const id = useId();
@@ -223,7 +223,7 @@ export function PullsPopover({ anchor, sheet, label, onClose, cardHover, childre
     const place = () => {
       const r = anchor.getBoundingClientRect();
       const h = ref.current?.offsetHeight ?? 200;
-      const w = Math.min(WIDTH, window.innerWidth - EDGE * 2);
+      const w = Math.min(width, window.innerWidth - EDGE * 2);
       const left = Math.max(EDGE, Math.min(r.right - w, window.innerWidth - w - EDGE));
       let top = r.bottom + GAP;
       if (top + h > window.innerHeight - EDGE) top = Math.max(EDGE, r.top - GAP - h);
@@ -247,7 +247,7 @@ export function PullsPopover({ anchor, sheet, label, onClose, cardHover, childre
       observer?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [anchor, sheet]);
+  }, [anchor, sheet, width]);
   // Escape closes (focus back on the anchor), and so do a press outside, a scroll outside and a resize. A part of the
   // card that answers Escape itself (a menu of its row, the Add field opened from the row) keeps it: it closes only
   // that part.
@@ -293,7 +293,7 @@ export function PullsPopover({ anchor, sheet, label, onClose, cardHover, childre
       className={`ib-prpop fixed z-[120] flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-2xl ${sheet ? 'ib-prpop-sheet' : 'rounded-xl'}`}
       data-pr-popover=""
       data-sheet={sheet ? '' : undefined}
-      style={sheet ? undefined : { width: Math.min(WIDTH, window.innerWidth - EDGE * 2), left: pos?.left ?? -9999, top: pos?.top ?? -9999, maxHeight: 'min(560px, calc(100dvh - 24px))' }}
+      style={sheet ? undefined : { width: Math.min(width, window.innerWidth - EDGE * 2), left: pos?.left ?? -9999, top: pos?.top ?? -9999, maxHeight: 'min(560px, calc(100dvh - 24px))' }}
       onPointerEnter={cardHover.onPointerEnter}
       onPointerLeave={cardHover.onPointerLeave}
       onClick={stop}
@@ -424,7 +424,7 @@ function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link:
 }
 
 function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWire; oneRepo: boolean; onRemove?: (pull: InboxThreadPullWire) => void; review?: PullReviewLinks }) {
-  const extras = pullExtras(pull);
+  const extras = pullExtras(pull), marked = pull.state === 'merged' || extras.length > 1; // the mark's colour says the state
   const link = review?.linkOf(pull) ?? null;
   const titleId = useId();
   const removeButton = onRemove && (
@@ -436,24 +436,23 @@ function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWir
   );
   return (
     <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
-      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer" {...selectableLink}>
+      <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer" title={pull.title ?? undefined} {...selectableLink}>
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
         </span>
         <span className="ib-prpop-main">
-          <span className="ib-prpop-t">
-            <span className="ib-prpop-title" id={titleId}>{pull.title ?? shortOf(pull)}</span> <span className="ib-prpop-num">{pull.label}</span>
-          </span>
+          <span className="ib-prpop-title" id={titleId}>{pull.title ?? shortOf(pull)}</span>{' '}
           <span className="ib-prpop-sub">
-            <span className={`ib-prpop-st ib-prpop-st-${pull.state}`}>{pullStateWord(pull.state)}</span>
-            {!oneRepo && <span> · {pull.repo.split('/').at(-1)}</span>}
-            {extras.map((word) => (
+            <span className={marked ? 'ib-sr' : `ib-prpop-st ib-prpop-st-${pull.state}`}>{pullStateWord(pull.state)}</span>
+            {!oneRepo && <span>{marked ? ' ' : ' · '}{pull.repo.split('/').at(-1)}</span>}
+            {extras.map((word, at) => (
               <span key={word} className={word === 'checks failing' ? 'ib-prpop-bad' : undefined}>
-                {' · '}
+                {marked && oneRepo && at === 0 ? ' ' : ' · '}
                 {word}
               </span>
             ))}
-          </span>
+          </span>{' '}
+          <span className="ib-prpop-num">{pull.label}</span>
         </span>
       </a>
       <span className="ib-prpop-acts">
@@ -820,7 +819,7 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
         </span>
       </span>
       {open && (
-        <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={close} cardHover={cardHover}>
+        <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={close} cardHover={cardHover} width={shown.count > 1 ? LIST_WIDTH : WIDTH}>
           <PullsCard threadId={threadId} answer={answer} failed={failed} onAnswer={setAnswer} sheet={open.sheet} onClose={close} onRetry={retry} retrying={retrying} />
         </PullsPopover>
       )}
@@ -887,7 +886,7 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
         )}
       </button>
       {open && (
-        <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover}>
+        <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover} width={(answer?.pulls.length ?? shown?.count ?? 0) > 1 ? LIST_WIDTH : WIDTH}>
           <PullsCard
             threadId={threadId}
             answer={answer}

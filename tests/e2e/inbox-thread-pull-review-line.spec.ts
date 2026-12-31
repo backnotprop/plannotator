@@ -192,7 +192,8 @@ function edges(card: Element) {
     head: firstText(card.querySelector('[data-ref-card-head]') ?? card.querySelector('.ib-prpop-head')!),
     insideLeft: inner.left + border,
     insideRight: inner.right - border,
-    first: controls[0]!.getBoundingClientRect().left,
+    // Several PRs' buttons have no fill at rest: the icon is what stands on the edge.
+    first: (row.matches('[data-pr-actions="several"]') ? controls[0]!.querySelector('.ib-prpa-ic')! : controls[0]!).getBoundingClientRect().left,
     last: controls.at(-1)!.getBoundingClientRect().right,
     rowRight: row.getBoundingClientRect().right,
     heights: controls.map((el) => Math.round(el.getBoundingClientRect().height)),

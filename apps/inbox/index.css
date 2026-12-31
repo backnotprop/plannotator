@@ -175,6 +175,7 @@
 @import "../../packages/inbox/shell/windowStrip.css";
 @import "../../packages/inbox/shell/sidebarTop.css";
 @import "../../packages/inbox/inboxes/inboxes.css";
+@import "../../packages/inbox/threadPulls/pullsList.css";
 /* The window's one toast (packages/inbox/components/Toast.tsx). */
 @import "../../packages/inbox/toast.css";
 /* The look, over every sheet above. */
