@@ -81,7 +81,8 @@ export function inboxOfRow(row: Placeable): string {
 }
 
 const READS = /^(threads\/archived|decisions|decided|artifacts|search|activity|reviews|tidy|cards|reviews\/local(\/refs)?)$/;
-const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator)=/;
+/** `queue`: Decide's queue is every Inbox's, for the notices (useDecisionQueue.ts). */
+const NAMES_ITS_OWN = /(^|&)(inbox|thread|threads|coordinator|queue)=/;
 const WRITES = /^(cards|cards\/seen|messages|scheduled|super|initiatives|tidy|board\/columns|drafts\/[^/]+|projects\/[^/]+\/(read|unread|resolve|tags))$/;
 const MAKES = /^(cards|messages|scheduled|super|later)$/;
 /** The route after `/api/inbox/`, a linked computer's (`/m/<machine>/…`) too: it keeps the same Inboxes. */
