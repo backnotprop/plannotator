@@ -14,7 +14,7 @@
  * `/api/skills/content` (`handleReferenceSkills`, `handleReferenceSkillContent`):
  * the global skill folders (`~/.claude/skills` or `$CLAUDE_CONFIG_DIR`,
  * `$CODEX_HOME/skills`, OpenCode's config `skills`, `~/.agents/skills`,
- * `$XDG_CONFIG_HOME/agents/skills`) and the skills of user-installed harness
+ * `$XDG_CONFIG_HOME/agents/skills`, Pi's `$PI_CODING_AGENT_DIR/skills`) and the skills of user-installed harness
  * plugins (plugin-skills.ts), read fresh on every request; a content name is matched
  * against discovered skills and never used as a path; a body is capped at
  * 20,000 characters.
@@ -211,6 +211,7 @@ function skillEnvKey(): string {
     process.env.XDG_CONFIG_HOME ?? "",
     process.env.OPENCODE_CONFIG_DIR ?? "",
     process.env.QWEN_HOME ?? "",
+    process.env.PI_CODING_AGENT_DIR ?? "",
     process.env.PLANNOTATOR_TEST_SANDBOX ?? "",
   ].join("\0");
 }

@@ -8,6 +8,7 @@ export const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
   opencode: 'OpenCode',
   gemini: 'Gemini',
   qwen: 'Qwen',
+  pi: 'Pi',
   universal: 'Agents',
   plannotator: 'Plannotator',
 };

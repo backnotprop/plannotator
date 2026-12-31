@@ -96,6 +96,12 @@ export type { DiscoveredSkill, SkillRoot } from "./skill-dirs";
 /** A discovered skill and whose it is: the person's own or the repository's. */
 export interface SkillWithOrigin extends DiscoveredSkill {
   origin: SkillOrigin;
+  /**
+   * Every root a skill of this id was found under, `root` (the clash winner) first, when there is more than one:
+   * a skill the installer put in both `~/.claude/skills` and `~/.agents/skills` loads in Claude Code and in Pi,
+   * so the Inbox offers it to both (#6770).
+   */
+  roots?: SkillRoot[];
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +111,7 @@ export interface SkillWithOrigin extends DiscoveredSkill {
 /**
  * The ordered global skill roots, honoring env overrides. First-seen wins on a
  * cross-root name clash, so order matters: Claude → Codex → OpenCode → universal
- * → Claude's claude.ai-synced account folders.
+ * → Pi → Claude's claude.ai-synced account folders.
  *
  * Roots that resolve (via realpath) to the same on-disk directory are deduped,
  * keeping the first occurrence.
@@ -123,6 +129,7 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
   // realpath dedup below collapses them when they point at the same dir.
   const configHome = process.env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
   const opencodeConfig = opencodeConfigDir(home);
+  const piAgentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
 
   const candidates: Array<{ dir: string; root: SkillRoot }> = [
     { dir: join(claudeHome, "skills"), root: "claude" },
@@ -131,6 +138,8 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
     { dir: join(opencodeConfig, "skill"), root: "opencode" },
     { dir: join(home, ".agents", "skills"), root: "universal" },
     { dir: join(configHome, "agents", "skills"), root: "universal" },
+    // Pi's own skill folder (`$PI_CODING_AGENT_DIR/skills`, default `~/.pi/agent/skills`), seen only by Pi (#6770).
+    { dir: join(piAgentDir, "skills"), root: "pi" },
   ];
   // Skills Claude Code synced from claude.ai: one folder per account under
   // skills/synced/, each a skills root of its own, after every other root.
@@ -193,12 +202,14 @@ export function skillIdOf(skill: SkillWithOrigin): SkillId {
   return { origin: skill.origin.kind, name: skill.name };
 }
 
-/** Keep the first skill of each id, in order: an earlier source wins a clash. */
+/** Keep the first skill of each id, in order: an earlier source wins a clash; the roots it lost to it are noted (`roots`). */
 function firstById(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
   const byId = new Map<string, SkillWithOrigin>();
   for (const skill of skills) {
     const id = encodeSkillId(skillIdOf(skill));
-    if (!byId.has(id)) byId.set(id, skill);
+    const kept = byId.get(id);
+    if (!kept) byId.set(id, skill);
+    else if (!(kept.roots ?? [kept.root]).includes(skill.root)) byId.set(id, { ...kept, roots: [...(kept.roots ?? [kept.root]), skill.root] });
   }
   return [...byId.values()];
 }
@@ -278,6 +289,7 @@ export async function resolveGlobalSkillRootsAsync(): Promise<Array<{ dir: strin
   const codexHome = process.env.CODEX_HOME?.trim() || join(home, ".codex");
   const configHome = process.env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
   const opencodeConfig = opencodeConfigDir(home);
+  const piAgentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
 
   const candidates: Array<{ dir: string; root: SkillRoot }> = [
     { dir: join(claudeHome, "skills"), root: "claude" },
@@ -286,6 +298,8 @@ export async function resolveGlobalSkillRootsAsync(): Promise<Array<{ dir: strin
     { dir: join(opencodeConfig, "skill"), root: "opencode" },
     { dir: join(home, ".agents", "skills"), root: "universal" },
     { dir: join(configHome, "agents", "skills"), root: "universal" },
+    // Pi's own skill folder (`$PI_CODING_AGENT_DIR/skills`, default `~/.pi/agent/skills`), seen only by Pi (#6770).
+    { dir: join(piAgentDir, "skills"), root: "pi" },
   ];
   const synced = join(claudeHome, "skills", "synced");
   if ((await sandboxAllowsAsync(synced)) && (await isDirAsync(synced))) {
@@ -447,6 +461,8 @@ export interface ReferenceSkill {
    * as `sourcePath` on /api/agents/skills.
    */
   dir: string;
+  /** Every root it was found under, when more than one (SkillWithOrigin.roots). */
+  roots?: SkillRoot[];
 }
 
 /**
@@ -610,7 +626,7 @@ function referenceSkillsOf(found: SkillWithOrigin[]): ReferenceSkill[] {
     const head = readFileHead(skill.skillMdPath, SKILL_META_HEAD_BYTES);
     if (head === null) continue;
     const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
-    skills.push({ name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath });
+    skills.push({ name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath, ...(skill.roots ? { roots: skill.roots } : {}) });
   }
   return skills;
 }
@@ -651,7 +667,7 @@ async function referenceSkillsOfAsync(found: SkillWithOrigin[]): Promise<Referen
         const head = await readFileHeadAsync(skill.skillMdPath, SKILL_META_HEAD_BYTES);
         if (head === null) return null;
         const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
-        return { name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath };
+        return { name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath, ...(skill.roots ? { roots: skill.roots } : {}) };
       }),
     );
     for (const item of results) {
