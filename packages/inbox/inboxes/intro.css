@@ -26,7 +26,7 @@ dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: aut
 .ib-in-lhead { flex: none; display: flex; align-items: center; height: 58px; padding: 0 22px; }
 .ib-in-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; }
 .ib-in-row { position: relative; background: var(--card); transform-origin: 0 0; }
-.ib-in-pic[data-intro-step="moved"] .ib-in-row[data-intro-row="goes"] { z-index: 3; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.4); }
+.ib-in-pic:is([data-intro-step="moved"], [data-intro-step="finances"]) .ib-in-row[data-intro-row="goes"] { z-index: 3; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.4); }
 .ib-in-row .ib-ract { display: none; }
 
 .pn-inbox .ib-in-card.ib-ibx-card { position: absolute; z-index: 2; left: 10px; top: 64px; width: 288px; overflow: hidden; opacity: 0; }

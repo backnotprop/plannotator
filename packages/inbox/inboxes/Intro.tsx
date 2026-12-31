@@ -1,6 +1,6 @@
 /**
  * The one-time introduction to several Inboxes (reveals.ts `inboxes`): a picture drawn from the person's own threads that
- * goes once through making an Inbox, switching, and moving threads, then rests. Not now, Escape or a press outside leaves
+ * goes once through making an Inbox, moving threads to it and opening another, then rests. Not now, Escape or a press outside leaves
  * a tip at the + (IntroTip.tsx); both are the one reveal.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -19,20 +19,20 @@ import { prefersReducedMotion } from '../settle';
 import { inboxesNow } from './current';
 import { InboxMark, requestNewInbox, Waits } from './InboxCard';
 import { IntroTip } from './IntroTip';
-import { introSplit, introWaits } from './introPicture';
+import { introFinances, introSplit, introWaits } from './introPicture';
 import './intro.css';
 
 export const INBOXES_VIDEO_URL = 'https://plannotator.ai/inboxes/';
 
 const LINES = ['Keep work, money, job hunting and side projects apart', 'Agents show only in the Inboxes they work in', 'The same Inboxes on all your linked computers'];
 
-/** Made after Work in the picture, one after another. They hold nothing. */
+/** Made after Work in the picture, one after another. The first is opened at the end; the others hold nothing. */
 const MORE = ['Personal finances', 'Job hunting', 'StarCraft Rebuild'];
 /** A line of the card (inboxes.css `.ib-ibx-row`), and of the sidebar under it. */
 const LINE = 46, NAV = 32;
 
 /** The picture's steps, and when each starts, ms. The last one is where it rests. */
-const STEPS = { one: 0, naming: 900, made: 2_500, open: 3_100, third: 3_800, fourth: 4_200, fifth: 4_600, back: 5_700, moved: 6_900 } as const;
+const STEPS = { one: 0, naming: 900, made: 2_500, open: 3_000, third: 3_700, fourth: 4_100, fifth: 4_500, moved: 5_500, finances: 7_100 } as const;
 type Step = keyof typeof STEPS;
 const ORDER = Object.keys(STEPS) as Step[];
 
@@ -52,8 +52,9 @@ interface PictureProps {
 function Picture({ phone, sections, names }: PictureProps) {
   const [look] = useListLook();
   const [{ first, other }] = useState(() => introSplit(sections, phone));
+  const [finances] = useState(() => introFinances(new Date()));
   const [mine] = useState(() => inboxesNow()!.list[0]!);
-  const [step, setStep] = useState<Step>(() => (prefersReducedMotion() ? 'moved' : 'one'));
+  const [step, setStep] = useState<Step>(() => (prefersReducedMotion() ? 'finances' : 'one'));
   useEffect(() => {
     if (prefersReducedMotion()) return;
     const timers = ORDER.slice(1).map((next) => setTimeout(() => setStep(next), STEPS[next]));
@@ -64,13 +65,12 @@ function Picture({ phone, sections, names }: PictureProps) {
   const added = { name: mine.name === 'Work' ? 'Home' : 'Work', colour: colour! };
   const more = MORE.map((name, at) => ({ name, colour: spare[at * 2 + 1]! }));
   const toCome = more.length - (['third', 'fourth', 'fifth'] as const).filter(since).length;
-  const showing = since('made') && !since('back') ? 'added' : 'mine';
+  const showing = since('finances') ? 'finances' : 'mine';
 
   // How far each row goes: those that move, onto the other Inbox's line in the card; those under them, up into their
-  // place. On a phone the list is longer
-  // than the picture and the card covers its end: a row either would cut is not drawn.
+  // place. On a phone the list is longer than the picture and the card covers its end: a row either would cut is not drawn.
   const frame = useRef<HTMLDivElement>(null);
-  const [laid, setLaid] = useState<{ moves: { x: number; y: number; scale: number }[]; ends: Record<'mine' | 'added', number[]>; cards: number[]; foot: number }>();
+  const [laid, setLaid] = useState<{ moves: { x: number; y: number; scale: number }[]; ends: Record<'mine' | 'finances', number[]>; cards: number[]; foot: number }>();
   useEffect(() => {
     // The dialog opens in its own effect, after this one: until then nothing in it has a size.
     const measuring = requestAnimationFrame(() => {
@@ -86,11 +86,11 @@ function Picture({ phone, sections, names }: PictureProps) {
         gone += el.offsetHeight;
         return { x: target.x - at.x, y: target.y + (to.offsetHeight - el.offsetHeight * scale) / 2 - at.y, scale };
       });
-      setLaid({ moves, ends: { mine: all('[data-intro-list="mine"] .ib-in-row', end), added: all('[data-intro-list="added"] .ib-in-row', end) }, cards: all('.ib-in-card', (el) => el.offsetTop), foot: box.offsetHeight });
+      setLaid({ moves, ends: { mine: all('[data-intro-list="mine"] .ib-in-row', end), finances: all('[data-intro-list="finances"] .ib-in-row', end) }, cards: all('.ib-in-card', (el) => el.offsetTop), foot: box.offsetHeight });
     });
     return () => cancelAnimationFrame(measuring);
   }, []);
-  const rowStyle = (which: 'mine' | 'added', at: number, goes: boolean): CSSProperties | undefined => {
+  const rowStyle = (which: 'mine' | 'finances', at: number, goes: boolean): CSSProperties | undefined => {
     if (!laid) return undefined;
     const moved = which === 'mine' && since('moved');
     const { x, y, scale } = moved ? laid.moves[at]! : { x: 0, y: 0, scale: 1 };
@@ -116,14 +116,14 @@ function Picture({ phone, sections, names }: PictureProps) {
     </>
   );
   const title = (name: string) => <span className="ib-in-title">{name}{phone && since('made') && <Icon name="chevD" size={14} />}</span>;
-  const list = (which: 'mine' | 'added') =>
+  const list = (which: 'mine' | 'finances') =>
     swap(showing === which, 'ib-in-list', (
       <>
-        <div className="ib-in-lhead">{title(which === 'mine' ? mine.name : added.name)}</div>
+        <div className="ib-in-lhead">{title(which === 'mine' ? mine.name : more[0]!.name)}</div>
         <div className="ib-lbody">
           <div className="ib-group">
-            {(which === 'mine' ? first : other.map((item) => ({ ...item, goes: false }))).map((item, at) => (
-              <div key={item.row.thread_id} className="ib-in-row" data-intro-row={which === 'added' ? undefined : item.goes ? 'goes' : ''} style={rowStyle(which, at, item.goes)}>
+            {(which === 'mine' ? first : finances.map((item) => ({ ...item, goes: false }))).map((item, at) => (
+              <div key={item.row.thread_id} className="ib-in-row" data-intro-row={which === 'finances' ? undefined : item.goes ? 'goes' : ''} style={rowStyle(which, at, item.goes)}>
                 <PictureRow {...{ row: item.row, drawn: item.drawn, names, look, shape }} />
               </div>
             ))}
@@ -156,19 +156,19 @@ function Picture({ phone, sections, names }: PictureProps) {
             <div className="ib-brand">
               <TaterMark />
               {swap(!since('made'), 'ib-in-name', <><b>Plannotator</b><span className="ib-in-tail" data-plus={step === 'naming' ? '' : undefined}><span>Inbox</span><i className="ib-in-plus"><Icon name="plus" size={16} /></i></span></>)}
-              {swap(since('made') && showing === 'added', 'ib-in-name', <><b>{added.name}</b><Icon name="chevD" size={14} /></>)}
               {swap(since('made') && showing === 'mine', 'ib-in-name', <><b>{mine.name}</b><Icon name="chevD" size={14} /></>)}
+              {swap(showing === 'finances', 'ib-in-name', <><b>{more[0]!.name}</b><Icon name="chevD" size={14} /></>)}
             </div>
             <div className="ib-in-navs">
               {swap(showing === 'mine', 'ib-in-nav', nav(first))}
-              {swap(showing === 'added', 'ib-in-nav', nav(other))}
+              {swap(showing === 'finances', 'ib-in-nav', nav(finances))}
             </div>
           </div>
         )}
         <RowMarksScope look={look}>
           <section className={`ib-listcol ib-in-col${phone ? '' : ' ib-fullw'}${look.hideProject ? ' ib-noproj' : ''}${listLookClasses(look)}`}>
             {list('mine')}
-            {list('added')}
+            <RowMarksScope look={look} pictures={false}>{list('finances')}</RowMarksScope>
           </section>
         </RowMarksScope>
         <div className="ib-pm ib-ibx-card ib-in-card" data-in={step === 'naming' ? '' : undefined}>
@@ -190,8 +190,8 @@ function Picture({ phone, sections, names }: PictureProps) {
           <i className="ib-in-top"><i /></i>
           <i className="ib-in-grow"><i /></i>
           {row(mine, showing === 'mine', counts(first, stay), false)}
-          {row(added, showing === 'added', counts(other, [...other, ...go]), true)}
-          {more.map((inbox, at) => <div key={inbox.name} className="ib-in-more" data-in={at < more.length - toCome ? '' : undefined}>{row(inbox, false, null, false)}</div>)}
+          {row(added, false, counts(other, [...other, ...go]), true)}
+          {more.map((inbox, at) => <div key={inbox.name} className="ib-in-more" data-in={at < more.length - toCome ? '' : undefined}>{row(inbox, at === 0 && showing === 'finances', at === 0 ? <Waits {...introWaits(finances)} /> : null, false)}</div>)}
         </div>
       </div>
     </div>
