@@ -11,7 +11,7 @@ import { formatCount } from '../format';
 import { RowMarksScope } from '../letterMarks';
 import { introFills, introGroups, introRows, type IntroTab } from '../listDefaultIntro';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
-import { listLookClasses, useListLook } from '../listLook';
+import { listLookClasses, useListLook, type ListLook } from '../listLook';
 import type { ListView } from '../listView';
 import { LIST_VIEWS, PRIORITY_LABEL } from '../listViewSwitch';
 import type { PriorityInfo } from '../priorityView/model';
@@ -44,6 +44,33 @@ const TABS: readonly IntroTab[] = ['all', 'priority', 'recent', 'notSeen', 'done
 const TOUR_START_MS = 1_600;
 const TOUR_STEP_MS = 1_800;
 const noop = () => {};
+
+/** One of the person's own rows in a dialog's picture, in their look. */
+export function PictureRow({ row, drawn, info, names, look, shape }: { row: InboxListRow; drawn: InboxListGroupId; info?: PriorityInfo; names: ReadonlyMap<string, string>; look: ListLook; shape: 'phone' | 'narrow' | 'wide' }) {
+  return (
+    <ListRow
+      row={row}
+      info={info}
+      project={names.get(row.project.id) ?? row.project.name}
+      away={false}
+      drawn={drawn}
+      shape={shape}
+      filtered={look.hideProject}
+      selected={false}
+      lit={false}
+      onOpen={noop}
+      day=""
+      menu={false}
+      pinned={false}
+      pill={look.highlight}
+      compact={look.compact}
+      noPreview={look.hidePreview}
+      relative={look.relativeTime}
+      titleFirst={look.titleFirst}
+      pictured={look.projectPicture}
+    />
+  );
+}
 
 interface DialogProps {
   phone: boolean;
@@ -80,30 +107,7 @@ export function ListDefaultIntro({ phone, view, sections: live, whole, ranking, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it opens.
   }, []);
 
-  const drawRow = (row: InboxListRow, drawn: InboxListGroupId, info?: PriorityInfo) => (
-    <ListRow
-      key={row.thread_id}
-      row={row}
-      info={info}
-      project={names.get(row.project.id) ?? row.project.name}
-      away={false}
-      drawn={drawn}
-      shape={phone ? 'phone' : 'narrow'}
-      filtered={look.hideProject}
-      selected={false}
-      lit={false}
-      onOpen={noop}
-      day=""
-      menu={false}
-      pinned={false}
-      pill={look.highlight}
-      compact={look.compact}
-      noPreview={look.hidePreview}
-      relative={look.relativeTime}
-      titleFirst={look.titleFirst}
-      pictured={look.projectPicture}
-    />
-  );
+  const drawRow = (row: InboxListRow, drawn: InboxListGroupId, info?: PriorityInfo) => <PictureRow key={row.thread_id} {...{ row, drawn, info, names, look }} shape={phone ? 'phone' : 'narrow'} />;
   const picture = (which: Choice) => (
     <div className="ib-ld-pic" aria-hidden="true" data-list-default-picture={which === 'list' ? tab : 'smart'}>
       <div className="ib-ld-frame" inert>
@@ -200,7 +204,7 @@ export function ListDefaultIntro({ phone, view, sections: live, whole, ranking, 
   );
 }
 
-type RevealAt = Pick<LineRevealInput, 'blocked' | 'rows' | 'toast' | 'thread' | 'clear' | 'place' | 'heldBack'>;
+export type RevealAt = Pick<LineRevealInput, 'blocked' | 'rows' | 'toast' | 'thread' | 'clear' | 'place' | 'heldBack'>;
 
 interface RevealInput extends RevealAt, Omit<DialogProps, 'onPick' | 'onClose'> {
   /** The line has it next on this load. */

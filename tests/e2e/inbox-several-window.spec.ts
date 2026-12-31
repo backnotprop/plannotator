@@ -77,6 +77,7 @@ test('by keyboard, focus is never left on the page: editing, a delete, its Undo,
   // The swap focuses its first field once more on the next frame.
   await expect(async () => {
     await page.getByLabel('Name of Home').focus();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await expect(remove).toBeVisible({ timeout: 500 });
   }).toPass();
   await pressOn(remove);

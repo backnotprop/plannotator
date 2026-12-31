@@ -939,7 +939,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRecord: (record) => emit({ event: "machine", data: record }),
       onChange: () => {
         if (peer.list?.show_archived) context.showArchivedSaid?.(peer.list.show_archived);
-        if (peer.list?.marks.includes(INBOXES_MARK)) context.inboxes?.take(link.id, peer.list.inbox_set);
+        if (peer.list?.marks.includes(INBOXES_MARK)) {
+          context.inboxes?.take(link.id, peer.list.inbox_set);
+          context.inboxes?.introduced(peer.list.inboxes_intro);
+        }
         if (peer.list?.rules) context.rulesSaid?.(link.id, peer.list.rules);
         if (peer.list?.reactions) context.reactionsSaid?.(peer.list.reactions);
         // An older Plannotator there says no mark: its switches stay its own, and none of its are taken here.

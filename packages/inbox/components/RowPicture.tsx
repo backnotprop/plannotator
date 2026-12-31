@@ -47,9 +47,9 @@ function LonePicture(props: { row: InboxListRow }) {
 }
 
 function Picture({ row }: { row: InboxListRow }) {
-  const github = !!useGivenRowMarks()?.marks.github;
+  const given = useGivenRowMarks();
   if (projectIconOf(row.project_id)) return <ProjectMark projectId={row.project_id} name={row.project.name} size={16} className="ib-rpic-set" />;
-  const url = projectPictureUrl(row.project_id, { ...LOGO, github });
+  const url = given?.pictures === false ? null : projectPictureUrl(row.project_id, { ...LOGO, github: !!given?.marks.github });
   if (!url || row.project_id === TOUR_PROJECT_ID || hasNone(url)) return <ProjectInitials name={row.project.name} />;
   return (
     <span className="ib-rpic" aria-hidden="true">
