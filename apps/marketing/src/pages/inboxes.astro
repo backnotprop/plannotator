@@ -1,0 +1,308 @@
+---
+import Base from '../layouts/Base.astro';
+import Nav from '../components/Nav.astro';
+import Footer from '../components/Footer.astro';
+import { videoUrl } from '../lib/media';
+
+// The Inbox's introduction to several Inboxes opens this page ("Watch the video", INBOXES_VIDEO_URL in packages/inbox).
+const title = 'Several Inboxes · Plannotator';
+const description = 'Give work, money or a side project an Inbox of its own, and switch between them from the name at the top.';
+
+const features = [
+  { title: 'Make one', body: 'Point at the name at the top of the sidebar and press the plus. Give it a name and a color.' },
+  { title: 'Move threads', body: 'Right-click a thread, or select several, and choose Move to Inbox. Undo puts them back.' },
+  { title: 'Agents stay where they work', body: 'An agent shows only in the Inboxes it works in. Its menu in the sidebar adds or removes one.' },
+  { title: 'On every computer', body: 'Your linked computers have the same Inboxes. Move a thread on one, and it moves on the other.' },
+];
+---
+
+<Base title={title} description={description}>
+  <div class="min-h-screen bg-background text-foreground">
+    <Nav />
+
+    <main class="max-w-6xl mx-auto px-6 md:px-8">
+      <header class="ib-hero">
+        <div class="ib-hero-head">
+          <p class="font-display ib-wordmark"><span>Plannotator</span> <span class="ib-wordmark-muted">Inbox</span></p>
+          <h1 class="font-display ib-heading">More than one <em>Inbox</em></h1>
+        </div>
+
+        <div class="ib-hero-inner">
+          <p class="ib-overview">{description}</p>
+          <a class="ib-alt" href="/inbox/">About the Inbox</a>
+        </div>
+
+        <!-- It never autoplays: a poster and one play button, then the native controls. -->
+        <figure class="ib-film" data-film>
+          <video
+            class="ib-film-video"
+            controls
+            playsinline
+            preload="metadata"
+            poster="/assets/several-inboxes-poster.jpg"
+            width="1920"
+            height="1080"
+            aria-label="Several Inboxes, in 43 seconds"
+          >
+            <source src={videoUrl('several-inboxes.mp4')} type="video/mp4" />
+          </video>
+          <button type="button" class="ib-film-play" aria-label="Play the video" data-film-play hidden>
+            <span class="ib-film-play-dot" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+            </span>
+          </button>
+        </figure>
+      </header>
+
+      <section class="ib-features" aria-labelledby="ib-features-h">
+        <h2 class="sr-only" id="ib-features-h">How it works</h2>
+        <ul class="ib-feature-grid">
+          {features.map((f) => (
+            <li class="ib-feature">
+              <h3 class="ib-feature-title">{f.title}</h3>
+              <p class="ib-feature-body">{f.body}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+
+    <script is:inline>
+      (() => {
+        const film = document.querySelector('[data-film]');
+        const video = film?.querySelector('video');
+        const play = film?.querySelector('[data-film-play]');
+        if (!video || !play) return;
+        video.controls = false;
+        play.hidden = false;
+        play.addEventListener('click', () => {
+          video.play().catch(() => {});
+        });
+        video.addEventListener('play', () => {
+          play.hidden = true;
+          video.controls = true;
+        });
+      })();
+    </script>
+
+    <Footer />
+  </div>
+</Base>
+
+<style>
+  /* /inbox/review/'s hero, film and cards. Tokens come from global.css. */
+  main {
+    --ib-dim: color-mix(in oklab, var(--foreground) 62%, transparent);
+  }
+
+  .ib-hero {
+    padding: 6.5rem 0 4rem;
+  }
+
+  .ib-hero-head {
+    --ib-h1: clamp(2.5rem, 7vw, 4rem);
+    font-feature-settings: normal;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .ib-wordmark {
+    justify-self: end;
+    align-self: start;
+    display: flex;
+    gap: 0.3333em;
+    white-space: nowrap;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0;
+    color: var(--foreground);
+  }
+
+  .ib-wordmark-muted {
+    color: var(--muted-foreground);
+  }
+
+  /* Side by side once both fit; the margin puts the two cap tops level
+     (Instrument Sans metrics, as /inbox/). */
+  @media (min-width: 56rem) {
+    .ib-hero-head {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 2rem;
+    }
+    .ib-wordmark {
+      grid-column: 2;
+      grid-row: 1;
+      font-size: calc(var(--ib-h1) * 24 / 76);
+      margin-top: calc(var(--ib-h1) * (0.15 - 0.14 * 24 / 76));
+    }
+    .ib-heading {
+      grid-column: 1;
+      grid-row: 1;
+    }
+  }
+
+  .ib-heading {
+    max-width: 46rem;
+    font-size: var(--ib-h1);
+    line-height: 1.02;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+  }
+
+  .ib-heading em {
+    display: block;
+    font-style: normal;
+    color: var(--primary);
+  }
+
+  .ib-hero-inner {
+    max-width: 46rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1.25rem;
+  }
+
+  .ib-overview {
+    font-size: 1rem;
+    line-height: 1.7;
+    color: var(--ib-dim);
+    max-width: 42rem;
+  }
+
+  .ib-alt {
+    font-size: 0.9375rem;
+    color: var(--ib-dim);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--foreground) 25%, transparent);
+    text-underline-offset: 4px;
+    transition: color 0.15s, text-decoration-color 0.15s;
+  }
+
+  .ib-alt:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+  }
+
+  .ib-alt:hover {
+    color: var(--foreground);
+    text-decoration-color: currentColor;
+  }
+
+  /* ── The film: /inbox/'s .ib-film (InboxShot's large frame, around a 16:9
+     player) ── */
+  .ib-film {
+    position: relative;
+    margin: 3.5rem 0 0;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #000;
+    box-shadow:
+      0 30px 80px -20px color-mix(in oklab, #000 45%, transparent),
+      0 1px 2px color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+
+  :global(.light) .ib-film {
+    box-shadow: 0 30px 70px -24px color-mix(in oklab, var(--foreground) 22%, transparent);
+  }
+
+  .ib-film-video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .ib-film-play {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+
+  .ib-film-play[hidden] { display: none; }
+
+  .ib-film-play-dot {
+    width: 76px;
+    height: 76px;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--primary) 92%, transparent);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: background-color 0.15s;
+  }
+
+  .ib-film-play-dot svg {
+    width: 34px;
+    height: 34px;
+    margin-left: 4px;
+  }
+
+  .ib-film-play:hover .ib-film-play-dot { background: var(--primary); }
+
+  .ib-film-play:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -4px;
+    border-radius: 12px;
+  }
+
+  /* ── The features: /inbox/'s step cards (.ib-loop-node, .ib-loop-title,
+     .ib-loop-body) in a grid ── */
+  .ib-features {
+    padding: 0 0 6rem;
+  }
+
+  .ib-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .ib-feature {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+    padding: 1.5rem 1.5rem 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .ib-feature-title {
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .ib-feature-body {
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: color-mix(in oklab, var(--foreground) 66%, transparent);
+    max-width: 40rem;
+  }
+
+  @media (max-width: 800px) {
+    .ib-feature-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 639px) {
+    .ib-hero {
+      padding-top: 5rem;
+    }
+    .ib-film { margin-top: 2.5rem; }
+    .ib-film-play-dot { width: 56px; height: 56px; }
+    .ib-film-play-dot svg { width: 26px; height: 26px; margin-left: 3px; }
+  }
+</style>
