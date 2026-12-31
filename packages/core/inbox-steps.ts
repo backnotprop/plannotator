@@ -226,8 +226,8 @@ function isStoredStep(value: unknown): value is InboxStep {
 }
 
 /**
- * What the live sessions moving changed besides the list, on `event: deliveries`: the threads whose run line moved, and
- * the presence of the steps lists somebody read, by thread and list.
+ * What the live sessions moving changed besides the list, on `event: deliveries`: the threads whose run line, or
+ * a member of whose swarm, moved, and the presence of the steps lists somebody read, by thread and list.
  */
 export interface InboxMoved {
   runs: string[];

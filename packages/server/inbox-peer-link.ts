@@ -227,6 +227,8 @@ export interface PeerLinkOptions {
    * older Inbox there, or the line was away): a window reads what it shows.
    */
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
+  /** The threads whose runs or swarm moved there, as they move: a window showing one need not wait for the list. */
+  onMoved?: (threadIds: readonly string[], cursor: number) => void;
   /** That machine removed this one (401 device_revoked): the owner of the link cleans up. */
   onRevoked: () => void;
   /** A person's write whose file kept failing to go there ended, and its words and files were put in this Inbox's Drafts. */
@@ -685,7 +687,9 @@ export class PeerLink {
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.sessionsMoved();
-            this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true, inboxMovedOf(change));
+            const what = inboxMovedOf(change);
+            if (what && what.runs.length > 0) this.options.onMoved?.(what.runs, this.cursor ?? 0);
+            this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true, what);
           } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
             // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
             const data = JSON.parse(parsed.data) as Json;

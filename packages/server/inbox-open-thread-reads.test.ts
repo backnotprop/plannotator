@@ -19,12 +19,18 @@ import { join } from "node:path";
 import type { InboxAuthor, InboxQuestion, QuestionAnswer } from "@plannotator/core/inbox-types";
 import type { InboxEvent } from "../inbox/api";
 import { newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead } from "../inbox/openThreadReads";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
 
+const experimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+
 afterEach(() => {
+  if (experimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  else process.env.PLANNOTATOR_EXPERIMENTAL = experimental;
   for (const server of servers.splice(0)) server.stop();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -210,6 +216,61 @@ describe("every write that changes the open thread reads it; another thread's wr
     expect(records.every((record) => record.kind === "card")).toBe(true);
     expect((await windowRead(s.server, s.open.thread_id)).thread).toBe(before.thread);
   });
+
+  test("a swarm's thread: its ghost thread's words read it, their delivery marks leave it as it was and read nothing", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
+    const s = await setup();
+    const members = ["ses_open", "ses_b", "ses_c"];
+    startSwarm(s.store, s.open.id);
+    for (const session of members) joinSwarm(s.store, s.open.id, { session, host: "claude-code", name: null });
+    let said = "";
+    expect((await write(s, () => (said = saySwarm(s.store, s.open.id, { session: "ses_open", host: "claude-code", name: null }, "Take the tests.").message.id), "thread")).changed).toBe(true);
+    for (const session of members.slice(1)) expect((await write(s, () => s.store.recordDelivery(said, { host: "claude-code", session }), "none")).changed).toBe(false);
+  });
+
+  test("a swarm's member at work: `event: deliveries` names the thread once per move, and never for another thread's line or a delivery mark", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
+    const s = await setup();
+    const bridge = (path: string, body: object) =>
+      fetch(url(s.server, path), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.server.token}` }, body: JSON.stringify({ host: "claude-code", session: "ses_b", ...body }) }).then((r) => r.text());
+    startSwarm(s.store, s.open.id);
+    for (const session of ["ses_open", "ses_b"]) joinSwarm(s.store, s.open.id, { session, host: "claude-code", name: null });
+    await bridge(INBOX_BRIDGE_POLL_PATH, { project_path: join(s.root, "web"), waitMs: 0, busy: false });
+    const said = saySwarm(s.store, s.open.id, { session: "ses_open", host: "claude-code", name: null }, "Take the tests.").message.id;
+    const state = async () => (JSON.parse((await windowRead(s.server, s.open.thread_id)).thread) as { swarm: { members: { session: string; state: string }[] } }).swarm.members.find((m) => m.session === "ses_b")!.state;
+    expect(await state()).toBe("idle");
+    const controller = new AbortController();
+    const frames: string[][] = [];
+    const stream = await fetch(url(s.server, `/api/inbox/events?cursor=${s.store.cursor()}&window=win-0123456789abcdef&permission=granted&origin=x&list=${encodeURIComponent("archived=exclude")}`), { signal: controller.signal });
+    void (async () => {
+      let text = "";
+      const decoder = new TextDecoder();
+      for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
+        text += decoder.decode(chunk, { stream: true });
+        for (let cut = text.indexOf("\n\n"); cut >= 0; cut = text.indexOf("\n\n")) {
+          const data = /^event: deliveries\ndata: (.+)$/m.exec(text.slice(0, cut))?.[1];
+          text = text.slice(cut + 2);
+          if (data) frames.push((JSON.parse(data) as { runs?: string[] }).runs ?? ["not said"]);
+        }
+      }
+    })().catch(() => {});
+    const named = () => frames.filter((runs) => runs.includes(s.open.thread_id) || runs.includes("not said")).length;
+    try {
+      await Bun.sleep(2_500);
+      const before = { frames: frames.length, named: named() };
+      s.store.recordDelivery(said, { host: "claude-code", session: "ses_b" });
+      s.store.sendMessage({ project_id: s.web.id, author: agent("ses_other"), body: "Built.", reply_to: s.other.id });
+      await Bun.sleep(1_500);
+      expect(frames.length).toBeGreaterThan(before.frames);
+      expect(named()).toBe(before.named);
+      await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "state", busy: true });
+      await Bun.sleep(2_500);
+      expect(named()).toBe(before.named + 1);
+      expect(await state()).toBe("working");
+    } finally {
+      controller.abort();
+    }
+  }, 20_000);
 
   test("a question record names its message's thread", async () => {
     const s = await setup();

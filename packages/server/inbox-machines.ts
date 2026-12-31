@@ -989,6 +989,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         emit({ event: "drafts", data: { thread_id: threadId, row: row && drafts.eventRow({ ...row, machine: link.id }, row.reply_preview) } });
       },
       onDeliveries: (change) => context.onDeliveries?.(change),
+      // As a record of that thread with no number of its own: the copy a window holds is not older, its thread is read again.
+      onMoved: (threadIds, cursor) => {
+        for (const id of threadIds) emit({ event: "machine", data: { machine: link.id, seq: cursor, live: true, record: { kind: "swarm", id, thread_id: id } } });
+      },
       onRevoked: () => forget(link.id),
       onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,

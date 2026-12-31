@@ -19,7 +19,7 @@ import { inboxKeys } from '../data/keys';
 import type { InboxListRow, InboxMessageWire, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { ListModel, ThreadModel } from '../api';
 import { putThread, readMark, staleThread } from '../data/queries/thread';
-import { rememberMachine } from '../inboxUrl';
+import { rememberMachine, setSelfMachine } from '../inboxUrl';
 import { newRecordBatch } from '../openThreadReads';
 import { createKeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
@@ -209,6 +209,36 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(await after(w, [6, 7], 6)).toEqual(['thr_far']);
     act(() => root!.unmount());
     expect(await after(await mount({ thr_far: started }), [4], 5, started)).toEqual(['thr_far']);
+  });
+
+  test("a swarm's thread is read when its computer names it, here and on a linked one that says so; an older linked one's on every move", async () => {
+    rememberMachine(['thr_far'], MACHINE);
+    const swarm = { on: true, ghost_id: 'thr_ghost', members: [] };
+    const w = await mountTwo('thr_a', 'thr_far', listOf('thr_a', 'thr_far'), { thr_a: { ...threadOf('thr_a'), swarm }, thr_far: { ...threadOf('thr_far'), swarm } });
+    const linked = (marks: string[]) => setSelfMachine(null, [{ id: MACHINE, name: 'Studio', self: false, state: 'online', marks }] as never);
+    try {
+      linked([]);
+      await settle(() => w.shown().launched(new Set()));
+      expect(w.asked).toEqual(['thr_far']);
+      linked(['swarm-moves']);
+      w.asked.length = 0;
+      await settle(() => w.shown().launched(new Set()));
+      expect(w.asked).toEqual([]);
+      await settle(() => w.shown().launched(new Set(['thr_a'])));
+      expect(w.asked).toEqual(['thr_a']);
+      w.asked.length = 0;
+      jest.useFakeTimers();
+      w.shown().machineFrame(MACHINE, { seq: 4, kind: 'swarm', id: 'msg_1', thread_id: 'thr_far', quiet: true } as never);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      expect(w.asked).toEqual([]);
+      // As its members move: a record with no number of its own, read whatever the copy's cursor.
+      putThread(w.client, 'thr_far', { serverSession: 's', cursor: 9, thread: { ...threadOf('thr_far'), swarm } }, readMark());
+      w.shown().machineFrame(MACHINE, { kind: 'swarm', id: 'thr_far', thread_id: 'thr_far' } as never);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      expect(w.asked).toEqual(['thr_far']);
+    } finally {
+      setSelfMachine(null, []);
+    }
   });
 
   test('the live sessions moving read the launched thread on screen, not the other', async () => {
