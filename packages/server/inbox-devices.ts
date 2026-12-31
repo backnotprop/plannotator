@@ -77,6 +77,7 @@ import { INBOX_SNOOZE_HELD } from "./inbox-snooze";
 import { commandTimeRefusal, NOT_AFTER_HEADER } from "./inbox-not-after";
 import { createInboxLan, LanUnavailableError } from "./inbox-lan";
 import { createMachineLan } from "./inbox-machine-lan";
+import { lanProof, LAN_PROOF_HEADER, LAN_PROOF_NONCE } from "./inbox-transport-lan";
 import {
   PAIRING_CHECKS_DEADLINE_MS,
   parseTailscaleBackend,
@@ -807,6 +808,7 @@ export function doorReachOf(platform: string, has: (needs: DoorOwnNeeds) => bool
 
 /** Where a pairing attempt reached the door: the Wi-Fi's listener, the tailnet's, or this computer's own port (the simulator). */
 export type PairingVia = "wifi" | "tailnet" | "local";
+type DoorVia = PairingVia | "machine-lan";
 
 /**
  * What reached the door while an offer showed (design of record
@@ -1368,7 +1370,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * Wi-Fi can publish) would let a listener in the middle relay the person's
    * own six digits. So the LAN takes the QR secret only (contract section 3).
    */
-  const redeem = async (req: Request, via: PairingVia | "machine-lan", here: boolean, lanPeer?: string): Promise<Response> => {
+  const redeem = async (req: Request, via: DoorVia, here: boolean, lanPeer?: string): Promise<Response> => {
     const secretOnly = via === "wifi";
     const body = await context.readBody(req);
     const byName = checkInboxThreadName(body.name);
@@ -1824,7 +1826,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * writes it holds with their notice. Anything else gets the unknown-route
    * 404 it always got, Origin header or not.
    */
-  const answersWithPhonesOff = (req: Request, route: string, via: PairingVia | "machine-lan", token: string | null, device: InboxDevice | null): boolean => {
+  const answersWithPhonesOff = (req: Request, route: string, via: DoorVia, token: string | null, device: InboxDevice | null): boolean => {
     if (route === "pair" && req.method === "POST") return openMachineOffers().length > 0;
     if (device) return device.platform === MACHINE_PLATFORM;
     return token !== null && (via === "tailnet" || via === "machine-lan" || devices.list().some((d) => d.platform === MACHINE_PLATFORM));
@@ -1834,12 +1836,19 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * `via`, required: the listener the request reached ("local" is the window's own port). Null: Phones are off and
    * this is no machine's request (the caller answers its unknown-route 404).
    */
-  const door = async (req: Request, url: URL, via: PairingVia | "machine-lan", lanPeer?: string): Promise<Response | null> => {
+  const door = async (req: Request, url: URL, via: DoorVia, lanPeer?: string): Promise<Response | null> => {
     try {
       const route = url.pathname.startsWith(DOOR_PREFIX) ? url.pathname.slice(DOOR_PREFIX.length) : "";
+      if (via === "machine-lan" && !lanPeer) return null;
+      if (via === "machine-lan" && req.method === "GET" && route === "lan-proof") {
+        const device = devices.get(url.searchParams.get("device") ?? "");
+        const nonce = url.searchParams.get("nonce") ?? "";
+        if (req.headers.has("origin") || device?.platform !== MACHINE_PLATFORM || !LAN_PROOF_NONCE.test(nonce)) return null;
+        // Prove even a revoked device's home so an offline unlink can still reach it as device_revoked.
+        return new Response(null, { status: 204, headers: { [LAN_PROOF_HEADER]: lanProof(device.token_sha256, nonce), "Cache-Control": "no-store" } });
+      }
       const token = bearer(req);
       const device = token ? devices.byToken(token) : null;
-      if (via === "machine-lan" && !lanPeer) return null;
       if ((!phonesOn || via === "machine-lan") && !answersWithPhonesOff(req, route, via, token, device)) return null;
       if (req.headers.get("origin") !== null) return refuse(403, "origin_not_allowed", "Browser requests are not accepted here.");
       const here = via === "local" && cameFromThisComputer(req, context.port());
@@ -1926,7 +1935,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
 
   /** A listener that serves the door and nothing else: the tailnet's, and (QR pairing only) the Wi-Fi's. */
   const doorOnly =
-    (via: PairingVia | "machine-lan", lanPeer?: string) =>
+    (via: DoorVia, lanPeer?: string) =>
     (req: Request): Promise<Response> | Response => {
       let url: URL;
       try {
@@ -2588,7 +2597,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     },
     lanConfigured: machineLan.configured,
     lanAddress: machineLan.address,
-    reachesLan: machineLan.reaches,
+    lanSource: machineLan.sourceFor,
     tailnetAddress: () => tailnet.address,
     /** `tailscale status --json`, without blocking (the same reader as the door's own looks): this computer and its tailnet's. */
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),

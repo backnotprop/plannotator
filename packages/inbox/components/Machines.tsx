@@ -244,6 +244,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHo
         </div>
         {offer && (
           <div className="ib-mcode" data-machine-offer="">
+            {offer.lan_error && <p className="ib-cnote">{offer.lan_error}</p>}
             {offer.tailnet_error && (
               <div className="ib-callout ib-warn" data-machine-offer-tailnet="">
                 <Icon name="warn" />

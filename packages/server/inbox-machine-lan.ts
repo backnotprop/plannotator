@@ -76,6 +76,6 @@ export function createMachineLan(raw: string | undefined, door: (req: Request, p
     },
     configured: () => !!raw,
     address: () => server ? origin : null,
-    reaches: (url: string) => server !== null && accepts(new URL(url).hostname),
+    sourceFor: (url: string) => server && address && accepts(new URL(url).hostname) ? address.hostname : null,
   };
 }

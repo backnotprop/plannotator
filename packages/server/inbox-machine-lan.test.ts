@@ -45,7 +45,28 @@ async function send(inbox: InboxServer, project_path: string, body: string) {
   }
 }
 
-test.skipIf(!privateHost)("two Inboxes link, exchange threads and replies, reconnect and unlink over the machine-only LAN door", async () => {
+test("a LAN listener that is not up still permits a local offer without publishing Tailscale", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-lan-fallback-"));
+  const calls: string[][] = [];
+  const inbox = await startInboxServer({ dataDir, phones: false, binaryPath: null, machineLan: "http://127.0.0.1:4310",
+    tailscale: (args) => { calls.push(args); return { status: 1, stdout: "", stderr: "not installed" }; },
+  });
+  try {
+    for (const response of [await control(inbox, "offer", {}), await windowPost(inbox, "machines/offer", { tailscale: true })]) {
+      expect(response.status).toBe(201);
+      const offer = await json(response);
+      expect(offer.code).toMatch(/^\d{6}$/);
+      expect(offer.lan).toBeUndefined();
+      expect(offer.lan_error).toBeTruthy();
+    }
+    expect(calls).toEqual([]);
+  } finally {
+    inbox.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!privateHost)("two Inboxes exchange threads and replies, reconnect and finish an offline unlink over the LAN", async () => {
   const reserve = () => Bun.serve({ hostname: privateHost, port: 0, fetch: () => new Response() });
   const p = reserve(), q = reserve();
   const lanA = `http://${privateHost}:${p.port}`;
@@ -57,7 +78,7 @@ test.skipIf(!privateHost)("two Inboxes link, exchange threads and replies, recon
   const tailscaleCalls: unknown[] = [];
   const start = (dataDir: string, machineLan: string, phones = false) => startInboxServer({
     dataDir, machineLan, phones, binaryPath: null,
-    tailscale: (args) => { tailscaleCalls.push(args); return { ok: false, stdout: "", stderr: "not installed" }; },
+    tailscale: (args) => { tailscaleCalls.push(args); return { status: 1, stdout: "", stderr: "not installed" }; },
   });
   let a: InboxServer | undefined, b: InboxServer | undefined;
   try {
@@ -111,8 +132,13 @@ test.skipIf(!privateHost)("two Inboxes link, exchange threads and replies, recon
     a = await start(dataA, lanA);
     const restarted = a;
     await waitFor("saved link coming online after a restart", async () => await online(restarted) && await online(bBeforeRestart));
-    expect((await windowPost(b, `machines/${linksB[0]!.id}/unlink`, {})).status).toBe(200);
-    expect(InboxLinks.open(dataA).list()).toHaveLength(0);
+    // B revokes while A is asleep. On restart A can still verify the door before the revoked token is refused.
+    a.stop();
+    const unlinked = await windowPost(b, `machines/${linksB[0]!.id}/unlink`, {});
+    expect(unlinked.status).toBe(200);
+    expect((await json(unlinked)).told).toBe(false);
+    a = await start(dataA, lanA);
+    await waitFor("the restarted Inbox hearing that the other side unlinked", () => InboxLinks.open(dataA).list().length === 0);
     expect(InboxLinks.open(dataB).list()).toHaveLength(0);
     expect(tailscaleCalls).toEqual([]);
   } finally {

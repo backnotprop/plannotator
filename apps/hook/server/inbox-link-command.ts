@@ -138,8 +138,9 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
       if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
       if (answer.body.tailnet_error) process.stderr.write(`${answer.body.tailnet_error}\n`);
       const lan = typeof answer.body.lan === "string" ? answer.body.lan : null;
+      if (answer.body.lan_error) process.stderr.write(`${answer.body.lan_error}\n`);
       if (!lan && !answer.body.tailnet) {
-        process.stderr.write(
+        if (!answer.body.lan_error) process.stderr.write(
           tailscale
             ? "This code carries no tailnet address: this Inbox could not publish its door on your tailnet (the reason is above). Fix that and run this again.\n"
             : "This code carries no tailnet address: run this again with --tailscale to publish this Inbox's door on your tailnet.\n",

@@ -207,6 +207,7 @@ export interface MachineOffer {
   tailnet: string | null;
   tailnet_error: string | null;
   lan?: string;
+  lan_error?: string;
 }
 
 /** A held reply (`InboxHeldError`) is a Send that went into the outbox: the thread shows it as waiting, never as delivered. */

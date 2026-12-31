@@ -10,11 +10,13 @@
  * HTTP. The link, the outbox and the routes work the same on both.
  */
 
-import { httpDoorTransport, tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { isInboxId } from "@plannotator/core/inbox-types";
+import { tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { lanTransport } from "./inbox-transport-lan";
 import { machineLanOrigin } from "./inbox-machine-lan";
 
 /** How a link reaches its machine, as `machines.json` keeps it. */
-export type InboxTransportSpec = { kind: "tailnet"; url: string } | { kind: "lan"; url: string };
+export type InboxTransportSpec = { kind: "tailnet"; url: string } | { kind: "lan"; url: string; peerDevice?: string };
 
 export interface InboxDoorRequest {
   method: "GET" | "POST";
@@ -34,10 +36,10 @@ export interface InboxPeerTransport {
   describe(): string;
 }
 
-export function openTransport(spec: InboxTransportSpec, canReachLan: (origin: string) => boolean = () => false): InboxPeerTransport {
+export function openTransport(spec: InboxTransportSpec, sourceForLan: (origin: string) => string | null = () => null): InboxPeerTransport {
   switch (spec.kind) {
     case "lan":
-      return httpDoorTransport(spec, true, canReachLan);
+      return lanTransport(spec, sourceForLan);
     case "tailnet":
       return tailnetTransport(spec);
   }
@@ -53,7 +55,8 @@ export function parseTransportSpec(value: unknown, source: AddressSource): Inbox
   if (typeof spec.url !== "string") return null;
   if (spec.kind === "lan" && source === "kept") {
     const url = machineLanOrigin(spec.url);
-    return url ? { kind: "lan", url } : null;
+    // A saved link must identify the device on the other Inbox's door so it can prove it knows this token.
+    return url && isInboxId("dev", spec.peerDevice) ? { kind: "lan", url, peerDevice: spec.peerDevice } : null;
   }
   if (spec.kind === "tailnet") {
     const url = checkTailnetAddress(spec.url, source);
