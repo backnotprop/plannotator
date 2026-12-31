@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { inboxSnoozeChoices, inboxSnoozeDays, inboxSnoozeFirstPick, inboxSnoozeKeepTime, inboxSnoozeTimes, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { INBOX_WEEK_START, inboxSnoozeChoices, inboxSnoozeDays, inboxSnoozeFirstPick, inboxSnoozeKeepTime, inboxSnoozeTimes, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { Icon } from './icons';
 
 /**
@@ -12,6 +12,9 @@ import { Icon } from './icons';
  * Draw it inside a Base UI `Menu.Popup` or `ContextMenu.Popup`.
  */
 export type SnoozeView = 'times' | 'pick';
+
+/** The weekday Next week lands on (0 is Sunday). The host provides the person's. */
+export const SnoozeWeekStart = createContext<number>(INBOX_WEEK_START);
 
 export interface SnoozeTimesProps {
   view: SnoozeView;
@@ -66,7 +69,8 @@ export function SnoozeTimes({ view, onView, onBack, onPick, onClose, title = 'Sn
   // A menu keeps focus on an item that a swap has taken away: the view's first row takes it.
   useLayoutEffect(() => focusAfterSwap(() => body.current?.querySelector<HTMLElement>(view === 'times' ? '[data-snooze-choice]' : '[role="listbox"]')), [view]);
   const now = useMemo(() => new Date(), []);
-  const choices = useMemo(() => given ?? inboxSnoozeChoices(now), [given, now]);
+  const weekStart = useContext(SnoozeWeekStart);
+  const choices = useMemo(() => given ?? inboxSnoozeChoices(now, weekStart), [given, now, weekStart]);
   return (
     <div ref={body} data-snooze-view={view}>
       {view === 'pick' ? (

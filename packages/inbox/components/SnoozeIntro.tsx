@@ -11,9 +11,10 @@
  * Try it (first focus) opens the real Snooze menu (snoozeIntroTry.ts) and never snoozes anything by itself. Got it,
  * Escape and a click outside close it. Every way out is final: the Inbox stamped it when this page claimed it.
  */
-import { useMemo, type ReactNode } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeChoices, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { SnoozeWeekStart } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon } from '../icons';
 import { ListRow } from './InboxList';
 import { ToastPicture } from './Toast';
@@ -23,7 +24,7 @@ const noop = () => {};
 
 /** The menu's times as the real menu draws them; `lit`: the choice under the pointer (or a phone's first). */
 function Times({ now, lit, pointer }: { now: Date; lit: string; pointer: boolean }) {
-  const choices = inboxSnoozeChoices(now);
+  const choices = inboxSnoozeChoices(now, useContext(SnoozeWeekStart));
   return (
     <>
       <div className="ib-pmi ib-zb">
@@ -95,7 +96,8 @@ export interface SnoozeIntroProps {
 
 export function SnoozeIntro({ rows, projectNames, phone, onTry, onClose }: SnoozeIntroProps) {
   const now = useMemo(() => new Date(), []);
-  const choices = useMemo(() => inboxSnoozeChoices(now), [now]);
+  const weekStart = useContext(SnoozeWeekStart);
+  const choices = useMemo(() => inboxSnoozeChoices(now, weekStart), [now, weekStart]);
   const tomorrow = choices.find((choice) => choice.id === 'tomorrow') ?? choices[0]!;
   const hint: ReactNode = phone ? (
     <>

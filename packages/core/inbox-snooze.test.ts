@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { InboxListRow, InboxListSection } from "./inbox-types";
+import { inboxLaterChoices } from "./inbox-later";
 import {
   INBOX_SNOOZE_TIMER_MAX_MS,
   inboxRowAsOf,
@@ -56,6 +57,15 @@ describe("the menu's times", () => {
     const week = inboxSnoozeChoices(now).find((c) => c.id === "week")!;
     expect(new Date(week.until).getDate()).toBe(9);
     expect(inboxSnoozeWhen(week.until, now)).toBe("Nov 9, 8:00 AM");
+  });
+
+  test("a week that starts on Sunday: Next week is Sunday, a full week on when today is Sunday, in Send later too", () => {
+    zone("America/New_York");
+    const week = (now: Date) => inboxSnoozeWhen(inboxSnoozeChoices(now, 0).find((c) => c.id === "week")!.until, now);
+    expect(week(local(2026, 11, 3, 9))).toBe("Sun 8:00 AM");
+    expect(week(local(2026, 11, 8, 9))).toBe("Nov 15, 8:00 AM");
+    const now = local(2026, 11, 3, 9);
+    expect(inboxSnoozeWhen(inboxLaterChoices(now, 0).find((c) => c.id === "week")!.at, now)).toBe("Sun 8:00 AM");
   });
 
   test("Tomorrow is 8:00 AM local across a DST change, not 24 hours on", () => {

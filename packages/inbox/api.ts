@@ -367,6 +367,8 @@ export interface SettingsModel {
   theme?: InboxThemeConfig | null;
   /** The window's text size in px (config.json `inboxTextSize`): 12 to 15, 14 unless chosen. Absent from an older Inbox. */
   text_size?: InboxTextSize;
+  /** The weekday "Next week" lands on (config.json `inboxWeekStart`), 0 is Sunday. Absent from an older Inbox. */
+  week_start?: number;
   /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 5, in the order saved. Absent from an older Inbox. */
   reactions?: InboxReaction[];
   /** How many times `reactions` was saved (config.json `inboxReactionsRev`): a window takes a list only when it is newer. */

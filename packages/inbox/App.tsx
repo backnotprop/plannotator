@@ -183,6 +183,8 @@ import { VoiceIntro } from './components/VoiceIntro';
 import { adoptVoiceSettings } from './voice';
 import { useVoiceIntro, VOICE_INTRO_MIN_WORDS, VOICE_INTRO_MOMENT_MS } from './voiceIntro';
 import { SnoozeIntro } from './components/SnoozeIntro';
+import { SnoozeWeekStart } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
+import { INBOX_WEEK_START } from '@plannotator/core/inbox-snooze';
 import { oneTimeDialogShownThisLoad, snoozeIntroBlockedBy, useSnoozeIntro } from './snoozeIntro';
 import { busy, useLineLatch, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStarReveal } from './reveal';
 import { useIdleClock } from './idleClock';
@@ -5215,6 +5217,7 @@ function Inbox() {
   const tourComposeOpen = tourOn && tourFixture && tourTransport && tourState.compose === 'open';
   return (
     <NativeDiagramProvider>
+    <SnoozeWeekStart.Provider value={settings?.week_start ?? INBOX_WEEK_START}>
     <AgentTipScope machines={machines}><WaitingAgents.Provider value={waitingAgents}>
     <InitiativeTagsContext.Provider value={initiativeTags}>
     <LiveInitiativesContext.Provider value={liveTags}>
@@ -5881,6 +5884,7 @@ function Inbox() {
     </LiveInitiativesContext.Provider>
     </InitiativeTagsContext.Provider>
     </WaitingAgents.Provider></AgentTipScope>
+    </SnoozeWeekStart.Provider>
     </NativeDiagramProvider>
   );
 }
