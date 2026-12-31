@@ -2,7 +2,8 @@
  * Several Inboxes over two computers linked both ways: from each window, the other's thread moves and comes back with
  * Undo, and its agent is put in an Inbox; a move made while the other computer is away waits for it. What can regress:
  * a move that works only on this computer's own threads, one drawn as made and never sent, a search of every Inbox
- * that leaves out the other computer's threads, or the introduction shown again on each computer.
+ * that leaves out the other computer's threads, the introduction shown again on each computer, or an only Inbox's name
+ * that stays on the computer it was given on.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -111,4 +112,19 @@ test('a move made while the other computer is away waits for it, and is made whe
   await result.click();
   await expect(page.locator('.ib-ibx-head')).toContainText('Home');
   await page.context().close();
+});
+
+test('the only Inbox is named from either window, both show it, and an emptied name brings the wordmark back', async ({ browser }) => {
+  await press(studio, `/api/inbox/inboxes/${home}`, { deleted: true });
+  const pages = [await windowOf(browser, studio), await windowOf(browser, laptop)];
+  const name = (page: Page) => page.locator('.ib-side .ib-ibx-one');
+  for (const [page, typed, shown] of [[pages[0]!, 'Ramos HQ', 'Ramos HQ'], [pages[1]!, 'Atelier', 'Atelier'], [pages[0]!, '', 'Plannotator']] as const) {
+    await name(page).click({ timeout: 30_000 });
+    await page.locator('[data-ibx-card] input').fill(typed);
+    await page.keyboard.press('Enter');
+    await expect(name(page)).toBeFocused();
+    for (const one of pages) await expect(name(one)).toHaveText(shown, { timeout: 30_000 });
+  }
+  expect((await read<{ inboxes: { name: string }[] }>(laptop, '/api/inbox/threads')).inboxes.map((one) => one.name)).toEqual(['Inbox']);
+  for (const page of pages) await page.context().close();
 });
