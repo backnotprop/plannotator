@@ -1,4 +1,4 @@
-/** Which tools write in a row's thread, as logos at its end (rowWriters.tsx says the agents' own names). */
+/** Which tools write in a row's thread, as logos at its end; resting on them says the agents' names. */
 import type { ReactElement } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
@@ -49,7 +49,7 @@ function Logos({ tools }: { tools: readonly RowTool[] }) {
  * The logos for a row that leads with its project's picture, or null: then its end is as it was. Every other row leads
  * with its agents' icons. Values the same for every row are the list's (rowParts.tsx `ListRows`).
  */
-export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; project: string; on: boolean; tip?: 'start' | 'end' }): ReactElement | null {
+export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; project: string; on: boolean; tip?: 'end' }): ReactElement | null {
   const ohMyPi = useListOhMyPi() ?? undefined;
   useListAgentFaces();
   const hidden = useGivenRowMarks()?.hideAgents;
@@ -65,4 +65,9 @@ export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; proj
     </span>
   );
   return tip ? <PointedTip side="bottom" align={tip} content={<RowWhoTip {...rowAgentsOf(row, project)} />}>{drawn}</PointedTip> : drawn;
+}
+
+/** After a row's project: the computer its thread is on. */
+export function RowPlace({ place }: { place?: string }) {
+  return place ? <span className="ib-place-name" dir="auto">{place}</span> : null;
 }

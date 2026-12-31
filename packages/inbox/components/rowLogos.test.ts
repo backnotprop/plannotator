@@ -1,39 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { AgentFace } from '../agents/faceChoices';
-import { sessionLabelsNow, setSessionLabels } from '../sessionLabels';
-import { setSessionTitles } from '../sessionTitles';
 import { rowTools } from './rowLogos';
-import { rowWriters } from './rowWriters';
 
 const row = (more: Partial<InboxListRow>) => ({ thread_id: 't', subject: 'Raise the rate limit', thread_name: 'Rate limits', author: { kind: 'agent', host: 'claude-code', session: 'a', name: null }, ...more }) as InboxListRow;
 const two = [{ host: 'claude-code', session: 'a' }, { host: 'codex', session: 'b' }];
-
-test("a row says only names its agents have of their own, the last to write first", () => {
-  expect(rowWriters(row({}), 'harbor', {})).toBeNull();
-  for (const said of ['Rate limits', 'harbor', 'Claude Code', 'Raise the rate…']) expect(rowWriters(row({}), 'harbor', { a: said })).toBeNull();
-  expect(rowWriters(row({}), 'harbor', { a: 'harbor-ops' })).toBe('harbor-ops');
-  expect(rowWriters(row({ participants: two }), 'harbor', {})).toBeNull();
-  expect(rowWriters(row({ participants: two, last_agent: { host: 'codex', session: 'b' } }), 'harbor', { a: 'harbor-ops' })).toBe('harbor-ops');
-  expect(rowWriters(row({ participants: two, last_agent: { host: 'codex', session: 'b' } }), 'harbor', { a: 'harbor-ops', b: 'tides' })).toBe('tides, harbor-ops');
-  // An older linked Inbox sends no session for the last writer.
-  expect(rowWriters(row({ participants: two, last_agent: { host: 'codex' } }), 'harbor', { a: 'harbor-ops', b: 'tides' })).toBe('tides, harbor-ops');
-  const four = ['a', 'b', 'c', 'd'].map((session) => ({ host: 'claude-code', session }));
-  expect(rowWriters(row({ participants: four }), 'harbor', { a: 'one', b: 'two', c: 'three', d: 'four' })).toBe('one, two +2');
-});
-
-test("a title the agent's host made up is not its name; the name it takes later is", () => {
-  try {
-    setSessionTitles({ a: 'Design a search database', b: 'Fix the build' });
-    expect(sessionLabelsNow().a).toBe('Design a search database');
-    expect(rowWriters(row({ participants: two }), 'harbor', sessionLabelsNow())).toBeNull();
-    setSessionLabels({ a: 'harbor-ops' });
-    expect(rowWriters(row({}), 'harbor', sessionLabelsNow())).toBe('harbor-ops');
-  } finally {
-    setSessionTitles({});
-    setSessionLabels({});
-  }
-});
 
 test('each kind of agent has one logo, the last to write first, three at most', () => {
   const hosts = (more: Partial<InboxListRow>, ohMyPi?: ReadonlySet<string>) => rowTools(row(more), ohMyPi, () => 'agent').map((tool) => tool.host);

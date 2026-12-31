@@ -126,12 +126,12 @@
   html:root .pn-inbox .ib-listcol .ib-lbody { --ib-row-h: calc(36px * var(--look-t)); --ib-nrow-py: 9px; }
   html:root .pn-inbox .ib-listcol.ib-lk-roomy .ib-lbody { --ib-row-h: calc(46px * var(--look-t)); --ib-nrow-py: 14px; }
   /* One line: whose it is, then the subject and how it stands, its marks, the time. One project's list has no first column to keep. */
-  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(256px, 26%, 300px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
+  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(200px, 19%, 260px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
   html:root .pn-inbox .ib-listcol.ib-noproj .ib-row.ib-row { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(max(110px, 86px * var(--look-t)), max-content); column-gap: 10px; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head > :is(.ib-title, .ib-lm-tt, .ib-key) { flex: 0 1 auto; min-width: 0; }
-  html:root .pn-inbox .ib-listcol.ib-noproj.ib-lk-noagents .ib-row > .ib-w-head[data-alone] { margin-left: -10px; }
+  html:root .pn-inbox .ib-listcol.ib-noproj .ib-row > .ib-w-head[data-alone] { margin-left: -10px; }
   html:root .pn-inbox .ib-listcol .ib-row > .ib-marks { grid-column: 3; }
   html:root .pn-inbox .ib-listcol .ib-row > .ib-t { grid-column: 4; }
   .ib-listcol .ib-row[data-thread-combine="on"] > :is(.ib-marks, .ib-t) { visibility: hidden; }
@@ -430,12 +430,10 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-w-head > .ib-lend > .ib-cwords[data-whole] { max-width: 280px; }
 .pn-inbox .ib-lend > :is(.ib-c, .ib-rended) { color: var(--look-quiet); }
 .pn-inbox .ib-row .ib-w-proj > .ib-from { flex: 0 1000000 auto; }
-/* "fern-api · Laptop   release-bot": the computer belongs to the project, whoever writes stands apart. The writers take only room nothing else on the line needs, and go whole when there is none for a few letters (`--who`: how many they have). */
+/* "fern-api · Laptop": the computer belongs to the project. */
 .pn-inbox .ib-lead-p + .ib-place-name { margin-left: -4px; }
 .pn-inbox .ib-lead-p + .ib-place-name::before { content: '· '; }
-.pn-inbox .ib-row-who { flex: 1000 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; clip-path: inset(0 clamp(0px, (min(4em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--look-quiet); }
-.pn-inbox .ib-place-name + .ib-row-who { margin-left: 6px; }
-.pn-inbox .ib-w-proj > :is(.ib-place-name, .ib-row-who) { line-height: 1.3; }
+.pn-inbox .ib-w-proj > .ib-place-name { line-height: 1.3; }
 /* The tools that write in the thread: the last to write at the end, the others smaller behind it.
    Each is cut round the one over it, so the gap is whatever ground the row has: a clip, as WebKit scrolls a mask slower. */
 .pn-inbox .ib-row-logos { position: relative; flex: none; align-self: center; display: inline-flex; align-items: center; line-height: 0; color: var(--foreground); }
@@ -447,15 +445,6 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-row-logos > .ib-mk:last-child:not(:first-child) { margin-inline-start: -1px; }
 .pn-inbox .ib-row-logos > .ib-mk:not(:last-child) > :is(svg, img) { width: 12px; height: 12px; }
 .pn-inbox .ib-mrow :is(.ib-m3, .ib-m4) > .ib-row-logos { order: 1; }
-/* The wide list: the logos in one line down it, nearer the agents' names than the project's; a computer's name last. */
-.pn-inbox .ib-row .ib-w-logos.ib-w-logos > .ib-from { flex: 0 0 42%; }
-.pn-inbox .ib-w-logos > .ib-row-logos { margin-inline-start: 4px; }
-.pn-inbox .ib-w-logos.ib-w-logos > .ib-row-who { order: 1; margin-inline-start: -3px; clip-path: inset(0 clamp(0px, (min(1.5em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); }
-.pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name { order: 2; margin-inline-start: -4px; }
-/* An agent with no name of its own: nothing for the dot to part. */
-.pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name:has(+ .ib-row-logos:last-child) { margin-inline-start: -3px; }
-.pn-inbox .ib-w-logos > .ib-place-name:has(+ .ib-row-logos:last-child)::before { content: none; }
-.pn-inbox .ib-rk .ib-l2-lead > .ib-row-logos + .ib-row-who { margin-inline-start: -5px; }
 
 /* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: calc(18px * var(--look-t)); margin: 0; }
@@ -808,7 +797,7 @@ html:root .pn-inbox.pn-inbox .ib-cp-field .ib-rtext::placeholder { color: var(--
    The marks have a strut: icons alone have no words to stand by. */
 html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-row.ib-row { align-items: baseline; align-content: center; }
 html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-row, .ib-nrow, .ib-mrow) :is(.ib-w-proj, .ib-w-head, .ib-l1, .ib-m1, .ib-l2-lead, .ib-lead, .ib-marks, .ib-row-steps, .ib-qn, .ib-b-act, .ib-b-actstep, .ib-tickt, .ib-w-pv, .ib-w-said) { align-items: baseline; }
-html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-l2-lead, .ib-m1-lead) :is(.ib-p, .ib-place-name, .ib-row-who, .ib-marks), html:root .pn-inbox .ib-lk-pic .ib-row > .ib-marks { line-height: calc(18px * var(--look-t)); }
+html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-l2-lead, .ib-m1-lead) :is(.ib-p, .ib-place-name, .ib-marks), html:root .pn-inbox .ib-lk-pic .ib-row > .ib-marks { line-height: calc(18px * var(--look-t)); }
 html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-lead, .ib-marks, .ib-row-steps, .ib-qn, .ib-b-act, .ib-b-actstep, .ib-tickt) > :is(svg, .ib-rpic, .st-tile, .ib-rwho, .ib-prmark, .ib-pinmark, .ib-tick, [data-open-count="1"], [data-action-count="1"]) { align-self: center; }
 html:root .pn-inbox .ib-lk-pic .ib-tickt { vertical-align: baseline; }
 html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-l2-lead, .ib-m1-lead) { height: calc(18px * var(--look-t)); }

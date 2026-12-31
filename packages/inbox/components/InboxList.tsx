@@ -28,8 +28,7 @@ import { leadEmpty } from './rowLead';
 import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
 import { GuideMark, guideWord, RowMarkIcons } from './RowMarkIcons';
-import { useRowLogos } from './rowLogos';
-import { RowPlace } from './rowWriters';
+import { RowPlace, useRowLogos } from './rowLogos';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -336,18 +335,18 @@ function DesktopRow(props: DesktopRowProps) {
 }
 
 function WideCells({ row, project, place, full, filtered, pinned, pill, noPreview, relative, pictured, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
-  const bare = !useListAvatarRow() && leadEmpty(filtered, noAgents) && !scheduledOf(row) && !superOf(row);
+  const bare = !useListAvatarRow() && (leadEmpty(filtered, noAgents) || (filtered && pictured)) && !scheduledOf(row) && !superOf(row);
   // Only a full-width list says a blocked row's state in words too (the owner, 2026-10-29); they open the card on
   // keyboard focus, so the marks do not.
   const words = full && rowHasBadge(row);
-  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: 'start' });
+  const logos = useRowLogos({ row, project, on: pictured, tip: 'end' });
   const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
-      <span className={logos ? 'ib-w-proj ib-w-logos' : 'ib-w-proj'}>
+      <span className="ib-w-proj">
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
-        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} logos={logos} tip />}
+        {!filtered && <RowPlace place={place} />}
       </span>
       <span className="ib-w-head" data-alone={bare ? '' : undefined}>
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
@@ -355,7 +354,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
-      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
+      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} logos={logos} starRoom={!pictured} />
       <span className="ib-t">
         <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
       </span>
@@ -385,7 +384,7 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {!filtered && <RowPlace row={row} project={project} place={place} tip={!phone} />}
+      {!filtered && <RowPlace place={place} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
       {marks}
