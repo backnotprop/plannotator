@@ -619,7 +619,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       for (const c of chats) {
         if (!workers.size) break;
         if (c.ended_at) continue;
-        const owner = store.threadOwner(c.thread_id)?.session;
+        const owner = coordinatorChatOwner(store, c)?.session;
         if (owner) workers.delete(owner);
       }
       return workers;
@@ -1081,6 +1081,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       return gone;
     },
   };
+}
+
+/** The agent that runs a coordinator: who owns its own chat. A thread it holds is asked of the store itself. */
+export function coordinatorChatOwner(store: Pick<InboxStore, "threadOwner">, chat: Pick<InboxCoordinator, "thread_id">) {
+  return store.threadOwner(chat.thread_id);
 }
 
 /** A list read needs the current owners, even after a handoff or a store reload.
