@@ -117,7 +117,7 @@ test('the foot row is Settings, Usage, "?", light/dark; the menu opens on Enter,
   await expect(menu(page)).toBeVisible();
   await expect(menu(page)).toHaveAccessibleName('Help');
   const rows = await menu(page).locator('[data-help-item]').evaluateAll((els) => els.map((el) => el.getAttribute('data-help-item')));
-  expect(rows.filter((r) => r !== 'whats-new' && r !== 'tour')).toEqual(['shortcuts', 'docs', 'feedback', 'questions', 'connect']);
+  expect(rows.filter((r) => r !== 'whats-new' && r !== 'tour')).toEqual(['shortcuts', 'docs', 'feedback', 'questions', 'connect', 'new-inbox']);
   expect(rows.indexOf('shortcuts')).toBeLessThan(rows.indexOf('docs'));
   expect(await focused(page)).toBe(rows[0]);
   await expect(menu(page).locator('[data-help-version]')).toHaveText(/^Plannotator \S+$/);
