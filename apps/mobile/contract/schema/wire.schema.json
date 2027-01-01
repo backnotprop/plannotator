@@ -31,6 +31,7 @@
     "DoorPinsBody": "scripts/mobile/door-shapes.ts",
     "DoorPriorityAnswer": "scripts/mobile/door-shapes.ts",
     "DoorPriorityBody": "scripts/mobile/door-shapes.ts",
+    "DoorReactionsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorRecordFrame": "scripts/mobile/door-shapes.ts",
     "DoorReplyBody": "scripts/mobile/door-shapes.ts",
     "DoorResolveBody": "scripts/mobile/door-shapes.ts",
@@ -44,6 +45,8 @@
     "DoorThreadAttachmentsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadDraftAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadSessionsAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorThreadTagsAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorThreadTagsBody": "scripts/mobile/door-shapes.ts",
     "DoorUploadAnswer": "scripts/mobile/door-shapes.ts",
     "DoorWaitingAnswer": "scripts/mobile/door-shapes.ts",
     "InboxDelivery": "packages/core/inbox-types.ts",
@@ -1143,6 +1146,26 @@
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
     },
+    "DoorReactionsAnswer": {
+      "type": "object",
+      "properties": {
+        "reactions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReaction"
+          }
+        },
+        "reactions_rev": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reactions",
+        "reactions_rev"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
     "DoorRecordFrame": {
       "type": "object",
       "properties": {
@@ -1908,6 +1931,45 @@
         "home",
         "project",
         "sessions"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadTagsAnswer": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "tags"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadTagsBody": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "idempotency_key",
+        "on"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"

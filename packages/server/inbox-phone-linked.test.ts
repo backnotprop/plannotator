@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decryptWithKey, deriveRelayKeys, encryptWithKey } from "@plannotator/core/crypto";
+import { inboxMachineTags } from "@plannotator/core/inbox-types";
 import { INBOX_FIRST_ID as FIRST, type InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
 import { inboxMarkupsDir } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
@@ -426,6 +427,61 @@ test("a write of several threads after a restart: refused while one is unknown, 
   expect([undone.status, undone.json.moved.length, inboxes()]).toEqual([200, 2, [FIRST, FIRST]]);
 });
 
+test("a phone tags a thread on either computer, by name or by the id its list has, awake or asleep", async () => {
+  for (const side of sides) {
+    const word = `tag-${side.one.port}`;
+    const id = await thread(side, word);
+    const mine = own(side, word);
+    const made = async (one: World, name: string) => (await window(one, "initiatives", { name })).json.initiative.id as string;
+    const named = (one: World, of: string) => one.store.threadTags(of).map((tag) => one.store.shownTags().find((each) => each.id === tag)!.name).sort();
+    const list = async () => (await read(side, "threads?machines=1")).json;
+    const tag = (of: string, body: Json, key?: string) => phone(side, `threads/${of}/tags`, body, key);
+
+    // A new name makes the tag there, and the answer's id is the one the phone's list has.
+    const fresh = await tag(id, { name: `${word} new`, on: true });
+    expect([fresh.status, named(side.far, id)]).toEqual([200, [`${word} new`]]);
+    // One only this computer has, by its id, on the other's thread; and the answer names it by that id.
+    const here = await made(side.one, `${word} here`);
+    const both = await tag(id, { tag: here, on: true });
+    expect([both.status, both.json.tags.includes(here), named(side.far, id)]).toEqual([200, true, [`${word} here`, `${word} new`]]);
+    const shown = await list();
+    expect(rows(shown).find((row) => row.thread_id === id)!.tags.sort()).toEqual([...both.json.tags].sort());
+    expect(shown.tags.find((one: Json) => one.id === here).machines[side.far.store.inboxes.self]).toBeDefined();
+    // One only the other computer has, on a thread here.
+    await made(side.far, `${word} there`);
+    const theirs = await waitFor("its tag listed", async () => (await list()).tags.find((one: Json) => one.name === `${word} there`)?.id as string | undefined, 15_000);
+    expect([(await tag(mine, { tag: theirs, on: true })).status, named(side.one, mine)]).toEqual([200, [`${word} there`]]);
+    expect([(await tag(id, { tag: here, on: false })).status, named(side.far, id)]).toEqual([200, [`${word} new`]]);
+
+    await side.gate.sleep();
+    await seenThere(side, "away");
+    const late = () => tag(id, { tag: here, on: true }, `tag-late-${id}`);
+    expect([(await late()).status, named(side.far, id)]).toEqual([202, [`${word} new`]]);
+    side.gate.wake();
+    await seenThere(side, "online");
+    const landed = await waitFor("the tag landed", async () => {
+      const now = await late();
+      return now.status === 200 ? now : undefined;
+    }, 15_000);
+    expect([landed.json.tags.includes(here), named(side.far, id)]).toEqual([true, [`${word} here`, `${word} new`]]);
+
+    expect(await tag(id, { tag: "ini_01K70000000000000000000099", on: true })).toMatchObject({ status: 404, json: { code: "initiative_not_found" } });
+    const project = side.far.store.thread(id)!.messages[0]!.project_id;
+    for (const path of [`initiatives/${here}`, `projects/${project}/tags`]) expect([path, await phone(side, path, { name: "No", on: true })]).toMatchObject([path, { status: 404, json: { code: "device_route_not_found" } }]);
+  }
+});
+
+test("a phone reads the saved reactions, nothing else of the settings, and saves none", async () => {
+  for (const side of sides) {
+    const emoji = side === sides[0] ? "🚀" : "🎉";
+    expect((await window(side.one, "settings", { reaction_change: { op: "add", emoji } })).status).toBe(200);
+    const { json } = await read(side, "reactions");
+    expect([Object.keys(json).sort(), json.reactions.find((one: Json) => one.emoji === emoji), json.reactions_rev > 0]).toEqual([["reactions", "reactions_rev"], { emoji }, true]);
+    expect((await read(side, "health")).json.door.routes).toEqual(expect.arrayContaining(["GET reactions", "POST threads/:id/tags"]));
+    for (const path of ["reactions", "settings"]) expect([path, (await phone(side, path, { reaction_change: { op: "remove", emoji } })).status]).toEqual([path, 404]);
+  }
+});
+
 test("no answer a phone gets says how a linked computer is reached", async () => {
   const [side] = sides as [Side];
   const id = await thread(side, "walked");
@@ -480,7 +536,7 @@ test("what two computers claim goes to neither, and what an older one left alone
   const peer = (id: string) => ({ id, state: "online", list: { cursor: 7, rows: [], projects: [], agents: null }, row: () => ({}) }) as unknown as PeerLink;
   const peers = [peer("ibx_B"), peer("ibx_C")];
   const sent: string[] = [];
-  const linked = createInboxPhoneLinked({ storeDir: root, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null });
+  const linked = createInboxPhoneLinked({ storeDir: root, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null, tags: () => inboxMachineTags("ibx_A", [], []) });
   const ask = (said: Response): PhoneAsk => async (path, _search, body) => (sent.push(`${path} ${body}`), said);
   const write = async (said: Response, body: Json = {}) => {
     const { response } = await linked.write("threads/msg_X/read", new URL("http://x/"), { idempotency_key: "k", ...body }, true, async () => Response.json({}, { status: 404 }), ask(said), null, "dev_1");
@@ -501,7 +557,7 @@ test("two that claim one id stay two, a lost write says it may have landed, and 
   const peers = [row("ibx_B"), row("ibx_C")];
   const sent: string[] = [];
   let held: unknown = null;
-  const linked = createInboxPhoneLinked({ storeDir: join(root, "a", "inbox"), selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => held as never, heldWrites: () => [], dismiss: () => {}, find: async () => null });
+  const linked = createInboxPhoneLinked({ storeDir: join(root, "a", "inbox"), selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => held as never, heldWrites: () => [], dismiss: () => {}, find: async () => null, tags: () => inboxMachineTags("ibx_A", [], []) });
   let said = () => Response.json({});
   const ask: PhoneAsk = async (path) => (sent.push(path), said());
   const write = async () => {
@@ -528,7 +584,7 @@ const split = (name: string) => {
   const peers = [peer];
   const dir = join(root, name);
   mkdirSync(dir, { recursive: true });
-  const open = () => createInboxPhoneLinked({ storeDir: dir, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: (_kind, id) => id.startsWith("msg_here"), liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null });
+  const open = () => createInboxPhoneLinked({ storeDir: dir, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: (_kind, id) => id.startsWith("msg_here"), liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null, tags: () => inboxMachineTags("ibx_A", [], []) });
   const world = { peer, peers, linked: open(), here: 0, asked: [] as string[], far: () => Response.json({ pins: ["far"] }), restart: () => void (world.linked = open()) };
   const send = async (route: string, body: Json, until: string | null, device = "dev_1") => {
     const ask: PhoneAsk = async (_path, _search, sent) => (world.asked.push(JSON.parse(sent!).idempotency_key), world.far());

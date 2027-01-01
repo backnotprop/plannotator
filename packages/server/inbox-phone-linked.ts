@@ -9,6 +9,7 @@
  * `?machine=<id>`, which also settles what this computer cannot tell.
  */
 import { basename, dirname } from "node:path";
+import type { inboxMachineTags } from "@plannotator/core/inbox-types";
 import { inboxMarkupsDir, isInboxMarkupName } from "@plannotator/shared/inbox/markups";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
@@ -48,6 +49,8 @@ export interface PhoneLinkedDeps {
   dismiss: (key: string) => void;
   /** The linked computer a message not read here yet is on, asked of each (inbox-machine-agent-read.ts). */
   find: (ask: { message_id: string; limit: number }) => Promise<{ machine: string; answer: { thread_id?: unknown } } | null>;
+  /** The tags of the merged list: one per name, with its id on each computer. */
+  tags: () => ReturnType<typeof inboxMachineTags>;
 }
 
 /** What is known of whose an id is, at most this many, the oldest out first; one that is gone is asked for again. */
@@ -72,6 +75,7 @@ const IN_ROUTE: readonly (readonly [RegExp, Kind])[] = [
 ];
 /** The routes that name nothing and take `?machine=`. Any other one's answer to a linked computer says more than a phone's. */
 const TAKES_MACHINE = /^(?:sessions|messages|skills(?:\/content)?|later|uploads|markups|annotations|tag-colours|super(?:\/(?!sources\/).+)?)$/;
+const THREAD_TAGS = /^threads\/[^/]+\/tags$/;
 const REPLY = /^messages\/[^/]+\/reply$/;
 const READ_NAMES = /^(?:threads\/[^/]+(?:\/attachments)?|later(?:\/[^/]+)?)$/;
 
@@ -91,7 +95,7 @@ export function phoneMachine(machine: MachineView) {
 
 /**
  * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`, no
- * `tags_used` (phones do not tag), and "Show tag colors" off takes each tag's `look` away. With `machines=1`, the
+ * `tags_used` (the window's own switch for its menus), and "Show tag colors" off takes each tag's `look` away. With `machines=1`, the
  * linked computers as a phone reads them.
  */
 export function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean; machines?: readonly MachineView[] }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
@@ -342,6 +346,16 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     return withEntry && uploads !== undefined ? { ...(put(rest) as Json), uploads } : (put(body) as Json);
   };
 
+  /** A tag by the id a phone's list has for it, as the thread's own computer takes it (the window's `tagWrite`): its own id here, else the name. */
+  const tagOn = (machine: string, route: string, body: Json): Json => {
+    const id = THREAD_TAGS.test(route) ? text(body.tag) : null;
+    const tag = id && deps.tags().tags.find((one) => one.id === id || Object.values(one.machines).includes(id));
+    if (!tag) return body;
+    const own = machine === deps.selfId() ? tag.machines[machine] : undefined;
+    const { tag: _tag, ...rest } = body;
+    return own ? { ...rest, tag: own } : { ...rest, name: tag.name };
+  };
+
   const writeThere = async (machine: string, route: string, body: Json, named: Named | null, { ask, until, device }: Press, part: Pick<PhoneSent, "ids" | "move"> | null = null): Promise<Response> => {
     if (inboxPressesTrust(body.to) || inboxPressesTrust(object(body.request).to)) return answer(403, INBOX_WINDOW_ONLY_BODY);
     const peer = peerOf(machine);
@@ -352,7 +366,7 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     if (!peer && was?.direct) return lost(machine);
     const direct = !held && (until !== null || forwardsNow(route, body));
     const reply = REPLY.test(route);
-    let sends = body;
+    let sends = tagOn(machine, route, body);
     // A retry says what the person saw at the press, whatever this copy says.
     if (reply && (held || was?.direct)) sends = { ...body, seen_through_seq: body.seen_through_seq ?? held?.body.seen_through_seq ?? was?.seen };
     // Past its time nothing new is done there: its key alone asks what became of it.
@@ -401,6 +415,11 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
       return answer(409, { ...said, error: "An agent wrote in this thread meanwhile, so nothing was changed.", code: "thread_moved_on" });
     }
     learnFrom(machine, said);
+    // The ids the phone's list has for them.
+    if (THREAD_TAGS.test(route) && Array.isArray(said.tags)) {
+      const { idOn } = deps.tags();
+      return withBody(response, JSON.stringify({ ...said, tags: said.tags.map((id) => idOn(machine, String(id)) ?? id) }));
+    }
     return withBody(response, raw);
   };
 
@@ -464,7 +483,8 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     if (owner === null) owner = await find(named, ask);
     if (owner === CONFLICT) return settled(conflict());
     if (owner && owner !== "here") return settled(await writeThere(owner, route, body, named, press));
-    const response = await here();
+    const mine = tagOn(deps.selfId(), route, body);
+    const response = await here(mine === body ? undefined : mine);
     if (owner === "here" || response.status !== 404) return settled(response);
     // Nobody here knows it, and a linked computer may: nothing is kept under the key, so the same Send lands once it is known.
     const maybe = reads ? unheard() : undefined;
