@@ -299,7 +299,7 @@ describe("the device door, on the binary", () => {
     expect(h).toMatchObject({ ok: true, app: "plannotator-inbox", serverSession });
     // Section 14: through the door only, the contract and the routes a phone's token reaches; the window's own health has no `door`.
     // The `spaces` and `super` switches are off here: their routes are not there.
-    expect(h.door).toEqual(doorHealth(doorReachOf("ios", (needs) => needs !== "spaces" && needs !== "super")));
+    expect(h.door).toEqual(doorHealth({ ...doorReachOf("ios", (needs) => needs !== "spaces" && needs !== "super"), linked_threads: 1 }));
     expect(h.door).toMatchObject({ contract: 1, grants: [], min_app_contract: 1 });
     expect(h.door.routes).not.toContain("GET cards");
     expect("door" in ((await (await fetch(`${base}/api/inbox/health`)).json()) as Json)).toBe(false);

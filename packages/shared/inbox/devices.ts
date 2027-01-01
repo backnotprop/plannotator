@@ -52,13 +52,15 @@ export interface InboxDevice {
    * the computer that introduced it; `until`: revoked then if it is still provisional. Absent otherwise.
    */
   introduced?: { for: string; by: string; until: string };
+  /** A phone whose app read the list with `machines=1`: linked computers' threads push to it, and count in its badge. */
+  reads_linked?: true;
 }
 
 /** A device as the routes answer it: everything but the token's hash and an introduction's binding (this door's own). */
-export type InboxDevicePublic = Omit<InboxDevice, "token_sha256" | "introduced">;
+export type InboxDevicePublic = Omit<InboxDevice, "token_sha256" | "introduced" | "reads_linked">;
 
 export function publicDevice(device: InboxDevice): InboxDevicePublic {
-  const { token_sha256: _hash, introduced: _introduced, ...rest } = device;
+  const { token_sha256: _hash, introduced: _introduced, reads_linked: _reads, ...rest } = device;
   return rest;
 }
 
@@ -251,6 +253,12 @@ export class InboxDevices {
   setCarriage(id: string, on: boolean, at: string): void {
     const device = this.devices.get(id);
     if (device && device.carriage !== on) this.write({ ...device, carriage: on }, at);
+  }
+
+  /** Its app reads linked computers' threads. A line the first time. */
+  readsLinked(id: string, at: string): void {
+    const device = this.devices.get(id);
+    if (device && !device.reads_linked) this.write({ ...device, reads_linked: true }, at);
   }
 
   /** A request from this device: in memory always, on disk when the UTC day changed. */

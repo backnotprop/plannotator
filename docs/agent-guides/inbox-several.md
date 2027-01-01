@@ -57,7 +57,7 @@ Code: `packages/inbox/inboxes/`, routes `packages/server/inbox-inboxes.ts`. All 
 
 ## A paired phone
 
-The door's `POST threads/inbox`, `inboxes`, `inboxes/order` and `inboxes/:id` (`INBOXES_DOOR_ROUTES`, `inbox-inboxes.ts`) are the window's own routes with the window's bodies and answers, plus an `idempotency_key`. A phone counts as the person; an agent's call, a command (`by`) and a linked computer's call without its window's mark are refused. With the switch off they are not listed in `health.door.routes` and answer `404 device_route_not_found`. The phone reads the Inboxes in `GET threads` (`inboxes`). It moves only threads of the computer it is paired with: no route takes a phone's write to a linked computer's thread, and such an item is `skipped` as `not_here`. Making or changing an Inbox reaches the linked computers as the window's does. Test: `inbox-phone-inboxes.test.ts`.
+The door's `POST threads/inbox`, `inboxes`, `inboxes/order` and `inboxes/:id` (`INBOXES_DOOR_ROUTES`, `inbox-inboxes.ts`) are the window's own routes with the window's bodies and answers, plus an `idempotency_key`. A phone counts as the person; an agent's call, a command (`by`) and a linked computer's call without its window's mark are refused. With the switch off they are not listed in `health.door.routes` and answer `404 device_route_not_found`. The phone reads the Inboxes in `GET threads` (`inboxes`). It moves a linked computer's threads too, in the same request ("A paired phone" in `inbox-machines.md`). Making or changing an Inbox reaches the linked computers as the window's does. Test: `inbox-phone-inboxes.test.ts`.
 
 ## What agents say of them
 

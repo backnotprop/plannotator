@@ -45,6 +45,11 @@ export interface InboxDoorHealth {
   grants: string[];
   /** Below this contract the Inbox answers `426 app_needs_update` on every route but `health`, `pair` and `revoke`. */
   min_app_contract: number;
+  /**
+   * A phone's token only: its routes take what lives on a linked computer too, and `threads`, `search` and `events`
+   * take `machines=1`. Absent from an Inbox before it.
+   */
+  linked_threads?: 1;
 }
 
 /** What an Inbox before the handshake is read as: contract 0, the routes it had then. 0 is never an app's contract. */

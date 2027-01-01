@@ -590,7 +590,7 @@ curl -sS "$INBOX/api/inbox/device/health" -H "Authorization: Bearer $TOKEN"
 { "ok": true, "app": "plannotator-inbox", "version": "0.28.8", "serverSession": "00000000000000000000000000000001", "pid": 4242, "update": null }
 ```
 
-Since 2026-11-18 the answer also carries `door: { contract, routes, not_by_relay, grants, min_app_contract }`, through the door only (section 14).
+Since 2026-11-18 the answer also carries `door: { contract, routes, not_by_relay, grants, min_app_contract }`, through the door only (section 14), and for a phone `door.linked_threads: 1` (7.70).
 
 Without the header: `401 { "error": "This request needs the phone's token.", "code": "device_token_missing" }`. With an Origin: `403 { "error": "Browser requests are not accepted here.", "code": "origin_not_allowed" }`. A revoked token: `401 { "error": "This phone was removed from the Inbox. Pair it again.", "code": "device_revoked" }`.
 
@@ -1354,7 +1354,7 @@ Added 2026-11-10 (approval "inbox-starred-pills"). The list model's `pins` (sect
 - `POST pins` `{ idempotency_key, order: [thread ids] }`: put the stars in an order. Only the threads starred now move: the ones the order names come first, in that order, every other star keeps its place after them, and a named thread that is not starred is skipped, so a stale order never stars or unstars.
 - `POST pins` `{ idempotency_key, restore: { thread_id, index, pinned_at } }`: Unstar's Undo. That one thread is starred again at `index` (clamped) with the `pinned_at` it had.
 
-Each answers `{ "pins": [{ "thread_id", "pinned_at" }] }`, the stars after the write. A star is the computer's own: it makes no store line, so nothing comes down the event stream or the relay for it, and the app reads `GET threads` again after its write (or uses the answer). The computer's windows are told (`event: pins`) and draw it at once. A linked machine never forwards these two routes: a star stays on the computer the phone reached.
+Each answers `{ "pins": [{ "thread_id", "pinned_at" }] }`, the stars after the write. A star is the computer's own: it makes no store line, so nothing comes down the event stream or the relay for it, and the app reads `GET threads` again after its write (or uses the answer). The computer's windows are told (`event: pins`) and draw it at once. A star of a linked computer's thread is that computer's (7.70).
 
 ```sh
 curl -sS -X POST "$INBOX/api/inbox/device/threads/msg_01K70000000000000000000020/pin" \
@@ -1445,11 +1445,39 @@ Added 2027-01-01. The window's own routes (`docs/agent-guides/inbox-several.md`)
 | `POST inboxes/order` | `{ order: [ids] }` | `{ inboxes }` |
 | `POST inboxes/:id` | `{ name?, colour?, deleted? }`, at least one; `deleted: false` brings it back with its threads | `{ inboxes }` |
 
-A retry keeps its `idempotency_key` (and its `move`): nothing is made or moved twice. `skipped` is part of a `200`: `moved_again` (read the list again) or `not_here` (deleted, or a linked computer's thread, which a phone cannot move through this one).
+A retry keeps its `idempotency_key` (and its `move`): nothing is made or moved twice. `skipped` is part of a `200`: `moved_again` (read the list again) or `not_here` (deleted). A linked computer's threads move too, in the same request (7.70).
 
 Refusals, nothing written: `409 inbox_name_taken` (also for a retry whose first try was made just before the Inbox stopped: read the list), `404 inbox_not_found`, `422 validation_error` with `field` (deleting the first Inbox too), `404 device_route_not_found` (an older Inbox, or several Inboxes off).
 
 These writes make no store line. A phone's event stream hears of them only when it asks: `GET events?tags=1&snoozes=1` sends `event: tags` (the Inboxes changed) and `event: snoozes` (threads moved); read `GET threads` again on either.
+
+### 7.70 Threads on linked computers
+
+Added 2027-01-01. Additive: offer it only when `health.door.linked_threads` is `1`. An app that never sends `machines=1` reads exactly what it read before.
+
+Reading. Add `machines=1` to `GET threads`, `threads/archived`, `projects`, `search` and `events`. Every row then has `machine`, and the answer has `self` and `machines` (`DoorLinkedMachine`: name, state, marks). `archived`, `same`, `since` and `delta` work as before; a `since` from a list read without `machines=1` answers the whole list. A change on the other computer is in the next read once this one heard it (about a second). Over the relay the same reads work, `events` excepted, within the relay's size.
+
+One thread, its files and everything a person does. The routes, bodies and answers are the ones of a thread here, with no machine in them: this computer knows whose the thread, message, file, comment or project is and passes the request on. A write that names threads of several computers (`pins` order, `grid/seen`, `threads/inbox`) is split and answered as one.
+
+`?machine=<id>` names the computer for what names nothing itself: `sessions`, `messages` (a new one), `skills`, `skills/content`, `later`, `uploads`, `markups`, `annotations`, `tag-colours`, `super` (never `super/sources/…`). It is taken too on any route with an id in it, and then no search is made. On any other route it is `422 validation_error`; an id that is no linked computer's is `400 machine_not_found`. An upload or a drawing may also go to this computer with no `machine`: it is passed on with the write that names it.
+
+Waiting. While the other computer is away a write answers `202` with `{ outbox: { key, state, … }, machine }` (`DoorWaitingAnswer`): it is saved and lands once when that computer is back. Show it as waiting, never as done. Nothing is kept under the key at a `202`: send the same request with the same key again and it answers how it stands or ended. `events?machines=1` also sends `event: outbox` `{ key, machine, state, status, thread }`. For a write split between computers the frame's key is `<your key>:<machine id>`.
+
+| Answer | Means |
+|---|---|
+| `202` | It waits. |
+| `503 machine_offline` | That computer is away and this cannot wait: a read, a picture or drawing in an answer or a comment, Run, Ship it, Start, a write sent with a `not_after`. Nothing was sent. |
+| `409 machine_conflict` | Two linked computers claim the id: it went to neither. |
+| `409 thread_moved_on` | An agent wrote there after what was seen. For a write that sent no `newest_at`, this is said instead of `200` with `skipped`. |
+| `409 partly_done` | A split write: `done` is what was done, `refused` what was not and where. |
+| `409 may_have_been_delivered`, `not_delivered`, `cancelled` | It waited and ended without an answer: read the thread. |
+| `404 device_route_not_found`, `422` | An older Inbox there does not take it. |
+
+`seen_through_seq` on a reply: the thread's own, as `GET threads/:id` gave it. Each computer counts its own; never use one computer's `cursor` for another's thread. Left out, this computer fills in what it knew.
+
+Push. Once an app has sent `machines=1`, the phone also gets pushes for linked computers' threads, and the badge counts them. An answer from that push goes to the same route. A phone paired with both computers gets one from each, with the same `message_id`: draw one.
+
+What a phone may not do here it may not do there: Trust and start is `403 window_only`, and that computer's settings, pairing and devices are not reachable.
 
 ## 8. What this contract leaves out
 

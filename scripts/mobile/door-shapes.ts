@@ -391,10 +391,35 @@ export interface DoorMoveAnswer {
   serverSession: string;
   move: string;
   moved: { id: string; from: InboxBoxId }[];
-  /** `why`: `moved_again` or `not_here` today. */
+  /** `why`: `moved_again` or `not_here` (deleted) today. */
   skipped: { id: string; why: string }[];
   /** The moved threads' rows; may be left out. */
   threads?: InboxListRow[];
+}
+
+/** A linked computer as a phone reads it (7.70): in `machines` of a list asked with `machines=1`, and beside a write that waits. */
+export interface DoorLinkedMachine {
+  id: string;
+  name: string;
+  /** The computer the phone asked. */
+  self: boolean;
+  state: 'online' | 'connecting' | 'offline' | 'needs_update' | 'revoked';
+  /** When it entered that state. */
+  since: string;
+  version: string | null;
+  /** Writes that wait for it. */
+  waiting: number;
+  snoozes: boolean;
+  /** What it takes for its own threads; empty for an older Inbox. */
+  marks: string[];
+  launch: boolean | null;
+  message_deletions: boolean;
+}
+
+/** `202` to any write on a linked computer's thread while that computer is away (7.70). The same key again answers how it ended. */
+export interface DoorWaitingAnswer {
+  outbox: { key: string; machine: string; state: string; queued_at: string };
+  machine: DoorLinkedMachine | null;
 }
 
 /** `POST inboxes` (packages/server/inbox-inboxes.ts): make one. */

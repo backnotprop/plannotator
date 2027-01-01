@@ -665,7 +665,9 @@ import { keepPullClose } from "./inbox-pull-closes";
 import { createInboxDevices, DOOR_PREFIX, MACHINE_PLATFORM, type InboxDoorCaller, type InboxDoorTimers } from "./inbox-devices";
 import { inboxRequestSentFrom } from "./inbox-sent-from";
 import { doorHealth } from "./inbox-door-version";
-import { createInboxMachines, type InboxMachines, type MachineFrame, type MachineLinkTimings } from "./inbox-machines";
+import { createInboxAlertFeed, inboxWaitingRows } from "./inbox-push-alerts";
+import { createInboxPhoneLinked, phoneFrame, phoneList, type InboxPhoneLinked } from "./inbox-phone-linked";
+import { createInboxMachines, type HeldKind, type InboxMachines, type MachineFrame, type MachineLinkTimings } from "./inbox-machines";
 import { agentFileDoorAnswer, agentReadDoorAnswer, farWakeBody } from "./inbox-far-read";
 import { AGENT_READ_MARK } from "./inbox-machine-agent-read";
 import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find";
@@ -1496,14 +1498,10 @@ export const WINDOW_CSP = [
 ].join("; ");
 
 /**
- * The window's policy, on this computer's port and through the tailnet alike
- * (exported for the tests that pin it). `frame-src` stays at `default-src
- * 'self'`, never a localhost port: a live site's proxy is framed through a
- * same-origin wrapper page whose own policy names that one port
- * (`liveFrameCsp` in inbox-live.ts). A srcdoc frame (an HTML attachment) is
- * checked against THIS policy when it navigates itself, so naming
- * `http://localhost:*` here would let any attachment send its frame to any
- * local port (proved by tests/e2e/inbox-live-sites.spec.ts).
+ * The window's policy, on this computer's port and through the tailnet alike (exported for the tests that pin it). `frame-src` stays at `default-src 'self'`,
+ * never a localhost port: a live site's proxy is framed through a same-origin wrapper page whose own policy names that one port (`liveFrameCsp` in
+ * inbox-live.ts). A srcdoc frame (an HTML attachment) is checked against THIS policy when it navigates itself, so naming `http://localhost:*` here would let
+ * any attachment send its frame to any local port (proved by tests/e2e/inbox-live-sites.spec.ts).
  */
 export { WINDOW_CSP as INBOX_WINDOW_CSP };
 
@@ -5750,6 +5748,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   mcpContext.askedBefore = (threadId, body, base) => askedBefore({ store, changedSince }, threadId, body, base);
   mcpContext.rulesTold = rulesTold;
 
+  const phonesDoor = (req: Request) => fromDeviceDoor.has(req) && fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM;
   /**
    * A list read (`GET /api/inbox/threads`) of `url`: its kind (inbox-list-delta.ts), and the model, built when called,
    * with the answer for a version of it held.
@@ -5761,7 +5760,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const snoozedMode = snoozedModeOf(url);
     const apartAsked = url.searchParams.get("apart");
     const apart = apartAsked === "1" || apartAsked === "2";
-    const phone = fromDeviceDoor.has(req) && fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM;
+    const phone = phonesDoor(req);
     // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there,
     // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
     const gridNow = () => url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
@@ -5783,19 +5782,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const listed = faces ? rows.agents.map((group) => ({ ...group, faces: faces.faces, faces_rev: faces.rev, face_tiles: true as const })) : rows.agents;
       // Where this computer's agents live and what their panes say, as Rex says now, in every window; Show in Rex by where the window is.
       const agents = withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away");
-      // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the
-      // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
-      // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
-      // and the computers this one is linked to (link-through).
+      // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the artifacts pinned here (mark `artifact-pins`): that
+      // machine's windows show them on this Inbox's threads, and the saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips
+      // (inbox-capability-set.ts), and the computers this one is linked to (link-through).
       const whole = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), ...inboxesLinked.wire(), rules: rulesShared.state(machines.machineOfDevice(door.device_id)?.machine ?? null), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
       return { whole, agents, kind: kindNow(gridRead) };
     };
     return {
       whole: () => model().whole,
-      // `since` (the window and a linked machine, #2593): only the rows changed since the list it holds
-      // (inbox-list-delta.ts). `apart=2`: a window that takes the agents apart, only those that changed (`1`: only
-      // the ones past the list's 40, an older window). `same=1`: the fields left out are filled from the list it holds; `order=2`: so is an
-      // order that stands, and one that moved comes as the threads that moved (`1`: whole, an older window).
+      // `since` (the window and a linked machine, #2593): only the rows changed since the list it holds (inbox-list-delta.ts). `apart=2`: a window that takes the
+      // agents apart, only those that changed (`1`: only the ones past the list's 40, an older window). `same=1`: the fields left out are filled from the list it
+      // holds; `order=2`: so is an order that stands, and one that moved comes as the threads that moved (`1`: whole, an older window).
       build: () => {
         const { whole, agents, kind } = model();
         const answered = apart ? { ...whole, ...inboxAgentsApart(agents, apartAsked === "2") } : whole;
@@ -5986,13 +5983,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   const eventStream = (req: Request, url: URL, via: RequestVia): Response => {
-    // A reconnect: EventSource sends the last id it saw, while its URL still
-    // carries the cursor it first opened with. The last id wins, so a tab that
-    // slept or lost its connection catches up from where it was (and raises
-    // what it missed) instead of replaying everything since it loaded.
-    // Only a usable id counts (a non-negative whole number): an empty or
-    // malformed header falls back to the URL's cursor, never to a full replay
-    // or to none.
+    // A reconnect: EventSource sends the last id it saw, while its URL still carries the cursor it first opened with. The last id wins, so a tab that slept or
+    // lost its connection catches up from where it was (and raises what it missed) instead of replaying everything since it loaded. Only a usable id counts (a
+    // non-negative whole number): an empty or malformed header falls back to the URL's cursor, never to a full replay or to none.
     const seqOf = (raw: string | null): number | null => {
       if (raw === null || !/^\d+$/.test(raw.trim())) return null;
       const value = Number(raw.trim());
@@ -6304,16 +6297,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
         // the outbox, each in its own frame and never with an `id:`, so the local seq and Last-Event-ID stay this Inbox's.
         // A `machines` snapshot opens every stream: a resync, never a notification.
-        const sendMachine = (frame: MachineFrame) => {
+        const toPhone = phonesDoor(req);
+        const sendMachine = (said: MachineFrame) => {
+          const frame = toPhone ? (phoneFrame(said) as MachineFrame | null) : said;
+          if (!frame) return;
           // A linked computer's list was read again: the window would read its own, so the frame has its change.
           const list = frame.event === "machines" && frame.lists ? listStream?.frame(null, true) : null;
           send(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data).slice(0, list ? -1 : undefined)}${list ? `,"list":${list}}` : ""}\n\n`);
         };
-        const stopMachines = hearsFar ? machines.subscribe(sendMachine) : () => {};
+        const stopMachines = hearsFar ? machines.subscribe(sendMachine, toPhone) : () => {};
         // This Inbox's links moved (one linked, unlinked, asleep or back, or a link through it under way): a linked
         // computer that asks (`links=1`) reads this list again for its `link_through` (inbox-link-through.ts).
         const stopLinks = url.searchParams.get("links") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? machines.onLinks(() => send(`event: links\ndata: {}\n\n`)) : () => {};
-        if (url.searchParams.get("machines") === "1") sendMachine({ event: "machines", data: { machines: machines.machinesView() } });
+        // A message here that notifies, summed up for the phones paired with a linked computer that asks (`push=1`).
+        const stopPush = url.searchParams.get("push") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? alertFeed.listen((summary) => send(`event: push\ndata: ${JSON.stringify(summary)}\n\n`)) : () => {};
+        if (hearsFar) sendMachine({ event: "machines", data: { machines: machines.machinesView() } });
         // A window hears its heartbeat (a named frame, so the page sees it and can tell a dead connection from a
         // quiet Inbox); the phone's door, a linked machine and agents keep the comment line, as before.
         const heartbeat = windowId
@@ -6365,7 +6363,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           tailscaleListeners.delete(onTailscale);
           deliveryListeners.delete(sendDeliveries);
           stopMachines();
-          stopLinks();
+          stopLinks(), stopPush();
           leave();
         };
         req.signal.addEventListener("abort", () => {
@@ -7651,20 +7649,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakeGone: (session) => t3Wake.gone(session) || cloudWake.status(session) === "dead",
     standsInFor: live.inheritedBy,
   });
-  // A session's turn starting or ending, its connection going away, or an asker grace running out moves a
-  // row's delivery without writing a store line. The sessions' delivery signature is compared on a short
-  // timer, only while a window listens, and `event: deliveries` tells the windows to read the list again.
-  // A poll that changed a session's label (issue #2450) says `labels` on the same frame: the rows' agents and the
-  // open thread's authors read the list again.
-  // `moved`: a row's delivery moved (every window hears it); `labels`: a label changed (the owner's windows only);
-  // `sessions`: a session ended or came back, which moves a row's "Session ended" whatever else it says; or a reply was
-  // found lost, or no longer is (`listDeliveryAlerts`), which moves a row that showed no delivery.
-  // `agents`: the sidebar's Agents moved (inbox-agents-list.ts): a session started or ended, a turn started or ended, a
-  // session's folder changed, an ended one passed midnight, or a launch's line moved. A label says `labels`; a thread
-  // waiting on the person moves it through a store line, which the windows read the list for anyway.
-  // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
-  // and the presence of the steps it reads.
-  // `own`: this Inbox's alone, which is all a linked computer hears from here. `far`: the linked computers' (`moved` null:
+  // A session's turn starting or ending, its connection going away, or an asker grace running out moves a row's delivery without writing a store line. The
+  // sessions' delivery signature is compared on a short timer, only while a window listens, and `event: deliveries` tells the windows to read the list again. A
+  // poll that changed a session's label (issue #2450) says `labels` on the same frame: the rows' agents and the open thread's authors read the list again.
+  // `moved`: a row's delivery moved (every window hears it); `labels`: a label changed (the owner's windows only); `sessions`: a session ended or came back,
+  // which moves a row's "Session ended" whatever else it says; or a reply was found lost, or no longer is (`listDeliveryAlerts`), which moves a row that showed
+  // no delivery. `agents`: the sidebar's Agents moved (inbox-agents-list.ts): a session started or ended, a turn started or ended, a session's folder changed,
+  // an ended one passed midnight, or a launch's line moved. A label says `labels`; a thread waiting on the person moves it through a store line, which the
+  // windows read the list for anyway. `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved, and
+  // the presence of the steps it reads. `own`: this Inbox's alone, which is all a linked computer hears from here. `far`: the linked computers' (`moved` null:
   // one did not say). `all`: both, null when neither moved. `lines`: store lines were written, which the windows read their list for.
   interface Deliveries { labels: boolean; sessions: boolean; agents: boolean; moved: InboxMoved | null }
   const deliveryListeners = new Set<(change: { all: Deliveries | null; own: Deliveries | null; far: Deliveries | null; lines: boolean }, watched: string | null) => void>();
@@ -8769,6 +8762,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * every archived thread and every open thread's wait state identically to `listModel(..., "every")`.
    */
   const coordinatorList = (onlyIds?: ReadonlySet<string>) => launch.oneRead(() => readCoordinatorList(onlyIds));
+  /** A push's badge and `time_sensitive` (push version 2): the rows as the window places them, a session on a prompt in Stopped on you. */
+  const pushFacts = {
+    rows: () => store.listRows({ inbox: "all" }).map(launch.rowDecorator()),
+    inDone: (threadId: string) => coordinatorList(new Set([threadId])).rows.some(inboxRowInDone),
+  };
+  const alertFeed = createInboxAlertFeed({ store, now: options.now ? () => options.now!().getTime() : Date.now, ...pushFacts });
   const readCoordinatorList = (onlyIds?: ReadonlySet<string>): { rows: InboxListRow[]; agents: InboxAgent[] } => {
     const now = new Date();
     const baseRows = store.listRows({ inbox: "all" });
@@ -10159,7 +10158,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let phones: ReturnType<typeof createInboxDevices> | null = null;
   // Linked machines (inbox-machines.ts): made with the door, once the port is known.
   let machines: InboxMachines;
-  let relay: ReturnType<typeof createInboxRelay> | null = null;
+  let relay: ReturnType<typeof createInboxRelay> | null = null, phoneLinked: InboxPhoneLinked | null = null;
   let cfAccess: InboxCfAccess | null = null;
   let cfRoutes: ReturnType<typeof createCfAccessRoutes> | null = null;
   const fromCfDoor = new WeakSet<Request>();
@@ -11090,7 +11089,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (path === "/api/inbox/projects" && req.method === "GET") {
         // `?machines=1`: every linked machine's projects too, as its list last said them, each with its `machine` (as the merged list's).
-        if (url.searchParams.get("machines") !== "1" || fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), projects: projectFolders(undefined, shownInbox(url)) });
+        if (url.searchParams.get("machines") !== "1") return json({ serverSession, cursor: store.cursor(), projects: projectFolders(undefined, shownInbox(url)) });
         const far = machines.projectsIn(shownInbox(url)).filter((project) => typeof project.id !== "string" || !store.project(project.id));
         return json({ serverSession, cursor: store.cursor(), projects: [...projectFolders(undefined, shownInbox(url)).map((project) => ({ ...project, machine: machines.selfId })), ...far], self: machines.selfId, machines: machines.machinesView() });
       }
@@ -13354,12 +13353,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json({ seen_at: store.message(id)!.look_seen?.at ?? null });
       }
 
-      // An action item: the person's Done (with an optional note) or Can't do it
-      // (with a reason). `staged: true` (the window; approval
-      // "inbox-action-items-in-reply") puts it in the reply draft, sent with the
-      // person's Send; without it (approval "inbox-next-actions") it is sent once
-      // the Undo window passes. `{ outcome: null }` takes it back. `note_only`
-      // (a note typed under the marked row) never marks an item taken back.
+      // An action item: the person's Done (with an optional note) or Can't do it (with a reason). `staged: true` (the window; approval
+      // "inbox-action-items-in-reply") puts it in the reply draft, sent with the person's Send; without it (approval "inbox-next-actions") it is sent once the
+      // Undo window passes. `{ outcome: null }` takes it back. `note_only` (a note typed under the marked row) never marks an item taken back.
       const actionMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/actions\/(a-[0-9a-f]{8}(?:-\d{1,3})?)$/.exec(path);
       if (actionMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -14227,6 +14223,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
       phones: phonesOn,
       machines: () => machines ?? null,
+      phoneLinked: () => phoneLinked,
       spacesOn,
       superOn: superThreadsOn,
       // A switch an agent on a linked computer turned here: this computer's own line for its person, in this
@@ -14297,6 +14294,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
     }, USAGE_PREPARE_MS);
     usagePrepare.unref?.();
+    const holdsHere = (kind: HeldKind, id: string) =>
+        kind === "projects" ? store.project(id) !== null : kind === "attachments" ? store.attachment(id) !== null : kind === "annotations" ? store.annotation(id) !== null : kind === "cards" ? store.card(id) !== null : store.message(id) !== null;
     machines = createInboxMachines({
       // Where a reply went is asked for as long as it is owed: forgotten, Codex here would run it too.
       outboxStillNeeds: (key) => {
@@ -14320,8 +14319,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       readBody,
       json,
       knownSession: (session) => live.hostOf(session) !== null || store.lastThreadOf(session) !== null,
-      holds: (kind, id) =>
-        kind === "projects" ? store.project(id) !== null : kind === "attachments" ? store.attachment(id) !== null : kind === "annotations" ? store.annotation(id) !== null : kind === "cards" ? store.card(id) !== null : store.message(id) !== null,
+      holds: holdsHere,
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
@@ -14370,7 +14368,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Each flip newer than this computer's is taken (inbox-capability-set.ts); a switch not saved stays until the next read.
       capabilitySetSaid: (value) => void capabilitySet.take(value).catch(() => {}),
       sentFrom: sentFromOf,
+      fromPhone: phonesDoor,
+      onPush: (machine, summary) => {
+        if (store.hasMessage(summary.thread_id)) return;
+        phoneLinked?.pushed(machine, summary);
+        void relay?.pushFar(summary);
+      },
       timings: options.machineLinkTimings,
+    });
+    phoneLinked = createInboxPhoneLinked({
+      storeDir: store.dir,
+      selfId: () => machines.selfId,
+      peers: machines.peerLinks,
+      nameOf: machines.nameOf,
+      holds: holdsHere,
+      liveHere: (session) => live.hostOf(session) !== null,
+      held: machines.heldWrite,
+      heldWrites: machines.heldWrites,
+      dismiss: machines.dismissHeld,
+      find: machines.readThread,
     });
     store.inboxes.self = machines.selfId;
     store.inboxes.start();
@@ -14395,9 +14411,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       dropDevice: devices.dropDevice,
       account: plannotatorAccount,
       phones: phonesOn,
-      // The push's badge and `time_sensitive` (push version 2): the rows as the window places them, a session on a prompt in Stopped on you.
-      rows: () => store.listRows({ inbox: "all" }).map(launch.rowDecorator()),
-      inDone: (threadId) => coordinatorList(new Set([threadId])).rows.some(inboxRowInDone),
+      ...pushFacts,
+      farWaiting: () => inboxWaitingRows(machines.rows(), new Set()),
       agents: {
         apply: (deviceId, request, commandId) => agentDoor.asAgent(deviceId, request, commandId),
         signalsFor: (line) => agentSignalsFor(line),
@@ -14414,12 +14429,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   later.start();
 
   updates.start();
-  // An Inbox whose data folder was removed (a test's temp dir, an uninstall
-  // that could not reach it, a person deleting ~/.plannotator/inbox) is found
-  // by no agent and keeps no store; it must not run on headless for days.
-  // Two misses in a row; an unknown answer leaves the count as it is. A
-  // timer: it cannot end an Inbox stuck in a synchronous loop, only one
-  // whose event loop still turns.
+  // An Inbox whose data folder was removed (a test's temp dir, an uninstall that could not reach it, a person deleting ~/.plannotator/inbox) is found by no
+  // agent and keeps no store; it must not run on headless for days. Two misses in a row; an unknown answer leaves the count as it is. A timer: it cannot end an
+  // Inbox stuck in a synchronous loop, only one whose event loop still turns.
   let dataMisses = 0;
   const dataCheck = setInterval(() => {
     if (stopped) return;
@@ -14634,19 +14646,4 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
     out.notes = notes.map((note: InboxNoteAutoAdd) => ({ agent: note.agent, path: note.path }));
   }
   return out;
-}
-
-/**
- * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`, no
- * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
- * "Show tag colors" off takes the looks away.
- */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
-  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
-  if (tag_colours.show) return rest;
-  const tags = list.tags.map((tag) => {
-    const { look: _look, ...plain } = tag as { look?: unknown };
-    return plain;
-  });
-  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }

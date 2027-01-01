@@ -88,7 +88,7 @@ const SENT_DRAFT_KEPT_MS = 24 * 60 * 60 * 1000;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** A Send that would trust a folder: `to.launch` naming `trust` at all, whatever it holds. */
-function inboxPressesTrust(to: unknown): boolean {
+export function inboxPressesTrust(to: unknown): boolean {
   const launch = to && typeof to === "object" && "launch" in to ? (to as { launch: unknown }).launch : null;
   return !!launch && typeof launch === "object" && "trust" in launch;
 }

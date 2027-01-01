@@ -34,6 +34,10 @@ No wire change, so `VERSION` did not rise. In `vectors/acts.json` the words afte
 
 Additive, so `VERSION` did not rise. `POST threads/inbox`, `inboxes`, `inboxes/order` and `inboxes/:id` are a phone's now; offer each only when `health.door.routes` lists it. The Inboxes are in `GET threads` (`inboxes`), each row's in `inbox` and its last move in `moved`. Bodies and refusals: section 7.69 of `adr/implementation/inbox-mobile.md`.
 
+### Contract note: threads on linked computers (2027-01-01)
+
+Additive, so `VERSION` did not rise. With `health.door.linked_threads: 1`, `machines=1` on the list, archived, projects, search and events adds linked computers' threads, and every route a phone has works on them with no machine in it. A write for a computer that is away answers `202` (`DoorWaitingAnswer`): waiting, not done. Section 7.70 of `adr/implementation/inbox-mobile.md`.
+
 ### Contract note: a plan's Start and Send back (2026-12-10)
 
 Additive, so `VERSION` did not rise. `DoorReplyBody` (`scripts/mobile/door-shapes.ts`) has `plan: { outcome: "start" | "start_anyway" | "send_back", message_id }`, and the schema has `DoorThreadSessionsAnswer`, the answer of `GET threads/:id/sessions` that the door already forwarded. Section 7.68 of `adr/implementation/inbox-mobile.md` has the details:
