@@ -61,7 +61,7 @@ export function createInboxMove(deps: {
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
-  /** A press in this Inbox's window, or in a linked computer's through its forward. */
+  /** A press in this Inbox's window, on a paired phone, or in a linked computer's window through its forward. */
   fromWindow: (req: Request, body: Record<string, unknown>) => boolean;
   /** The lists are read again: windows and linked computers. */
   changed: () => void;

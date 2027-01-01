@@ -108,7 +108,10 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST agent-reply": "n/a",
   "POST far-delivered": "n/a",
   "POST inbox-follow": "n/a",
-  // Which Inbox a thread is kept in, and an agent's ticks: the person's. An agent only joins one, with `inbox join`.
+  // The Inboxes there are, which one a thread is kept in, and an agent's ticks: the person's. An agent only joins one, with `inbox join`.
+  "POST inboxes": "person",
+  "POST inboxes/order": "person",
+  "POST inboxes/:id": "person",
   "POST threads/inbox": "person",
   "POST agents/inboxes": "person",
   "POST agent-close": "n/a",

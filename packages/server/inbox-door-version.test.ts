@@ -35,6 +35,7 @@ function door(answer: (path: string) => Response = () => Response.json({ ok: tru
     // Every row this Inbox can answer is there: the `spaces` and `super` switches on.
     spacesOn: () => true,
     superOn: () => true,
+    inboxes: { on: () => true, take: () => {}, followed: () => ({}) },
     dispatch: async (req) => {
       const path = new URL(req.url).pathname;
       handed.push({ path, headers: req.headers });
