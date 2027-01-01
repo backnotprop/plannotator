@@ -4,6 +4,7 @@
  * over what a page that is gone kept (pageAlive.ts), and never what an open tab holds: a reload its own, at once as it
  * loads; a new tab, before its first draw (`closedTabsTaken`), one shown again, or one that closes a file (`lookForClosedTabs`), any closed tab's. What it takes is moved, so one page has it, and each kind
  * says how it joins what this page holds already (`onTakenOver`), or that it cannot now: it then stays for the next look.
+ * A reload looks like a closed tab until its new page runs, so a page already open leaves one alone for LEFT_MS after it went.
  *
  * At most KEPT_MAX_AGE_MS from when it was last changed. A full or refused localStorage leaves it to sessionStorage (a
  * reload in this tab keeps it), and without that to the page's memory.
@@ -14,9 +15,12 @@ import { onTabHidden } from './pageLeave';
 const PREFIX = 'plannotator-inbox-unsent:';
 /** In sessionStorage: the page this tab showed last. */
 const LAST = 'plannotator-inbox-unsent-last';
+/** In localStorage, by page: when it went (a reload or a closed tab). */
+const LEFT = 'plannotator-inbox-unsent-left:';
+const LEFT_MS = 5_000;
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** A closed tab's lock can outlive it by seconds (WebKit), and nothing says when it goes: looks after the first, while the tab is shown. */
-const LOOK_AGAIN_MS = [1_000, 2_000, 4_000, 8_000];
+const LOOK_AGAIN_MS = [1_000, 2_000, 4_000, LEFT_MS, 8_000];
 /** The longest the first draw waits for a closed tab's words. */
 const FIRST_LOOK_MS = 500;
 
@@ -106,12 +110,25 @@ function takeOver(storage: Storage, page: string, names: readonly string[]): voi
   }
 }
 
-/** Take over what closed tabs kept. */
-export async function takeClosedTabs(): Promise<void> {
+const justLeft = (storage: Storage, page: string): boolean => Date.now() - Number(storage.getItem(LEFT + page) ?? 0) < LEFT_MS;
+
+function dropOldLeft(storage: Storage): void {
+  for (const key of Array.from({ length: storage.length }, (_, i) => storage.key(i)!)) {
+    if (key.startsWith(LEFT) && !justLeft(storage, key.slice(LEFT.length))) storage.removeItem(key);
+  }
+}
+
+/** Take over what closed tabs kept. `loading`: a new page, whose files open with it, so also from one that went just now. */
+export async function takeClosedTabs(loading = false): Promise<void> {
   try {
     const storage = localStore();
     if (!storage) return;
-    for (const page of others(storage).keys()) await ifPageGone(page, () => takeOver(storage, page, others(storage).get(page) ?? []));
+    for (const page of others(storage).keys()) {
+      await ifPageGone(page, () => {
+        if (loading || !justLeft(storage, page)) takeOver(storage, page, others(storage).get(page) ?? []);
+      });
+    }
+    dropOldLeft(storage);
   } catch {
     // Refused: there is nothing to take.
   }
@@ -148,8 +165,11 @@ export function keepOverClosing(): void {
     const last = window.sessionStorage.getItem(LAST);
     window.sessionStorage.removeItem(LAST);
     const storage = localStore();
-    if (last && storage) takeOver(storage, last, others(storage).get(last) ?? []);
-    if (storage && others(storage).size > 0) firstLook = Promise.race([takeClosedTabs(), new Promise<void>((done) => setTimeout(done, FIRST_LOOK_MS))]);
+    if (last && storage) {
+      takeOver(storage, last, others(storage).get(last) ?? []);
+      storage.removeItem(LEFT + last);
+    }
+    if (storage && others(storage).size > 0) firstLook = Promise.race([takeClosedTabs(true), new Promise<void>((done) => setTimeout(done, FIRST_LOOK_MS))]);
   } catch {
     // No storage here.
   }
@@ -167,6 +187,11 @@ export function keepOverClosing(): void {
       if (event.persisted) return;
       leaving = true;
       sayLast(pageId());
+      try {
+        localStore()?.setItem(LEFT + pageId(), String(Date.now()));
+      } catch {
+        // Full or refused: an open tab may take its words as it reloads.
+      }
     },
     true,
   );

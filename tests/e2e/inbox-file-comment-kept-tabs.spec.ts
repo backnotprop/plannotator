@@ -157,6 +157,31 @@ for (const name of TYPES) {
 
 const shown = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('focus')));
 
+for (const name of TYPES) {
+  test(`${name}: a tab that reloads slowly keeps its words, though another open tab looks for closed tabs' meanwhile`, async ({ browser }) => {
+    const at = await thread(browser, laptop, { attachments: [name] });
+    const { page, url } = at;
+    await open(at, name);
+    const other = await page.context().newPage();
+    await other.goto(url(name));
+    await drawn(other, name);
+    await write(page, name, 'Half a thought about');
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route(/\/assets\/index-[^/]*\.js/, async (route) => (await held, route.continue()));
+    const reloaded = page.reload({ waitUntil: 'commit' });
+    await expect.poll(() => copies(other, 'Half a thought about')).toBeGreaterThan(0);
+    await shown(other);
+    await other.waitForTimeout(1_500);
+    answer();
+    await reloaded;
+    await drawn(page, name);
+    await expect(box(page, name)).toHaveValue('Half a thought about');
+    await expect(box(other, name)).toHaveCount(0);
+    await page.context().close();
+  });
+}
+
 for (const where of ['its own computer', 'a linked computer'] as const) {
   for (const name of NAMES) {
     test(`${where}, ${name}: a closed tab's words that come once the file is open show in it, the reply still typed in; sent, they are not back`, async ({ browser }) => {
