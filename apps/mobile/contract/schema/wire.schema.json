@@ -18,6 +18,7 @@
     "DoorInboxOrderBody": "scripts/mobile/door-shapes.ts",
     "DoorInboxesAnswer": "scripts/mobile/door-shapes.ts",
     "DoorKeyBody": "scripts/mobile/door-shapes.ts",
+    "DoorLinkedMachine": "scripts/mobile/door-shapes.ts",
     "DoorMarkUnreadAnswer": "scripts/mobile/door-shapes.ts",
     "DoorMarkupAnswer": "scripts/mobile/door-shapes.ts",
     "DoorMoveAnswer": "scripts/mobile/door-shapes.ts",
@@ -44,6 +45,7 @@
     "DoorThreadDraftAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadSessionsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorUploadAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorWaitingAnswer": "scripts/mobile/door-shapes.ts",
     "InboxDelivery": "packages/core/inbox-types.ts",
     "InboxDevicePublic": "packages/shared/inbox/devices.ts",
     "InboxDoorHealth": "packages/core/inbox-door-version.ts",
@@ -544,6 +546,84 @@
       },
       "required": [
         "idempotency_key"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorLinkedMachine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "connecting",
+            "needs_update",
+            "offline",
+            "online",
+            "revoked"
+          ],
+          "x-open": true
+        },
+        "since": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "waiting": {
+          "type": "number"
+        },
+        "snoozes": {
+          "type": "boolean"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launch": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message_deletions": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "self",
+        "state",
+        "since",
+        "version",
+        "waiting",
+        "snoozes",
+        "marks",
+        "launch",
+        "message_deletions"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
@@ -1841,6 +1921,51 @@
       },
       "required": [
         "upload"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorWaitingAnswer": {
+      "type": "object",
+      "properties": {
+        "outbox": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "machine": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "queued_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "machine",
+            "state",
+            "queued_at"
+          ],
+          "additionalProperties": true
+        },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoorLinkedMachine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "outbox",
+        "machine"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
@@ -4130,6 +4255,12 @@
         },
         "min_app_contract": {
           "type": "number"
+        },
+        "linked_threads": {
+          "type": "number",
+          "enum": [
+            1
+          ]
         }
       },
       "required": [

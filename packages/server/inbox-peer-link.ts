@@ -25,7 +25,7 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxMovedBoth, inboxMovedOf, type InboxMoved } from "@plannotator/core/inbox-types";
+import { INBOX_SENT_FROM_HEADER, inboxMovedBoth, inboxMovedOf, type InboxMoved } from "@plannotator/core/inbox-types";
 import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { inboxRowAfterDraft, newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
@@ -37,7 +37,6 @@ import { neverConnected } from "./inbox-cloud-post";
 import { MACHINE_WINDOW_HEADER, OutboxNotSent, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
-import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
@@ -207,6 +206,7 @@ export interface PeerLinkOptions {
   onRunSteps?: (data: Record<string, unknown>) => void;
   /** A side chat of one of its threads changed (`ask`): the windows here read it again. */
   onAsk?: (threadId: string) => void;
+  onPush?: (summary: Json) => void; // one of its messages notifies (`push`): a phone paired here hears it
   /** The subagents of one of its threads moved (`subagents`): a window here showing that thread reads them again. */
   onSubagents?: (threadId: string) => void;
   /** Its list as this Inbox reads it: the Inbox each thing is in, with the held moves (inbox-several-linked.ts). */
@@ -346,10 +346,10 @@ export class PeerLink {
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
   private readonly files: OutboxFileLane;
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
-  /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
+  /** When the event stream now open said hello (null: none open), and when it last carried a byte; `listedSince`: the `upSince` its list was last read over. */
   private upSince: number | null = null;
-  /** The `upSince` of the line its list was last read over: whether what the list says of that computer holds now. */
   private listedSince: number | null = null;
+  clockAheadMs = 0; // `clock_ms` to the millisecond: a write's deadline goes there on that computer's clock.
   private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
@@ -571,14 +571,12 @@ export class PeerLink {
       // The reread events, `deliveries=1` and `drafts=1`: none writes a record, so the stream tells this machine when to read the list again.
       // `grid-seen` only while Grid is on here: off, nothing of Grid is asked for.
       const gridOn = this.options.gridOn?.() === true;
-      // `canvas`: its threads' canvases changing, and its drawing jobs, for the windows here (mark `canvas`; an older
-      // Inbox ignores the ask). Only while the canvas is on here: off, no window here could draw for its agents, and
-      // that machine would wait out each job for an answer that never comes.
+      // `canvas`: its threads' canvases changing, and its drawing jobs, for the windows here (mark `canvas`; an older Inbox ignores the ask). Only while the canvas is
+      // on here: off, no window here could draw for its agents, and that machine would wait out each job for an answer that never comes.
       const canvasOn = this.options.canvasOn?.() === true;
-      // `moved`: with `deliveries`, which threads' runs and steps moved (an older Inbox ignores the ask).
-      // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
-      // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "moved", "drafts", "run-steps", "ask", "subagents", "cards", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      // `moved`: with `deliveries`, which threads' runs and steps moved (an older Inbox ignores the ask). `run-steps`: its launched agents' steps, only those this
+      // Inbox names (`launch/steps-watch`; none until it does). An older Inbox ignores the ask.
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "moved", "drafts", "run-steps", "ask", "subagents", "cards", "push", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -701,6 +699,8 @@ export class PeerLink {
             // A side chat of one of its threads changed (mark `side-chat`, inbox-machine-ask.ts).
             const data = JSON.parse(parsed.data) as Json;
             if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onAsk?.(data.thread_id);
+          } else if (parsed.event === "push") {
+            this.options.onPush?.(JSON.parse(parsed.data) as Json);
           } else if (parsed.event === "subagents") {
             // The subagents of one of its threads moved (mark `subagents`, inbox-subagents.md).
             const data = JSON.parse(parsed.data) as Json;
@@ -769,9 +769,8 @@ export class PeerLink {
     this.said?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
   }
 
-  // Every record reaches the open checklist immediately. For the sidebar and
-  // Grid, read the first step immediately too, then collect a burst for one
-  // window record pause. A continuous stream must still make progress.
+  // Every record reaches the open checklist immediately. For the sidebar and Grid, read the first step immediately too, then collect a burst for one window record
+  // pause. A continuous stream must still make progress.
   private stepsChanged(): void {
     if (this.stepTimer) return;
     const read = () => {
@@ -937,6 +936,7 @@ export class PeerLink {
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
     };
+    this.clockAheadMs = (Date.parse(String(list.now)) || Date.now()) - Date.now();
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
     for (const [id, at] of this.heardNewest) {

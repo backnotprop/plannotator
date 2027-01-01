@@ -31,8 +31,8 @@ export const APP_UPGRADE = `plannotator-app/${MIN_APP_CONTRACT}`;
 const BELOW_FLOOR_ROUTES = new Set(["health", "revoke"]);
 
 /** `health.door` for one caller: what its token reaches (`doorReachOf` in inbox-devices.ts), and its grant groups. */
-export function doorHealth(reach: { routes: readonly string[]; not_by_relay: readonly string[] }, grants: readonly string[] = []): InboxDoorHealth {
-  return { contract: DOOR_CONTRACT, routes: [...reach.routes], not_by_relay: [...reach.not_by_relay], grants: [...grants], min_app_contract: MIN_APP_CONTRACT };
+export function doorHealth(reach: { routes: readonly string[]; not_by_relay: readonly string[]; linked_threads?: 1 }, grants: readonly string[] = []): InboxDoorHealth {
+  return { contract: DOOR_CONTRACT, routes: [...reach.routes], not_by_relay: [...reach.not_by_relay], grants: [...grants], min_app_contract: MIN_APP_CONTRACT, ...(reach.linked_threads ? { linked_threads: 1 as const } : {}) };
 }
 
 /** An app that named itself below the floor, on a route it may not use: the door's refusal body. Null: served. */

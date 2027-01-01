@@ -133,13 +133,14 @@ test("a phone moves its computer's threads and takes it back, once per move; the
   }
 });
 
-test("a linked computer's thread is not a phone's to move through this one: it is said, and nothing changes there", async () => {
+test("a phone moves a linked computer's thread through this one; that computer's own address in the door stays shut", async () => {
   const id = thread(b, "ses_far");
   await waitFor("B's thread in the list A gives the phone", async () => rows(await read(a, phoneA, "threads?machines=1")).some((row) => row.thread_id === id && row.machine), 15_000);
   const body = { items: [{ id, after: null }], inbox: idOf(a, "Home"), move: "move-far-phone" };
-  expect((await phone(a, phoneA, "threads/inbox", "far", body)).json).toMatchObject({ moved: [], skipped: [{ id, why: "not_here" }] });
   expect(await phone(a, phoneA, `m/${b.store.inboxes.self}/threads/inbox`, "far-2", body)).toMatchObject({ status: 404, json: { code: "device_route_not_found" } });
   expect(b.store.inboxes.inboxOf(id)).toBe(FIRST);
+  expect((await phone(a, phoneA, "threads/inbox", "far", body)).json).toMatchObject({ moved: [{ id }], skipped: [] });
+  expect(b.store.inboxes.inboxOf(id)).toBe(idOf(b, "Home"));
 });
 
 test("an agent is refused on every one of these routes, however it calls", async () => {

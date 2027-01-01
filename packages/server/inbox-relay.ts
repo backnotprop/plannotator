@@ -54,7 +54,8 @@ import type { InboxLine } from "@plannotator/core/inbox-types";
 import { InboxCatchUpError, type InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
-import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
+import { inboxWaitingRows, watchInboxAlerts } from "./inbox-push-alerts";
+import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind, type InboxPushPlaintext } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
 import { jwtClaims } from "./plannotator-account";
 import { managedOffline } from "@plannotator/shared/config";
@@ -314,6 +315,8 @@ export interface InboxRelayContext {
   rows?: () => readonly InboxListRow[];
   /** The thread is in the Done list now: a message that asks nothing there pushes nothing. */
   inDone?: (threadId: string) => boolean;
+  /** How many threads of linked computers wait on the person. */
+  farWaiting?: () => number;
   /** The clock `not_after` is read against (tests). */
   now?: () => number;
   /**
@@ -355,7 +358,7 @@ export function createInboxRelay(context: InboxRelayContext) {
   let relayVersion: string | null = null;
   /** Relay 1.1: the phones whose app registered its topic (from `hello` and `topic` frames); none before the first `hello`. */
   const topics = new Set<string>();
-  let unsubscribe: (() => void) | null = null;
+  let unsubscribe: (() => void) | null = null, stopAlerts: (() => void) | null = null;
   /** Per phone with carriage on, on this socket: the store seq its items have reached. Cleared on each new socket. */
   const sent = new Map<string, number>();
   /** Phones whose items are being sent now, and those that need another pass when it ends. */
@@ -923,11 +926,12 @@ export function createInboxRelay(context: InboxRelayContext) {
    */
   // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
   const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
+  const pushPhones = () => devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
   /** The phones a message pushes to and its summary; null when it pushes to none. */
   const pushOf = (messageId: string) => {
     if (!mailbox || !phonesOn || !store.message(messageId)) return null;
     // The phones that take pushes, first: with none, nothing more is read.
-    const phones = devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
+    const phones = pushPhones();
     if (phones.length === 0) return null;
     const summary = inboxPushSummary(store, messageId, context.rows ?? (() => store.listRows({ inbox: "all" })), (kind) => phones.some((device) => takes(device.id, kind)), context.inDone);
     return summary ? { phones, summary } : null;
@@ -936,14 +940,18 @@ export function createInboxRelay(context: InboxRelayContext) {
     const push = pushOf(messageId);
     const message = store.message(messageId);
     if (!push || !message || !mailbox) return;
-    const { phones, summary } = push;
+    await sendPush(push.phones, push.summary);
+  };
+  /** Each phone's own sealed copy. One whose app reads linked computers' threads (`reads_linked`) counts those that wait in its badge too. */
+  const sendPush = async (phones: readonly InboxDevice[], summary: InboxPushPlaintext): Promise<void> => {
+    const message = { id: summary.message_id, thread_id: summary.thread_id };
     for (const device of phones) {
-      if (!takes(device.id, summary.kind)) continue;
+      if (!mailbox || !takes(device.id, summary.kind)) continue;
       const secret = devices.secret(device.id);
       if (!secret) continue;
       try {
         const { key, collapseKey } = await deriveRelayKeys(secret, device.id);
-        const ciphertext = await sizedPushEnvelope(summary, key);
+        const ciphertext = await sizedPushEnvelope(device.reads_linked ? { ...summary, badge: (summary.badge ?? 0) + (context.farWaiting?.() ?? 0) } : summary, key);
         // The collapse id: the thread id under the phone's collapse key (its own HKDF label, never the envelope key), so a thread's newer push replaces its older one and the relay never learns the thread.
         const collapseId = await inboxPushCollapseId(collapseKey, message.thread_id);
         const answer = await call("POST", mailboxPath("/push"), mailbox.secret, { device_id: device.id, collapse_id: collapseId, ciphertext });
@@ -953,6 +961,12 @@ export function createInboxRelay(context: InboxRelayContext) {
         log(`push ${message.id} ${device.id} failed: ${error instanceof Error ? error.name : "error"}`);
       }
     }
+  };
+  /** A linked computer's message, as that one summed it up, to the phones whose app reads its threads; the badge is this computer's. */
+  const pushFar = async (summary: InboxPushPlaintext): Promise<void> => {
+    if (!mailbox || !phonesOn) return;
+    const phones = pushPhones().filter((device) => device.reads_linked);
+    if (phones.length > 0) await sendPush(phones, { ...summary, badge: inboxWaitingRows((context.rows ?? (() => store.listRows({ inbox: "all" })))(), store.snoozedThreads()) });
   };
 
   /**
@@ -976,46 +990,6 @@ export function createInboxRelay(context: InboxRelayContext) {
     } catch (error) {
       log(`live ${deviceId} failed: ${error instanceof Error ? error.name : "error"}`);
       return "failed";
-    }
-  };
-
-  // ── A snoozed thread coming back pushes as the window notifies for it (notify.ts `returnedItems`): once per
-  // return, when it has a question open. A return that came while this Inbox was not running does not push.
-  /** Returns already handled, `<thread>:<until>`. */
-  const returned = new Set<string>();
-  let snoozeTimer: ReturnType<typeof setTimeout> | null = null;
-  let unsubscribeSnoozes: (() => void) | null = null;
-  /** A timer never waits longer than this: a clock moved or a machine asleep is caught at the next look. */
-  const SNOOZE_LOOK_MAX_MS = 60 * 60 * 1000;
-
-  const pushReturn = (threadId: string) => {
-    const messages = store.thread(threadId)?.messages ?? [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i]!;
-      if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
-      void pushFor(message.id);
-      return;
-    }
-  };
-
-  const lookAtSnoozes = (push: boolean) => {
-    if (snoozeTimer) clearTimeout(snoozeTimer);
-    snoozeTimer = null;
-    if (stopped) return;
-    const now = (context.now ?? Date.now)();
-    let next = Number.POSITIVE_INFINITY;
-    for (const snooze of store.snoozes()) {
-      const at = Date.parse(snooze.until);
-      const key = `${snooze.thread_id}:${snooze.until}`;
-      if (at > now) next = Math.min(next, at);
-      else if (!returned.has(key)) {
-        returned.add(key);
-        if (push) pushReturn(snooze.thread_id);
-      }
-    }
-    if (Number.isFinite(next)) {
-      snoozeTimer = setTimeout(() => lookAtSnoozes(true), Math.min(next - now, SNOOZE_LOOK_MAX_MS));
-      (snoozeTimer as { unref?: () => void }).unref?.();
     }
   };
 
@@ -1107,6 +1081,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     },
     signal,
     live,
+    pushFar,
     /** The relay's version from its last `hello` ("1.0" for a relay that names none); null before the first. */
     relayVersion: (): string | null => relayVersion,
     reachable: (): boolean | null => (served().some((device) => device.platform === AGENT_PLATFORM && device.revoked_at === null) ? reachable : null),
@@ -1115,14 +1090,9 @@ export function createInboxRelay(context: InboxRelayContext) {
         // Every line goes down to each phone this socket is carrying.
         for (const id of sent.keys()) void pump(id);
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
-        // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
-        // A held alert (do-it.ts) pushes by the line that lets it go.
-        if (line.kind !== "message" || !isAgentAuthor(line.record.author) || !store.alertsOn(line)) return;
-        const id = line.record.id;
-        queueMicrotask(() => void pushFor(id));
       });
-      lookAtSnoozes(false);
-      unsubscribeSnoozes = store.onSnoozesChange(() => lookAtSnoozes(true));
+      // A return that came while this Inbox was not running does not push (inbox-push-alerts.ts).
+      stopAlerts = watchInboxAlerts(store, context.now ?? Date.now, (id) => void pushFor(id));
       connect();
     },
     stop(): void {
@@ -1130,8 +1100,7 @@ export function createInboxRelay(context: InboxRelayContext) {
       for (const timer of catchUpRetries.values()) clearTimeout(timer);
       catchUpRetries.clear();
       unsubscribe?.();
-      unsubscribeSnoozes?.();
-      if (snoozeTimer) clearTimeout(snoozeTimer);
+      stopAlerts?.();
       disconnect();
     },
   };
