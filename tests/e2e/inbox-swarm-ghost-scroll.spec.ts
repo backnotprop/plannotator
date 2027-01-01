@@ -3,6 +3,7 @@
  * swarm is on Laptop, and its ghost thread is read in Laptop's window and, as a linked computer's, in Studio's.
  * Scrolled up, by a little or a lot, whatever comes (words, a burst, an edit or older words above, a late picture)
  * leaves what is read where it is, in every frame. At the end, and after a Send, it follows the newest words.
+ * And its words: each one said while it is open shows, however close to the one before, with no read after the last.
  * Build the binary first (see inbox.spec.ts).
  */
 
@@ -89,11 +90,10 @@ async function post(path: string, body: unknown): Promise<void> {
   expect(answer.status, await answer.text()).toBeLessThan(300);
 }
 const swarm = (ask: Record<string, unknown>) => post('/api/inbox/swarm', { ...ask, thread, by: PI });
-/** An agent's words in the ghost thread, then its doing line: the window reads the ghost thread when the swarm's facts change. */
+/** An agent's words in the ghost thread; the last words said. */
 async function say(): Promise<string> {
   const words = `Note ${++said}: the search page reads its index from the nightly build.`;
   await swarm({ action: 'say', text: `${words}\n\n${'It holds every title and heading, and the words under each. '.repeat(1 + (said % 4))}` });
-  await swarm({ action: 'doing', text: words });
   return words;
 }
 
@@ -301,3 +301,125 @@ test('what changes above (an edit, a late picture, older words) leaves what is r
   await expect(first).toContainText('Note 1:', { timeout: 15_000 });
   expect(await moved(), 'older words above').toBeLessThan(1);
 });
+
+const SWARM_PATH = /\/swarm(\?|$)/;
+/** What the window asks of the ghost thread from now on: `seen` or `read`. */
+function asks(page: Page): string[] {
+  const made: string[] = [];
+  page.on('request', (request) => {
+    if (SWARM_PATH.test(request.url())) made.push(request.method() === 'POST' ? 'seen' : 'read');
+  });
+  return made;
+}
+/** Nothing more is asked once all is shown. */
+async function quiet(page: Page, made: string[]): Promise<void> {
+  await page.waitForTimeout(1_000);
+  const at = made.length;
+  await page.waitForTimeout(1_500);
+  expect(made.length, made.join(' ')).toBe(at);
+}
+const shows = async (page: Page, words: string[]) => {
+  for (const one of words) await expect(message(page, one)).toHaveCount(1, { timeout: 2_000 });
+};
+
+for (const far of [false, true]) {
+  test(`${far ? 'a linked computer' : 'this computer'}: words that come right after others show, in one window and in two`, async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const m = far ? studio : laptop;
+    await openGhost(page, m);
+    await quiet(page, []);
+    const made = asks(page);
+    for (const count of [2, 5, 2, 5]) {
+      const words: string[] = [];
+      for (let i = 0; i < count; i++) words.push(await say());
+      await shows(page, words);
+      await quiet(page, made);
+    }
+    const other = await context.newPage();
+    await openGhost(other, m);
+    for (let round = 0; round < 6; round++) {
+      const words = [await say(), await say()];
+      await shows(page, words);
+      await shows(other, words);
+    }
+  });
+}
+
+test('words said as the last ones are marked seen show', async ({ page }) => {
+  await openGhost(page, laptop);
+  await quiet(page, []);
+  let second = '';
+  await page.route(SWARM_PATH, async (route) => {
+    const answer = await route.fetch();
+    if (!second && route.request().method() === 'POST') second = await say();
+    await route.fulfill({ response: answer });
+  });
+  const first = await say();
+  await shows(page, [first]);
+  expect(second).not.toBe('');
+  await shows(page, [second]);
+});
+
+test("an answer older than what is drawn, a read's or a Send's, takes no words away", async ({ page }) => {
+  await openGhost(page, laptop);
+  await quiet(page, []);
+  let answerLate = () => {};
+  const late = new Promise<void>((done) => (answerLate = done));
+  const held: Promise<void>[] = [];
+  let holdSeen = true;
+  await page.route(SWARM_PATH, async (route) => {
+    const sent = route.request().postData() ?? '';
+    const answer = await route.fetch();
+    if ((holdSeen && sent.includes('"seen"')) || sent.includes('"say"')) {
+      holdSeen = false;
+      held.push(late.then(() => route.fulfill({ response: answer })));
+    } else await route.fulfill({ response: answer });
+  });
+  const first = await say();
+  await shows(page, [first]);
+  await pane(page).locator('[data-ghost-input]').fill('Mine, answered late.');
+  await pane(page).locator('[data-ghost-send]').click();
+  await shows(page, ['Mine, answered late.']);
+  const last = await say();
+  await shows(page, [last]);
+  expect(held).toHaveLength(2);
+  // In every change of the list: a later read can bring back what an old answer took away.
+  await page.evaluate(() => {
+    const body = document.querySelector('[data-ghost-body]')!;
+    const count = () => body.querySelectorAll('[data-ghost-message]').length;
+    const w = window as unknown as { fewest: number; most: number };
+    w.most = w.fewest = count();
+    new MutationObserver(() => (w.fewest = Math.min(w.fewest, count()))).observe(body, { childList: true });
+  });
+  answerLate();
+  await Promise.all(held);
+  await expect(pane(page).locator('[data-ghost-input]')).toHaveValue('');
+  await page.waitForTimeout(300);
+  await shows(page, [first, 'Mine, answered late.', last]);
+  expect(await page.evaluate(() => (window as unknown as { fewest: number; most: number }).most - (window as unknown as { fewest: number }).fewest)).toBe(0);
+});
+
+for (const how of ['fails', 'does not clear the count'] as const) {
+  test(`marking them seen ${how}: no read after another`, async ({ page }) => {
+    const unread = (swarm: object | null | undefined) => swarm && { ...swarm, ghost_unread: 1 };
+    await page.route(new RegExp(`/threads/${thread}(\\?|$)`), async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const answer = await route.fetch();
+      const read = (await answer.json()) as { thread: { swarm?: object } };
+      await route.fulfill({ response: answer, json: { ...read, thread: { ...read.thread, swarm: unread(read.thread.swarm) } } });
+    });
+    await page.route(SWARM_PATH, async (route) => {
+      if (how === 'fails' && route.request().method() === 'POST') return route.fulfill({ status: 500, json: { error: 'No.' } });
+      const answer = await route.fetch();
+      const read = (await answer.json()) as Ghost & { swarm: object };
+      await route.fulfill({ response: answer, json: { ...read, swarm: unread(read.swarm) } });
+    });
+    const made = asks(page);
+    await page.goto(`${laptop.url}#thread=${thread}`);
+    await page.locator('[data-ghost-button]').click({ timeout: 30_000 });
+    await expect.poll(() => made.length).toBeGreaterThan(0);
+    await say();
+    await page.waitForTimeout(5_000);
+    expect(made.length, made.join(' ')).toBeLessThan(8);
+  });
+}

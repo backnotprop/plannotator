@@ -111,7 +111,7 @@ export function useThreadSwarm(input: {
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,
     row: <SwarmSummary threadId={threadId} names={input.names} had={input.had} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
-    pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} files={files} onClose={close} /> : null,
+    pane: shown ? <GhostPane key={threadId} threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} files={files} onClose={close} /> : null,
   };
 }
 
