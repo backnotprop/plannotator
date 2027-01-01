@@ -342,6 +342,8 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       givenUp.set(standIn.passed!.held!, gaveUp);
       return store.reopenStandIn(id);
     }
+    // Settled as skipped from a reading a linked computer has since answered past: opened, and it settles with that answer.
+    if (standIn.settled && q.answer?.skipped && worker !== null && worker !== "gone" && worker.q.sent_reply_id !== null && worker.q.answer && !worker.q.answer.skipped) return store.reopenStandIn(id);
     const move = standInMove({ state: q.state, revision: q.revision, stand_in: standIn }, worker === null || worker === "gone" ? worker : worker.q);
     if (!move) return;
     if (move.do === "reopen") return store.reopenStandIn(id);
