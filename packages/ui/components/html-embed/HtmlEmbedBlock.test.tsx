@@ -114,7 +114,9 @@ describe.skipIf(!hasDom)('fences a host draws', () => {
     expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(frame.getAttribute('src')!.startsWith('/api/inbox/embeds/abc#pn=')).toBe(true);
     // The svg fence is an image: it never runs.
-    const image = el.querySelector<HTMLImageElement>('[data-svg-fence] img')!;
+    const drawn = () => el.querySelector<HTMLImageElement>('[data-svg-fence] img');
+    for (let tries = 0; !drawn() && tries < 60; tries++) await settle();
+    const image = drawn()!;
     expect(image.getAttribute('src')!.startsWith('data:image/svg+xml')).toBe(true);
   });
 
