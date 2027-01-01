@@ -8,6 +8,7 @@ import { PRChecksTab } from '../../components/PRChecksTab';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
 import { getMRLabel } from '@plannotator/shared/pr-types';
 import { getPRDiscussionCount } from './prDiscussion';
+import { isFailedCheck } from '../../utils/prChecks';
 
 /**
  * Combined PR overview — one dock panel that shows the PR summary, checks, and
@@ -41,7 +42,7 @@ function ChecksDisclosure({ context }: { context: PRContext }) {
   const s = useMemo(() => {
     const total = context.checks.length;
     const passed = context.checks.filter((c) => c.conclusion === 'SUCCESS').length;
-    const failed = context.checks.filter((c) => c.conclusion === 'FAILURE' || c.conclusion === 'TIMED_OUT').length;
+    const failed = context.checks.filter(isFailedCheck).length;
     const pending = context.checks.filter((c) => c.status !== 'COMPLETED').length;
     return { total, passed, failed, pending };
   }, [context.checks]);

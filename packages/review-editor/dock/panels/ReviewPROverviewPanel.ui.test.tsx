@@ -107,3 +107,23 @@ describe('ReviewPROverviewPanel responsive composition', () => {
     expect(document.querySelectorAll('section')).toHaveLength(1);
   });
 });
+
+describe('ReviewPROverviewPanel checks', () => {
+  for (const conclusion of ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']) {
+    test.skipIf(!hasDom)(`a check that ended in ${conclusion} is counted and drawn as failed`, async () => {
+      await renderOverview(makeContext({
+        checks: [
+          { name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: '', detailsUrl: '' },
+          { name: 'ci/build', status: 'COMPLETED', conclusion, workflowName: '', detailsUrl: '' },
+        ],
+      }), false);
+
+      const summary = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Checks'));
+      expect(summary?.textContent).toContain('1 failing · 1/2 passed');
+
+      await act(async () => summary?.click());
+      expect(document.body.textContent).toContain('1 failed');
+      expect(document.querySelectorAll('svg.text-destructive')).toHaveLength(1);
+    });
+  }
+});
