@@ -110,7 +110,7 @@ function takeOver(storage: Storage, page: string, names: readonly string[]): voi
   }
 }
 
-const justLeft = (storage: Storage, page: string): boolean => Date.now() - Number(storage.getItem(LEFT + page) ?? 0) < LEFT_MS;
+const justLeft = (storage: Storage, page: string): boolean => Math.abs(Date.now() - Number(storage.getItem(LEFT + page) ?? 0)) < LEFT_MS;
 
 function dropOldLeft(storage: Storage): void {
   for (const key of Array.from({ length: storage.length }, (_, i) => storage.key(i)!)) {

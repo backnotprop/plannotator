@@ -24,6 +24,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { lookAhead } from "@plannotator/shared/stat-ahead";
 import { perfPhase } from "./inbox-perf";
 import { INBOX_LIST_DELTA_LISTS, inboxListDeltaShape, inboxOrderAfter, inboxListRowsById, inboxListVersionOf, type InboxListDeltaOrder, type InboxListDelta, type InboxListDeltaModel, type InboxOrderMoved } from "@plannotator/core/inbox-list-delta";
 
@@ -240,9 +241,9 @@ export function createInboxListBatch() {
   return async (key: string, since: string, build: () => (since: string) => unknown): Promise<string> => {
     let batch = pending.get(key);
     if (!batch) {
-      batch = Bun.sleep(0).then(() => {
+      batch = Bun.sleep(0).then(lookAhead).then((pass) => {
         pending.delete(key);
-        const answer = build();
+        const answer = pass(build);
         const texts = new Map<string, string>();
         return (base: string) => {
           let text = texts.get(base);
