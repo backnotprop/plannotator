@@ -20,6 +20,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxClaimName, INBOX_UNDELIVERED_AFTER_MS } from "@plannotator/shared/inbox/connection";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
+import { statAhead } from "@plannotator/shared/stat-ahead";
 import { readProcessBirth, type ProcessBirth } from "@plannotator/shared/inbox/process-proof";
 
 /** The session's wake as the Inbox knows it now. */
@@ -39,7 +40,9 @@ export interface InboxClaimWake {
  */
 const CLAIM_CLOCK_SLACK_MS = 50;
 
+/** No claim folder is what nearly every reply on its way has: that is read ahead of a pass. One that is there, and all in it, is read as it is now. */
 const madeAt = (path: string): number | null => {
+  if (!statAhead(path)) return null;
   try {
     return statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? null;
   } catch {
@@ -143,7 +146,7 @@ export function inboxHeldInTurn(inboxDir: string, replyId: string, session: stri
 /** What `session`'s Claude Code claim on reply `replyId` says: `no_turn` (taken, never run), `open` (anything else), or null (no claim). */
 export function inboxModClaimState(inboxDir: string, replyId: string, session: string): "no_turn" | "open" | null {
   const dir = inboxModClaimDir(inboxDir, replyId, session);
-  if (!dir || !existsSync(dir)) return null;
+  if (!dir || !statAhead(dir)) return null;
   return existsSync(join(dir, "no_turn")) && !existsSync(join(dir, "delivered")) ? "no_turn" : "open";
 }
 

@@ -54,7 +54,7 @@ import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange 
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { freemem, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { addFolderGate, folderHeld } from "@plannotator/shared/inbox/folder-asks";
@@ -371,6 +371,7 @@ import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAtta
 import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { inboxModClaimState, inboxNoteHolder } from "./inbox-stuck-delivery";
+import { lookAhead, passInterval, passTimeout, statAhead } from "@plannotator/shared/stat-ahead";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
@@ -3457,12 +3458,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     saveConfig,
     // config.json's stat: parsed again only when it changed (the 1 s delivery watch asks, as inbox-launch.ts's cache).
     configKey: () => {
-      try {
-        const stat = statSync(join(getPlannotatorDataDir(), "config.json"));
-        return `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
-      } catch {
-        return "absent";
-      }
+      const stat = statAhead(join(getPlannotatorDataDir(), "config.json"));
+      return stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : "absent";
     },
   });
   const withCoordinator = coordinatorPanel(coordinators, store);
@@ -7673,7 +7670,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Threads read with a run line no frame has told: the next frame names them, even if the line is back to the told one by then. */
   const readAhead = new Set<string>();
   let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; lines: boolean; watched: string | null } | null = null;
-  let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
+  let deliveriesTimer: (() => void) | null = null;
   let deliveriesSentAt = -Infinity;
   /**
    * One frame for what moved together: the first at once, the next `INBOX_DELIVERIES_GATHER_MS` after it. Never inside
@@ -7700,7 +7697,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const oweDeliveries = (owed: NonNullable<typeof deliveriesOwed>, after = 0) => {
     deliveriesOwed = owed;
-    deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
+    deliveriesTimer ??= passTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
       deliveriesTimer = null;
       deliveriesOwed = null;
@@ -7823,7 +7820,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       else if (entry?.state === "delivered" && answer?.stuck !== true) farWakes.goesOn(far, answer?.theirs !== false);
     }
   };
-  const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
+  const stopDeliveryWatch = passInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => {
       // The switch has no event of its own (config.json, or an env): what waited for boat goes on as after linking it.
@@ -7863,7 +7860,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     lastLabelVersion = now.labels;
     tellDeliveries(labels, sessions, agents, liveStateText(now));
   }), INBOX_DELIVERY_WATCH_MS);
-  (deliveryWatch as { unref?: () => void }).unref?.();
 
   /** One look per agent, and one limit from its start: the wakes and take backs behind a slow one never wait for it again. */
   const wakesLooks = new Map<string, { answer: Promise<boolean | null>; until: number }>();
@@ -10939,10 +10935,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (path === "/api/inbox/threads" && req.method === "GET") {
         const since = url.searchParams.get("since");
         const read = windowListRead(req, url, via);
-        if (since === null) return json(read.whole());
+        if (since === null) return json((await lookAhead())(read.whole));
         // Door reads have per-device fields. Only window reads with matching
         // visibility and query options may share work across different bases.
-        if (fromDeviceDoor.has(req)) return json(read.build().answer(since));
+        if (fromDeviceDoor.has(req)) return json((await lookAhead())(() => read.build().answer(since)));
         const key = windowListKey(req, url, via);
         const build = () => {
           const given = listFrames.built(key);
@@ -14520,8 +14516,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopArtifactPinEvents();
     snoozes.stop();
     clearInterval(restartWatch);
-    clearInterval(deliveryWatch);
-    if (deliveriesTimer) clearTimeout(deliveriesTimer);
+    stopDeliveryWatch();
+    deliveriesTimer?.();
     codexRollouts.stop();
     codexTurnWords.stop();
     clearInterval(autoSendWatch);

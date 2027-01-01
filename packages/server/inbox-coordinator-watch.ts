@@ -55,6 +55,7 @@ import { coordinatorHandedItem, coordinatorIdleItem, coordinatorItemSettled, coo
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
+import { passTimeout } from "@plannotator/shared/stat-ahead";
 import { syncSection } from "./inbox-perf";
 
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
@@ -306,12 +307,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const clock = deps.clock ?? coordinatorSinceWords;
   const setTimer =
     deps.setTimer ??
-    ((fn: () => void, ms: number) => {
-      const handle = setTimeout(() => syncSection("timer:coordinator-watch", fn), ms);
-      (handle as { unref?: () => void }).unref?.();
-      return handle;
-    });
-  const clearTimer = deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    ((fn: () => void, ms: number) => passTimeout(() => syncSection("timer:coordinator-watch", fn), ms));
+  const clearTimer = deps.clearTimer ?? ((stop: unknown) => (stop as () => void)());
   /** Per coordinator: where the asks line reads the person's messages from (the end of the last window told, or found all logged). */
   const asksTold = new Map<string, number>();
   /** The last asks check of each coordinator record a look read (`askCheckOf`), with the look's time and window start. */

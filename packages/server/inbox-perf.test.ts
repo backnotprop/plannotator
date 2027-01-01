@@ -256,9 +256,12 @@ test("a stall names what held the loop: the slowest section since the last tick,
     // Outside any request: a timer's body.
     stalls.length = 0;
     syncSection("timer:quick", () => busy(5));
-    syncSection("timer:slow", () => busy(STALL_BUSY_MS));
+    syncSection("timer:slow", () => {
+      busy(5);
+      syncSection("timer:slow:step", () => busy(STALL_BUSY_MS));
+    });
     const timer = await firstStall(stalls);
-    expect(timer?.cause).toMatchObject({ in: "timer:slow", route: null });
+    expect(timer?.cause).toMatchObject({ in: "timer:slow", self: "timer:slow:step", route: null });
     expect(timer!.cause.in_ms!).toBeGreaterThanOrEqual(250);
 
     // Inside a request: a phase, with the request's route, and the handler's own synchronous part.

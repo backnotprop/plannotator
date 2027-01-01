@@ -82,6 +82,7 @@
     "./config": "./config.ts",
     "./advertised-url": "./advertised-url.ts",
     "./data-dir": "./data-dir.ts",
+    "./stat-ahead": "./stat-ahead.ts",
     "./theme-files": "./theme-files.ts",
     "./update-check": "./update-check.ts",
     "./system-trusted-ca": "./system-trusted-ca.ts",

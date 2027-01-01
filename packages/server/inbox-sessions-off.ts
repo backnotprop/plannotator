@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { statAhead } from "@plannotator/shared/stat-ahead";
 import { type InboxSessionOffEntry, inboxSessionsOffPath, readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
 
 export interface InboxSessionsOff {
@@ -16,13 +16,9 @@ export function createInboxSessionsOff(options: {
   let cache: { key: string; sessions: Record<string, InboxSessionOffEntry> } | null = null;
 
   const sessions = (): Record<string, InboxSessionOffEntry> => {
-    let key = "";
-    try {
-      const stat = statSync(path);
-      key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
-    } catch {
-      return {};
-    }
+    const stat = statAhead(path);
+    if (!stat) return {};
+    const key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
     if (cache?.key !== key) cache = { key, sessions: readInboxSessionsOff(options.dataDir) };
     return cache.sessions;
   };
