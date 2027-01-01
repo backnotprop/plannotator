@@ -1561,7 +1561,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     }
     return claim(req, device, doorPath, key, entry, async (response) => response, async (replay) => {
       const here = (part?: Record<string, unknown>) => toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", part ? JSON.stringify(part) : text, req.signal, false, replay);
-      const { response, record } = linked ? await linked.write(route, url, fields, device.reads_linked === true, here, asPhone(req, device), req.headers.get(NOT_AFTER_HEADER)) : { response: await here(), record: true };
+      const { response, record } = linked ? await linked.write(route, url, fields, device.reads_linked === true, here, asPhone(req, device), req.headers.get(NOT_AFTER_HEADER), device.id) : { response: await here(), record: true };
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
       const answer = entry.only && response.ok ? JSON.stringify(onlyFields(await response.json().catch(() => ({})), entry.only)) : await response.text();
@@ -1610,7 +1610,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // its answer above, whatever the time; a first arrival past its time is refused, never applied, and not kept. One
     // that already went to a linked computer asks it under the same key (`went`), and that one says which it was.
     const late = commandTimeRefusal(req.headers.get(NOT_AFTER_HEADER) ?? undefined, now().getTime());
-    if (late && !phoneLinked(device)?.went(doorPath.slice(DOOR_PREFIX.length), key)) return finish(json(late.body, late.status));
+    if (late && !phoneLinked(device)?.went(doorPath.slice(DOOR_PREFIX.length), key, device.id)) return finish(json(late.body, late.status));
     const run = (async () => {
       const result = await apply(false);
       if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500 && result.status !== 429) {

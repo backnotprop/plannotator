@@ -1,5 +1,5 @@
 /**
- * What a phone's writes did on a linked computer, by their key (`phone-sent.jsonl` in the Inbox's folder), so the same
+ * What a phone's writes did on a linked computer, by the phone and its key (`phone-sent.jsonl` in the Inbox's folder), so the same
  * key again and an Undo find it after a restart too. Written before a request leaves:
  * - `direct`: it went there with no outbox entry. Whether it was done is that computer's to say, whatever the time.
  * - `ids`, `move`: that computer's part of a write that names several threads, and the move an Undo will name.

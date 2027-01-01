@@ -122,7 +122,7 @@ const worlds: World[] = [];
 const start = (dataDir: string) => {
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true }));
-  return startInboxServer({ dataDir, binaryPath: null, phones: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }), machineLinkTimings: { backoffMinMs: 50, backoffMaxMs: 200 } });
+  return startInboxServer({ dataDir, version: "0.29.64", binaryPath: null, phones: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }), machineLinkTimings: { backoffMinMs: 50, backoffMaxMs: 200 } });
 };
 const own = (side: Side, subject: string) =>
   side.one.store.sendMessage({ project_id: side.one.store.ensureProject({ name: "work", root }).id, author: { kind: "agent", host: "claude-code", session: "ses_own", name: null }, subject, body: subject }).message.thread_id;
@@ -483,7 +483,7 @@ test("what two computers claim goes to neither, and what an older one left alone
   const linked = createInboxPhoneLinked({ storeDir: root, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null });
   const ask = (said: Response): PhoneAsk => async (path, _search, body) => (sent.push(`${path} ${body}`), said);
   const write = async (said: Response, body: Json = {}) => {
-    const { response } = await linked.write("threads/msg_X/read", new URL("http://x/"), { idempotency_key: "k", ...body }, true, async () => Response.json({}, { status: 404 }), ask(said));
+    const { response } = await linked.write("threads/msg_X/read", new URL("http://x/"), { idempotency_key: "k", ...body }, true, async () => Response.json({}, { status: 404 }), ask(said), null, "dev_1");
     return [response.status, ((await response.json()) as Json).code];
   };
   expect([await write(Response.json({})), sent]).toEqual([[409, "machine_conflict"], []]);
@@ -505,7 +505,7 @@ test("two that claim one id stay two, a lost write says it may have landed, and 
   let said = () => Response.json({});
   const ask: PhoneAsk = async (path) => (sent.push(path), said());
   const write = async () => {
-    const { response } = await linked.write("messages/msg_X/ack", new URL("http://x/"), { idempotency_key: "k", ack: true }, true, async () => Response.json({}, { status: 404 }), ask);
+    const { response } = await linked.write("messages/msg_X/ack", new URL("http://x/"), { idempotency_key: "k", ack: true }, true, async () => Response.json({}, { status: 404 }), ask, null, "dev_1");
     return [response.status, ((await response.json()) as Json).code];
   };
   for (const machine of ["ibx_B", "ibx_C", "ibx_B"]) linked.pushed(machine, { thread_id: "msg_X", message_id: "msg_X" });
@@ -520,4 +520,66 @@ test("two that claim one id stay two, a lost write says it may have landed, and 
   }
   said = () => Response.json({ launch: { agents: [{ agent: "claude-code", scratch_trusted: true, untrusted: { prj_1: { folder: "/work" } } }] } });
   expect(await (await linked.read("sessions", new URL("http://x/?machine=ibx_B"), true, async () => Response.json({}), ask)).json()).toEqual({ launch: { agents: [{ agent: "claude-code", scratch_trusted: true }] } });
+});
+
+/** Two threads here, one on ibx_B, and how often this computer did its own part. */
+const split = (name: string) => {
+  const peer = { id: "ibx_B", state: "online", version: "0.29.64", list: { cursor: 7, rows: [], projects: [], agents: null }, row: (id: string) => (id === "msg_far" ? {} : undefined), refreshList: async () => {} } as unknown as { -readonly [K in keyof PeerLink]: PeerLink[K] };
+  const peers = [peer];
+  const dir = join(root, name);
+  mkdirSync(dir, { recursive: true });
+  const open = () => createInboxPhoneLinked({ storeDir: dir, selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: (_kind, id) => id.startsWith("msg_here"), liveHere: () => false, held: () => null, heldWrites: () => [], dismiss: () => {}, find: async () => null });
+  const world = { peer, peers, linked: open(), here: 0, asked: [] as string[], far: () => Response.json({ pins: ["far"] }), restart: () => void (world.linked = open()) };
+  const send = async (route: string, body: Json, until: string | null, device = "dev_1") => {
+    const ask: PhoneAsk = async (_path, _search, sent) => (world.asked.push(JSON.parse(sent!).idempotency_key), world.far());
+    const { response, record } = await world.linked.write(route, new URL("http://x/"), { idempotency_key: "k", ...body }, true, async () => ((world.here += 1), Response.json({ pins: [`here ${world.here}`] })), ask, until, device);
+    return { status: response.status, record, json: (await response.json()) as Json };
+  };
+  return Object.assign(world, { send, pins: (until: string | null = null, device?: string) => send("pins", { order: ["msg_here", "msg_far"] }, until, device) });
+};
+const soon = () => new Date(Date.now() + 60_000).toISOString();
+const offline = () => Response.json({ error: "Away.", code: "machine_offline" }, { status: 503 });
+
+test("the rest of a split write stays owed after a restart, and this computer's part runs once", async () => {
+  const world = split("owed");
+  const { list, row } = world.peer;
+  world.far = offline;
+  expect(await world.pins(soon())).toMatchObject({ status: 503, json: { code: "partly_done" } });
+  Object.assign(world.peer, { state: "unreachable", list: null, row: () => undefined });
+  world.restart();
+  const again = await world.pins(soon());
+  expect([again.status, again.record, again.json.error.includes("Nothing was sent"), world.here]).toEqual([503, false, false, 1]);
+  Object.assign(world.peer, { state: "online", list, row });
+  world.far = () => Response.json({ pins: ["far"] });
+  expect([await world.pins(soon()), world.here, world.asked.at(-1)]).toEqual([{ status: 200, record: true, json: { pins: ["here 1", "far"] } }, 1, "k:ibx_B"]);
+});
+
+test("a split write asked again once the other computer is unlinked does not run here twice", async () => {
+  for (const left of [0, 1]) {
+    const world = split(`unlinked-${left}`);
+    world.far = offline;
+    expect((await world.pins(soon())).status).toBe(503);
+    world.peers.pop();
+    if (left) world.peers.push({ ...world.peer, id: "ibx_C", row: () => undefined } as never);
+    expect([left, (await world.pins(soon())).json, world.here]).toEqual([left, { pins: ["here 1"] }, 1]);
+  }
+});
+
+test("past its time a write is asked about only where the time is known", async () => {
+  const world = split("older");
+  const pin = (until: string) => world.send("threads/msg_far/pin", { pinned: true }, until);
+  world.far = () => Response.json({ code: "machine_unanswered" }, { status: 504 });
+  expect((await pin(soon())).status).toBe(504);
+  world.far = () => Response.json({});
+  for (const [version, status, asked] of [["0.29.0", 504, 1], [null, 504, 1], ["0.29.1", 200, 2]] as const) {
+    Object.assign(world.peer, { version });
+    expect([version, (await pin("2020-01-01T00:00:00.000Z")).status, world.asked.length]).toEqual([version, status, asked]);
+  }
+});
+
+test("two phones with one key each have their own write", async () => {
+  const world = split("phones");
+  await world.pins(soon(), "dev_1");
+  expect([(await world.pins(soon(), "dev_2")).json.pins[0], world.here]).toEqual(["here 2", 2]);
+  expect([world.linked.went("pins", "k", "dev_2"), world.linked.went("pins", "k", "dev_3")]).toEqual([true, false]);
 });

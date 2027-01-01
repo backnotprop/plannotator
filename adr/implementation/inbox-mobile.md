@@ -1467,7 +1467,7 @@ Waiting. While the other computer is away a write answers `202` with `{ outbox: 
 |---|---|
 | `202` | It waits. |
 | `503 machine_offline` | That computer is away and this cannot wait: a read, a picture or drawing in an answer or a comment, Run, Ship it, Start, a write sent with a `not_after`. Or it names a thread nobody here knows while a computer not heard from is away. Nothing was sent; the same key may be sent again. |
-| `504 machine_unanswered` | It went there and no answer came back (Run, or any write with a `not_after`): it may have been done. Send the same request with the same key again, also after its `not_after`: that computer answers what became of it, and does nothing new past the time. |
+| `504 machine_unanswered` | It went there and no answer came back (Run, or any write with a `not_after`): it may have been done. Send the same request with the same key again, also after its `not_after`: that computer answers what became of it, and does nothing new past the time. One before 0.29.1 cannot be asked past it, so the `504` stays: read the thread. |
 | `410 command_expired` | Its `not_after` had passed when it reached that computer, and it was not done. `now` is the paired computer's time, as for a write here. |
 | `409 machine_conflict` | Two linked computers claim the id: it went to neither. |
 | `409 thread_moved_on` | An agent wrote there after what was seen. For a write that sent no `newest_at`, this is said instead of `200` with `skipped`. |
