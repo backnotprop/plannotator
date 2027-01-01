@@ -117,6 +117,27 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   });
 }
 
+test('flow.mmd: a half-written comment cleared in a diagram that took long to draw is not back after a reload', async ({ browser }) => {
+  const at = await thread(browser, laptop, { attachments: ['flow.mmd'] });
+  const { page } = at;
+  await open(at, 'flow.mmd');
+  await write(page, 'flow.mmd', 'Half a thought about');
+  // Past the frames a box put back is watched for (reopenWatch.ts).
+  await page.route(/\/assets\/MermaidBlock-/, async (route) => (await new Promise((done) => setTimeout(done, 7_000)), route.continue()));
+  await page.reload();
+  await expect(box(page, 'flow.mmd')).toHaveValue('Half a thought about');
+  await page.unroute(/\/assets\/MermaidBlock-/);
+  await page.waitForTimeout(1_000);
+  await box(page, 'flow.mmd').fill('');
+  await box(page, 'flow.mmd').press('Escape');
+  await expect(box(page, 'flow.mmd')).toHaveCount(0);
+  await page.reload();
+  await drawn(page, 'flow.mmd');
+  await page.waitForTimeout(1_500);
+  await expect(box(page, 'flow.mmd')).toHaveCount(0);
+  await page.context().close();
+});
+
 for (const where of ['its own computer', 'a linked computer'] as const) {
   const on = () => (where === 'its own computer' ? laptop : studio);
 
