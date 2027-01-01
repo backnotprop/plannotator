@@ -1011,6 +1011,8 @@ export interface InboxServerOptions {
   askTimes?: InboxAskTimes;
   /** Tests: linked machines' clocks (packages/server/inbox-peer-link.ts): heartbeat silence, backoff. */
   machineLinkTimings?: MachineLinkTimings;
+  /** Override this Inbox's configured machine-only LAN listener (isolated Inbox tests). */
+  machineLan?: string;
   /** Test seam: how long a question its agent could settle waits to alert (inbox-alert-hold.ts). */
   alertHoldMs?: number;
   /** Tests: how often a window's event stream sends `event: heartbeat` (default `INBOX_WINDOW_HEARTBEAT_MS`). */
@@ -14202,6 +14204,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const devices = createInboxDevices({
       dataDir,
       serverSession,
+      machineLan: options.machineLan ?? loadConfig().inboxMachineLan,
+      machineLanMaxRequestBytes: INBOX_MAX_REQUEST_BYTES,
       // Add and Remove from a linked computer's window: this Inbox's own accounts.
       claudeAccounts,
       codexAccounts,
@@ -14407,6 +14411,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // With Phones off, only while a machine is linked.
     devices.startTailnet();
     if (phonesOn) devices.startLan();
+    devices.machineLan.start();
     machines.start();
     farTakeBack.catchUp();
   }
@@ -14595,6 +14600,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines?.stop();
     phones?.stopTailnet();
     phones?.stopLan();
+    phones?.machineLan.stop();
     alertHold.stop();
     relay?.stop();
     // Over your tailnet: the mapping and the tailnet-only listener, before a restart starts the new run.

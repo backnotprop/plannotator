@@ -36,14 +36,18 @@ export const INBOX_LINK_USAGE = [
   "                                  another machine. --tailscale first publishes this",
   "                                  Inbox's door on your tailnet (port 8443, or the next",
   "                                  free one up to 8450), so the code carries its address.",
-  "  plannotator inbox link <code> [--address <host:port>] [--back <host:port>] [--one-way]",
+  "  plannotator inbox link <code> [--address <address>] [--back <address>] [--one-way]",
+  "                                  For a trusted LAN: set inboxMachineLan in config.json",
+  "                                  on both machines (each one's http:// private IPv4",
+  "                                  address and port), restart each Inbox, then use",
+  "                                  --address with the other Inbox's LAN URL.",
   "                                  Link with the machine that printed <code>: each",
   "                                  Inbox then shows both machines' threads. --address",
   "                                  overrides the code's address (another Inbox on this",
   "                                  computer: localhost:<its port>); --back is how that",
   "                                  machine reaches this one (default: this Inbox's",
-  "                                  tailnet door, published now when it is not yet, or",
-  "                                  this Inbox's own port for one on this computer);",
+  "                                  configured LAN address for a LAN link, its tailnet",
+  "                                  door, or its own port for one on this computer);",
   "                                  --one-way links this side only. WSL 2 cannot reach",
   "                                  Windows' localhost: link from Windows to the Inbox",
   "                                  in WSL; it is one way (Windows shows both).",
@@ -133,15 +137,17 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
       const answer = await control(entry, "POST", "/offer", { tailscale });
       if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
       if (answer.body.tailnet_error) process.stderr.write(`${answer.body.tailnet_error}\n`);
-      if (!answer.body.tailnet) {
-        process.stderr.write(
+      const lan = typeof answer.body.lan === "string" ? answer.body.lan : null;
+      if (answer.body.lan_error) process.stderr.write(`${answer.body.lan_error}\n`);
+      if (!lan && !answer.body.tailnet) {
+        if (!answer.body.lan_error) process.stderr.write(
           tailscale
             ? "This code carries no tailnet address: this Inbox could not publish its door on your tailnet (the reason is above). Fix that and run this again.\n"
             : "This code carries no tailnet address: run this again with --tailscale to publish this Inbox's door on your tailnet.\n",
         );
         process.stderr.write(`An Inbox on this computer can link without it: add --address localhost:${entry.port} on that side.\n`);
       }
-      process.stderr.write(`On the other machine, within 10 minutes, run:\n  plannotator inbox link '<the code below>'\nSix digits, for typing it in Settings: ${answer.body.code}\n`);
+      process.stderr.write(`On the other machine, within 10 minutes, run:\n  plannotator inbox link '<the code below>'${lan ? ` --address ${lan}` : ""}\nSix digits, for typing it in Settings: ${answer.body.code}\n`);
       process.stdout.write(`${answer.body.link}\n`);
       return 0;
     }

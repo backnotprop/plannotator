@@ -27,7 +27,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -35,6 +35,7 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxLinks } from "./inbox-links";
+import { machineLanOrigin } from "./inbox-machine-lan";
 import { heldWords } from "../inbox/api";
 import { startInboxServer } from "./inbox";
 import { machineHeldWords } from "./inbox-machines";
@@ -1177,6 +1178,43 @@ describe("the tailnet door with Phones off, in process", () => {
   const postTo = async (port: number, path: string, body: Json) =>
     fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", body: JSON.stringify({ serverSession: await sessionOf(port), ...body }) });
   const linksIn = (dataDir: string) => (JSON.parse(readFileSync(join(dataDir, "inbox", "machines.json"), "utf8")) as Json).links as Json[];
+
+  const lanHost = Object.values(networkInterfaces()).flat().find((entry) => entry && !entry.internal && machineLanOrigin(`http://${entry.address}`))?.address;
+  test.skipIf(!lanHost)("replacing the last tailnet link with a LAN link stops serving the old tailnet mapping", async () => {
+    const reserve = () => Bun.serve({ hostname: lanHost, port: 0, fetch: () => new Response() });
+    const p = reserve(), q = reserve();
+    const lanA = `http://${lanHost}:${p.port}`, lanB = `http://${lanHost}:${q.port}`;
+    p.stop(true);
+    q.stop(true);
+    const tailscale = scriptedTailscale();
+    const dataDir = scratch("plannotator-tailnet-to-lan-a-");
+    let clock = Date.now();
+    const a = await startInboxServer({ dataDir, machineLan: lanA, binaryPath: null, phones: false, tailscale: tailscale.run, now: () => new Date(clock) });
+    const b = await startInboxServer({ dataDir: scratch("plannotator-tailnet-to-lan-b-"), machineLan: lanB, binaryPath: null, phones: false, tailscale: scriptedTailscale().run });
+    try {
+      const controlA = (route: string, body: Json) => fetch(`http://127.0.0.1:${a.port}/api/inbox/control/machines/${route}`, {
+        method: "POST", headers: { Authorization: `Bearer ${a.registry.token}` }, body: JSON.stringify(body),
+      });
+      const published = await controlA("offer", { tailscale: true });
+      expect(published.status).toBe(201);
+      expect(tailscale.doorCalls()).toEqual(["on"]);
+      const offerB = async () => ((await (await postTo(b.port, "/api/inbox/machines/offer", {})).json()) as Json).link;
+      // In the sandbox a loopback transport stands in for the peer's tailnet listener.
+      const tailnetLink = await controlA("link", { link: await offerB(), address: `http://127.0.0.1:${b.port}`, one_way: true });
+      expect(tailnetLink.status).toBe(201);
+      // The original offer no longer needs the tailnet, and its real-time timer isn't about to fire.
+      clock += 11 * 60_000;
+      const lanLink = await controlA("link", { link: await offerB(), address: lanB, one_way: true });
+      expect(lanLink.status).toBe(201);
+      expect(linksIn(dataDir).map((link) => link.transport.kind)).toEqual(["lan"]);
+      await waitFor("the replaced tailnet mapping to close", () => tailscale.serve.size === 0, 5000);
+      expect(tailscale.doorCalls()).toEqual(["on", "off"]);
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  });
+
   /** A device as the door keeps it now: the last line for its id in devices.jsonl. */
   const deviceIn = (dataDir: string, id: string) =>
     readFileSync(join(dataDir, "inbox", "devices.jsonl"), "utf8")

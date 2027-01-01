@@ -999,6 +999,8 @@ export interface PlannotatorConfig {
    * PLANNOTATOR_INBOX_PORT wins over this key. Default: unset (the port the Inbox last wanted, else a free one).
    */
   inboxPort?: number;
+  /** Private IPv4 HTTP origin for machine links on a trusted LAN only. Unset: no LAN machine listener. */
+  inboxMachineLan?: string;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;

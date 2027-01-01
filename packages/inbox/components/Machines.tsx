@@ -22,7 +22,7 @@ export function linkErrorText(error: unknown, onThisComputer = hereAddress() !==
     // A page not on this computer (a phone, the tailnet) never gets a loopback address through: it is not suggested there.
     if (error.message.startsWith('address:'))
       return onThisComputer
-        ? "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer."
+        ? "Type the other machine's tailnet address, its http:// address on your LAN, or localhost:59813 on this computer."
         : "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443.";
     if (error.message.startsWith('link:')) return 'That is not a link code. A link code starts with plannotator://link.';
     return "Paste the other machine's link code, or type its address and six digits.";
@@ -130,7 +130,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHo
   return (
     <section className="ib-sgroup" data-settings-machines="" aria-labelledby="ib-g-machines">
       <h2 id="ib-g-machines">Linked machines</h2>
-      <p>A link works both ways, over your tailnet or on this computer. Unlink removes it on both machines.</p>
+      <p>A link works both ways, over your tailnet, a configured local network, or on this computer. Unlink removes it on both machines.</p>
       {doorError && (
         <div className="ib-callout ib-warn" role="alert" data-machines-door-error="">
           <Icon name="warn" />
@@ -229,9 +229,11 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHo
           <span className="ib-txt">
             <span className="ib-l">This machine&apos;s link code</span>
             <span className="ib-desc">
-              {offer
-                ? `Paste it in Settings → Machines on the other computer before ${shortTime(offer.expires_at)}. Each code works once. This Inbox stays on your tailnet while a code is open or a machine is linked.`
-                : 'Showing a code puts this Inbox on your tailnet with Tailscale Serve, so the other computer can reach it.'}
+              {offer?.lan
+                ? `Use the LAN address and code on the other computer before ${shortTime(offer.expires_at)}. Each code works once.`
+                : offer
+                  ? `Paste it in Settings → Machines on the other computer before ${shortTime(offer.expires_at)}. Each code works once.${offer.tailnet ? ' This Inbox stays on your tailnet while a code is open or a machine is linked over it.' : ''}`
+                  : `Showing a code puts this Inbox on your tailnet with Tailscale Serve${here ? ', unless you set up a LAN address' : ''}.`}
             </span>
           </span>
           <span className="ib-ctl">
@@ -242,6 +244,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHo
         </div>
         {offer && (
           <div className="ib-mcode" data-machine-offer="">
+            {offer.lan_error && <p className="ib-cnote">{offer.lan_error}</p>}
             {offer.tailnet_error && (
               <div className="ib-callout ib-warn" data-machine-offer-tailnet="">
                 <Icon name="warn" />
@@ -251,9 +254,9 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHo
               </div>
             )}
             <CodeBox text={offer.link} />
-            {offer.tailnet ? (
+            {offer.lan || offer.tailnet ? (
               <p className="ib-cnote">
-                Or type this machine&apos;s address, <code>{offer.tailnet}</code>, and <code className="ib-mcode-digits">{offer.code}</code>.
+                {offer.lan ? 'Type the LAN address' : 'Or type this machine’s address'} <code>{offer.lan || offer.tailnet}</code> and <code className="ib-mcode-digits">{offer.code}</code>.
               </p>
             ) : (
               // Not on the tailnet: another Inbox on this computer still links with this page's own port and the digits.
@@ -411,7 +414,7 @@ function LinkForm({ onCancel, onLinked, onThisComputer }: { onCancel: () => void
           <input
             type="text"
             className="ib-fbk-contact"
-            placeholder="Its address, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer"
+            placeholder={onThisComputer ? "Tailnet address, http:// LAN address, or localhost:59813" : "Its tailnet address"}
             spellCheck={false}
             autoComplete="off"
             value={address}
