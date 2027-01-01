@@ -143,11 +143,10 @@ export interface PeerList {
   /** The computers it is linked to and the links it is making between them (its list's `link_through`, mark `link-through`); null from an older Inbox. */
   link_through: LinkThroughWire | null;
   /**
-   * How far its clock runs ahead of this one's (ms), from its list's `now` as it arrived; 0 from an Inbox before `now`.
-   * `clock_ms`: in whole minutes, 0 within two, for Grid's quiet times. `clock_ahead_ms`: as it is, for a write's deadline.
+   * How far its clock runs ahead of this one's (ms, whole minutes; 0 within two minutes), from its list's `now` as it
+   * arrived: Grid measures that machine's quiet time against its own clock. 0 from an Inbox before `now`.
    */
   clock_ms: number;
-  clock_ahead_ms: number;
 }
 
 /** A linked machine's clock against this one's, from its list's `now` when that list arrived: whole minutes, 0 within two. */
@@ -350,6 +349,7 @@ export class PeerLink {
   /** When the event stream now open said hello (null: none open), and when it last carried a byte; `listedSince`: the `upSince` its list was last read over. */
   private upSince: number | null = null;
   private listedSince: number | null = null;
+  clockAheadMs = 0; // `clock_ms` to the millisecond: a write's deadline goes there on that computer's clock.
   private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
@@ -935,8 +935,8 @@ export class PeerLink {
       artifact_pins: readFarArtifactPins(list.artifact_pins),
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
-      clock_ahead_ms: (Date.parse(String(list.now)) || Date.now()) - Date.now(),
     };
+    this.clockAheadMs = (Date.parse(String(list.now)) || Date.now()) - Date.now();
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
     for (const [id, at] of this.heardNewest) {
