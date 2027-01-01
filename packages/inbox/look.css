@@ -126,8 +126,8 @@
   html:root .pn-inbox .ib-listcol .ib-lbody { --ib-row-h: calc(36px * var(--look-t)); --ib-nrow-py: 9px; }
   html:root .pn-inbox .ib-listcol.ib-lk-roomy .ib-lbody { --ib-row-h: calc(46px * var(--look-t)); --ib-nrow-py: 14px; }
   /* One line: whose it is, then the subject and how it stands, its marks, the time. One project's list has no first column to keep. */
-  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(200px, 19%, 260px) minmax(0, 1fr) max-content minmax(max(102px, 86px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
-  html:root .pn-inbox .ib-listcol.ib-noproj .ib-row.ib-row { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(max(110px, 86px * var(--look-t)), max-content); column-gap: 10px; }
+  html:root .pn-inbox .ib-listcol .ib-row.ib-row { grid-template-columns: clamp(200px, 19%, 260px) minmax(0, 1fr) max-content minmax(max(112px, 108px * var(--look-t)), max-content); grid-auto-flow: row; column-gap: 18px; height: var(--ib-row-h); }
+  html:root .pn-inbox .ib-listcol.ib-noproj .ib-row.ib-row { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(max(120px, 116px * var(--look-t)), max-content); column-gap: 10px; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
   html:root .pn-inbox .ib-listcol .ib-row .ib-w-head > :is(.ib-title, .ib-lm-tt, .ib-key) { flex: 0 1 auto; min-width: 0; }

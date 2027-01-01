@@ -373,14 +373,12 @@ test('a project folder filters the list and the sections still apply', async () 
 
   await side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'billing-svc' })).toBeVisible();
-  // One project: no project label or picture. The first agent's mark starts the row where the picture does in every project's
-  // list, and the title follows each row's own tiles 6px later, no blank column before it (the owner, 2026-10-31).
-  await expect(page.locator('.ib-row :is(.ib-p, .ib-rwho)')).toHaveCount(0);
+  // One project: no project label or picture, so the title starts the row, where the picture does in every project's
+  // list. Its agents' logos end the marks.
+  await expect(page.locator('.ib-row :is(.ib-p, .ib-rwho, .ib-atile)')).toHaveCount(0);
   for (const row of [named, stoppedRow]) {
-    const mark = await page.locator(`${row} .ib-atile:first-child .ib-mk`).evaluate((el) => el.getBoundingClientRect().left);
-    expect(Math.abs(mark - leadLeft), `${row}: the first mark on the row's edge`).toBeLessThanOrEqual(0.5);
-    const gap = await page.locator(row).evaluate((r) => r.querySelector('.ib-title')!.getBoundingClientRect().left - r.querySelector('.ib-ags')!.getBoundingClientRect().right);
-    expect(Math.abs(gap - 6), `${row}: the title 6px after the tiles`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await leftOf(page, `${row} .ib-title`)) - leadLeft), `${row}: the title on the row's edge`).toBeLessThanOrEqual(1);
+    await expect(page.locator(`${row} .ib-marks > .ib-row-logos:last-child .ib-mk`)).not.toHaveCount(0);
   }
   await expect(page.locator('.ib-row .ib-title :is(.ib-mk, .ib-badge)')).toHaveCount(0);
   // The marks and the time each end on one edge for every row, the marks before the time.

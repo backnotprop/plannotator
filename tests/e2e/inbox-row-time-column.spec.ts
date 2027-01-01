@@ -1,6 +1,6 @@
 /**
  * A wide row's star and counts stand each at one x down the list, whatever the row's time says ("9:59 AM", "10:01 AM", a
- * day), with a delivery tick before it or not, and with the other one on the row or not. In Chromium and WebKit, against the compiled binary; build it first
+ * day, a day of another year), with a delivery tick before it or not. In Chromium and WebKit, against the compiled binary; build it first
  * (see inbox.spec.ts).
  */
 import { expect, test } from './inbox-test';
@@ -22,6 +22,8 @@ const ROWS: { says: string; at: string; tick: boolean; noQuestion?: true; noStar
   { says: '12:58 PM', at: '2026-06-17T12:58:00Z', tick: true },
   { says: 'Jun 16', at: '2026-06-16T12:00:00Z', tick: true },
   { says: 'May 20', at: '2026-05-20T12:00:00Z', tick: false },
+  { says: 'Dec 30, 2025', at: '2025-12-30T12:00:00Z', tick: false },
+  { says: 'Dec 30, 2025', at: '2025-12-30T12:00:00Z', tick: true },
   { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: false, noQuestion: true },
   { says: '9:59 AM', at: '2026-06-17T09:59:00Z', tick: false, noStar: true },
 ];
@@ -95,10 +97,13 @@ test("the star and the counts stand at one x, whatever the rows' times say", asy
       for (const row of drawn) expect({ says: row.time, tick: row.tick }).toEqual({ says: byId.get(row.id)!.says, tick: byId.get(row.id)!.tick });
       const where = `${hash ? 'one project' : 'every project'}, text ${text_size}: ${JSON.stringify(drawn)}`;
       for (const part of ['star', 'counts'] as const) {
-        const at = drawn.flatMap((row) => row[part] ?? []);
-        expect(at.length, `${part}, ${where}`).toBe(ROWS.length - 1);
+        // A row with no star keeps no place for it: its counts stand where the others' star does.
+        const at = drawn.flatMap((row) => (part === 'counts' && row.star === undefined ? [] : (row[part] ?? [])));
+        expect(at.length, `${part}, ${where}`).toBe(ROWS.length - (part === 'star' ? 1 : 2));
         expect(Math.max(...at) - Math.min(...at), `${part}, ${where}`).toBeLessThanOrEqual(0.5);
       }
+      const starless = drawn.find((row) => row.star === undefined)!;
+      expect(Math.abs(starless.counts! - drawn.find((row) => row.star !== undefined)!.star!), `no star, ${where}`).toBeLessThanOrEqual(0.5);
     }
   }
 });
