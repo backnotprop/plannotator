@@ -3,6 +3,7 @@ import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack
 import { afterPaint } from '../../afterPaint';
 import { machineOf } from '../../inboxUrl';
 import type { HeldThread } from '../apply/record';
+import { useInboxQueryClient } from '../client';
 import { machineAsleep } from '../heard';
 import { inboxKeys } from '../keys';
 import { currentThread, listedRun, showableThread } from './thread';
@@ -79,4 +80,9 @@ function useCopy(threadId: string | null, onScreen: boolean | (() => boolean), d
   }, [data, dataUpdatedAt, altered]);
   if (!threadId || !data || hidden?.at === dataUpdatedAt || data === after) return null;
   return shown ?? null;
+}
+
+/** When the thread's last read landed, one that brought the very same thread too; a record applied in place does not count (`changeThread`). */
+export function useThreadReadAt(threadId: string): number {
+  return useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId), queryFn: skipToken, notifyOnChangeProps: ['dataUpdatedAt'] }, useInboxQueryClient()).dataUpdatedAt;
 }

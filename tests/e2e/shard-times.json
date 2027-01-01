@@ -433,7 +433,7 @@
   "inbox-super-new-delete-undo.spec.ts": 3,
   "inbox-supersede-read-webkit.spec.ts": 12,
   "inbox-swarm-add-linked.spec.ts": 47,
-  "inbox-swarm-ghost-scroll.spec.ts": 48,
+  "inbox-swarm-ghost-scroll.spec.ts": 80,
   "inbox-swarm.spec.ts": 54,
   "inbox-system.spec.ts": 4,
   "inbox-table-desktop.spec.ts": 5,
