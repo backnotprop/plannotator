@@ -414,14 +414,14 @@ const CHOICE_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\[([ xX])\]\s+(.*)$/;
 const PLAIN_BULLET_RE = /^\s*[-*+]\s+(.*)$/;
 const RECOMMENDED_RE = /^\s*(?:[*_]{1,2})?(?:recommended|recommendation)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*)$/i;
 const ARROW_RE = /^\s*(?:➡️|➡|->|=>|→)\s*(.*)$/;
-const LABEL_DESC_SEP_RE = /\s+(?:—|–|-)\s+/;
+const LABEL_DESC_SEP_RE = /(?<!\s)\s+(?:—|–|-)\s+/;
 // A `Context:` line (optionally in emphasis): context, never the continuation
 // of the choice, bullet or recommendation above it.
 const CONTEXT_LINE_RE = /^\s*(?:[*_]{1,2})?context(?:[*_]{1,2})?\s*:/i;
 // The contract lines (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
 // `Assumes:`), with the leniency of `Context:` and `Recommended:` (emphasis
 // around the label, any case, leading whitespace).
-const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*?)\s*$/i;
+const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*((?:.*\S)?)\s*$/i;
 /** The longest `Goal:` kept; a longer one is cut with an ellipsis. */
 export const MAX_QUESTION_GOAL_CHARS = 300;
 /** At most this many `Assumes:` items are kept (the first ones). */
@@ -515,7 +515,7 @@ const LABEL_TOKEN_RE = /^(?:[a-z]|\d+)$/;
 const LABEL_TOKEN_SEP_RE = /^ · /;
 // At the start of the line (no indentation), so an indented line under a
 // choice stays that choice's continuation.
-const DECISION_RE = /^decision\s*:\s*(.*?)\s*$/i;
+const DECISION_RE = /^decision\s*:\s*((?:.*\S)?)\s*$/i;
 const DECISION_FLAG_RE = /^when answered\.?$/i;
 const DECISION_LINK_RE = /^\[([^\]]+)\]\((\S+)\)\.?$/;
 // `Replaces: msg_…/q-…` anywhere in the block (leading whitespace aside):
@@ -529,7 +529,7 @@ const REPLACES_RE = new RegExp(String.raw`^\s*replaces\s*:\s*(${REPLACES_TOKEN}(
 // `For: msg_…/q-…` (or a coordinator's inbox id, `i4101`) on a line of its own. Anything that starts as an id is read,
 // so a mistyped one is refused by the host and never shown to the person as a line of prose.
 const STANDS_FOR_RE = /^\s*[*_]{0,2}for[*_]{0,2}\s*:\s*[*_`]{0,3}((?:msg_|q-[0-9a-f]|i\d)[^\s`*]*?)[*_`.]{0,3}\s*$/i;
-const CHOICE_STANDS_FOR_RE = /^[*_]{0,2}for[*_]{0,2}\s*:\s*(\S.*?)\s*$/i;
+const CHOICE_STANDS_FOR_RE = /^[*_]{0,2}for[*_]{0,2}\s*:\s*(\S(?:.*\S)?)\s*$/i;
 // An asker's own label for the question before the prompt (`id: sd-approach`):
 // a lower-case `id` or `key`, optionally after a short `name_` / `name-`,
 // a colon, one token with no spaces that does not end in `?`. Shown as context.
@@ -937,7 +937,7 @@ type ContractValue =
 // Option lines (`ParseQuestionBlockOptions.optionLines`): under a `- [ ]`
 // choice, `Pros:`, `Cons:` (aliases `Pro:`, `Con:`, `Trade-off:`) and
 // `Prototype:` (alias `Try:`), any case, emphasis around the label allowed.
-const OPTION_LINE_RE = /^[*_]{0,2}(pros?|cons?|trade-?offs?|prototype|try)[*_]{0,2}\s*:\s*[*_]{0,2}\s*(.*?)\s*$/i;
+const OPTION_LINE_RE = /^[*_]{0,2}(pros?|cons?|trade-?offs?|prototype|try)[*_]{0,2}\s*:\s*[*_]{0,2}\s*((?:.*\S)?)\s*$/i;
 const PROTOTYPE_LINK_RE = /^\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?\s*\)\.?$/;
 const PROTOTYPE_ANGLED_RE = /^<([^>\s]+)>\.?$/;
 
@@ -976,7 +976,7 @@ export const readOptionLine = (
 // Change lines (`ParseQuestionBlockOptions.changeLines`): `Where:`, `Before:`,
 // `After:` and `Source:` at the block's indent, `Before:` and `After:` under a
 // `- [ ]` choice. Any case, emphasis around the label allowed.
-const CHANGE_LINE_RE = /^\s*(?:[*_]{1,2})?(where|before|after|source)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2}(?=\s|$))?\s*(.*?)\s*$/i;
+const CHANGE_LINE_RE = /^\s*(?:[*_]{1,2})?(where|before|after|source)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2}(?=\s|$))?\s*((?:.*\S)?)\s*$/i;
 const CHANGE_NONE_RE = /^(?:none|nothing)\.?$/i;
 // A quoted line (`> text`), the multi-line form of a value: `Before:` alone, then the lines.
 const QUOTE_LINE_RE = /^\s*>/;

@@ -14,3 +14,13 @@ test("a long run of punctuation costs a question its length, not its square", ()
     }
   }
 }, 120_000);
+
+test("so does a long run of spaces, on every line a question reads", () => {
+  const spaces = " ".repeat(100_000);
+  for (const lead of ["Why: x", "For: x", "Decision: x", "Pros: x", "Before: x", "Recommended: A"]) {
+    const body = `Which?\n${lead}${spaces}x\n- [ ] A${spaces}b\n  ${lead}${spaces}x\n- [ ] B`;
+    const at = performance.now();
+    parseQuestionBlock("question", body, { optionLines: true, changeLines: true });
+    expect({ lead, slow: performance.now() - at > 1_000 }).toEqual({ lead, slow: false });
+  }
+}, 120_000);
