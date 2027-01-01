@@ -8,6 +8,7 @@
 import { childEnv } from "./child-env";
 import { isAbsolute, join, resolve } from "path";
 import { getPlannotatorDataDir } from "./data-dir";
+import { statAhead } from "./stat-ahead";
 import {
   readFileSync,
   writeFileSync,
@@ -1562,7 +1563,7 @@ const CONFIG_READ_SETTLE_MS = 3000;
 const CONFIG_READ_CACHE_LIMIT = 8;
 const configReadCache = new Map<string, { key: string; value: Record<string, unknown> }>();
 
-let statForLoad: (path: string) => { mtimeMs: number; ctimeMs: number; size: number; dev: number; ino: number; isFile(): boolean } = (path) => statSync(path);
+let statForLoad: (path: string) => { mtimeMs: number; ctimeMs: number; size: number; dev: number; ino: number; isFile(): boolean } | null = statAhead;
 let readForLoad: (path: string) => string = (path) => readFileSync(path, "utf-8");
 let nowForLoad: () => number = Date.now;
 
@@ -1573,7 +1574,7 @@ let nowForLoad: () => number = Date.now;
 export function __setConfigReadForTest(
   seams: { stat?: typeof statForLoad; read?: (path: string) => string; now?: () => number } | null,
 ): void {
-  statForLoad = seams?.stat ?? ((path) => statSync(path));
+  statForLoad = seams?.stat ?? statAhead;
   readForLoad = seams?.read ?? ((path) => readFileSync(path, "utf-8"));
   nowForLoad = seams?.now ?? Date.now;
   configReadCache.clear();
@@ -1584,10 +1585,8 @@ function configFileSignature(path: string): { key: string; settled: boolean } | 
   let stat: ReturnType<typeof statForLoad>;
   try {
     stat = statForLoad(path);
-  } catch {
-    return "absent";
-  }
-  if (!stat.isFile()) return null;
+  } catch { return "absent"; }
+  if (!stat?.isFile()) return stat ? null : "absent";
   return {
     key: `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.dev}:${stat.ino}`,
     settled: nowForLoad() - Math.max(stat.mtimeMs, stat.ctimeMs) >= CONFIG_READ_SETTLE_MS,

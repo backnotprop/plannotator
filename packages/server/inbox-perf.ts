@@ -52,6 +52,10 @@ let lastSection: { name: string; route: string | null } | null = null;
 /** Since the last tick: the time inside any named section, a nested one counted once (`timed_ms`). */
 let timedMs = 0;
 let timedDepth = 0;
+/** Since the last tick: the section with the most time of its own, what ran inside it left out (`self`). */
+let slowestSelf: { name: string; ms: number } | null = null;
+/** Time of the sections that ended inside the one running now. */
+let innerMs = 0;
 /** The process's page-ins and preemptions as of the last tick (`machineWaits`). */
 let waitsAt = { faults: 0, preempted: 0 };
 
@@ -60,7 +64,8 @@ const machineWaits = (): { faults: number; preempted: number } => {
   return { faults: used.majorPageFault, preempted: used.involuntaryContextSwitches };
 };
 
-const noteSection = (name: string, ms: number, route: string | null): void => {
+const noteSection = (name: string, ms: number, self: number, route: string | null): void => {
+  if (!slowestSelf || self > slowestSelf.ms) slowestSelf = { name, ms: self };
   lastSection = { name, route };
   if (!slowest || ms > slowest.ms) slowest = { name, ms, route };
 };
@@ -125,15 +130,19 @@ export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
  */
 export function syncSection<T>(name: string, fn: () => T): T {
   const started = performance.now();
+  const before = innerMs;
+  innerMs = 0;
   timedDepth += 1;
   try {
     return fn();
   } finally {
     const ms = performance.now() - started;
+    const self = ms - innerMs;
+    innerMs = before + ms;
     timedDepth -= 1;
     if (timedDepth === 0) timedMs += ms;
     countSection(name, ms, Date.now());
-    if (loopWatches > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
+    if (loopWatches > 0) noteSection(name, ms, self, phases.getStore()?.route ?? null);
   }
 }
 
@@ -144,6 +153,7 @@ export function syncSection<T>(name: string, fn: () => T): T {
  * (`ms` + `INBOX_LOOP_TICK_MS` of wall time): close to it, the Inbox's own work held the loop (GC included); far below
  * it, the machine did not give the Inbox the CPU. It counts every thread of the process, so it can exceed the wall time.
  * `heap_mb` and `rss_mb`: the process's memory at the stall (a large heap makes collections long).
+ * `self`, `self_ms`: the section that took the most time of its own, without the ones inside it: the step of a timer that waited.
  * `timed_ms`: the time inside every named section since the last tick; far below the stall, `in` is not its cause.
  * `faults`: pages read back from disk (memory was short); `preempted`: times the CPU was taken away. A low `cpu_ms`
  * with few of either is a call that waited, usually on the disk.
@@ -151,6 +161,8 @@ export function syncSection<T>(name: string, fn: () => T): T {
 export interface StallCause {
   in: string | null;
   in_ms?: number;
+  self?: string;
+  self_ms?: number;
   timed_ms?: number;
   faults?: number;
   preempted?: number;
@@ -166,7 +178,8 @@ export interface StallCause {
 function takeStallCause(): StallCause {
   const top = slowest;
   const handler = slowestHandler;
-  slowest = null;
+  const self = slowestSelf;
+  slowest = slowestSelf = null;
   slowestHandler = null;
   const waits = machineWaits();
   const about = { timed_ms: Math.round(timedMs), faults: waits.faults - waitsAt.faults, preempted: waits.preempted - waitsAt.preempted };
@@ -174,6 +187,7 @@ function takeStallCause(): StallCause {
   waitsAt = waits;
   const cause: StallCause = top ? { in: top.name, in_ms: Math.round(top.ms), route: top.route } : { in: null, last: lastSection?.name ?? null, route: lastSection?.route ?? null };
   Object.assign(cause, about);
+  if (self) Object.assign(cause, { self: self.name, self_ms: Math.round(self.ms) });
   if (handler) {
     cause.handler_ms = Math.round(handler.ms);
     cause.handler_route = handler.route;
@@ -201,15 +215,19 @@ export function perfPhase<T>(name: string, fn: () => T): T {
   const timed = phases.getStore();
   if (!timed) return fn();
   const started = performance.now();
+  const before = innerMs;
+  innerMs = 0;
   timedDepth += 1;
   try {
     return fn();
   } finally {
     const dur = performance.now() - started;
+    const self = dur - innerMs;
+    innerMs = before + dur;
     timedDepth -= 1;
     if (timedDepth === 0) timedMs += dur;
     timed.list.push({ name, dur });
-    if (loopWatches > 0) noteSection(name, dur, timed.route);
+    if (loopWatches > 0) noteSection(name, dur, self, timed.route);
   }
 }
 
@@ -336,7 +354,7 @@ export function watchLoopStalls(onStall: (ms: number, cause: StallCause) => void
     stopped = true;
     loopWatches--;
     if (loopWatches === 0) {
-      slowest = null;
+      slowest = slowestSelf = null;
       slowestHandler = null;
       lastSection = null;
     }

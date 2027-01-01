@@ -108,6 +108,7 @@ import { INBOX_SCRATCH_PICK, inboxScratchCandidate, inboxScratchSlug } from "@pl
 import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
 import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { statAhead } from "@plannotator/shared/stat-ahead";
 import { askFolders, folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -586,13 +587,9 @@ export function createInboxLaunch(options: {
   // config.json, parsed again only when the file changed: the list, the sweep and every route ask, flag off included.
   let configCache: { key: string; value: ReturnType<typeof resolveInboxLaunch> } | null = null;
   const config = () => {
-    let key = "absent";
-    try {
-      const stat = statSync(join(getPlannotatorDataDir(), "config.json"));
-      key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
-    } catch {
-      // No config.json: the defaults.
-    }
+    const stat = statAhead(join(getPlannotatorDataDir(), "config.json"));
+    // No config.json: the defaults.
+    const key = stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : "absent";
     if (configCache?.key !== key) {
       configCache = { key, value: resolveInboxLaunch(loadConfig()) };
     }

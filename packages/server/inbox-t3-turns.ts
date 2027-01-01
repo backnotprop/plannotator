@@ -22,7 +22,8 @@ import { Database } from "bun:sqlite";
 import { INBOX_T3_DRIVERS, t3AgentName } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_CODEX_HOST, INBOX_T3_HOST, isCodexThreadId, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { INBOX_EFFORT_LEVELS } from "@plannotator/shared/inbox/connection";
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { statAhead } from "@plannotator/shared/stat-ahead";
 import { join } from "node:path";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { t3HomeOf, t3ServerRunning } from "./inbox-t3-local";
@@ -51,12 +52,8 @@ function hasColumns(db: Database, table: string, names: readonly string[]): bool
 function dbStampOf(db: string): string {
   return [db, `${db}-wal`]
     .map((file) => {
-      try {
-        const s = statSync(file);
-        return `${s.mtimeMs}:${s.size}`;
-      } catch {
-        return "-";
-      }
+      const s = statAhead(file);
+      return s ? `${s.mtimeMs}:${s.size}` : "-";
     })
     .join("|");
 }
@@ -281,7 +278,7 @@ export function createT3ThreadStates(options: { home: () => string | null; now?:
       return { states: last.states, ok: false };
     }
     const db = join(home, "userdata", "statev2.sqlite");
-    if (!existsSync(db)) {
+    if (!statAhead(db)) {
       last = { at, stamp: null, threads, states: new Map() };
       return { states: last.states, ok: false };
     }
@@ -330,7 +327,7 @@ export function createT3ThreadStates(options: { home: () => string | null; now?:
       const home = options.home();
       if (home === null) return null;
       const db = join(home, "userdata", "statev2.sqlite");
-      return existsSync(db) ? dbStampOf(db) : null;
+      return statAhead(db) ? dbStampOf(db) : null;
     },
     cachedStamp() {
       return last?.stamp ?? null;

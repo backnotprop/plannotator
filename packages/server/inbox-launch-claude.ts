@@ -30,6 +30,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { statAhead } from "@plannotator/shared/stat-ahead";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
@@ -438,8 +439,8 @@ const transcriptTails = new Map<string, { size: number; mtime: number; turnError
 function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchTurnError | null; callOpen: boolean } | null {
   let fd: number | null = null;
   try {
-    const stat = statSync(path);
-    if (!stat.isFile()) return null;
+    const stat = statAhead(path);
+    if (!stat?.isFile()) return null;
     const kept = transcriptTails.get(path);
     if (kept && kept.size === stat.size && kept.mtime === stat.mtimeMs) return kept;
     const length = Math.min(stat.size, CLAUDE_TRANSCRIPT_TAIL_BYTES);
@@ -464,12 +465,9 @@ export const claudeTranscriptTurnError = (path: string): LaunchTurnError | null 
 
 /** When the transcript was last written and, only when that was at or before `quietBefore`, whether its turn has a call open (its end is read for that); null: no such file (the run line can't tell). */
 export function claudeTranscriptOutput(path: string, quietBefore = Infinity): { at: number; callOpen?: boolean } | null {
-  try {
-    const stat = statSync(path);
-    if (stat.isFile() && stat.mtimeMs > quietBefore) return { at: stat.mtimeMs };
-  } catch {
-    return null;
-  }
+  const stat = statAhead(path);
+  if (!stat) return null;
+  if (stat.isFile() && stat.mtimeMs > quietBefore) return { at: stat.mtimeMs };
   const tail = claudeTranscriptTail(path);
   return tail ? { at: tail.mtime, callOpen: tail.callOpen } : null;
 }
@@ -1098,7 +1096,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       const real = folderReal(launch.folder);
       for (const folder of new Set([launch.folder, real])) {
         const path = claudeTranscriptPath(configDir, folder, session);
-        if (path && existsSync(path)) return seen(path);
+        if (path && statAhead(path)) return seen(path);
       }
       return null;
     },
