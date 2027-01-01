@@ -14,7 +14,7 @@ import { swarmApi, type SwarmRead } from './swarmApi';
  * a phone: + at the left, the round Send at the right) and its drop cover are the reply box's own parts and classes;
  * what a reply box has besides (who gets it, Skills, the mic, closing) has no place here.
  */
-export function GhostBox({ threadId, phone, onSaid }: { threadId: string; phone: boolean; onSaid: (read: SwarmRead) => void }) {
+export function GhostBox({ threadId, phone, onSend, onSaid }: { threadId: string; phone: boolean; onSend: () => void; onSaid: (read: SwarmRead) => void }) {
   const [kept] = useState(() => readGhostDraft(threadId));
   const [text, setText] = useState(kept.text);
   const [sending, setSending] = useState(false);
@@ -56,6 +56,7 @@ export function GhostBox({ threadId, phone, onSaid }: { threadId: string; phone:
     const what = JSON.stringify([words, uploads]);
     if (tried.current?.what !== what) tried.current = { what, key: newUuid() };
     setSending(true);
+    onSend();
     setError(null);
     swarmApi.say(threadId, words, uploads, tried.current.key).then(
       (read) => {

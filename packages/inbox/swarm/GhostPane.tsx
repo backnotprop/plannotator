@@ -12,6 +12,7 @@ import { ContextMarkdown } from '../components/ContextMarkdown';
 import { AuthorMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
+import { followEnd, type EndFollow } from '../followEnd';
 import { GhostGlyph } from './GhostGlyph';
 import { GhostBox } from './GhostBox';
 import { swarmApi, type SwarmRead } from './swarmApi';
@@ -97,23 +98,16 @@ export function GhostPane({
   }, [onClose]);
 
   const ghost = read?.ghost ?? [];
-  // The newest words in view, as a thread opens at its end.
+  // It opens at its newest words and follows them as the open thread does after a Send (followEnd.ts).
+  const follow = useRef<EndFollow | null>(null);
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (body) body.scrollTop = body.scrollHeight;
-  }, [ghost.length]);
-
-  // Its newest words stay in view as the box under them grows (a line, a file), unless the person scrolled up.
-  const atEnd = useRef(true);
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (!body || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (atEnd.current) body.scrollTop = body.scrollHeight;
-    });
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, []);
+    if (!body) return;
+    const own = followEnd(body);
+    follow.current = own;
+    own.start();
+    return () => own.dispose();
+  }, [threadId]);
 
   // Beside the thread, the list column steps aside (swarm.css): `.pn-inbox` holds `data-ib-ghost-beside` while it is,
   // an attribute in place of a `:has()` on the window's root (packages/inbox/pageMarks.ts says why).
@@ -156,7 +150,7 @@ export function GhostPane({
           </Tip>
         )}
       </div>
-      <div ref={bodyRef} className="ib-ghost-body" onScroll={({ currentTarget: body }) => (atEnd.current = body.scrollHeight - body.scrollTop - body.clientHeight < 24)} data-ghost-body="">
+      <div ref={bodyRef} className="ib-ghost-body" data-ghost-body="">
         {failed && !read && (
           <p className="ib-ghost-err" role="alert">
             {failed}
@@ -174,7 +168,7 @@ export function GhostPane({
         ))}
       </div>
       {on ? (
-        <GhostBox key={threadId} threadId={threadId} phone={phone} onSaid={setRead} />
+        <GhostBox key={threadId} threadId={threadId} phone={phone} onSend={() => follow.current?.start()} onSaid={setRead} />
       ) : (
         <p className="ib-ghost-offline" data-ghost-off="">
           The swarm is off: nothing is sent from here.
