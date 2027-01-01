@@ -11,8 +11,8 @@
  */
 @media (hover: none) and (pointer: coarse) {
   /* Menu rows (inbox.css .ib-pmi[data-highlighted] and its variants, the board filter's .ib-bflt-act; threadTags.css .ib-tagm-quiet). */
-  .ib-pmi:active:where(:not([data-disabled])) { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
-  .ib-pc-menu .ib-pmi[data-checked]:active:where(:not([data-disabled])) { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
+  .ib-pmi:active:where(:not([data-disabled])) { background: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent)); }
+  .ib-pc-menu .ib-pmi[data-checked]:active:where(:not([data-disabled])) { background: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent)); }
   .ib-lflt-menu[data-list-filter-typing] .ib-pmi:active { background: none; }
   .ib-pc-menu.ib-lflt-menu[data-list-filter-typing] .ib-pmi[data-checked]:active { background: var(--ib-cur-bg); }
   .ib-pmi.ib-tagm-quiet:active:where(:not([data-disabled])) { color: var(--foreground); }

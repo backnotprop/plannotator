@@ -6,7 +6,7 @@
   --ib-grid-w: 166px;
   --ib-grid-s: 260px;
   --ib-grid-gap: 14px;
-  --ib-grid-mut: color-mix(in oklch, var(--muted-foreground) 88%, var(--card));
+  --ib-grid-mut: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 88%, var(--card));
   --ib-grid-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
   /* Stale (round 4): its words in sand; Needs you keeps the stronger amber. */
   --ib-grid-sand: color-mix(in oklab, color-mix(in oklab, var(--warning) 38%, var(--foreground)) 82%, var(--card));
@@ -102,8 +102,8 @@
    cut; it shows while the line is pointed at or holds focus, white with an outline, above the name's whole-line hit. */
 .ib-grid-nw { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ib-grid-nw > .ib-grid-name { min-width: 0; }
-.pn-inbox .ib-grid-nudge { visibility: hidden; flex: none; position: relative; z-index: 1; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 8%, transparent); cursor: pointer; }
-.pn-inbox .ib-grid-nudge:hover { background: color-mix(in oklch, var(--card) 96%, var(--foreground)); }
+.pn-inbox .ib-grid-nudge { visibility: hidden; flex: none; position: relative; z-index: 1; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 8%, transparent); cursor: pointer; }
+.pn-inbox .ib-grid-nudge:hover { background: color-mix(in var(--pn-mix, oklab), var(--card) 96%, var(--foreground)); }
 .pn-inbox .ib-grid-nudge:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
 .ib-grid-ln:is(:hover, :focus-within) .ib-grid-nudge { visibility: visible; }
 

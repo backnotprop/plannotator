@@ -8,15 +8,19 @@
 import { Icon } from '../icons';
 import { writeRoute } from '../app/writeRoute';
 import { formatCount } from '../format';
+import { type ListPlace, usePlacedListLine } from '../listLinePlace';
 import { changeUnseen, noticeWords, seeChangeWords } from './changed';
 import { useScheduled } from './store';
 
 /** Lines past this many become one "And N more in Routines." */
 const SHOWN = 3;
 
-export function RoutineChangedLine() {
+export function RoutineChangedLine({ place }: { place: ListPlace }) {
   const { rows } = useScheduled();
-  const waiting = (rows ?? []).filter(changeUnseen).sort((a, b) => b.cloud_change!.at.localeCompare(a.cloud_change!.at));
+  const unseen = (rows ?? []).filter(changeUnseen).sort((a, b) => b.cloud_change!.at.localeCompare(a.cloud_change!.at));
+  const placed = usePlacedListLine(unseen.length > 0 ? unseen.map((row) => row.id) : null, (ids) => unseen.some((row) => ids.includes(row.id)), place);
+  // One more changed under the person's pointer would make the line taller: it joins at the next draw.
+  const waiting = unseen.filter((row) => placed?.includes(row.id));
   if (waiting.length === 0) return null;
   const open = (id: string | null) => writeRoute({ page: 'scheduled', project: null, thread: null, scheduled: id });
   const more = waiting.length - SHOWN;

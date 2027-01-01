@@ -532,8 +532,8 @@ export interface PlannotatorConfig {
    */
   inboxCapabilityFlips?: Record<string, { at: number; by: string | null }>;
   /**
-   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`, 2: smaller thread names on).
-   * Unset: saved before that, so an empty `inboxRows` is read as today's defaults (core `inboxRowsSaved`).
+   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`; unset: the first). A look that is
+   * exactly those, since replaced, is read as today's (core `inboxRowsSaved`).
    */
   inboxRowsDefaults?: number;
   /**
@@ -816,6 +816,11 @@ export interface PlannotatorConfig {
    */
   inboxBranchReviews?: boolean;
   /**
+   * Several Inboxes in one window (docs/agent-guides/inbox-several.md). On unless `false`: then no window offers one,
+   * and the list read (`GET /api/inbox/threads`) carries no `inboxes`. Config only, no Settings row. Read on every request.
+   */
+  inboxMultipleInboxes?: boolean;
+  /**
    * Who the one-time "themes" dialog is for (approval "inbox-theme-chooser";
    * packages/shared/inbox/theme-chooser.ts). Written only by the Inbox server,
    * at the first release start of the version that ships the dialog: `dueAt`
@@ -850,7 +855,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; list_default?: string; inboxes?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -895,6 +900,10 @@ export interface PlannotatorConfig {
      * install (never due), both written at the first release start of the version that ships it; then claimed once.
      */
     tab_icon?: { dueAt?: string; freshAt?: string; shownAt?: string; key?: string };
+    /** The dialog about the list's new default (reveals.ts `list_default`): claimed once, for everyone. */
+    list_default?: { shownAt?: string; key?: string };
+    /** The introduction to several Inboxes (reveals.ts `inboxes`): claimed once, on any linked computer. */
+    inboxes?: { shownAt?: string; key?: string };
     /** The "themes" dialog's claim in the line (who it is for: config.json `inboxThemeChooser`). */
     theme_chooser?: { shownAt?: string; key?: string };
     /** The Launch tip (approval "launch-tip"; packages/shared/inbox/launch-tip.ts): stamped once when shown, outside the line. */
@@ -1282,7 +1291,7 @@ export function resolvePackageLookup(config: PlannotatorConfig, env: NodeJS.Proc
 function getConfigDir(): string {
   return getPlannotatorDataDir();
 }
-function getConfigPath(): string {
+export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
 }
 function getStatePath(): string {
@@ -3115,15 +3124,12 @@ export const EXPERIMENTAL_FEATURES = {
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
   subagents: "subagents",
-  // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
-  // on by default, no Settings row; this computer's own.
-  "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/** On for everyone; their switch only turns them off. `priority-ranking`: the owner, 2026-12-21, "Yes, with the numbers". `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents", "priority-ranking"]);
+/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it

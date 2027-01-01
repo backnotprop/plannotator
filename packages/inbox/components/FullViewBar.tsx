@@ -17,6 +17,7 @@ import { Icon } from '../icons';
 import { CommentCount, commentsLabel } from './EarlierSection';
 import { Tip as HoverTip } from './Tip';
 import { openedFromWall } from '../app/wallReturn';
+import { useToastFloor } from '../toastFloor';
 
 /**
  * The toolbar of full screen (approval "inbox-one-fullscreen", Drawer): the
@@ -175,6 +176,8 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
   const barId = `ib-fvbar-${useId().replace(/:/g, '')}`;
   const barRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
+  useToastFloor(barRef, phone && !tabbed);
+  useToastFloor(handleRef, phone);
   const hideRef = useRef<HTMLButtonElement>(null);
   const posRef = useRef<HTMLButtonElement>(null);
   /** Where focus goes once the next state is drawn (the toolbar's inert flips first). */

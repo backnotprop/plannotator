@@ -316,7 +316,7 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <img src={CONDUCTOR_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="conductor" />;
     case 'antigravity':
       // Its own colours in every theme, an image like Codex's (the artwork's mask and filters keep their ids to itself).
-      return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;
+      return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="antigravity" />;
     case 'cloud':
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">

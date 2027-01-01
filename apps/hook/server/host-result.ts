@@ -180,7 +180,7 @@ function reviewHostRecord(result: ReviewOutcomeLike, output: ReviewOutput): Host
   // The platform path's status post (the review went to GitHub/GitLab/
   // Bitbucket): the review server marks it `platform: true`. Never inferred
   // from zero annotations: PR description, PR comment and editor comments
-  // ride only in `feedback`, so feedback made only of those has an empty
+  // are never in `annotations`, so feedback made only of those has an empty
   // annotation list and must still reach the agent.
   if (result.platform === true) {
     return { v: 1, surface: "review", decision: "annotated", message: output.message, noop: true, annotationCount, platform: true };

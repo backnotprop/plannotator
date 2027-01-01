@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxThreadMentionWords } from "@plannotator/core/inbox-thread-mention";
 import { inboxClaimDirs } from "./claims";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
@@ -189,4 +190,36 @@ describe("a thread the person starts", () => {
     expect(last.get("ses_a")).toMatchObject({ id: b.message.thread_id, project_id: project.id });
     expect(a.message.thread_id).not.toBe(b.message.thread_id);
   });
+});
+
+test("a shortened subject's whole line is on the row, never over a chosen name, and the subject stays as stored", () => {
+  const { store, project, dir } = world();
+  const send = (body: string, key: string, thread_name?: string) => store.startPersonThread({ project_id: project.id, body, to: claude, idempotency_key: key, ...(thread_name ? { thread_name } : {}) }).message;
+  const row = (id: string, from = store) => from.listRows().find((r) => r.thread_id === id)!;
+  const LINE = "Find out, with measurements, why the list opens slower on the second start";
+  const cut = send(`Hey Claude, ${LINE.charAt(0).toLowerCase()}${LINE.slice(1)}.\n\nMore below.`, "k1");
+  expect(row(cut.id).subject).toBe("Find out, with measurements…");
+  expect(row(cut.id).subject_line).toBe(LINE);
+  expect(store.threadSubject(cut.id)).toBe("Find out, with measurements…");
+  expect("subject_line" in store.threadsOf(project.id).find((t) => t.thread_id === cut.id)!).toBe(false);
+  const long = row(send(`${LINE}, ${LINE}, ${LINE}`, "k2").id).subject_line!;
+  expect(long.length).toBeLessThanOrEqual(121);
+  expect(long.endsWith("…")).toBe(true);
+  expect("subject_line" in row(send("Fix the login page", "k3").id)).toBe(false);
+  expect("subject_line" in row(send(LINE, "k4", "Slow list").id)).toBe(false);
+  // A name given later, and a store read again from its files.
+  store.renameThread(cut.id, "Slow start");
+  expect("subject_line" in row(cut.id)).toBe(false);
+  expect(row(cut.id, InboxStore.open(dir)).subject_line).toBeUndefined();
+});
+
+test("a row's whole line names a mentioned thread by its title, never by the agent's reference", () => {
+  const { store, project } = world();
+  const LINE = "Look at how the billing exporter retries its uploads today, like Retry worker does it now";
+  const mention = { thread_id: "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "Retry worker", label: "Retry worker", at: LINE.indexOf("Retry worker") };
+  // Long enough that the list of the threads stands past the start a row reads.
+  for (const [key, more] of [["m1", ""], ["m2", `\n\n${"More words. ".repeat(800)}`]] as const) {
+    const id = store.startPersonThread({ project_id: project.id, body: inboxThreadMentionWords(`${LINE}${more}`, [mention]), to: claude, idempotency_key: key }).message.id;
+    expect(store.listRows().find((r) => r.thread_id === id)!.subject_line).toBe(LINE);
+  }
 });

@@ -37,6 +37,8 @@ import {
 import { INBOX_REF_LINK_POINTER } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { CARD_INBOX_DESCRIPTION } from "@plannotator/shared/inbox/agent-inbox-words";
+import { inboxField, inboxNamed, refuseLinkAcross } from "./inbox-agent-inboxes";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete, PROJECT_PATH_DESCRIPTION } from "./inbox-mcp-result";
 import type { InboxMcpContext } from "./inbox-mcp";
@@ -92,7 +94,7 @@ export function cardLineText(card: InboxCardWire, initiativeName: (id: string) =
 /** Each initiative's cards as the person sees them on the Board: a cancelled one left out. */
 function initiativeCardCounts(store: InboxStore): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const card of store.listCards()) {
+  for (const card of store.listCards({ inbox: "all" })) {
     if (card.column === "dropped") continue;
     const id = store.cardWire(card).initiative;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -107,7 +109,7 @@ function initiativeCardCounts(store: InboxStore): Map<string, number> {
  * (INBOX_CARD_INITIATIVE_RULE: "list shows them"). Empty when there are none.
  */
 export function cardInitiativesSummary(store: InboxStore): { line: string; initiatives: { id: string; name: string; cards: number }[] } {
-  const live = store.initiatives().filter((initiative) => initiative.deleted_at === null);
+  const live = store.shownTags();
   if (live.length === 0) return { line: "", initiatives: [] };
   const counts = initiativeCardCounts(store);
   const initiatives = live.map((initiative) => ({ id: initiative.id, name: initiative.name, cards: counts.get(initiative.id) ?? 0 }));
@@ -128,6 +130,7 @@ export interface CardCallInput {
   ref?: string;
   reason?: string;
   initiative?: string;
+  inbox?: unknown;
   idempotency_key?: string;
   asked_by?: "me" | "anyone";
   include_resolved?: boolean;
@@ -195,6 +198,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     // (inbox-agent-door.ts). Only `create` reads a key, so the other ops leave
     // the relay's own unread instead of refusing the whole call.
     if (field === "idempotency_key" && typeof value === "string" && value.startsWith("relay.")) continue;
+    if (field === "inbox" && input.op === "create") continue;
     if (!INBOX_CARD_OP_FIELDS[input.op].includes(field)) {
       throw new InboxError("validation_error", `${field}: op ${input.op} does not take it (it takes ${INBOX_CARD_OP_FIELDS[input.op].join(", ")}).`, { field });
     }
@@ -209,7 +213,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // An initiative crosses projects, so deleting one needs no project of the caller's.
   if (input.op === "initiative_delete") {
     if (!input.initiative?.trim()) throw new InboxError("validation_error", "initiative: the one to delete, by name or id (list shows them).", { field: "initiative" });
-    const named = store.initiativeToDelete(input.initiative);
+    const named = store.initiativeToDelete(input.initiative, input.agent_session?.trim() || null);
     if (!named) throw new InboxError("initiative_not_found", `No initiative ${input.initiative.trim()}.`, { field: "initiative" });
     const cards = initiativeCardCounts(store).get(named.id) ?? 0;
     const gone = store.deleteInitiative(named.id);
@@ -231,7 +235,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // A title that reads like a sentence gets a hint after the card line (approved 2026-10-27; never refused).
   const initiativeName = (id: string) => store.initiative(id)?.name ?? null;
   // Every initiative before this call, deleted ones too: one the answered card is in that is not among them, this call made.
-  const knownInitiatives = new Set(store.initiatives().map((initiative) => initiative.id));
+  const knownInitiatives = new Set(store.initiatives("all").map((initiative) => initiative.id));
   const answer = (verb: string, wire: InboxCardWire, extra: Record<string, unknown> = {}, titled: string | null = null, tagDecided = false) => {
     const hint = titled === null ? null : inboxCardTitleHint(titled);
     const inName = wire.initiative ? initiativeName(wire.initiative) : null;
@@ -266,6 +270,8 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       }
       projectId = message.project_id;
     }
+    const inbox = inboxNamed(store, input.inbox, "Nothing was made.");
+    if (inbox && input.thread_id) refuseLinkAcross(store, { title: input.title ?? store.threadSubject(store.message(input.thread_id.trim())!.thread_id) ?? "", inbox }, input.thread_id);
     const { card, replayed, tag_decided } = store.createCard({
       project_id: projectId,
       by,
@@ -278,6 +284,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       refs: input.ref ? [input.ref] : [],
       idempotency_key: input.idempotency_key,
       initiative_name: input.initiative,
+      ...(inbox ? { inbox } : {}),
     });
     return answer(replayed ? "Already made (the same idempotency_key)" : "Made a card on the person's Board; keep it current with move or say as the work moves", store.cardWire(card), { replayed }, card.title, tag_decided === true);
   }
@@ -288,6 +295,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });
   }
   if (input.op === "link" && !input.thread_id && !input.pr && !input.ref) throw new InboxError("validation_error", "thread_id, pr or ref: what to link.", { field: "thread_id" });
+  if (input.thread_id) refuseLinkAcross(store, { title: card.title, inbox: store.inboxes.inboxOf(card.id), threads: card.threads }, input.thread_id);
   const column = input.op === "ship" ? "done" : input.op === "drop" ? "dropped" : input.column;
   const next = store.updateCard(card.id, {
     by,
@@ -320,7 +328,7 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
+  const cards = store.listCards({ inbox: "all", projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")
@@ -358,6 +366,7 @@ export function registerInboxCardTool(server: McpServer, context: InboxMcpContex
           ref: z.string().optional().describe("A link: owner/repo#123, or any http(s) URL with its scheme (https://…). GitHub and GitLab issues and PRs show their live state; Jira and YouTrack issue links show their key; any other link shows as a plain link."),
           reason: z.string().optional().describe("Why it is dropped."),
           initiative: z.string().optional().describe(`${INBOX_CARD_INITIATIVE_FIELD} ${INBOX_CARD_INITIATIVE_RULE}`),
+          ...inboxField(context.severalInboxes?.(), CARD_INBOX_DESCRIPTION),
           thread_id: z.string().optional().describe("A thread or message id to link; create takes its subject when no title. Link the thread where the person makes the call."),
           idempotency_key: z.string().optional().describe("Create: the same key answers the first card."),
           asked_by: z.enum(["me", "anyone"]).optional().describe("List: \"me\" (default) or \"anyone\"."),

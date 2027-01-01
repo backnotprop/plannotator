@@ -3,7 +3,7 @@
  * person's rule: a linked machine's archived threads show in the group, and Unarchive works on them).
  *
  * What this catches: a linked machine's archived threads missing from the group's read or carrying no machine (so
- * Unarchive would go to the wrong store); the plain read (Settings → Archived) taking far rows; Unarchive from here
+ * Unarchive would go to the wrong store); the plain read (a linked computer's) taking far rows; Unarchive from here
  * not landing on the machine that holds the thread; an asleep machine's rows dropped from the group, or its
  * Unarchive lost instead of held and sent when it is back; an archived row without its tags (so no tag colour), or a
  * far one with that machine's tag ids instead of the merged ones; and the "Show archived" switch not reaching the
@@ -103,7 +103,7 @@ describe("the Archived group across linked machines", () => {
       skew += 1_000;
       expect((await post(b.port, `/api/inbox/messages/${newer}/resolve`, { resolved: true })).status).toBe(200);
 
-      // Newest archived first, each with B as its machine; the plain read (Settings → Archived) stays this Inbox's own.
+      // Newest archived first, each with B as its machine; the plain read (what a linked computer or a phone asks) stays this Inbox's own.
       await waitFor("B's archived on A", async () => (await group(a.port)).rows.length === 2);
       expect(await group(a.port)).toEqual({ rows: [[newer, bId], [older, bId]], machines: { [bId]: { away: false } } });
       expect((await get(a.port, "/api/inbox/threads/archived?limit=21")).threads).toEqual([]);

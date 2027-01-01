@@ -50,7 +50,7 @@ export function wireInboxAssistant(input: {
     // Its own runs and Super Thread readers are background runs, never a place for the person's words.
     const background = launch.ephemeralSessions?.() ?? new Set<string>();
     const rows = store
-      .listRows()
+      .listRows({ inbox: "all" })
       .filter((row) => row.resolved_at === null)
       .sort((a, b) => (a.last_at < b.last_at ? 1 : -1))
       .slice(0, RECENT_THREADS);
@@ -81,7 +81,7 @@ export function wireInboxAssistant(input: {
   const waitingProject = async (sentIn: string | undefined): Promise<string> => {
     if (sentIn && store.project(sentIn)) return sentIn;
     const newest = store
-      .listRows()
+      .listRows({ inbox: "all" })
       .sort((a, b) => (a.last_at < b.last_at ? 1 : -1))
       .find((row) => store.thread(row.thread_id)?.messages[0]?.launch?.scratch !== true);
     if (newest) return newest.project.id;

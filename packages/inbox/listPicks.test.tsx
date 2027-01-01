@@ -2,7 +2,7 @@
  * Picking thread rows on the window's own InboxList (approval "inbox-multi-select", 1B + 2A): ⌘ and a click picks a
  * row and opens nothing; Shift and a click picks the rows between, in the order drawn; while picking a plain click
  * picks; the header is the bar ("2 selected", said by a live region), the rows say they are pressed, and a picked row
- * draws again with its fill (the row memo compares `picked`); the bar's Archive takes the picked rows and ends
+ * draws again with its fill (the row memo compares `picked`); the bar's Done takes the picked rows and ends
  * picking; Escape and Done leave; the row menu's Select starts picking with that row; a picked row's menu acts on all
  * the picks; another scope ends picking.
  *
@@ -61,7 +61,7 @@ const SECTIONS: InboxListSection[] = [{ id: 'waiting', label: 'Waiting on you', 
 
 const calls: { what: string; ids: string[] }[] = [];
 const bulk = {
-  archive: async (rows: readonly InboxListRow[]) => void calls.push({ what: 'archive', ids: rows.map((r) => r.thread_id) }),
+  moveDone: async (rows: readonly InboxListRow[], done: boolean) => void calls.push({ what: done ? 'done' : 'not-done', ids: rows.map((r) => r.thread_id) }),
   snooze: async (rows: readonly InboxListRow[]) => void calls.push({ what: 'snooze', ids: rows.map((r) => r.thread_id) }),
   markRead: async (rows: readonly InboxListRow[]) => void calls.push({ what: 'read', ids: rows.map((r) => r.thread_id) }),
   markUnread: async () => {},
@@ -139,14 +139,14 @@ test.skipIf(!hasDom)('a picked row draws again with its fill, and only it: the r
   expect(rowEl('b')).toBe(before);
 });
 
-test.skipIf(!hasDom)('Archive takes every picked row at once and ends picking; Escape and Done leave, the thread list as it was', () => {
+test.skipIf(!hasDom)('Done takes every picked row at once and ends picking; Escape and Cancel leave, the thread list as it was', () => {
   if (!hasDom) return;
   calls.length = 0;
   draw();
   press('a', { metaKey: true });
   press('b', { metaKey: true });
-  act(() => bar()!.querySelector<HTMLElement>('[data-bulk-action="archive"]')!.click());
-  expect(calls).toEqual([{ what: 'archive', ids: ['a', 'b'] }]);
+  act(() => bar()!.querySelector<HTMLElement>('[data-bulk-action="done"]')!.click());
+  expect(calls).toEqual([{ what: 'done', ids: ['a', 'b'] }]);
   expect(bar()).toBeNull();
   press('c', { metaKey: true });
   escape();
@@ -166,9 +166,9 @@ test.skipIf(!hasDom)('when picking ends from the bar, focus goes to the list: th
   draw();
   press('a', { metaKey: true });
   press('b', { metaKey: true });
-  const archive = bar()!.querySelector<HTMLElement>('[data-bulk-action="archive"]')!;
-  archive.focus();
-  act(() => archive.click());
+  const toDone = bar()!.querySelector<HTMLElement>('[data-bulk-action="done"]')!;
+  toDone.focus();
+  act(() => toDone.click());
   await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
   expect(document.activeElement?.closest('[data-thread-id]')?.getAttribute('data-thread-id')).toBe('c');
   press('d', { metaKey: true });

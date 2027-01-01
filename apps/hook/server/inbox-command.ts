@@ -68,15 +68,13 @@ import {
   inboxRegistryPath,
   holdsInboxStartLock,
   isPidAlive,
-  inboxOutOfReach,
   inboxStatus,
-  InboxUnreachableError,
+  inboxUnreachable,
   inboxPortMovedLine,
   readInboxRegistry,
   stopInbox,
   waitForInbox,
   type InboxRegistryEntry,
-  type InboxStatus,
   type InboxStopResult,
 } from "@plannotator/shared/inbox/registry";
 import { handleInboxServerReady, startInboxServer } from "@plannotator/server/inbox";
@@ -236,9 +234,9 @@ async function waitForBusyInbox(dataDir: string, pid: number): Promise<InboxRegi
 
 /**
  * The running Inbox's registry entry, starting a stopped one detached when
- * needed. Never opens a browser. Throws when it cannot be started.
+ * needed. Never opens a browser. Throws when it cannot be started. `before`: awaited with the start lock held.
  */
-export async function ensureInboxRunning(dataDir: string, options: { tailscale?: boolean } = {}): Promise<InboxRegistryEntry> {
+export async function ensureInboxRunning(dataDir: string, options: { tailscale?: boolean; before?: () => Promise<void> } = {}): Promise<InboxRegistryEntry> {
   // Until the person turns the Inbox on here (turned-on.ts), nothing reaches or starts it.
   if (!isInboxTurnedOn(dataDir)) throw new Error(INBOX_OFF_LINE);
   const trace = inboxStartTrace(dataDir, "starter");
@@ -248,19 +246,14 @@ export async function ensureInboxRunning(dataDir: string, options: { tailscale?:
     trace.step("busy_wait", { inbox: status.entry.pid });
     return waitForBusyInbox(dataDir, status.entry.pid);
   }
-  const unreachable = await outOfReach(status);
+  const unreachable = await inboxUnreachable(dataDir, status);
   if (unreachable) {
-    trace.step("out_of_reach", { inbox: unreachable.pid });
-    throw unreachable.error;
+    trace.step("out_of_reach", status.state === "stopped" ? { inbox: status.entry.pid } : {});
+    throw unreachable;
   }
-  return startDetachedInbox(dataDir, acquireInboxStartLock(dataDir), options.tailscale === true);
-}
-
-/** The running Inbox this process cannot reach (`inboxOutOfReach`): its pid and the error a start gives. Null when there is none. */
-async function outOfReach(status: InboxStatus): Promise<{ pid: number; error: InboxUnreachableError } | null> {
-  if (status.state !== "stopped" || status.reason !== "no_answer") return null;
-  const detail = await inboxOutOfReach(status.entry);
-  return detail === null ? null : { pid: status.entry.pid, error: new InboxUnreachableError(detail) };
+  const release = acquireInboxStartLock(dataDir);
+  await options.before?.();
+  return startDetachedInbox(dataDir, release, options.tailscale === true);
 }
 
 /**
@@ -485,11 +478,11 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.exit(0);
     }
     // A detached Inbox's starter has decided already (the window's Restart runs inside the Inbox it replaces).
-    const unreachable = lockHeldByStarter ? null : await outOfReach(status);
+    const unreachable = lockHeldByStarter ? null : await inboxUnreachable(dataDir, status);
     if (unreachable) {
-      trace.step("out_of_reach", { inbox: unreachable.pid });
+      trace.step("out_of_reach", status.state === "stopped" ? { inbox: status.entry.pid } : {});
       release?.();
-      process.stderr.write(`${unreachable.error.message}\n`);
+      process.stderr.write(`${unreachable.message}\n`);
       process.exit(1);
     }
     // A restore killed partway is undone first, so this Inbox never opens half old, half restored data.
@@ -515,7 +508,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       // Testing knob: how long a reply waits on a busy agent before it goes in by itself (default 5 minutes).
       ...autoSendAfterMsFromEnv(),
       // The stop route (uninstall --purge) ends the process.
-      onStopRequested: () => process.exit(0),
+      onStopRequested: () => void inbox.settled().finally(() => process.exit(0)),
       // Its data folder (or inbox.json) is gone or another Inbox's: nothing
       // can reach this one and it has no store, so it ends (the server has
       // stopped and said why on stderr) instead of running on headless.
@@ -526,7 +519,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       // published only by --tailscale passes it on.
       onRestartRequested: () => {
         trace.step("restart");
-        ensureInboxRunning(dataDir, { tailscale: inbox.tailscale.runOnly() })
+        ensureInboxRunning(dataDir, { tailscale: inbox.tailscale.runOnly(), before: inbox.settled })
           .catch((error) => process.stderr.write(`Restart failed: ${error instanceof Error ? error.message : String(error)}\n`))
           .finally(() => process.exit(0));
       },
@@ -778,9 +771,9 @@ async function restartCommand(dataDir: string, tailscale: boolean): Promise<numb
     process.stderr.write(`${INBOX_OFF_LINE}\n`);
     return 1;
   }
-  const unreachable = await outOfReach(await inboxStatus(dataDir));
+  const unreachable = await inboxUnreachable(dataDir, await inboxStatus(dataDir));
   if (unreachable) {
-    process.stderr.write(`${unreachable.error.message}\n`);
+    process.stderr.write(`${unreachable.message}\n`);
     return 1;
   }
   const release = await takeStartLock(dataDir);
@@ -838,8 +831,8 @@ export async function whileInboxStopped<T>(
   work: (keepFresh: (beforeRename?: boolean) => void) => Promise<T> | T,
   options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean; command?: string[] } = {},
 ): Promise<InboxStoppedRun<T>> {
-  const unreachable = await outOfReach(await inboxStatus(dataDir));
-  if (unreachable) return { ok: false, line: unreachable.error.message };
+  const unreachable = await inboxUnreachable(dataDir, await inboxStatus(dataDir));
+  if (unreachable) return { ok: false, line: unreachable.message };
   const taken = await takeStartLock(dataDir);
   if (!taken) return { ok: false, line: `Another Plannotator Inbox start holds the start lock (${join(inboxDir(dataDir), INBOX_START_LOCK)}) and did not finish; nothing was changed. Try again in a minute.` };
   const owned = () => holdsInboxStartLock(dataDir);

@@ -37,6 +37,8 @@ import { classifyAnswer, INBOX_OUTBOX_DIR, type OutboxAnswer, type OutboxEntry }
 export interface OutboxFile {
   upload: string;
   name: string;
+  /** An agent's file: its content, so a send again can say that it changed. */
+  sha256?: string;
 }
 
 /** A file past the size the other computer's `uploads` route takes, in its words. */
@@ -79,7 +81,10 @@ export async function holdOutboxFiles(storeDir: string, files: readonly { attach
   }
   const held: OutboxFile[] = [];
   // The name rules are inboxUploadFromAttachment's own, the ones the other computer's route applies.
-  for (const { attachment, name } of files) held.push({ upload: (await inboxUploadFromAttachment(storeDir, { ...attachment, name }, "sent", { at })).upload_id, name });
+  for (const { attachment, name } of files) {
+    const { upload_id, sha256 } = await inboxUploadFromAttachment(storeDir, { ...attachment, name }, "sent", { at });
+    held.push({ upload: upload_id, name, sha256 });
+  }
   return held;
 }
 

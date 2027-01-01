@@ -147,15 +147,14 @@ test.skipIf(!hasDom)('on: each agent its mark and words, a terminal prompt sayin
   expect(el.textContent).toBe('');
 });
 
-test.skipIf(!hasDom)("on: a thread row's icon never gains a setting mark (one waiting row, one finished row of the same agent); Rex's still shows", () => {
+test.skipIf(!hasDom)("on: the icon at the top of a thread never gains a setting mark (one waits, one is finished, both of the same agent); Rex's still shows", () => {
   setInboxAgents(list(AGENTS, true));
-  // Two rows of the agent that waits on the person in the Inbox (one row waits, one is finished), and a Rex agent's row.
   const el = draw(
     <>
-      <HostMark host="claude-code" agent="ses_here" />
-      <HostMark host="claude-code" agent="ses_here" />
-      <HostMark host="claude-code" agent="ses_perm" />
-      <HostMark host="claude-code" agent="ses_rex" />
+      <HostMark status host="claude-code" agent="ses_here" />
+      <HostMark status host="claude-code" agent="ses_here" />
+      <HostMark status host="claude-code" agent="ses_perm" />
+      <HostMark status host="claude-code" agent="ses_rex" />
     </>,
   );
   expect([...el.querySelectorAll<HTMLElement>('.ib-mk')].map((mk) => mk.querySelector('.ib-rxm')?.getAttribute('aria-label') ?? null)).toEqual([null, null, null, 'Working']);

@@ -15,9 +15,8 @@ import { useMemo, type ReactNode } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeChoices, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { Icon } from '../icons';
-import { ShortcutHint } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { ListRow } from './InboxList';
+import { ToastPicture } from './Toast';
 import { Modal } from './Updates';
 
 const noop = () => {};
@@ -56,21 +55,8 @@ function Pointer() {
 /** The real toast's look, at rest under the menu. */
 function Toast({ when }: { when: string }) {
   return (
-    <div className="ib-toast ib-toast-closable ib-zx-toast">
-      <Icon name="clock" size={16} />
-      <span className="ib-tsay">
-        <span className="ib-tlead">Snoozed</span>
-        <span className="ib-tdetail">{when}</span>
-      </span>
-      <span className="ib-tacts">
-        <span className="ib-tundo">
-          Undo
-          <ShortcutHint scope={inboxThreadShortcuts} action="undo" className="" listing />
-        </span>
-        <span className="ib-tclose">
-          <Icon name="x" size={14} />
-        </span>
-      </span>
+    <div className="ib-zx-toast">
+      <ToastPicture icon="clock" lead="Snoozed" detail={when} />
     </div>
   );
 }
@@ -83,7 +69,6 @@ function Row({ row, project, menu }: { row: InboxListRow; project: string; menu:
       away={false}
       drawn={row.section}
       shape="narrow"
-      full={false}
       filtered={false}
       selected={false}
       lit={false}
@@ -91,7 +76,6 @@ function Row({ row, project, menu }: { row: InboxListRow; project: string; menu:
       day=""
       menu={menu}
       pinned={false}
-      pinColumn={false}
       pill={false}
       compact={false}
     />

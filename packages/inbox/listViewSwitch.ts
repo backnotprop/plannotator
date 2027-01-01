@@ -1,8 +1,8 @@
 /**
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
- * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts, remembered across reloads in its cookie as
- * before) and Last sent (listSentView.ts; both still end at a reload). Turning one on turns the other two off; picking
- * the one that is on goes back to the whole list.
+ * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
+ * turns the others off; picking the one that is on in a menu goes back to the whole list (its name above the list refreshes instead). Every one, Priority too, ends at a reload
+ * and on leaving the list it was turned on in, so a list always opens on All.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
  * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from 'react';
 import { storage } from '@plannotator/ui/utils/storage';
 import type { ListFilterSource } from './components/ListFilter';
-import { appliedFilter, countWhere, rowNotSeen } from './listFilter';
+import { appliedFilter, countWhere, rowNotSeen, withoutView } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { routineIdsOf, useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
@@ -19,29 +19,33 @@ import { leaveSentView, showSentView, useSentView } from './listSentView';
 import { useThreadTags } from './threadTags';
 import { useSuperOn } from './super/superOn';
 
-export type ListViewKey = 'priority' | 'recent' | 'notSeen' | 'sent';
+export type ListViewKey = 'priority' | 'recent' | 'notSeen' | 'done' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
 /** The views' names and marks, in the order the hover list and the chips read them; `short`: beside a thread, a phone. */
-export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'send' }[] = [
+export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon: 'clickHere' | 'envelope' | 'checkCircle' | 'send' }[] = [
   { key: 'recent', label: 'Recent activity', short: 'Recent', icon: 'clickHere' },
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
+  { key: 'done', label: 'Done', short: 'Done', icon: 'checkCircle' },
   { key: 'sent', label: 'Last sent', short: 'Sent', icon: 'send' },
 ];
-/** Priority (priorityView/): what waits on the person, ranked. Remembered in the filter's cookie, as Not seen is. */
+/** Priority (priorityView/): what agents ranked. In the filter on this page, as Not seen is; never in its cookie. */
 export const PRIORITY_LABEL = 'Priority';
 
 /** Which views are on in this list. */
 export function useViewsOn(source: ListFilterSource): ViewsOn {
   const place = source.place ?? '';
-  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), priority: source.filter.priority === true };
+  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), priority: source.filter.priority === true, done: source.filter.done === true };
 }
 
-export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority;
+/** Priority is offered while something is in it, and while it is on: its last thread leaving never takes the person out. */
+export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority !== null || on.priority;
+
+export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority || on.done;
 
 /**
  * How many times Not seen has been switched on on this page: its live region speaks once per turn
- * (components/ListViewSaid.tsx), never for a Not seen read back from the cookie as the page loads.
+ * (components/ListViewSaid.tsx).
  */
 let notSeenTurns = 0;
 const listeners = new Set<() => void>();
@@ -50,6 +54,12 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 const readTurns = () => notSeenTurns;
+const switched = new Set<() => void>();
+/** Runs in the press that switches the view, any view, so the list it opens on is drawn once. */
+export function onListViewSwitched(run: () => void): () => void {
+  switched.add(run);
+  return () => void switched.delete(run);
+}
 
 export function useNotSeenTurn(): number {
   return useSyncExternalStore(subscribe, readTurns, readTurns);
@@ -63,9 +73,9 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
-  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true)) {
-    const { priority: _, ...rest } = source.filter;
-    source.onChange({ ...rest, notSeen: next === 'notSeen', ...(next === 'priority' ? { priority: true } : {}) });
+  if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true) || (next === 'done') !== (source.filter.done === true)) {
+    const rest = withoutView(source.filter);
+    source.onChange(next === 'notSeen' || next === 'priority' || next === 'done' ? { ...rest, [next]: true, viewIn: place } : rest);
   }
   if (next === 'notSeen') {
     notSeenTurns += 1;
@@ -73,6 +83,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   }
   if (next === 'recent') showRecentView(place);
   if (next === 'sent') showSentView(place);
+  for (const run of [...switched]) run();
   return next;
 }
 
@@ -82,7 +93,7 @@ export function useNotSeenCount(source: ListFilterSource): number {
   const routines = useRoutineThreads();
   const superOn = useSuperOn();
   const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off', superOn, routineIdsOf(routines)), host?.tags ?? null);
-  return countWhere(source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, routines.state === 'ready' ? routines.test : undefined);
+  return countWhere(source.elsewhere ?? source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, routines.state === 'ready' ? routines.test : undefined);
 }
 
 export const VIEW_CHIPS_COOKIE = 'plannotator-inbox-view-chips';

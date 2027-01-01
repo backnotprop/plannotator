@@ -4,7 +4,7 @@ import { CommentFilesContext } from '../commentFiles';
 import { AttachFilesButton } from '../compose/ComposeFiles';
 import { InboxComposerField } from '../components/ComposerField';
 import { FullScreenCommentBin } from '../components/FullScreenComposer';
-import { BoxIcon } from '../components/boxIcon';
+import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
 
@@ -50,7 +50,7 @@ export function CommentRowShell({ kind, name, phone }: { kind: 'image' | 'video'
           </button>
         </Tip>
       ) : (
-        // A picture's row: Mark up and Box, one group, as ImageAttachmentView draws it.
+        // A picture's row: Mark up and the spot tool, one group, as ImageAttachmentView draws it.
         <span className="ib-cbtns">
         <Tip content={timed ? 'Mark up: draw on this frame (pen, arrow, circle)' : 'Mark up: draw on the image (pen, arrow, circle)'}>
           {/* `disabled` as each view's: a picture's (false until it fails) makes Tip hang the control on a wrapper; a
@@ -60,9 +60,9 @@ export function CommentRowShell({ kind, name, phone }: { kind: 'image' | 'video'
             <Icon name="pen" size={15} />
           </button>
         </Tip>
-          <Tip content="Box: comment on part of the image">
-            <button type="button" className="ib-btn ib-cbtn" disabled aria-label="Box" data-image-box="">
-              <BoxIcon />
+          <Tip content="Comment on a spot or an area of the image">
+            <button type="button" className="ib-btn ib-cbtn" disabled aria-label="Comment on a spot" data-image-box="">
+              <CommentPinIcon />
             </button>
           </Tip>
         </span>

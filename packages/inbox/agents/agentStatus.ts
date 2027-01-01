@@ -78,7 +78,7 @@ export async function setAgentStatus(on: boolean): Promise<void> {
   }
 }
 
-/** How many draws watch the marks (a list's icons watch once for the list: rexMark.tsx `ListRexMarksScope`). */
+/** How many draws watch the marks (a thread list's icons show none and watch nothing). */
 export function agentStatusWatchersForTests(): number {
   return listeners.size;
 }

@@ -16,11 +16,14 @@ import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/c
 import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolution } from '@plannotator/ui/components/LocalLinkContext';
 import type { Block } from '@plannotator/ui/types';
-import { inboxApi, type AttachmentView, type LinkedPageView } from './api';
+import { inboxApi, InboxApiError, type AttachmentView, type LinkedPageView } from './api';
 import { attachmentDownloadUrl, attachmentImageUrl, attachmentVideoUrl } from './attachments';
 import { inboxUrl, machineOf } from './inboxUrl';
 
 type Version = 'current' | 'sent';
+
+/** Said of a film comment whose frame `keepMarkup` could not keep: the comment goes all the same. */
+export const frameNotKept = (cause: unknown): string => (cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
 
 /** A suggested comment the tour puts in a comment box (the developer's real one, condensed): kept with one press, or replaced. */
 export interface FileSuggestion {

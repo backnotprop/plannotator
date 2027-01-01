@@ -579,14 +579,14 @@ describe("Inbox assistant, small promises", () => {
   });
 
   test("a refused pick is said once, without the place's advice to whoever pressed Send", async () => {
-    const said = "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.";
+    const said = "That session is not live any more: nothing was sent. Pick a live session, or keep it as a draft.";
     const w = world({ newThread: async () => { throw new InboxError("session_not_live", said); } });
     const { ticket } = w.assistant.route({ text: ODD });
     const answer = await w.assistant.decide({ ticket, session: "ses-harbor", why: "x" });
     const why = w.calls.waiting[0]!.routed.why;
     expect(why).toBe("Its pick did not work: That session is not live any more: nothing was sent.");
     expect(why).not.toContain("..");
-    expect(answer.text).not.toContain("save it as a draft");
+    expect(answer.text).not.toContain("keep it as a draft");
   });
 
   test("a phone's browser over the tailnet sends to it as the window does", async () => {

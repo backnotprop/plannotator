@@ -306,6 +306,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/priority$/, window: (m) => `/api/inbox/threads/${m[1]}/priority` },
+  // Done, Not done and their Undo (inbox-done-route.ts): a phone's, and a linked machine's for this Inbox's threads.
+  { method: "POST", route: /^threads\/([^/]+)\/done$/, window: (m) => `/api/inbox/threads/${m[1]}/done` },
+  { method: "POST", route: /^threads\/([^/]+)\/agent-done$/, window: (m) => `/api/inbox/threads/${m[1]}/agent-done` },
   // An agent's face or given name (approval "inbox-linked-marks"): a linked machine's window sets them for this Inbox's agents.
   { method: "POST", route: /^agent-faces$/, window: () => "/api/inbox/agent-faces", machineOnly: true },
   // A thread's tags, and a tag's rename, delete and Undo (approval "inbox-thread-tags"): a linked machine's window
@@ -423,6 +426,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // the draft is one on every window of both machines. A phone writes none (7.62): the unknown-route 404, as before.
   // Draft text: never in the command log. A save replayed under its key is answered by the store (`last_key`); a
   // Discard always names the version it throws away (`base`), so a replay never deletes words typed after it.
+  // Threads and cards of this Inbox moved to another of the person's Inboxes, or that undone (mark `inboxes`), from a linked machine's window.
+  { method: "POST", route: /^threads\/inbox$/, window: () => "/api/inbox/threads/inbox", machineOnly: true },
+  // An agent of this Inbox put in one of the person's Inboxes, or taken out (mark `inboxes`), from a linked machine's window.
+  { method: "POST", route: /^agents\/inboxes$/, window: () => "/api/inbox/agents/inboxes", machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/draft$/, window: (m) => `/api/inbox/threads/${m[1]}/draft`, machineOnly: true, carries: "draft" },
   { method: "POST", route: /^threads\/([^/]+)\/draft\/delete$/, window: (m) => `/api/inbox/threads/${m[1]}/draft/delete`, machineOnly: true, carries: "draft", requires: ["base"] },
   { method: "GET", route: /^threads\/([^/]+)\/attachments$/, window: (m) => `/api/inbox/threads/${m[1]}/attachments` },
@@ -620,6 +627,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "far-wake", grant: "machine", needs: "machines" },
   { method: "POST", route: "agent-reply", grant: "machine", needs: "machines" },
   { method: "POST", route: "far-delivered", grant: "machine", needs: "machines" },
+  // That machine's own word of a move between Inboxes, or a message, that concerns threads and agents here (inbox-several-linked.ts, mark `inboxes`).
+  { method: "POST", route: "inbox-follow", grant: "machine", needs: "machines" },
   // A coordinator there closes an agent here that finished its thread (inbox-agent-close.ts, whose checks run here).
   { method: "POST", route: "agent-close", grant: "machine", needs: "machines" },
   // A coordinator there starts agents here, and acts on and reads the threads it started (inbox-coordinator-linked.ts).
@@ -928,6 +937,8 @@ export interface InboxDevicesContext {
     /** Swarm: that computer's agent's swarm command for a thread here (inbox-swarm-route.ts `farSwarmAnswer`). */
     swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
+  /** Several Inboxes across linked computers (inbox-several-linked.ts). */
+  inboxes?: { take: (machine: string, set: unknown) => void; followed: (body: Record<string, unknown>) => unknown };
   /** A linked machine's Update (inbox-updates.ts). */
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
   /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
@@ -1520,7 +1531,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
       throw new InboxError("validation_error", "body: expected a JSON object.");
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new InboxError("validation_error", "body: expected a JSON object.");
-    const fields = body as Record<string, unknown>;
+    const fields = withoutSet(device.platform === MACHINE_PLATFORM ? (context.machines?.()?.machineOfDevice?.(device.id)?.machine ?? null) : null, body as Record<string, unknown>);
+    if (fields !== body) text = JSON.stringify(fields);
     const key = fields.idempotency_key;
     if (typeof key !== "string" || !key.trim()) {
       throw new InboxError("validation_error", "idempotency_key: required on a phone's command.", { field: "idempotency_key" });
@@ -1640,12 +1652,20 @@ export function createInboxDevices(context: InboxDevicesContext) {
             ? context.claudeAccounts !== undefined
             : context.machineUpdate !== undefined;
 
+  /** The person's Inboxes a linked machine's write carries are known here before it is done; the write goes on without them. */
+  const withoutSet = (machine: string | null, body: Record<string, unknown>): Record<string, unknown> => {
+    if (body.inbox_set === undefined) return body;
+    const { inbox_set, ...rest } = body;
+    if (machine) context.inboxes?.take(machine, inbox_set);
+    return rest;
+  };
+
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
   const farTagWrite = async (device: InboxDevice, body: () => Promise<Record<string, unknown>>, run: (machine: string, body: Record<string, unknown>) => unknown): Promise<Response> => {
     const machine = context.machines?.()?.machineOfDevice?.(device.id)?.machine ?? null;
     if (!machine) return routeNotFound(device);
     try {
-      return json(await run(machine, await body()));
+      return json(await run(machine, withoutSet(machine, await body())));
     } catch (error) {
       if (error instanceof InboxError && (error.code === "message_not_found" || error.code === "thread_not_found")) return json({ error: error.message, code: error.code }, 404);
       if (error instanceof InboxError && error.code === "not_your_session") return json({ error: error.message, code: error.code }, 403);
@@ -1715,6 +1735,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
+    "POST inbox-follow": async (req, _url, device) => (context.inboxes ? await farTagWrite(device, () => context.readBody(req), (_machine, body) => context.inboxes!.followed(body)) : routeNotFound(device)),
     "GET agent-look": async (_req, url, device) => (context.farTags?.look ? json(context.farTags.look(url.searchParams.getAll("session").filter(isInboxRecipientSessionId).slice(0, 50))) : routeNotFound(device)),
     "POST agent-close": async (req, _url, device) => (context.farTags?.close ? await farTagWrite(device, () => context.readBody(req), context.farTags.close) : routeNotFound(device)),
     "POST coordinator-linked": async (req, _url, device) => (context.farTags?.coordinator ? await farTagWrite(device, () => context.readBody(req), context.farTags.coordinator) : routeNotFound(device)),

@@ -155,7 +155,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
   /** The first worker's agent asks to run a command. */
   const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: '```\necho inside-the-script\ngit push origin main\n```\n\nPurpose: Publish the build\n\n:::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
-    store, asked, chat, replies, refuse, held, before, open, card, choice, prompt,
+    store, asked, chat, coordinator, replies, refuse, held, before, open, card, choice, prompt,
     /** A question of the first worker's that the coordinator did not bring up. */
     unasked: () => store.sendMessage({ project_id: project.id, author: agent('ses_w0'), body: ask('Which colour?', 'Red', 'Blue'), reply_to: asked[0]!.id }).message,
     get client() { return client; },
@@ -500,6 +500,48 @@ test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere mea
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
 });
 
+test.skipIf(!hasDom)('one of two questions answered on another device: the card still drawn for the other shows that answer, its own words and note, also after a reload; nothing goes again, and a new version starts clean', async () => {
+  const w = await world(1, { chatAsks: false, two: true });
+  await w.open();
+  await until(() => w.choice(0, 0));
+  const [first, second] = [w.state(0), w.state(0, 1)];
+  const answer = { v: 1 as const, key: first.key, kind: 'single' as const, prompt: first.prompt, selected: [], other: 'Only to the beta group', note: 'Tell support first' };
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first.key, revision: first.revision, answer }] });
+  await act(async () => coordinatorEvents.emit());
+  const fieldset = () => w.card(0, 1)?.querySelector<HTMLElement>(`fieldset[data-question-key="${first.key}"]`) ?? null;
+  const reads = (el: HTMLElement | null) => (el ? [el.textContent, ...[...el.querySelectorAll('textarea')].map((field) => field.value)].join(' ') : '');
+  const shown = async () => {
+    await until(() => reads(fieldset()).includes('Sent'));
+    await settle(60);
+    expect(reads(fieldset())).toContain('Only to the beta group');
+    expect(reads(fieldset())).toContain('Tell support first');
+    expect([...fieldset()!.querySelectorAll<HTMLInputElement>('input[data-question-control]')].every((input) => input.disabled)).toBe(true);
+  };
+  await shown();
+  await w.open();
+  await shown();
+  expect(w.cardSend(0, 1)).toBeNull();
+
+  await w.pick(0, 1, 1);
+  await until(() => w.state(0, 1).state === 'picked');
+  await w.press(0, 1);
+  await until(() => w.state(0, 1).state === 'sent');
+  expect(w.replies.map((r) => (r.body.questions as { key: string }[]).map((q) => q.key))).toEqual([[second.key]]);
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { other: 'Only to the beta group' } });
+
+  const again = w.store.sendMessage({ project_id: w.asked[0]!.project_id, author: w.asked[0]!.author as never, body: ask('Ship job 0?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${w.asked[0]!.id}/${first.key}\n\n`), reply_to: w.asked[0]!.id }).message;
+  const key = w.store.questionsOf(again.id)[0]!.key;
+  w.coordinator.managed[0]!.passed_up!.push({ id: `${again.id}/${key}`, kind: 'question', why: null, prompt: 'Ship job 0?', from_message_id: w.chat.id, at: new Date().toISOString() });
+  await w.open();
+  const next = () => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${again.id}/${key}"]`);
+  await until(next);
+  await settle(60);
+  expect(next()!.querySelectorAll('input[data-question-control]:checked')).toHaveLength(0);
+  expect(reads(next())).not.toContain('Only to the beta group');
+  expect(reads(next())).not.toContain('Tell support first');
+  expect(w.replies).toHaveLength(1);
+});
+
 test.skipIf(!hasDom)('on a linked machine that is away a pick stays in the count and its Send takes it out at the press', async () => {
   const { w, press } = await away();
   await settle(30);
@@ -525,4 +567,44 @@ test.skipIf(!hasDom)('"Only questions" stays while its last passed-up question i
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.click());
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});
+
+test.skipIf(!hasDom)("a comment that cannot be saved stops only the card it belongs to, which says so until it is removed", async () => {
+  const { clearHeldComments } = await import('../heldComments');
+  const { keepNotSaved, removeUnsaved } = await import('../unsavedComments');
+  clearHeldComments();
+  stops.push(clearHeldComments);
+  const w = await world(2, { chatAsks: false });
+  const inner = globalThis.fetch;
+  const picture = { id: 'att_01KBZ0000000000000000000PC', name: 'new.png', kind: 'image' };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).endsWith('/annotations')) return new Response('{}', { status: 500 });
+    const answer = await inner(input, init);
+    if (!/threads\/[^/?]+(\?|$)/.test(String(input))) return answer;
+    // Each worker's thread showed a picture in a message before the question.
+    const model = await answer.json();
+    const first = model.thread.messages[0];
+    model.thread.messages.unshift({ ...first, id: 'msg_01KBZ0000000000000000000PC', body: 'A picture.', questions: [], inline_images: [picture] });
+    return Response.json(model);
+  }) as typeof fetch;
+  const note = (i: number, id: string, message: string) =>
+    keepNotSaved({ thread: w.asked[i]!.thread_id, attachment: picture.id, version: 'current', path: '/work/ledger/new.png', message }, { id, type: 'COMMENT', text: 'Too dark.', originalText: '', blockId: 'image', startOffset: 0, endOffset: 0, createdA: 1 } as never, null);
+  await act(async () => (note(0, 'elsewhere', 'msg_01KBZ0000000000000000000PC'), note(1, 'here', w.asked[1]!.id)));
+  await w.open();
+  await w.pick(0, 0);
+  await w.pick(1, 0);
+  await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  await w.press(0);
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0).state).toBe('sent');
+
+  await w.press(1);
+  await settle(80);
+  expect(w.state(1).state).toBe('picked');
+  const line = () => w.card(1)?.querySelector('.ib-co-pu-to')?.textContent ?? '';
+  expect(line()).toBe('The comment was not saved.');
+  await act(async () => void (await removeUnsaved('here')));
+  await w.press(1);
+  await until(() => w.state(1).state === 'sent');
+  expect(w.state(1).state).toBe('sent');
 });

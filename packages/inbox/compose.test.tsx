@@ -42,6 +42,8 @@ let savedEventSource: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** When set, the server's answer to a compose Send (POST /api/inbox/messages) is this instead. */
 let sendAnswer: { status: number; body: Record<string, unknown> } | null = null;
+/** The next Send reaches the Inbox, and its answer never comes back. */
+let answerLost = false;
 
 function loopback(path: string, method = 'GET', body?: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -115,6 +117,11 @@ beforeEach(() => {
       return new Response(JSON.stringify(sendAnswer.body), { status: sendAnswer.status, headers: { 'Content-Type': 'application/json' } });
     }
     const answer = await loopback(path, method, body);
+    if (answerLost && method === 'POST' && path === '/api/inbox/messages') {
+      answerLost = false;
+      await new Promise((r) => setTimeout(r, 400));
+      throw new TypeError('Load failed');
+    }
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
@@ -199,8 +206,6 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(dialog()!.querySelector('[data-compose-note="none"]')?.textContent).toContain('Nothing can be sent until one is.');
   // To is a line of text here, not a button: focus that started on To lands in the message.
   await until(() => document.activeElement === dialog()!.querySelector('textarea'), 'focus in the message');
-  // Nothing written: no Save draft (an empty compose is never kept).
-  expect(dialog()!.querySelector('[data-compose-save]')).toBeNull();
   // An empty compose closes at once, asking nothing.
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
@@ -212,7 +217,7 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
   key('Enter', { metaKey: true });
   await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
-  expect(dialog()!.querySelector('[data-compose-error]')?.textContent).toBe('Nothing sent: no live agent is chosen. Save it as a draft.');
+  expect(dialog()!.querySelector('[data-compose-error]')?.textContent).toBe('Nothing sent: no live agent is chosen. It is kept as a draft.');
   expect(posted.some((p) => p.path === '/api/inbox/messages')).toBe(false);
 
   // One Escape leaves and keeps the words: nothing asks first.
@@ -303,7 +308,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   expect(typeof send.body.draft_id).toBe('string');
   expect(document.querySelector('[data-inbox-toast]')?.textContent).toContain('Sent to Claude Code');
   // One short line: the project, no trailing sentence; the live region still says the whole of it.
-  const detail = document.querySelector('[data-inbox-toast] .ib-tdetail')?.textContent ?? '';
+  const detail = document.querySelector('[data-inbox-toast] [data-toast-name]')?.textContent ?? '';
   expect(detail).toMatch(/^in \S/);
   expect(detail).not.toContain('next turn');
   await until(() => /^Sent to Claude Code in .+\. It takes it as its next turn\.$/.test(document.querySelector('[data-inbox-live]')?.textContent ?? ''), 'the live region says the whole sentence');
@@ -338,10 +343,7 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   // Pinned on purpose: the user-facing refusal while To is empty.
   expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose an agent to send it.');
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
-  // Nothing written yet: Save draft is not offered (an empty compose is never kept).
-  expect(dialog()!.querySelector('[data-compose-save]')).toBeNull();
   type('Look at the relay budget.');
-  await until(() => dialog()!.querySelector('[data-compose-save]') !== null, 'Save draft once something is written');
   key('Enter', { metaKey: true });
   await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
   // Pinned on purpose: the user-facing refusal ⌘↵ gives while To is empty.
@@ -506,6 +508,28 @@ test.skipIf(!hasDom)('Send lights the new thread\'s row once, and only it', asyn
   await until(() => lit().length === 0, 'the light off');
 }, 20_000);
 
+test.skipIf(!hasDom)('sent right after the last key, its answer lost: Send again is the same Send, one thread and no draft left', async () => {
+  await poll('ses_lost_answer', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  await openCompose(el);
+  await pickTo('ses_lost_answer');
+  const send = () => act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  answerLost = true;
+  type('Ask for the numbers behind the rate card.');
+  send();
+  await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
+  // The words are kept while the dialog is open, and the message that went is not listed as a draft.
+  await until(() => posted.some((p) => p.path.startsWith('/api/inbox/drafts/')), 'the words kept');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(await drafts()).toEqual([]);
+  send();
+  await until(() => dialog() === null, 'sent');
+  const keys = posted.filter((p) => p.path === '/api/inbox/messages').map((p) => p.body.idempotency_key);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(1);
+  await until(async () => !(await drafts()).some((d) => d.body.startsWith('Ask for the numbers')), 'the draft gone');
+}, 20_000);
+
 test.skipIf(!hasDom)('git too slow to tell the project (project_unresolved): the dialog stays with the words and says to press Send again', async () => {
   await poll('ses_live_dom', 'claude-code', projects[0]!);
   const el = await renderApp();
@@ -586,11 +610,10 @@ test.skipIf(!hasDom)('the thread chip follows the message until typed in; typed,
   expect(dialog()!.querySelector('[data-compose-thread-row] .ib-cp-tol')!.textContent).toBe('Thread');
   expect(dialog()!.querySelector('[data-compose-subject]')).toBeNull();
 
-  // It follows the message, a short name, live, marked "auto" (seen, and heard through aria-describedby).
+  // It follows the message, a short name, live, marked as following (muted, and heard through aria-describedby).
   type('can you fix the paste bug in the reply box');
   await until(() => chipInput().value === 'Paste bug', 'the chip named from the message');
   expect(chip().hasAttribute('data-auto')).toBe(true);
-  expect(chip().querySelector('.ib-cp-tname-auto')?.textContent).toBe('auto');
   const described = () => chipInput().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
   expect(described()).toContain('Named from your message until you type here.');
   expect(chipInput().hasAttribute('title')).toBe(false);

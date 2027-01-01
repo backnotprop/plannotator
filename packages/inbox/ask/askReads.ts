@@ -9,7 +9,7 @@
  * A read never waits for another: a call after the read left (a later event, while it is on its way or not)
  * sends its own at once, so it sees any change that came meanwhile, as each reader's own read did before.
  */
-import { inboxApi, type InboxAskModel } from '../api';
+import { inboxApi, InboxApiError, type InboxAskModel } from '../api';
 
 export function createAskReader(read: (threadId: string) => Promise<InboxAskModel>): (threadId: string) => Promise<InboxAskModel> {
   /** Each thread's read that has not left yet. */
@@ -27,5 +27,16 @@ export function createAskReader(read: (threadId: string) => Promise<InboxAskMode
   };
 }
 
-/** The page's one reader: tests that replace `inboxApi.askRead` still reach it. */
-export const readAsk = createAskReader((threadId) => inboxApi.askRead(threadId));
+export const ASK_AGAIN_MS = 1_000;
+
+/**
+ * The page's one reader: tests that replace `inboxApi.askRead` still reach it. A read that failed is made once more:
+ * the server told this change once and tells no other for it. Not one the server refused.
+ */
+export const readAsk = createAskReader((threadId) =>
+  inboxApi.askRead(threadId).catch(async (cause) => {
+    if (cause instanceof InboxApiError && (cause.code === 'machine_offline' || cause.status < 500)) throw cause;
+    await new Promise((done) => setTimeout(done, ASK_AGAIN_MS));
+    return inboxApi.askRead(threadId);
+  }),
+);

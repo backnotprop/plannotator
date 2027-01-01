@@ -17,7 +17,7 @@
 .ib-sp-mk .ib-mk { width: 20px; height: 20px; border-radius: 6px; background: var(--muted); }
 .ib-sp-mk .ib-mk > svg, .ib-sp-mk .ib-mk > img { width: 14px; height: 14px; }
 /* Being brought in: the mark's tile is empty, its edge dashed; it fills when the agent joins. */
-.ib-sp-mk[data-waiting] .ib-mk { background: transparent; outline: 1px dashed color-mix(in oklch, var(--muted-foreground) 55%, transparent); outline-offset: -1px; }
+.ib-sp-mk[data-waiting] .ib-mk { background: transparent; outline: 1px dashed color-mix(in oklab, var(--muted-foreground) 55%, transparent); outline-offset: -1px; }
 .ib-sp-nm { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--foreground); }
 .ib-sp-wh { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-sp-wh::before { content: "· "; }
@@ -34,5 +34,5 @@
 .ib-sp-more, .ib-sp-ghost { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: none;
   color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
 .ib-sp-more { margin: -4px 6px 8px; }
-@media (hover: hover) { .ib-sp-more:hover, .ib-sp-ghost:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
+@media (hover: hover) { .ib-sp-more:hover, .ib-sp-ghost:hover { background: color-mix(in oklab, var(--muted) 70%, transparent); color: var(--foreground); } }
 .pn-inbox :is(.ib-sp-more, .ib-sp-ghost):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

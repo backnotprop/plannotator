@@ -18,6 +18,7 @@
  */
 
 import { type InboxLinkedMark, type InboxRankedThread, isInboxId } from "@plannotator/core/inbox-types";
+import { inboxRankingWithoutMarks } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import type { InboxRepoCache } from "./inbox-repos";
 import { machineNameWords, oneLine } from "./inbox-far-read";
@@ -242,7 +243,7 @@ const PRIORITY_QUERY = "?priority=1&limit=1&all=1";
 
 function rankedAnswerOf(value: unknown): InboxRankedThread[] | null {
   const rows = (value as { priority?: unknown } | null)?.priority;
-  return Array.isArray(rows) ? rows.flatMap((row) => readRankedThread(row) ?? []) : null;
+  return Array.isArray(rows) ? inboxRankingWithoutMarks(rows.flatMap((row) => readRankedThread(row) ?? [])) : null;
 }
 
 /** A refusal's code and words as the far door wrote them (`{ code, error }`), else null: a proxy's page, or nothing. */

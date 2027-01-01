@@ -1,11 +1,12 @@
 /**
- * Send later's New message in the list (docs/agent-guides/inbox-later.md): each waiting one is an ordinary row of the
+ * Send later's New thread in the list (docs/agent-guides/inbox-later.md): each waiting one is an ordinary row of the
  * window's and the phone's list, in its project, with the agent it goes to, titled by its first words, its line
  * "Sends tomorrow 8:00 AM" where a preview stands (`later`, drawn in the reader's zone). Its id is the record's
  * (`ltr_…`): no thread exists until its time, so no agent read, search, count or notification can see it. Only the
  * list model the window, the phone and a linked computer's window read carries it, never a coordinator's wake.
  */
 import { inboxLaterLine, inboxLaterWords, type InboxLater, type InboxLaterRow } from "@plannotator/core/inbox-later";
+import { withoutInboxThreadMentions } from "@plannotator/core/inbox-thread-mention";
 import type { InboxAuthor, InboxListRow, InboxUpload } from "@plannotator/core/inbox-types";
 
 const TITLE_MAX = 120;
@@ -17,6 +18,8 @@ export interface InboxLaterRowsDeps {
   project: (id: string) => { id: string; name: string } | null;
   /** The project a running session's threads are in. */
   projectOfSession: (session: string) => { id: string; name: string } | null;
+  /** The Inbox it will start in; null while there is one. */
+  inboxOf?: (record: InboxLater) => string | null;
 }
 
 /** The agent it goes to and the project it starts in, from the Send's own `to`. */
@@ -37,16 +40,18 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
   return records
     .filter((record) => record.kind === "new" && record.state !== "sent")
     .map((record) => {
-      const words = inboxLaterWords(record.request).trim();
+      const words = withoutInboxThreadMentions(inboxLaterWords(record.request)).trim();
       const first = words.split("\n").find((line) => line.trim())?.trim() ?? "";
       const subject = first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first;
       const named = typeof record.request.thread_name === "string" && record.request.thread_name.trim() ? record.request.thread_name.trim() : null;
       const { author, project } = inboxLaterTarget(record.request, deps);
+      const inbox = deps.inboxOf?.(record);
       return {
+        ...(inbox ? { inbox } : {}),
         thread_id: record.id,
         project_id: project.id,
         project,
-        subject: subject || "New message",
+        subject: subject || "New thread",
         thread_name: named,
         author,
         created_at: record.created_at,
@@ -77,7 +82,7 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
     });
 }
 
-/** A New message's page (GET one): its files' facts, and To as New message showed it (agent, project, model). */
+/** A New thread's page (GET one): its files' facts, and To as New thread showed it (agent, project, model). */
 export function inboxLaterFacts(record: InboxLater, deps: InboxLaterRowsDeps, upload: (id: string) => InboxUpload | null): Pick<InboxLaterRow, "uploads" | "to"> {
   const { author, project } = inboxLaterTarget(record.request, deps);
   const launch = (record.request.to as Target | undefined)?.launch;

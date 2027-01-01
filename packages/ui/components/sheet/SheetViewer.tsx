@@ -68,7 +68,7 @@ export interface SheetViewerProps {
    * A comment written on cells. Absent (or `readOnly`): cells select, no comment box opens. A host whose save can fail
    * answers false (or a promise of false), and the words go back in the box.
    */
-  onAddAnnotation?: (annotation: Annotation) => void | boolean | Promise<boolean>;
+  onAddAnnotation?: (annotation: Annotation) => void | boolean | Promise<boolean | 'not-saved'>;
   /** The host's `@` mention source for the comment box (`CommentPopover`'s). */
   mentionSource?: MentionSource;
   /** Pictures may be pasted or attached to a comment. */

@@ -358,7 +358,7 @@ test("2. The dialog on Laptop's thread: a pick lands on Laptop, Undo takes it ba
   await expect(card().locator('[data-decision-cant]')).toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 });
   await expect(card().locator('textarea')).toHaveValue('Bob Tully holds the deploy settings until Friday', { timeout: 15_000 });
   await goToCard(PLAIN);
-  await expect(card().locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(card().locator('[data-question-status-word]', { hasText: 'Picked' })).toBeVisible();
   await shot('02-dialog-on-a-far-thread');
 });
 
@@ -482,7 +482,7 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
       await on.waitForTimeout(500);
       await on.screenshot({ path: join(shots, `one-2-sent-${name}.png`) });
       await expect(mode).toHaveCount(0);
-      const takeBack = on.locator('.ib-toast').getByRole('button', { name: 'Take back' });
+      const takeBack = on.locator('[data-inbox-toast]').getByRole('button', { name: 'Take back' });
       await expect(takeBack).toBeVisible();
       await on.waitForTimeout(400);
       await on.screenshot({ path: join(shots, `one-3-back-${name}.png`) });

@@ -16,6 +16,7 @@
  * No keyboard shortcuts of its own: the registry's Send and Close (⌘↵, Escape), as in the reply box; Escape closes an
  * open list (`/`) first.
  */
+import { noAgentRunning } from '../inboxes/current';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxPull, InboxPullStack } from '@plannotator/core/inbox-types';
 import { matchesShortcutBinding, resolveShortcutBindings } from '@plannotator/ui/shortcuts';
@@ -36,6 +37,7 @@ import { PullBar } from './PullLaunchpad';
 import { PullContextLine } from './PullContextLine';
 import { PullThreadNoAgent, sendPullThread } from './startThread';
 import { keepUnsentPullWords, unsentPullWords, untiedPullStart } from './threadStarts';
+import { toastFloor } from '../toastFloor';
 import { pullThreadDefault, pullThreadOptions } from './threadTo';
 
 /** The empty thread's one line. */
@@ -45,16 +47,16 @@ export const PULL_THREAD_PLACEHOLDER = 'Ask about this pull request. Type / for 
 /** The thread started but the PR could not be kept as its own: said with the reason; Send again ties it. */
 export const PULL_THREAD_UNTIED = 'The thread started, but it isn’t tied to this pull request yet. Press Send again to tie it.';
 /** No agent can take the thread: said in place of the empty line, before any typing, and Send stays off. */
-export const PULL_THREAD_NO_AGENT = 'No agent is running in this project, and none can start here. Start one, then come back.';
+export const pullThreadNoAgent = () => `${noAgentRunning(' in this project')}, and none can start here. Start one, then come back.`;
 /** The chosen session ended before the Send. */
 export const PULL_THREAD_SESSION_GONE = 'That agent isn’t running any more, so nothing was sent. Pick another in To.';
 /** The PR already has another thread (another window's, a hand-off): that one opened, and a toast says so. */
 export const PULL_THREAD_TAKEN = 'Already has a thread';
 /** Nothing was sent: the words are in that thread's reply box. */
-export const PULL_THREAD_TAKEN_DETAIL = 'This pull request already has a thread, so nothing new started. That thread is open, with your words in its reply box, not sent.';
+export const PULL_THREAD_TAKEN_DETAIL = 'It is open now, with your words in its reply box, not sent.';
 /** This page's thread had started but wasn't tied: it stays in the Inbox; anything typed after is in the other's box. */
-export const PULL_THREAD_TAKEN_MINE = 'This pull request was given to another thread before yours was tied to it. That thread is open; yours stays in the Inbox.';
-export const PULL_THREAD_TAKEN_MINE_WORDS = 'This pull request was given to another thread before yours was tied to it. That thread is open, with your new words in its reply box, not sent; yours stays in the Inbox.';
+export const PULL_THREAD_TAKEN_MINE = 'It is open now. Your own thread stays in the Inbox.';
+export const PULL_THREAD_TAKEN_MINE_WORDS = 'It is open now, with your words in its reply box, not sent. Your own thread stays in the Inbox.';
 /** Over the words a thread that isn't tied yet went with. */
 export const PULL_THREAD_SENT = 'Sent';
 /** The box's placeholder while a Send only ties the thread. */
@@ -142,7 +144,7 @@ export function PullThreadStart({
       return;
     }
     if (!chosen && !tieOnly) {
-      if (noAgent) setError(PULL_THREAD_NO_AGENT);
+      if (noAgent) setError(pullThreadNoAgent());
       return;
     }
     setError(null);
@@ -169,7 +171,7 @@ export function PullThreadStart({
       if (result.kind === 'taken') onTaken(result.threadId, carried, result.mine ? (carried ? PULL_THREAD_TAKEN_MINE_WORDS : PULL_THREAD_TAKEN_MINE) : PULL_THREAD_TAKEN_DETAIL);
       else onStarted(result.threadId, carried);
     } catch (cause) {
-      setError(cause instanceof PullThreadNoAgent ? PULL_THREAD_NO_AGENT : cause instanceof InboxApiError && cause.code === 'session_not_live' ? PULL_THREAD_SESSION_GONE : whyOf(cause));
+      setError(cause instanceof PullThreadNoAgent ? pullThreadNoAgent() : cause instanceof InboxApiError && cause.code === 'session_not_live' ? PULL_THREAD_SESSION_GONE : whyOf(cause));
       inFlight.current = false;
       setSending(false);
     }
@@ -204,11 +206,11 @@ export function PullThreadStart({
           </div>
         ) : (
           <div className="ib-pth-empty" data-pull-thread-empty={noAgent ? 'no-agent' : ''}>
-            <p>{noAgent ? PULL_THREAD_NO_AGENT : PULL_THREAD_EMPTY}</p>
+            <p>{noAgent ? pullThreadNoAgent() : PULL_THREAD_EMPTY}</p>
           </div>
         )}
       </div>
-      <div className="ib-pfoot">
+      <div ref={toastFloor} className="ib-pfoot">
         <div className="ib-rbox" onMouseDown={(event) => event.target === event.currentTarget && textRef.current?.focus()}>
           <div className="ib-rscroll" data-reply-scroll="">
             <InboxComposerField

@@ -81,10 +81,18 @@ test('the person answers in words, the agent takes it as the answer, and Reopen 
   const sent = await claude.send({ project_path: harbor, reply_to: String(reply.id), body: 'Got it: Jenkins stays as a fallback for a week.', answered_in_reply: [{ question: ref }] });
   expect(sent.answered_in_reply).toEqual([ref]);
   await expect(card()).toHaveAttribute('data-question-state', 'answered_in_reply');
+  await expect(card().locator('[data-question-status-word]')).toHaveText('Answered');
+  await expect(card().locator('[data-question-status-time]')).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
   await expect(card().locator('[data-answered-quote]')).toContainText(`“${WORDS}”`);
-  await expect(card().locator('[data-answered-by]')).toContainText(/^Claude Code took this from your reply · \d{1,2}:\d{2} [AP]M$/);
   await expect(page.locator('.ib-pfoot')).toContainText('1 open question');
 
+  // Taken while on screen, the card stays whole. Made small it keeps the words; opened, who took them and Reopen.
+  await card().getByRole('button', { name: 'Show only the answer' }).click();
+  await expect(card().locator('[data-question-said]')).toHaveText(`“${WORDS}”`);
+  await card().getByRole('button', { name: 'Show the whole question' }).click();
+  await expect(card().locator('[data-answered-quote]')).toContainText(`“${WORDS}”`);
+  await expect(card().locator('[data-answered-by]')).toBeVisible();
+  await expect(card().locator('[data-answered-by]')).toHaveText('Claude Code took this from your reply');
   await card().getByRole('button', { name: 'Reopen' }).click();
   await expect(card()).not.toHaveAttribute('data-question-state', 'answered_in_reply');
   await expect(card().getByRole('radio')).toHaveCount(2);

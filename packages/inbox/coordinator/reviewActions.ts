@@ -75,7 +75,7 @@ export function feedbackSender() {
       return (await inboxApi.saveAnnotation(file.id, file.sent_sha256, mark.annotation)).annotation;
     }));
     return inboxApi.reply(item.id, {
-      idempotency_key: key, words: picture ? '' : words, questions: [],
+      idempotency_key: key, words: picture ? '' : words, questions: [], from_card: true,
       ...(records.length ? { feedback: attachmentFeedback(records, files, new Map(), ''), annotation_ids: records.map(r => r.id) } : {}),
     });
   };

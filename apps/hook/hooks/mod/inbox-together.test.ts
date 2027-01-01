@@ -104,6 +104,8 @@ describe('messages waiting on a working Claude Code', () => {
     await session.startTurn('a long tool call')
     const ids = [await w.reply('k-1', 'Use Parquet.'), await w.reply('k-2', 'Keep a CSV too.')]
     await until('send now accepted', async () => (await w.sendNow(ids[1]!)) === 200, 5_000)
+    await until('the row', async () => session.host.appended.length === 1)
+    session.step()
     await until('both recorded', async () => (await Promise.all(ids.map(w.delivered))).every(Boolean))
     expect(session.host.appended).toHaveLength(1)
     expect(session.host.appended[0]).toContain('Use Parquet.')
@@ -123,6 +125,8 @@ describe('messages waiting on a working Claude Code', () => {
       const ids: string[] = []
       for (const [n, words] of said.entries()) ids.push(await w.reply(`k-${n}`, words))
       await until('send now accepted', async () => (await w.sendNow(ids[2]!)) === 200, 5_000)
+      await until('the rows', async () => said.every((words) => session.host.appended.some((row) => row.includes(words))))
+      session.step()
       await until('all recorded', async () => (await Promise.all(ids.map(w.delivered))).every(Boolean))
       expect(session.host.appended.map((text) => said.filter((words) => text.includes(words)))).toEqual([[], said])
       expect(session.host.appended[1]!.split('[Threads you coordinate now:')).toHaveLength(2)

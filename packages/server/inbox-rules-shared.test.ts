@@ -17,10 +17,15 @@ let clock = 1_000_000;
 function machine(rules: string | null = null, own: Record<string, string> = {}) {
   const config: Config = { prompts: { inbox: { rules, runtimes: Object.fromEntries(Object.entries(own).map(([h, r]) => [h, { rules: r }])) } } };
   const writable = { now: true };
+  let baseWrites = 0;
   const shared = createRulesShared({
     now: () => (clock += 1000),
     loadConfig: () => config,
-    saveConfig: (patch) => writable.now && !!Object.assign(config, patch),
+    saveConfig: (patch) => {
+      if (!writable.now) return false;
+      if ("inboxRulesBases" in patch) baseWrites++;
+      return !!Object.assign(config, patch);
+    },
     savePrompts: (change: InboxPromptsChange) => {
       if (change.inbox && "rules" in change.inbox) config.prompts!.inbox!.rules = change.inbox.rules;
       for (const [host, slot] of Object.entries(change.inbox?.runtimes ?? {})) config.prompts!.inbox!.runtimes![host] = { rules: slot?.rules ?? null };
@@ -29,7 +34,7 @@ function machine(rules: string | null = null, own: Record<string, string> = {}) 
   });
   /** Its list as the machine `reader` reads it (with what the two last agreed on). */
   const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)!));
-  return { config, shared, list, writable, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
+  return { config, shared, list, writable, baseWrites: () => baseWrites, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
 }
 
 /** Each machine reads every other's list until nothing changes (a link's polls). */
@@ -66,6 +71,41 @@ describe("three-way merge", () => {
     expect(a.rules()).toBe("Be brief.");
     expect(a.shared.adopt("b", said)).toBe(false);
     expect(a.rules()).toBe("Be brief.");
+  });
+
+  test("unchanged linked rules do not rewrite their saved base on every poll", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    const peer = b.list("a");
+    a.shared.adopt("b", peer);
+    const writes = a.baseWrites();
+    const otherWrites = b.baseWrites();
+    for (let i = 0; i < 10; i++) {
+      expect(a.shared.adopt("b", peer)).toBe(false);
+      expect(b.shared.adopt("a", a.list("b"))).toBe(false);
+    }
+    expect(a.baseWrites()).toBe(writes);
+    expect(b.baseWrites()).toBe(otherWrites);
+    // A newer list with the same rules still advances the remembered stamp.
+    const nextStamp = (peer.stamp ?? 0) + 1;
+    a.shared.adopt("b", { ...peer, stamp: nextStamp });
+    expect(a.baseWrites()).toBe(writes + 1);
+    expect(a.list("b").base?.stamp).toBe(nextStamp);
+  });
+
+  test("alternating polls from two peers leave the config file's serialized rules bases unchanged", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    const c = machine();
+    settle({ a, b, c });
+    // A second round leaves all peers' known stamps up to date.
+    settle({ a, b, c });
+    const before = JSON.stringify(a.config.inboxRulesBases);
+    for (const peer of ["b", "c", "b", "c"] as const) {
+      expect(a.shared.adopt(peer, { b, c }[peer].list("a"))).toBe(false);
+      expect(JSON.stringify(a.config.inboxRulesBases)).toBe(before);
+    }
   });
 
   test("an empty or broken list takes out only what the two had agreed on; the list before is kept", () => {

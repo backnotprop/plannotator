@@ -26,8 +26,8 @@ const SheetAttachmentView = forwardRef<SheetViewerHandle, {
   annotations: readonly Annotation[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
-  /** Answers whether the comment was saved: false puts its words back in the box. */
-  onAdd?: (annotation: Annotation) => Promise<boolean>;
+  /** Answers whether the comment was saved: false puts its words back in the box ('not-saved': the host keeps and shows it). */
+  onAdd?: (annotation: Annotation) => Promise<boolean | 'not-saved'>;
   onRestoreReport: (report: AnnotationRestoreReport) => void;
   readOnly?: boolean;
   onRefused: (reason: SheetFallbackReason) => void;

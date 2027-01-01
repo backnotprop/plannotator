@@ -44,6 +44,7 @@ import { FAR_REPLY_WORDS } from "./inbox-mcp-far-reply";
 import { inboxSkillsBlockFor } from "./inbox-skills";
 import type { SwarmFarJoins, SwarmFarPlace, SwarmHeldSay } from "./inbox-swarm-far";
 import { convertToSwarm } from "./inbox-swarm-convert";
+import { sayAsPerson, swarmJoinTextFor } from "./inbox-swarm-say";
 
 export const INBOX_SWARM_ROUTE = "/api/inbox/swarm";
 /** The door route a linked computer's agent's swarm command arrives by (inbox-devices.ts `DOOR_OWN_ROUTES`). */
@@ -88,6 +89,8 @@ export interface SwarmRouteContext {
    * nobody can be added.
    */
   tagOf?: (value: unknown) => Promise<InboxTag[]>;
+  /** Add an agent's "New Codex": started in the thread with these words (inbox-reply-starts.ts). Absent: none can be. */
+  startNew?: (threadId: string, start: { label: unknown; launch: unknown }, words: string, key: string, req: Request | null) => Promise<void>;
   /** The Inbox's server session: a window write from a page of an earlier run is refused (409), as every window write is. */
   serverSession?: string;
 }
@@ -135,7 +138,7 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       const threadId = swarmThreadOf(store, ask.thread);
       const joined = joinSwarm(store, threadId, caller, { as: ask.as, for: ask.for });
       const swarm = wire(threadId);
-      const text = swarmJoinText(store, threadId, swarm, joined.member.name, joined.again);
+      const text = swarmJoinTextFor(store, swarmJoinText(store, threadId, swarm, joined.member.name, joined.again), swarm.ghost_id, caller);
       return { text: joined.shared ? `${text}\n\n${SWARM_WORDS.sharedSession(joined.member.name, joined.member.for!)}` : text, swarm, thread_id: threadId };
     }
     case "say": {
@@ -251,12 +254,12 @@ export function swarmAddBody(): string {
  * the Inbox only is tagged. One the person removed is back. A joined member still in writes nothing. Written once per
  * key: the outbox sends it again to a linked computer that was away.
  */
-export async function addSwarmAgent(ctx: SwarmRouteContext, threadId: string, body: Record<string, unknown>): Promise<void> {
+export async function addSwarmAgent(ctx: SwarmRouteContext, threadId: string, body: Record<string, unknown>, req: Request | null = null): Promise<void> {
   const { store } = ctx;
   const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
   if (!key || key.length > 200) throw new InboxError("validation_error", "idempotency_key: required.");
   const session = typeof body.session === "string" ? body.session.trim() : "";
-  if (!session) throw new InboxError("validation_error", "session: the agent to add.");
+  if (!session && !body.launch) throw new InboxError("validation_error", "session: the agent to add.");
   for (const field of ["host", "machine", "label"] as const) {
     if (body[field] !== undefined && body[field] !== null && typeof body[field] !== "string") throw new InboxError("validation_error", `${field}: a string.`);
   }
@@ -264,6 +267,10 @@ export async function addSwarmAgent(ctx: SwarmRouteContext, threadId: string, bo
   if (!swarm) throw new InboxError("not_a_swarm", SWARM_WORDS.notSwarm(threadId));
   if (store.replyByKey(threadId, key)) return;
   if (!swarm.on) throw new InboxError("swarm_off", SWARM_WORDS.turnedOff(threadId));
+  if (body.launch) {
+    if (!ctx.startNew) throw new InboxError("launch_off", "Agents cannot be started here.");
+    return ctx.startNew(threadId, { label: body.label, launch: body.launch }, swarmAddBody(), key, req);
+  }
   if (!ctx.tagOf) throw new InboxError("session_not_live", "Agents cannot be added here.");
   const item = { session, ...(body.host ? { host: body.host } : {}), ...(body.machine ? { machine: body.machine } : {}), ...(body.label ? { label: body.label } : {}) };
   const tag = (await ctx.tagOf([item]))[0];
@@ -280,7 +287,7 @@ export interface SwarmGhostRead {
 
 /**
  * `GET|POST /api/inbox/threads/:id/swarm` (the window, the phone): GET reads the swarm and the ghost thread; POST
- * takes `{ say: { text, to? } }` (the person's words to the agents), `{ on: boolean }` (Turn off) or `{ seen: true }`.
+ * takes `{ say: { text, uploads?, to? } }` (the person's words and files to the agents), `{ on: boolean }` (Turn off) or `{ seen: true }`.
  * Null for any other path, and while the switch is off.
  */
 export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteContext, readBody: (req: Request) => Promise<Record<string, unknown>>): Promise<Response | null> {
@@ -301,25 +308,22 @@ export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteCo
         return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
       }
       if (match[2] === "/start") await convertToSwarm(ctx, threadId, raw);
-      else await addSwarmAgent(ctx, threadId, raw);
+      else await addSwarmAgent(ctx, threadId, raw, req);
       return Response.json(read());
     }
     if (req.method === "GET") return Response.json(read());
     if (req.method !== "POST") return Response.json({ error: "Use GET or POST." }, { status: 405 });
-    // The door's writes carry an idempotency key in the body; these are answered now, never held, so it is not kept. The
-    // window's every write carries its page's `serverSession` (api.ts `post`): checked as every window write is (a tab
-    // from before a restart is told to reload), then not one of this route's fields.
+    // The key of a write from the window or a door: only `say` keeps it (inbox-swarm-say.ts). The window's every write carries
+    // its page's `serverSession` (api.ts `post`): checked as every window write is, then not one of this route's fields.
     const raw = await readBody(req);
     if (ctx.serverSession !== undefined && checkServerSession(raw, ctx.serverSession) === "mismatch") {
       return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
     }
-    const { idempotency_key: _key, serverSession: _session, ...body } = raw;
+    const { idempotency_key: key, serverSession: _session, ...body } = raw;
     const keys = Object.keys(body);
     if (keys.length !== 1 || !["say", "on", "seen"].includes(keys[0]!)) throw new InboxError("validation_error", "One of say, on or seen.");
     if (body.say !== undefined) {
-      const say = body.say && typeof body.say === "object" ? (body.say as Record<string, unknown>) : {};
-      if (typeof say.text !== "string" || (say.to !== undefined && say.to !== null && typeof say.to !== "string")) throw new InboxError("validation_error", "say: { text, to? }.");
-      saySwarm(store, threadId, null, say.text, (say.to as string | null | undefined) ?? null);
+      await sayAsPerson(store, threadId, body.say, key);
       markGhostSeen(store, threadId);
     } else if (body.on !== undefined) {
       if (typeof body.on !== "boolean") throw new InboxError("validation_error", "on: true or false.");

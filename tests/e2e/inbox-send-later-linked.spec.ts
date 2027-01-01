@@ -267,8 +267,9 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
   await openRow(s.page, thread);
   await expect(line(s.page)).toContainText('(edited on Laptop)');
 
-  // Cancel from Studio's window: Laptop's line goes too, and nothing was sent.
+  // Cancel from Studio's window: the words are back in its box, Laptop's line goes too, and nothing was sent.
   await act(s.page, 'cancel');
+  await expect(s.page.locator('.ib-rbox textarea')).toHaveValue(/\(edited on Laptop\)/);
   await expect.poll(async () => (await later(laptop)).length).toBe(0);
   await expect(line(l.page)).toHaveCount(0, { timeout: 40_000 });
   expect(await mine(laptop, thread, '(edited on Laptop)')).toBe(0);

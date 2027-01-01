@@ -26,6 +26,7 @@ import {
   type CustomThemeInfo,
   type ThemeFile,
 } from "@plannotator/core/theme-file";
+import type { ThemeConfig } from "@plannotator/core/config-types";
 
 /** The folder custom themes live in. */
 export function customThemesDir(dataDir: string): string {
@@ -197,9 +198,24 @@ export function customThemesScript(dataDir: string): string {
 }
 
 /** The page's tag for the themes script, as the build writes it (`<script vite-ignore src=...>` in each index.html). */
-const THEMES_TAG = /<script\b[^>]*\bsrc="\/plannotator-themes\.js"[^>]*><\/script>/;
+export const THEMES_TAG = /<script\b[^>]*\bsrc="\/plannotator-themes\.js"[^>]*><\/script>/;
 
-/** The page as served to a person with no custom theme: the build's page without its themes tag (the release smoke's digests). */
+/** Where the page finds config.json's theme before its first paint (build/first-paint-theme.ts reads it). */
+export const SAVED_THEME_GLOBAL = "__PLANNOTATOR_SAVED_THEME__";
+
+/** config.json's `theme` for the page's head, only the parts a page can draw; "" when there are none. */
+function savedThemeScript(theme: ThemeConfig | null | undefined, dataDir: string): string {
+  if (!theme || typeof theme !== "object") return "";
+  const drawn: ThemeConfig = {};
+  if (theme.mode === "light" || theme.mode === "dark" || theme.mode === "system") drawn.mode = theme.mode;
+  for (const half of ["light", "dark"] as const) {
+    const id = theme[half];
+    if (typeof id === "string" && isRegisteredThemeId(dataDir, id)) drawn[half] = id;
+  }
+  return Object.keys(drawn).length > 0 ? `window.${SAVED_THEME_GLOBAL}=${scriptSafeJson(drawn)};` : "";
+}
+
+/** The page as served to a person with no custom theme and none chosen: the build's page without its themes tag (the release smoke's digests). */
 export function pageWithoutCustomThemes(html: string): string {
   return html.replace(THEMES_TAG, "");
 }
@@ -210,13 +226,13 @@ const pages: { html: string; bare: string; last: { script: string; page: string 
 /**
  * The page as a server sends it: the themes script written into the page at
  * the tag (`<script>…</script>`, the same script `/plannotator-themes.js`
- * answers), or the tag left out when the data dir has no custom themes. So a
- * page load makes no request for themes, and a person with none gets a page
- * with nothing added. The same string comes back while the themes are
+ * answers) and config.json's `theme`, or the tag left out when there is
+ * neither. So a page load makes no request for themes, and a person with none
+ * gets a page with nothing added. The same string comes back while the themes are
  * unchanged, so a compressed body made for it is reused (app-html.ts caches by
  * page). A page without the tag is returned as it is.
  */
-export function pageWithCustomThemes(html: string, dataDir: string): string {
+export function pageWithCustomThemes(html: string, dataDir: string, theme?: ThemeConfig | null): string {
   let entry = pages.find((e) => e.html === html);
   if (!entry) {
     if (!THEMES_TAG.test(html)) return html;
@@ -226,7 +242,7 @@ export function pageWithCustomThemes(html: string, dataDir: string): string {
   }
   let script = "";
   try {
-    script = listCustomThemes(dataDir).themes.length > 0 ? customThemesScript(dataDir) : "";
+    script = `${savedThemeScript(theme, dataDir)}${listCustomThemes(dataDir).themes.length > 0 ? customThemesScript(dataDir) : ""}`;
   } catch {
     script = "";
   }

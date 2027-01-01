@@ -19,6 +19,7 @@
  * agent's own link text. An address alone on its line is a card. Bare ids and hashes keep their spelling so an
  * unknown id can stay plain text, including when a row leaves the list.
  */
+import { inlineCodeSpans } from '@plannotator/core/inbox-folding';
 import { isInboxId } from '@plannotator/core/inbox-types';
 import { isInboxThreadMentionId } from '@plannotator/core/inbox-thread-mention';
 import { forEachTopLevelLine } from '@plannotator/core/question-block';
@@ -104,7 +105,7 @@ const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>
 /** What may stand before a URL or hash written as words: the line's start, a space, an opening bracket or emphasis. */
 const WORD_START = /[\s(*_~]/;
 /** Sentence marks (and emphasis closing, `**url**`) after a URL written as words are the sentence's, not the URL's. */
-const TRAILING = /[.,;:!?*_~]+$/;
+const TRAILING = /(?<![.,;:!?*_~])[.,;:!?*_~]+$/;
 /**
  * Words just before a URL that make it a link's address `TOKEN` could not read as a whole (a titled `[t](url "x")`, or
  * words holding brackets): marking it there would break the link, so it is left as written.
@@ -161,10 +162,15 @@ function markLine(line: string, here: Here): string {
   const kindFor = (token: string): ThreadRefKind => (token === alone ? 'card' : 'chip');
   let out = '';
   let from = 0;
-  const spans = /(`+)(?!`).*?[^`]\1(?!`)/g;
-  for (let span = spans.exec(line); span; span = spans.exec(line)) {
-    out += markSegment(line.slice(from, span.index), here, kindFor) + span[0];
-    from = span.index + span[0].length;
+  // A span never crosses what `.` stops at.
+  const stop = /[\r\u2028\u2029]/g;
+  for (let at = 0, piece = 0; at <= line.length; at = piece + 1) {
+    stop.lastIndex = at;
+    piece = stop.exec(line)?.index ?? line.length;
+    for (const span of inlineCodeSpans(line.slice(at, piece))) {
+      out += markSegment(line.slice(from, at + span.at), here, kindFor) + line.slice(at + span.at, at + span.end);
+      from = at + span.end;
+    }
   }
   return out + markSegment(line.slice(from), here, kindFor);
 }

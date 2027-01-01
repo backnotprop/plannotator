@@ -28,6 +28,8 @@ export interface MentionPerson {
    */
   readonly avatar?: { readonly url?: string; readonly initials?: string; readonly tint?: string };
   readonly mark?: ReactNode;
+  /** Drawn on one line with the inline people beside it, the last of the list: Up and Down take the line as one row, Left and Right move along it. */
+  readonly inline?: true;
   /**
    * Whether this person can open the document. Host data: rows render
    * identically either way, and a `false` row is only special when the host
@@ -84,6 +86,8 @@ export interface MentionSource {
   readonly onMentionsChange?: (ids: readonly string[]) => void;
   /** Ids the words tag that came back with them (a kept draft): tagged again while their token stands in the body. */
   readonly restoreIds?: readonly string[];
+  /** Names that are someone's here: a picked name the words go on to make a longer one of these ("@Claude Code", then " 2") names nobody picked. */
+  readonly fullNames?: ReadonlySet<string>;
   /**
    * Which kinds of people this composer offers. Absent → users only,
    * as before (an agent is not taggable in a host's comments by default). A
@@ -113,6 +117,11 @@ export interface MentionSource {
    * of any word of their name. Absent → today's trigger and matching.
    */
   readonly names?: boolean;
+  /**
+   * The host's own search: what `query` offers, in its order, less the ids tagged already. With it a query starts right
+   * after the `@` ("@ noon" is words), and a tag already in the words is never searched again. Absent → the rules above.
+   */
+  readonly match?: (query: string, tagged: ReadonlySet<string>) => readonly MentionPerson[];
   /** One extra row after the matches, for what was typed, or null for none. Absent → no extra row. */
   readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }
@@ -228,6 +237,15 @@ export function applyMentionPick(
   };
 }
 
+/** Whether the words at `at` go on from `token` to all of a longer name of `fullNames`. */
+export function saysLongerName(text: string, at: number, token: string, fullNames: ReadonlySet<string> | undefined): boolean {
+  for (const name of fullNames ?? []) {
+    const other = `@${sanitizeMentionLabel(name)}`;
+    if (other.length > token.length && other.startsWith(token) && text.startsWith(other, at) && !/^[\p{L}\p{N}_-]/u.test(text.slice(at + other.length))) return true;
+  }
+  return false;
+}
+
 /**
  * The people a draft still tags. A token the author deleted from the text
  * stops being a tag: the body and the reported ids never disagree about who
@@ -236,13 +254,14 @@ export function applyMentionPick(
 export function survivingMentions(
   text: string,
   tagged: readonly MentionPerson[],
+  fullNames?: ReadonlySet<string>,
 ): readonly MentionPerson[] {
   const tokens = tagged.map(mentionToken);
   // An occurrence that is the start of a longer tagged token belongs to that
   // token ("@Fix" in "@Fix login" when "Fix login" is tagged too). Anything
   // else still counts as before, whatever follows it ("@Ann2", "@Annさん").
   const standsAt = (token: string, at: number) =>
-    !tokens.some((other) => other.length > token.length && other.startsWith(token) && text.startsWith(other, at));
+    !tokens.some((other) => other.length > token.length && other.startsWith(token) && text.startsWith(other, at)) && !saysLongerName(text, at, token, fullNames);
   return tagged.filter((_, index) => {
     const token = tokens[index]!;
     for (let at = text.indexOf(token); at !== -1; at = text.indexOf(token, at + 1)) {

@@ -2,7 +2,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import { inboxLaunchStops, type InboxAgent, type InboxListRow } from '@plannotator/core/inbox-types';
-import { agentAsListed, agentIsNamed, useInboxAgents } from '../agentsList';
+import { agentAsListed, agentIsNamed } from '../agentsList';
+import { useAgentsHere } from '../inboxes/useInboxes';
+import { AgentInboxesItem, AgentInboxesList } from '../inboxes/AgentInboxes';
 import { ProjectNameField } from '../components/ProjectRow';
 import { Icon } from '../icons';
 import { awayLine, isAway, machineNotice, machineTakes, type MachinesModel } from '../machines';
@@ -10,9 +12,10 @@ import type { MachineView } from '../api';
 import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
+import { SidebarAgentTip } from './AgentTip';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
 import { agentPlaceOf } from './places';
-import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
+import { agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
@@ -132,27 +135,6 @@ function LaptopPlus() {
   );
 }
 
-function AgentTip({ entry, machine }: { entry: AgentEntry; machine: MachineView | null }) {
-  const facts = agentFacts(entry, machine);
-  return (
-    <span className="ib-agtip" data-agent-tip="">
-      <bdi className="ib-agtip-t">{facts.title}</bdi>
-      <span className="ib-agtip-s">{facts.sub}</span>
-      <span className="ib-agtip-st">{facts.state}</span>
-      {facts.rows.length > 0 && (
-        <span className="ib-agtip-dl">
-          {facts.rows.map(([key, value]) => (
-            <span key={key} className="ib-agtip-r">
-              <span className="ib-agtip-k">{key}</span>
-              <bdi className="ib-agtip-v">{value}</bdi>
-            </span>
-          ))}
-        </span>
-      )}
-    </span>
-  );
-}
-
 /** What a press on a row does: filter the list to its threads, New message to its live agent, or nothing (an agent gone quiet with no thread). */
 type AgentOpens = 'filter' | 'message' | 'none';
 
@@ -186,6 +168,7 @@ const AgentRow = memo(
     const [menuOpen, setMenuOpen] = useState(false);
     const [contextOpen, setContextOpen] = useState(false);
     const [renaming, setRenaming] = useState(false);
+    const [inboxesOpen, setInboxesOpen] = useState(false);
     const more = useRef<HTMLButtonElement>(null);
     // Rename… picked: the closing menu leaves focus to the field. The field closed: ⋯ takes it.
     const toField = useRef(false);
@@ -276,7 +259,9 @@ const AgentRow = memo(
       if (action === 'delete') return onDelete?.(entry);
       void onRename?.(entry, null);
     };
-    const items = (
+    const items = inboxesOpen ? (
+      <AgentInboxesList agent={entry.agent} machine={entry.machine} onBack={() => setInboxesOpen(false)} />
+    ) : (
       <>
         {/* The popup is named by the agent already (aria-label): the title is for the eye only. */}
         <div className="ib-pm-title" dir="auto" aria-hidden="true">
@@ -306,6 +291,7 @@ const AgentRow = memo(
             Show in Rex
           </Menu.Item>
         )}
+        <AgentInboxesItem agent={entry.agent} machine={entry.machine} onOpen={() => setInboxesOpen(true)} />
         {(onNewMessage || onRename || onShowInRex) && cloudMove && <Menu.Separator className="ib-pm-sep" />}
         {cloudMove && (
           <Menu.Item className="ib-pmi" label={cloudMove.label} onClick={() => act('cloud')} data-agent-action={cloudMove.action}>
@@ -334,7 +320,7 @@ const AgentRow = memo(
     };
     const content = (
       <>
-        <Tip content={<AgentTip entry={entry} machine={machine} />} side="right" align="start">
+        <Tip content={<SidebarAgentTip entry={entry} machine={machine} />} side="right" align="start">
           <button
             type="button"
             className={`ib-proj${on ? ' ib-on' : ''}${away ? ' ib-proj-quiet' : ''}`}
@@ -363,6 +349,7 @@ const AgentRow = memo(
             onOpenChange={(open) => {
               opened(open);
               setMenuOpen(open);
+              setInboxesOpen(false);
             }}
             modal={false}
           >
@@ -387,6 +374,7 @@ const AgentRow = memo(
         onOpenChange={(open) => {
           opened(open);
           setContextOpen(open);
+          setInboxesOpen(false);
         }}
       >
         <ContextMenu.Trigger render={row(content)} />
@@ -435,7 +423,7 @@ function RexShowNote({ session }: { session: string }) {
 }
 
 export function AgentsSection(props: AgentsSectionProps) {
-  const read = useInboxAgents();
+  const read = useAgentsHere();
   const { live } = useCoordinators();
   const held = useCoordinatorListIds();
   const self = props.machines.self;

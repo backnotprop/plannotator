@@ -24,6 +24,7 @@ export type UsageWindowFact =
   | 'inbox.filters.pulls'
   | 'inbox.filters.board_view'
   | 'inbox.list.view_simple'
+  | 'inbox.list.view_smart'
   | 'inbox.list.view_agents'
   | 'inbox.list.view_switched'
   | 'inbox.list.sort_recent'

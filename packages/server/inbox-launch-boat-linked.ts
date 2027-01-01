@@ -4,9 +4,10 @@
  * the Inbox's data folder, one per key (a machine an old key made is deleted with that key, never tried with another).
  *
  * A launch keeps the `LaunchBoat` that opened it: its machine, its streams and its turns are that key's, also after the
- * person links another (only new starts go to the new one). No account linked: a new start is refused in plain words
- * (`open` throws, so its line reads failed with them), and a running agent's turns, its machine's name and its delete
- * go to the one it has, or are nothing. Nothing here runs while no agent is on boat: no timer, no request.
+ * person puts another key in its place (each new start asks what is linked now). Unlinked: that key is used for nothing
+ * more, its open output included (`unlinked`), as with cloud agents off, until the same key is linked again. No account
+ * linked: a start is refused in plain words (`open` throws, so its line reads failed with them). Nothing here runs while
+ * no agent is on boat: no timer, no request.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ export interface LinkedLaunchBoat {
   boat: (launchDir: (id: string) => string) => LaunchBoat;
   /**
    * The engine's `boatSeating`: "seating" while a launch's machine is being made or woken (boat may hold starts back
-   * for as long as its limits say), then when it was ready; null when this Inbox never opened it. A start's time to
+   * for as long as its limits say), then when it was ready; null when this Inbox never opened it, or what it started there has ended. A start's time to
    * connect counts from then, so a start boat made wait reads as one that takes longer, never as one that failed.
    */
   seating: (launchId: string) => number | "seating" | null;
@@ -53,16 +54,19 @@ export interface LinkedLaunchBoat {
    * `LOOK_MS`. Asked only of one known to be awake: boat doesn't say whether it would wake another. It never rejects.
    */
   load(launchId: string): Promise<void>;
+  /** The person unlinked their account: no key it had is used again until that one is linked again. */
+  unlinked(): void;
   close(): void;
 }
 
 const LOOK_MS = 30_000;
+const KEY_AGAIN_MS = [5_000, 30_000, 60_000, 300_000];
 /** How long one of its requests may take: past it, the look is over and a later one asks again. */
 const LOOK_WAIT_MS = 15_000;
 
 export function linkedLaunchBoat(options: {
   dataDir: string;
-  /** The linked key, null when none (`cloudAccounts.keyOf("boat")`): read at each new start, never sent anywhere but boat. */
+  /** The linked key, null when none (`cloudAccounts.keyOf("boat")`): read at each new start, never sent anywhere but boat. Rejects when its store does not answer (a locked Keychain): that says nothing of the account. */
   keyOf: () => Promise<string | null>;
   fetch: BoatFetch;
   /** Tests: the fake boat's stream server. */
@@ -89,6 +93,7 @@ export function linkedLaunchBoat(options: {
   interface Made {
     key: string;
     boat: LaunchBoat;
+    hangUp: () => void;
     close: () => void;
   }
   let launchDir: ((id: string) => string) | null = null;
@@ -97,15 +102,31 @@ export function linkedLaunchBoat(options: {
   /** Each launch's own, once it opened (or is opening) there. */
   const of = new Map<string, Made>();
   let making: Promise<Made | null> | null = null;
+  let closed = false;
   /** Each launch's last open, while this Inbox runs: one entry per launch, gone with it. */
   const seated = new Map<string, number | "seating">();
 
+  /** Keys the person unlinked. */
+  const dropped = new Set<string>();
+  const unlinked = () => {
+    for (const one of made.values()) {
+      if (dropped.has(one.key)) continue;
+      dropped.add(one.key);
+      one.hangUp();
+    }
+  };
+
   const make = (key: string): Made => {
+    dropped.delete(key);
     const known = made.get(key);
     if (known) return known;
-    const streams = boatStreams(key, { ...(options.origin ? { origin: options.origin } : {}), ...(options.on ? { on: options.on } : {}) });
-    const fleet = boatFleet(key, boatFetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
-    const calls: BoatCalls = { key, fetch: boatFetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
+    const streams = boatStreams(key, { ...(options.origin ? { origin: options.origin } : {}), on: () => !dropped.has(key) && options.on?.() !== false });
+    const fetch: BoatFetch = async (url, init) => {
+      if (dropped.has(key)) throw new BoatNotLinked(BOAT_NOT_LINKED_START);
+      return boatFetch(url, init);
+    };
+    const fleet = boatFleet(key, fetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
+    const calls: BoatCalls = { key, fetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
     const home = options.home ?? (() => BOAT_HOME);
     const files = options.files?.(calls, home);
     const boat = createLaunchBoat({
@@ -120,7 +141,7 @@ export function linkedLaunchBoat(options: {
       ...(options.home ? { home: options.home } : {}),
       ...(options.facts ? { placed: options.facts.placed } : {}),
     });
-    const one = { key, boat, close: () => (boat.close(), streams.close(), fleet.close()) };
+    const one = { key, boat, hangUp: () => streams.close(), close: () => (boat.close(), streams.close(), fleet.close()) };
     made.set(key, one);
     return one;
   };
@@ -129,7 +150,6 @@ export function linkedLaunchBoat(options: {
     // Two starts at once read the key once.
     making ??= options
       .keyOf()
-      .catch(() => null)
       .then((key) => (key ? make(key) : null))
       .finally(() => (making = null));
     return making;
@@ -146,14 +166,27 @@ export function linkedLaunchBoat(options: {
   const keptMachine = (launchId: string): string | null => kept(launchId)?.machine ?? null;
   /** The launch's own, else the one for the key linked now, when that key's account has its machine (a new key of the same account does). */
   const onAccount = async (launchId: string): Promise<Made | null> => {
-    const known = of.get(launchId);
-    if (known) return known;
-    const one = await current();
+    const own = of.get(launchId);
+    const mine = own && !dropped.has(own.key) ? own : null;
+    const one = (await current().catch((error) => mine ?? Promise.reject(error))) ?? mine;
+    if (one && own === one) return one;
     const place = kept(launchId);
     if (!one || !place?.machine || !place.key || place.key === boatKeyMark(one.key)) return one;
     const there = await options.fetch(`https://boat.dev/api/v1/sandboxes/${place.machine}`, { method: "GET", headers: { Authorization: `Bearer ${one.key}` } });
     if (there.status === 404) throw new BoatNotLinked(BOAT_OTHER_ACCOUNT);
     return one;
+  };
+  /** A turn still runs there: a store that does not answer (locked until the person signs in) is asked until it does. */
+  const onAccountInTime = async (launchId: string): Promise<Made | null> => {
+    for (let tries = 0; !closed; tries++) {
+      try {
+        await current();
+        break;
+      } catch {
+        await (options.wait ?? Bun.sleep)(KEY_AGAIN_MS[Math.min(tries, KEY_AGAIN_MS.length - 1)]!);
+      }
+    }
+    return onAccount(launchId);
   };
   /** The turns an earlier Inbox left running that are being reached now. */
   const attaching = new Set<string>();
@@ -165,11 +198,21 @@ export function linkedLaunchBoat(options: {
       seated.set(launch.id, "seating");
       try {
         const one = await onAccount(launch.id);
-        if (!one) throw new Error(BOAT_NOT_LINKED_START);
+        if (!one) throw new BoatNotLinked(BOAT_NOT_LINKED_START);
         of.set(launch.id, one);
         const seat = await one.boat.open(launch);
-        seated.set(launch.id, Date.now());
-        return seat;
+        const at = Date.now();
+        seated.set(launch.id, at);
+        return {
+          ...seat,
+          // Its process over, nothing connects any more: a delivery's own failed try would else hold the next start for a minute.
+          spawn: async (argv, env) => {
+            const child = await seat.spawn(argv, env);
+            const over = () => void (seated.get(launch.id) === at && seated.delete(launch.id));
+            void child.exited.then(over, over);
+            return child;
+          },
+        };
       } catch (error) {
         seated.delete(launch.id);
         throw error;
@@ -185,8 +228,8 @@ export function linkedLaunchBoat(options: {
     async attach(launch) {
       attaching.add(launch.id);
       try {
-        const one = await onAccount(launch.id);
-        if (!one) throw new Error(BOAT_NOT_LINKED_START);
+        const one = await onAccountInTime(launch.id);
+        if (!one) throw new BoatNotLinked(BOAT_NOT_LINKED_START);
         of.set(launch.id, one);
         return await one.boat.attach(launch);
       } finally {
@@ -230,7 +273,7 @@ export function linkedLaunchBoat(options: {
       if (place?.gone) return void (await options.landing?.finish(place));
       // What waits here goes in whether or not its machine's account is linked.
       if (place && options.landing?.waiting(place)) await options.landing.land(place).catch(() => {});
-      const one = of.get(launchId) ?? (keptMachine(launchId) ? await onAccount(launchId) : null);
+      const one = keptMachine(launchId) ? await onAccount(launchId) : (of.get(launchId) ?? null);
       seated.delete(launchId);
       if (!one && keptMachine(launchId)) throw new BoatNotLinked("no boat account is linked to delete it with");
       of.delete(launchId);
@@ -296,7 +339,9 @@ export function linkedLaunchBoat(options: {
         // No journal, or nothing readable in it: nothing is owed.
       }
     },
+    unlinked,
     close() {
+      closed = true;
       options.landing?.close();
       for (const one of made.values()) one.close();
       made.clear();

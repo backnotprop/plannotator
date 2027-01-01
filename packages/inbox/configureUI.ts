@@ -2,6 +2,7 @@
  * The window's settings for the document UI it reuses (@plannotator/ui), set once when the window loads, before the
  * first render. Imported by App.tsx for this alone.
  */
+import { createFenceWorker } from '@plannotator/fence-worker';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
@@ -10,8 +11,9 @@ import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { setSheetParser, sheetParserFromWorker } from '@plannotator/ui/utils/sheet';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { keepBoxDraftsOverReload } from './boxDraftsReload';
 import { fetchScopedSkillCatalog } from './data/skillScope';
-import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
+import { onMediaBack } from './data/machineBack';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
 import { installLinearCards } from './linearCards';
@@ -28,6 +30,7 @@ import { inboxServerSync } from './theme';
 // Inbox does not have, so the composer says so instead of posting nowhere.
 // The text size and font this browser last showed, on the document before the first render (textSize.ts, inboxFont.ts).
 applyRememberedTextSize();
+keepBoxDraftsOverReload();
 applyRememberedFont();
 
 configurePlannotatorUI({
@@ -37,12 +40,12 @@ configurePlannotatorUI({
   componentTooltips: true,
   // A digit-only #186379 in a message is a PR or issue of the project's repo, not a colour (#1932).
   digitHexIssueRefs: true,
+  mediaBack: onMediaBack,
   // An owner/repo#123 links even in a project with no git origin (no repo of its own to link bare #123 into):
   // agents are told to write that form for another repo's PR or issue. github.com until the first list read, then
   // the host most projects use (defaultRefHost.ts, from api.ts).
   crossRepoRefsWithoutRepo: true,
-  // ui marks <body data-pn-popout> while a popout is open and <html data-pn-selection-chooser> while the diff's
-  // selection chooser shows; the window's build keys theme.css's and comments.css's body:has() / html:has() on them
+  // ui marks <body data-pn-popout> while a popout is open; the window's build keys theme.css's body:has() on it
   // (build/inbox-page-marks.ts: each such :has() cost a style pass over the whole page on every DOM change).
   pageMarks: true,
   // The selection toolbar's Copy copies rich text, in messages and attached files (#1972).
@@ -72,11 +75,9 @@ configurePlannotatorUI({
   }),
   // Images in a message load from the Inbox's per-message route (#1813).
   imageSrcResolver: inboxImageSrcResolver,
-  // A long thread can hold hundreds of code fences: each is highlighted when it comes near the screen (before it
-  // shows) and the rest in idle time, not all at once when the thread opens (utils/codeHighlight).
+  // Code draws at once as plain text; its colours are made in a Web Worker, nearest the screen first (utils/codeHighlight).
   deferOffscreenCodeHighlight: true,
-  // Their tokens are made in a Web Worker; the page only writes the markup (codeHighlightWorker.ts).
-  codeHighlightWorker: createInboxCodeHighlightWorker(() => import('./codeHighlight.worker?worker&inline').then((module) => new module.default())),
+  codeHighlightWorker: createFenceWorker(),
   webmcp: { enabled: false, namePrefix: 'plannotator.' },
   // The `/` and `$` skill picker (composers and comments on attached files)
   // lists this computer's global skills (approval "inbox-skill-references"),

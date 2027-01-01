@@ -48,6 +48,8 @@ import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import type { T3ThreadFacts } from "./inbox-t3-turns";
+import type { HostFacts } from "./inbox-host-facts";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -83,6 +85,8 @@ export interface InboxAgentLaunch {
   rex?: boolean;
   /** It runs in T3 Code, which has no Stop from outside: no Stop. */
   t3?: boolean;
+  /** The T3 Code thread id for a launch running in T3 Code (`session_ref`). */
+  t3_thread?: string;
   /** It runs as an Orca chat, which has no public Stop: no Stop. */
   orca?: boolean;
   /** The Inbox only resumed it (the saved line's Resume): a session it did not start, so it offers no Delete. */
@@ -109,6 +113,12 @@ export interface InboxAgentsEvidence {
   waits: InboxAgentWait[];
   /** Launched threads that are archived: their agent is done, and not listed unless it is live. */
   archived: ReadonlySet<string>;
+  /** Whether a T3 Code thread is settled (settled, archived, or deleted in T3). */
+  t3Settled?: (thread: string) => boolean;
+  /** What a session's own program said of it, for one whose connection does not poll (inbox-host-facts.ts). */
+  hostFactsOf?: (session: string) => HostFacts | null;
+  /** What T3 Code says of the agent that runs `session` there; null for one not in T3 or when T3 does not say. */
+  t3FactsOf?: (session: string, host: string | null) => T3ThreadFacts | null;
   /** A session's project from its root (`id` null for a folder with no project), or from where it last wrote; null when unknown. */
   projectOf: (root: string | null, session: string) => { id: string | null; name: string } | null;
   /** A project by id, as the person sees it (a combined project's head). */
@@ -139,6 +149,10 @@ export interface InboxAgentsEvidence {
   cardSessions?: readonly { session: string; ended: boolean }[];
   /** Now (epoch ms), for `kept`. Default Date.now. */
   now?: () => number;
+  /** The Inboxes an agent is in, once there are several: then the cap is each one's. */
+  inboxesOf?: ((session: string, projectId: string | null, threadId: string | null) => readonly string[]) | null;
+  /** The same as they are kept, when a deleted one is among them (`inboxes_kept`). */
+  keptOf?: (session: string) => readonly string[] | null;
   /** This machine's records, before the cap so badges also reach agents with no listed row. */
   movedOf?: (session: string) => InboxAgentMoved | undefined;
   runsIn?: (session: string, host: string | null, full: boolean) => InboxAgent["runs_in"];
@@ -250,9 +264,12 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const run = launch.run;
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
     const working = run === "starting" || run === "working" || run === "cloning" || (run !== "waiting_limit" && run !== "stopped" && known?.state === "working");
+    // A failed start or a settled T3 thread ended it (hidden from sidebar, kept as ended in the Agents view like other settled threads).
+    const t3Done = !known?.live && !working && !!launch.t3_thread && evidence.t3Settled?.(launch.t3_thread) === true;
     // A failed start ended it; a failed turn did not (its session runs on, whether or not it is in the live sessions).
     const turnError = run === "failed" && launch.turn_error === true;
-    const ended = !known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
+    const ended = t3Done || (!known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled"));
+    if (t3Done) done.add(launch.session);
     const ownTitle = evidence.labels && !known?.label && !known?.title ? (evidence.launchTitleOf?.(launch) ?? null) : null;
     bySession.set(session, {
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
@@ -296,6 +313,30 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     if (!agent.live) agent.last_seen_at = later(agent.last_seen_at, wait.at);
   }
 
+  for (const agent of bySession.values()) {
+    const t3 = agent.live ? evidence.t3FactsOf?.(agent.session, agent.host) : null;
+    if (!t3) continue;
+    agent.in_t3 = { agent: t3.agent, name: t3.name };
+    // Its own connection says these closer than T3 does.
+    const model = agent.model ?? modelIdOf(t3.model);
+    const effort = agent.effort ?? effortLevelOf(t3.effort, agent.host);
+    const context = agent.context ?? contextPercentOf(t3.context);
+    if (model !== null) agent.model = model;
+    if (effort !== null) agent.effort = effort;
+    if (context !== null) agent.context = context;
+    agent.last_seen_at = later(agent.last_seen_at, t3.active_at);
+    // The agent T3 runs now, not the one the Inbox started there.
+    if (agent.launch?.inner && t3.model) agent.launch = { ...agent.launch, inner: { provider: t3.provider, model: t3.model, agent: t3.name } };
+  }
+
+  for (const agent of bySession.values()) {
+    const said = agent.live && agent.launch?.run !== "stopped" ? evidence.hostFactsOf?.(agent.session) : null;
+    if (said) {
+      if (agent.model === undefined && said.model !== null) Object.assign(agent, { model: said.model, ...(said.effort !== null ? { effort: said.effort } : {}) });
+      if (agent.context === undefined && said.context !== null) agent.context = said.context;
+    }
+  }
+
   const firstSeen = new Map<InboxAgent, number>();
   for (const [key, agent] of bySession) {
     // Its own session and the ones its conversation continues (a resumed session keeps the place it had).
@@ -316,6 +357,20 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   }
   const order = (a: InboxAgent, b: InboxAgent) => firstSeen.get(b)! - firstSeen.get(a)! || a.session.localeCompare(b.session) || a.id.localeCompare(b.id);
   const all = [...bySession.values()].sort(order);
+  if (evidence.inboxesOf) for (const agent of all) {
+    agent.inboxes = [...evidence.inboxesOf(agent.session, agent.project?.id ?? null, agent.launch?.thread_id ?? null)];
+    const kept = evidence.keptOf?.(agent.session);
+    if (kept) agent.inboxes_kept = [...kept];
+  }
+  const capped = (list: readonly InboxAgent[]) => {
+    if (!evidence.inboxesOf) return list.slice(0, cap);
+    const taken = new Map<string, number>();
+    return list.filter((agent) => {
+      const open = agent.inboxes!.filter((inbox) => (taken.get(inbox) ?? 0) < cap);
+      for (const inbox of open) taken.set(inbox, (taken.get(inbox) ?? 0) + 1);
+      return open.length > 0;
+    });
+  };
   // Below the cap keep the full group as before (the window also uses it for filters).
   const apart = new Set<InboxAgent>();
   const kept = all.length <= cap ? all : (() => {
@@ -324,11 +379,11 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       for (const agent of all) if (scope.apart(agent, listed)) apart.add(agent);
     }
     const ranked = [...all].sort((a, b) => keepRank(a) - keepRank(b) || order(a, b));
-    const ordinary = (apart.size ? ranked.filter((agent) => !apart.has(agent)) : ranked).slice(0, cap);
+    const ordinary = capped(apart.size ? ranked.filter((agent) => !apart.has(agent)) : ranked);
     // A linked reader may have Projects off. Keep its original forty and send any displaced ordinary
     // agents alongside the workers. A Projects window considers both sets before applying its own cap.
     if (scope?.machineRead) for (const agent of ordinary) apart.add(agent);
-    const stay = new Set(scope?.machineRead ? ranked.slice(0, cap) : ordinary);
+    const stay = new Set(scope?.machineRead ? capped(ranked) : ordinary);
     return all.filter((agent) => stay.has(agent));
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.
@@ -384,13 +439,19 @@ function movedChecked(agent: InboxAgent): InboxAgent {
   return { ...rest, moved: { to: "boat", state: m.state!, thread_id: m.thread_id, home: m.home.slice(0, 80), branch: text(m.branch), uncommitted: count, error: text(m.error) } };
 }
 
+function inT3Checked(value: unknown): Pick<InboxAgent, "in_t3"> {
+  const { agent, name } = (value ?? {}) as { agent?: unknown; name?: unknown };
+  const shown = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60) : "";
+  return shown ? { in_t3: { agent: typeof agent === "string" && /^[\w-]{1,40}$/.test(agent) ? agent : null, name: shown } } : {};
+}
+
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, runs_on, runs_in, boat, cloud, ...rest } = agent;
+  const { model, effort, context, runs_on, runs_in, boat, cloud, in_t3, ...rest } = agent;
   const facts = inboxCloudFactsChecked(cloud);
   const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
   const runsOn = runsOnOf(runs_on);
-  const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
+  const checked = { model: modelIdOf(model), effort: effortLevelOf(effort, agent.host), context: contextPercentOf(context) };
   return {
     ...rest,
     ...(runs ? { runs_in: runs } : {}),
@@ -400,6 +461,7 @@ function sessionFactsChecked(agent: InboxAgent): InboxAgent {
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
     ...(runsOn ? { runs_on: runsOn } : {}),
+    ...inT3Checked(in_t3),
   };
 }
 

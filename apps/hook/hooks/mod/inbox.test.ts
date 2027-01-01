@@ -13,12 +13,12 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { INBOX_STILL_OPEN_LINE } from '../../../../packages/core/inbox-questions'
-import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_INSTRUCTION, INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_TOOL_ACTIONS, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, INBOX_TAGGED_INSTRUCTION, inboxAlsoTaggedLine, inboxRedirectedLine, inboxTaggedLine, inboxWakeText, mcpAnswerOf } from './inbox-contract'
+import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_DONE_WAKE_LINE, INBOX_MESSAGE_INSTRUCTION, INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_TOOL_ACTIONS, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, INBOX_TAGGED_INSTRUCTION, inboxAlsoTaggedLine, inboxRedirectedLine, inboxTaggedLine, inboxWakeText, mcpAnswerOf } from './inbox-contract'
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
 import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
-import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
+import { INBOX_DISCOVER_TIMEOUT_MS, requestTextsOf, STORE_INBOX_TOOLS } from './inbox'
 import { realProcessTimeout } from '../../../../tests/helpers/real-process-timeout';
 realProcessTimeout();
 
@@ -133,8 +133,8 @@ function registry(w: World): { pid: number; port: number; url: string; token: st
   return JSON.parse(readFileSync(join(w.dataDir, 'inbox', 'inbox.json'), 'utf8'))
 }
 
-async function open(w: World, sessionId: string): Promise<ClaudeSession> {
-  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir })
+async function open(w: World, sessionId: string, t3Thread?: string): Promise<ClaudeSession> {
+  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir, ...(t3Thread ? { t3Thread } : {}) })
   sessions.push(session)
   return session
 }
@@ -325,12 +325,12 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(lines[0]).toBe(`Plannotator Inbox: a reply (${replyId})`)
     expect(lines[1]).toBe(INBOX_WAKE_INSTRUCTION)
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
-    expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
+    expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body), done_known: true }))
     // The details line names the thread; the closing line ends the wake.
-    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
+    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled it, or it no longer matters, take it back: put its id in supersedes on your next message here. Your last message was just now]`)
     expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE)
     // The body sits whole above the closing line, after the first lines.
-    expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${lines.at(-1)}`)).toBe(true)
+    expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${INBOX_DONE_WAKE_LINE}\n\n${lines.at(-1)}`)).toBe(true)
     expect(text).toContain(words)
     w.proof(`turn.start ${turn.id}:\n${turn.text}\n`)
 
@@ -646,7 +646,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await waitFor('the wake turn', () => session.turns.find((t) => t.text.includes(replyId)))
     await Bun.sleep(3_000)
     expect(session.host.submits).toHaveLength(1)
-    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
+    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled it, or it no longer matters, take it back: put its id in supersedes on your next message here. Your last message was just now]`)
   }, 120_000)
 
   test('New message: the polls make both sessions of the project live (the writer first); the message reaches the picked session once, as a turn; a gone session is refused', async () => {
@@ -685,11 +685,11 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
 
     const turn = await waitFor('the New message turn', () => other.turns.find((t) => t.text.includes(message.id)))
     await Bun.sleep(3_000)
-    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: words })])
+    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: words, done_known: true })])
     const lines = other.host.submits[0]!.split('\n')
     expect(lines[0]).toBe(`Plannotator Inbox: Run finished. The export now streams rows to the file. (${message.id})`)
     expect(lines[1]).toBe(INBOX_MESSAGE_INSTRUCTION)
-    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
+    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
     expect(writer.host.submits).toEqual([])
     w.proof(`turn.start ${turn.id} in session-other:\n${turn.text}\n\nsession-writer submits: ${writer.host.submits.length}`)
 
@@ -744,7 +744,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const turn = await waitFor('the redirected reply turn', () => taker.turns.find((t) => t.text.includes(reply.id)))
     await Bun.sleep(3_000)
     expect(taker.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: bodyInWake(reply.body), redirected_from: 'Claude Code' }),
+      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: bodyInWake(reply.body), redirected_from: 'Claude Code', done_known: true }),
     ])
     const lines = taker.host.submits[0]!.split('\n')
     expect(lines[1]).toBe(INBOX_WAKE_INSTRUCTION)
@@ -803,7 +803,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const ownerTurn = await waitFor('the owner turn', () => owner.turns.find((t) => t.text.includes(reply.id)))
     await Bun.sleep(3_000)
     expect(owner.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: bodyInWake(reply.body), also_tagged: ['Claude Code'] }),
+      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: bodyInWake(reply.body), also_tagged: ['Claude Code'], done_known: true }),
     ])
     expect(owner.host.submits[0]!.split('\n')[2]).toBe(inboxAlsoTaggedLine(['Claude Code']))
     // Each woken once, no more.
@@ -850,7 +850,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const turn = await waitFor('the new-thread turn', () => session.turns.find((t) => t.text.includes(message.id)))
     await Bun.sleep(3_000)
     // The thread's subject is its short name; the wake asks the session to name the thread (its chip).
-    expect(session.host.submits).toEqual([inboxWakeText({ type: 'message', new_thread: true, name_thread: true, id: message.id, subject: 'Idea: show which session wrote each thread', thread_id: message.thread_id, body: words })])
+    expect(session.host.submits).toEqual([inboxWakeText({ type: 'message', new_thread: true, name_thread: true, id: message.id, subject: 'Idea: show which session wrote each thread', thread_id: message.thread_id, body: words, done_known: true })])
     expect(session.host.submits[0]!.split('\n').slice(1, 3)).toEqual([INBOX_NEW_THREAD_INSTRUCTION, INBOX_NAME_THREAD_LINE])
     w.proof(`turn.start ${turn.id} in session-compose:\n${turn.text}\n`)
     const delivered = await waitFor('the delivery record', async () => (await thread(w, message.thread_id)).messages[0]?.delivery)
@@ -905,15 +905,21 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     w.proof(`> the person presses Send now on ${replyId}`)
     const row = await waitFor('the row in the running turn', () => session.host.appended[0])
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
-    expect(withoutContext(row)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
+    expect(withoutContext(row)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body), done_known: true }))
     expect(session.host.notices).toHaveLength(1)
     expect(session.host.submits).toEqual([])
     w.proof(`$.session.append (user row, into the running turn):\n${row}\n`)
-    const delivered = await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
-    expect(delivered).toMatchObject({ host: 'claude-code', session: 'session-send-now' })
+    // A tool runs: Claude has not read it, so it is handed over, not delivered, and stays so past a claim's refresh.
+    await Bun.sleep(6_500)
+    expect((await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null).toBeNull()
+    const held = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${asked.thread_id}/sessions?asker=session-send-now`)).json()) as { asker: { connection: { handed?: string[]; uncertain?: string[] } } }
+    expect(held.asker.connection.handed).toEqual([replyId])
+    expect(held.asker.connection.uncertain).toBeUndefined()
 
     // The turn's next model request carries it, then the turn ends: no extra turn, no second delivery.
     session.step()
+    const delivered = await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    expect(delivered).toMatchObject({ host: 'claude-code', session: 'session-send-now' })
     session.endTurn()
     await Bun.sleep(2_500)
     expect(session.host.submits).toEqual([])
@@ -951,6 +957,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.endTurn()
     const follow = await waitFor('the follow-up turn', () => session.host.submits[0])
     expect(follow).toBe(inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))
+    await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
     await Bun.sleep(2_000)
     expect(session.host.submits).toHaveLength(1)
     w.proof(`the turn ended before reading it: one follow-up turn:\n${follow}\n`)
@@ -968,6 +975,13 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(pressed.status).toBe(200)
   }
 
+  /** The person's Take back; its status (409: it may have gone in). */
+  async function pressTakeBack(w: World, replyId: string): Promise<number> {
+    const { port } = registry(w)
+    const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
+    return (await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ serverSession: health.serverSession }) })).status
+  }
+
   /** Waits until the Inbox has heard this session busy (its poll said so). */
   async function busyKnown(w: World, threadId: string, session: string): Promise<void> {
     await waitFor('the busy connection', async () => {
@@ -977,6 +991,473 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       return model.asker.connection?.busy === true && model.asker.connection.send_now === true
     })
   }
+
+  for (const ends of ['the next step takes them', 'the turn ends first', 'Esc'] as const) {
+    test(`Send now where the engine takes a person's words: they go in as theirs, our lines as a note; ${ends}`, async () => {
+      const w = world(`13-own-words-${ends.replaceAll(' ', '-').replace("'", '')}`)
+      startInbox(w)
+      const session = await open(w, 'session-own')
+      session.takesPersonsWords()
+      const asked = await send(session, w, QUESTION)
+      await session.startTurn('Refactor the handler.')
+      const replyId = await personSends(w, asked.message_id, 'Use tea.')
+      await busyKnown(w, asked.thread_id, 'session-own')
+      await pressSendNow(w, replyId)
+      await waitFor("the person's words", () => session.personsWords[0])
+      expect(session.personsWords).toEqual(['Use tea.'])
+      expect(session.host.appended).toHaveLength(1)
+      expect(session.host.appended[0]).toContain(replyId)
+      expect(session.host.appended[0]).not.toContain('Use tea.')
+      const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+      await Bun.sleep(1_500)
+      expect(await delivery()).toBeNull()
+
+      if (ends === 'the next step takes them') session.step()
+      else if (ends === 'the turn ends first') session.endTurn()
+      else session.stop()
+      if (ends === 'Esc') {
+        // None of them went in: the whole reply waits, no longer handed over, and goes in once when the person types again.
+        await waitFor('no longer handed over', async () => {
+          const model = (await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=session-own`)).json()) as { asker: { connection: { handed?: string[] } | null } }
+          return model.asker.connection && !model.asker.connection.handed?.includes(replyId)
+        })
+        expect(await delivery()).toBeNull()
+        await session.type('Go on.')
+        session.endTurn()
+        await waitFor('the whole reply', () => session.turns.find((turn) => turn.text.includes('Use tea.') && turn.text.includes(replyId)))
+      }
+      await waitFor('the delivery record', delivery)
+      await Bun.sleep(2_500)
+      expect(session.personsWords).toHaveLength(1)
+      expect(session.turns.filter((turn) => turn.text.includes(replyId))).toHaveLength(ends === 'Esc' ? 1 : 0)
+      if (ends === 'the turn ends first') expect(session.turns.at(-1)?.text).toBe('Use tea.')
+    }, 120_000)
+  }
+
+  for (const refused of ['Esc', 'a limit, and the turn runs on'] as const) test(`${refused} before Claude's next step: the reply's words did not go in, so it can be taken back, and then reaches Claude never`, async () => {
+    const w = world(`13-own-words-take-back-${refused.slice(0, 3)}`)
+    startInbox(w)
+    const session = await open(w, 'session-esc')
+    session.takesPersonsWords()
+    // Its report is still on its way when the person presses Esc.
+    const real = session.host.fetch
+    let reported = false
+    session.host.fetch = async (url, init) => {
+      const report = url.endsWith('/bridge/event') && (JSON.parse(init.body ?? '{}') as { type?: string }).type === 'into_turn'
+      if (report) await Bun.sleep(2_000)
+      const answer = await real(url, init)
+      reported ||= report
+      return answer
+    }
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, 'session-esc')
+    await pressSendNow(w, replyId)
+    await waitFor("the person's words", () => session.personsWords[0])
+    const takeBack = () => pressTakeBack(w, replyId)
+    expect(await takeBack()).toBe(409)
+    if (refused === 'Esc') session.stop()
+    else session.refusePersonsWords()
+    await waitFor('the report', () => reported)
+    // At once: not after the 10 s the Inbox keeps what a session just asked for.
+    const refusedAt = Date.now()
+    await waitFor('Take back', async () => (await takeBack()) === 200)
+    expect(Date.now() - refusedAt).toBeLessThan(3_000)
+    await session.type('Go on.')
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect(session.turns.some((turn) => turn.text.includes(replyId))).toBe(false)
+  }, 120_000)
+
+  test("the person's words refused while another reply is on its way: that one stays reserved and goes in once; the refused one can be taken back once it has", async () => {
+    const w = world('13-own-words-refused-beside-another')
+    startInbox(w)
+    const session = await open(w, 'session-beside')
+    session.takesPersonsWords()
+    const one = await send(session, w, QUESTION)
+    const two = await send(session, w, QUESTION.replace('refund', 'payout'))
+    await session.startTurn('Refactor the handler.')
+    const refused = await personSends(w, one.message_id, 'Use tea.')
+    await busyKnown(w, one.thread_id, 'session-beside')
+    await pressSendNow(w, refused)
+    await waitFor("the person's words", () => session.personsWords[0])
+    const other = await personSends(w, two.message_id, 'Use coffee.')
+    // The other one was asked for, and its claim is not made yet: only the Inbox's short hold keeps it.
+    const run = session.host.run
+    let claiming = false
+    let goOn = () => {}
+    const gate = new Promise<void>((resolve) => (goOn = resolve))
+    session.host.run = async (argv, init) => {
+      if (!claiming && argv.includes('plannotator-inbox-claim') && argv.some((arg) => arg.includes(other))) {
+        claiming = true
+        await gate
+      }
+      return run(argv, init)
+    }
+    await pressSendNow(w, other)
+    await waitFor('its claim', () => claiming)
+    session.refusePersonsWords()
+    // Longer than the refusal needs to be told, shorter than the 10 s of that hold.
+    await Bun.sleep(3_000)
+    expect(await pressTakeBack(w, other)).toBe(409)
+    goOn()
+    const reached = () => [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
+    await waitFor('the other one', () => reached().some((text) => text.includes('Use coffee.')))
+    const goneInAt = Date.now()
+    await waitFor('Take back', async () => (await pressTakeBack(w, refused)) === 200)
+    expect(Date.now() - goneInAt).toBeLessThan(3_000)
+    session.step()
+    await waitFor('Delivered', async () => (await thread(w, two.thread_id)).messages.find((m) => m.id === other)?.delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect(reached().filter((text) => text.includes('Use coffee.'))).toHaveLength(1)
+    expect(session.turns.some((turn) => turn.text.includes('Use tea.'))).toBe(false)
+  }, 120_000)
+
+  test('Esc after the reply had to be called Delivered (nobody could be told it waits): the words still reach Claude, whole, once', async () => {
+    const w = world('13-own-words-esc-delivered')
+    startInbox(w)
+    const session = await open(w, 'session-esc-delivered')
+    session.takesPersonsWords()
+    const real = session.host.fetch
+    session.host.fetch = async (url, init) =>
+      url.endsWith('/bridge/event') && (JSON.parse(init.body ?? '{}') as { type?: string }).type === 'into_turn' ? { status: 200, ok: true, text: '{"ok":true,"handed":false}' } : real(url, init)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, 'session-esc-delivered')
+    await pressSendNow(w, replyId)
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.stop()
+    await session.type('Go on.')
+    session.endTurn()
+    const whole = () => session.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
+    await waitFor('the whole reply', () => whole()[0])
+    session.endTurn()
+    await Bun.sleep(4_000)
+    expect(whole()).toHaveLength(1)
+  }, 120_000)
+
+  for (const [what, split, saved, gone] of [
+    ['whole, and the conversation has it', false, true, true],
+    ['whole, and nothing of it was saved', false, false, true],
+    ['in two parts, and only the note was saved', true, true, true],
+    ['in two parts, and nothing was saved', true, false, true],
+    ['whole, not saved, but its process is still there', false, false, false],
+    ['whole, and the conversation can not be read', false, null, true],
+  ] as const) {
+    test(`Claude Code is killed before it reads a Send now, ${what}: what the resumed session does with it`, async () => {
+      const id = `session-killed-${what.replaceAll(/[ ,]+/g, '-')}`
+      const w = world(`13-${id}`)
+      startInbox(w)
+      const session = await open(w, id)
+      if (split) session.takesPersonsWords()
+      const asked = await send(session, w, QUESTION)
+      await session.startTurn('Refactor the handler.')
+      const replyId = await personSends(w, asked.message_id, 'Use tea.')
+      await busyKnown(w, asked.thread_id, id)
+      await pressSendNow(w, replyId)
+      const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
+      await waitFor('in the turn', () => (split ? session.personsWords[0] : session.host.appended[0]) && existsSync(join(claim, 'in_turn')))
+      const conversation = saved ? [...session.host.appended] : []
+      session.kill()
+      expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe(`${process.pid}\n${split ? 'Use tea.' : ''}`)
+      if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
+      // Its process is gone: the minute a living one gets is not waited for.
+      writeFileSync(join(claim, 'alive'), String(Date.now() - (gone ? 0 : 120_000)))
+      const resumed = await open(w, id)
+      let looks = 0
+      // The first look fails, and its saved rows come in late: the second finds none.
+      resumed.host.requestTexts = async () => (saved === null || looks++ === 0 ? Promise.reject(new Error('busy')) : looks > 2 ? conversation : [])
+      const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
+      const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
+      const left = !gone || saved === null
+      if (left) await waitFor('left to the person', () => existsSync(join(claim, 'reported')), 30_000)
+      else await waitFor('Delivered', delivery, 30_000)
+      resumed.endTurn()
+      await Bun.sleep(4_000)
+      expect(whole()).toHaveLength(left || (saved && !split) ? 0 : 1)
+      expect(!!(await delivery())).toBe(!left)
+    }, 180_000)
+  }
+
+  for (const [when, saved, runs] of [
+    ['before it reads a Send now: the process that resumes the thread runs it once', false, 1],
+    ['before it reads a Send now that its conversation has: the process that resumes the thread is pointed at it', true, 0],
+    ['after it read a Send now: the process that resumes the thread never gets it', null, 0],
+  ] as const) test(`Claude Code is killed in a T3 Code thread ${when}`, async () => {
+    const T3 = '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a11'
+    const w = world(`13-killed-in-t3-${saved}`)
+    startInbox(w)
+    const session = await open(w, 'session-in-t3', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, T3)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', T3, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${T3}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
+    if (saved === null) {
+      session.step()
+      await waitFor('Delivered', delivery)
+    }
+    session.kill()
+    if (existsSync(claim)) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+    const resumed = await open(w, 'session-in-t3', T3)
+    if (saved !== false) resumed.host.requestTexts = async () => [...session.host.appended]
+    await waitFor('Delivered', delivery, 40_000)
+    await Bun.sleep(saved === null ? 20_000 : 5_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(runs)
+    expect(resumed.turns.filter((turn) => turn.text.includes(replyId))).toHaveLength(saved === null ? 0 : 1)
+  }, 180_000)
+
+  for (const [when, how] of [
+    ['in a T3 Code thread, the Inbox does not hear it twice: it is told again, and the claim stands until then', 'unheard'],
+    ['in a T3 Code thread, the process telling the Inbox is killed before the Inbox hears it: the next one runs it once', 'killed'],
+    ['in a T3 Code thread, the process telling the Inbox is killed once the Inbox heard it: it cannot be taken back, and the next one runs it once', 'heard'],
+    ['in a terminal, an Inbox that refuses to hear it: the claim is given up all the same, and it runs once', 'refused'],
+  ] as const) test(`A reply left unread by a killed Claude Code waits again, ${when}`, async () => {
+    const T3 = how === 'refused' ? undefined : '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a12'
+    const as = T3 ?? 'session-waits-again'
+    const w = world(`13-waits-again-${how}`)
+    startInbox(w)
+    const session = await open(w, 'session-waits-again', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, as)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', as, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${as}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+
+    const resumed = await open(w, 'session-waits-again', T3)
+    resumed.host.requestTexts = async () => []
+    const real = resumed.host.fetch
+    const claimed: boolean[] = []
+    resumed.host.fetch = async (url, init) => {
+      if (!url.endsWith('/bridge/event') || !init?.body?.includes('send_now_failed')) return real(url, init)
+      claimed.push(existsSync(claim))
+      if (how === 'refused') return { status: 400, ok: false, text: '{"code":"validation_error"}' }
+      if (how === 'unheard' && claimed.length < 3) {
+        if (claimed.length === 1) throw new Error('no answer')
+        return { status: 503, ok: false, text: '' }
+      }
+      if (how === 'heard') await real(url, init)
+      if (how === 'killed' || how === 'heard') {
+        resumed.kill()
+        return new Promise(() => undefined)
+      }
+      return real(url, init)
+    }
+    await waitFor('the Inbox is told', () => claimed.length > 0, 40_000)
+    let last = resumed
+    if (how === 'killed' || how === 'heard') {
+      const { port } = registry(w)
+      const { serverSession } = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
+      const back = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ serverSession }) })
+      expect(back.status).toBe(409)
+      last = await open(w, 'session-waits-again', T3)
+      last.host.requestTexts = async () => []
+    }
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 60_000)
+    await Bun.sleep(5_000)
+    expect(claimed.every(Boolean)).toBe(true)
+    expect(claimed).toHaveLength(how === 'unheard' ? 3 : 1)
+    expect([...(last === resumed ? [] : resumed.turns), ...last.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 200_000)
+
+  test('A reply left unread by a killed Claude Code, resumed twice at once: the later process leaves the claim the first one made since, and it runs once', async () => {
+    const w = world('13-resumed-twice')
+    startInbox(w)
+    const id = 'session-resumed-twice'
+    const session = await open(w, id)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, id)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+
+    const slow = await open(w, id)
+    slow.host.requestTexts = async () => []
+    const told = Promise.withResolvers<void>()
+    const goOn = Promise.withResolvers<void>()
+    const real = slow.host.fetch
+    slow.host.fetch = async (url, init) => {
+      const answer = await real(url, init)
+      if (!url.endsWith('/bridge/event') || !init?.body?.includes('send_now_failed')) return answer
+      told.resolve()
+      await goOn.promise
+      return answer
+    }
+    await told.promise
+    const quick = await open(w, id)
+    quick.host.requestTexts = async () => []
+    const submit = quick.host.submit
+    const claimed = Promise.withResolvers<void>()
+    const goIn = Promise.withResolvers<void>()
+    quick.host.submit = async (text) => {
+      if (text.includes(replyId)) {
+        claimed.resolve()
+        await goIn.promise
+      }
+      return submit(text)
+    }
+    await quick.type('Go on.')
+    quick.endTurn()
+    await claimed.promise
+    const by = readFileSync(join(claim, 'by'), 'utf8')
+    goOn.resolve()
+    await Bun.sleep(3_000)
+    expect(existsSync(claim) && readFileSync(join(claim, 'by'), 'utf8')).toBe(by)
+    goIn.resolve()
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 40_000)
+    await Bun.sleep(5_000)
+    expect([...slow.turns, ...quick.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 120_000)
+
+  test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
+    const w = world('13-own-words-twice')
+    startInbox(w)
+    const session = await open(w, 'session-twice')
+    session.takesPersonsWords()
+    const one = await send(session, w, QUESTION)
+    const two = await send(session, w, QUESTION.replace('refund', 'payout'))
+    await session.startTurn('Refactor the handler.')
+    const first = await personSends(w, one.message_id, 'Use tea.')
+    await busyKnown(w, one.thread_id, 'session-twice')
+    await pressSendNow(w, first)
+    await waitFor("the first one's words", () => session.personsWords[0])
+    const second = await personSends(w, two.message_id, 'Use coffee.')
+    await busyKnown(w, two.thread_id, 'session-twice')
+    await pressSendNow(w, second)
+    await waitFor('the second one', () => session.host.appended[1])
+    expect(session.personsWords).toEqual(['Use tea.'])
+    expect(session.host.appended[1]).toContain(second)
+    expect(session.host.appended[1]).toContain('Use coffee.')
+    session.step()
+    const delivery = async (thread_id: string, id: string) => (await thread(w, thread_id)).messages.find((m) => m.id === id)?.delivery
+    await waitFor('both delivered', async () => (await delivery(one.thread_id, first)) && (await delivery(two.thread_id, second)))
+    session.endTurn()
+  }, 120_000)
+
+  test('an app from before "in the running turn": the reply is Delivered at once, so it cannot be taken back and still be read; the turn ending unread still points Claude at it, once', async () => {
+    const w = world('13-send-now-older-app')
+    startInbox(w)
+    const session = await open(w, 'session-older-app')
+    const real = session.host.fetch
+    const events: string[] = []
+    session.host.fetch = async (url, init) => {
+      const body = url.endsWith('/bridge/event') ? (JSON.parse(init.body ?? '{}') as { type?: string }) : null
+      if (body?.type) events.push(body.type)
+      return body?.type === 'into_turn' ? { status: 400, ok: false, text: '{"code":"validation_error"}' } : real(url, init)
+    }
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-older-app')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    await waitFor('Delivered with no request yet', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.endTurn()
+    expect(await waitFor('the follow-up turn', () => session.host.submits[0])).toBe(inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))
+    await Bun.sleep(1_500)
+    expect(events.filter((type) => type === 'delivered')).toHaveLength(1)
+    expect(session.host.submits).toHaveLength(1)
+  }, 120_000)
+
+  for (const how of ['whole', 'in two parts'] as const) test(`the Inbox fails to answer that the reply is in the turn (${how}): it is asked again until it does, and Delivered still comes with the read`, async () => {
+    const w = world(`13-send-now-no-answer-${how.replaceAll(' ', '-')}`)
+    startInbox(w)
+    const session = await open(w, 'session-no-answer')
+    if (how === 'in two parts') session.takesPersonsWords()
+    const real = session.host.fetch
+    const events: string[] = []
+    session.host.fetch = async (url, init) => {
+      const type = url.endsWith('/bridge/event') ? (JSON.parse(init.body ?? '{}') as { type?: string }).type : undefined
+      if (type) events.push(type)
+      const asked = events.filter((one) => one === 'into_turn').length
+      if (type === 'into_turn' && asked === 1) return { status: 500, ok: false, text: '' }
+      if (type === 'into_turn' && asked === 2) throw new Error('no answer')
+      return real(url, init)
+    }
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-no-answer')
+    await pressSendNow(w, replyId)
+    await waitFor('asked a third time', () => events.filter((type) => type === 'into_turn').length === 3)
+    await Bun.sleep(4_000)
+    expect(events.filter((type) => type === 'into_turn')).toHaveLength(3)
+    expect(events).not.toContain('delivered')
+    session.step()
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    const words = [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
+    expect(words.filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+    expect(session.host.submits).toEqual([])
+  }, 120_000)
+
+  test('a Send now that went in whole, and Esc before Claude read it: Delivered only with the next request, read once', async () => {
+    const w = world('13-send-now-whole-esc')
+    startInbox(w)
+    const session = await open(w, 'session-whole-esc')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-whole-esc')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    await session.type('Go on.')
+    session.step()
+    await waitFor('Delivered', delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect([...session.host.appended, ...session.turns.map((turn) => turn.text)].filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+  }, 120_000)
+
+  for (const [how, saved] of [['the session closes', true], ['the session closes, and it was not saved', false], ['/clear', true]] as const) test(`a Send now that went in whole, Esc before Claude read it, then ${how}: never Delivered before the session is back`, async () => {
+    const w = world(`13-send-now-esc-${how.replaceAll(/[^a-z]+/g, '-')}`)
+    startInbox(w)
+    const session = await open(w, 'session-esc-left')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-esc-left')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(1_500)
+    if (how === '/clear') session.clear('session-esc-new')
+    else session.quit()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    const resumed = await open(w, 'session-esc-left')
+    // As Claude Code 2.1.358 gives it: the unread note stands inside the interrupted command's result.
+    const note = session.host.appended.map((text) => `The tool use was rejected.\n\n<system-reminder>\nNote from the plannotator plugin, not from the user:\n${text}\n</system-reminder>`)
+    resumed.host.requestTexts = async () => requestTextsOf(saved ? [{ role: 'user', content: note.map((content) => ({ type: 'tool_result', content })) }] : [])
+    await waitFor('Delivered', delivery, 30_000)
+    resumed.endTurn()
+    await Bun.sleep(3_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes('Fail the job and alert.'))).toHaveLength(saved ? 0 : 1)
+    expect(resumed.host.submits.filter((text) => text === inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))).toHaveLength(saved ? 1 : 0)
+    expect(session.host.submits.filter((text) => text.includes('Fail the job and alert.'))).toEqual([])
+  }, 120_000)
 
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
     const w = world('14-send-now-turn-ends-before-the-append')

@@ -202,7 +202,7 @@ test.skipIf(!hasDom)('⋯ → Rename… → Enter: the name shows at once in the
   expect(saved.map(({ serverSession: _, ...change }) => change)).toEqual([{ agent: 'ses_pi', sessions: [], name: 'Harbor rollback' }]);
   expect(file.wire().faces.ses_pi?.name).toBe('Harbor rollback');
   expect(row('ses_pi').querySelector('.ib-rpick-l')?.textContent).toBe('Harbor rollback');
-  expect(authorLabels()).toContain('Harbor rollback');
+  expect(authorLabels()).toContain('Harbor rollback · Pi');
   expect(sidebarName('ses_pi')).toBe('Harbor rollback');
   expectFocusOn(row('ses_pi').querySelector('[data-recipient-more]'), 'Pi options');
   // Then the other row picked alone: the list closes with the ⋯ that had focus, and focus is back in the reply's words.

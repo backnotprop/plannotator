@@ -32,7 +32,8 @@
  * from (ties only, never a filter), then the newest.
  */
 
-import { inboxAuthorShownName, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { type InboxScope } from "./inbox-set";
+import { inboxAuthorShownName, inboxNoteAuthor, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
   inboxSearchPhraseOf,
@@ -40,6 +41,7 @@ import {
   inboxSearchRanges,
   inboxSearchSnippet,
   parseInboxSearchQuery,
+  type InboxSearchParsedQuery,
   scanInboxSearchTokens,
   tokenizeInboxSearchText,
   INBOX_SEARCH_BROWSE_LIMIT,
@@ -561,7 +563,7 @@ export class InboxSearchIndex {
 
   /** Threads the index covers, or is building over. */
   threadCount(): number {
-    return this.building ? this.buildTotal : this.store.threadIds().length;
+    return this.building ? this.buildTotal : this.store.threadIds("all").length;
   }
 
   lastBuildStats(): InboxSearchBuildStats | null {
@@ -599,7 +601,7 @@ export class InboxSearchIndex {
   private noteLine(line: InboxLine): void {
     switch (line.kind) {
       case "project":
-        // A new project can change the others' names too ("api" becomes "api · work"): every label is read again.
+        // A new project can change the others' names too ("api" becomes "work/api"): every label is read again.
         for (const project of this.store.allProjects()) this.dirtyProjects.add(project.id);
         break;
       case "message":
@@ -656,7 +658,7 @@ export class InboxSearchIndex {
     this.dirtyThreads.clear();
     this.dirtyMessages.clear();
     this.dirtyProjects.clear();
-    const threadIds = this.store.threadIds();
+    const threadIds = this.store.threadIds("all");
     this.buildTotal = threadIds.length;
     const maybeYield = async (): Promise<boolean> => {
       const t = this.now();
@@ -729,7 +731,7 @@ export class InboxSearchIndex {
         this.indexProject(project);
         if (renamed) {
           const roots = this.store.projectRootIds(id);
-          for (const threadId of this.store.threadIds()) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+          for (const threadId of this.store.threadIds("all")) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
         }
       }
     }
@@ -875,7 +877,10 @@ export class InboxSearchIndex {
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
   /** `root`: the thread's root, already read with the message (the build). */
   private messageFields(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): FieldSet {
-    if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
+    if (isPersonAuthor(message.author)) {
+      const noted = inboxNoteAuthor(message);
+      return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }, ...(noted ? [noted.name] : [])] };
+    }
     const questions = root ? this.store.questionsOfRead(message, root, peeked) : this.store.questionsOf(message.id);
     return { title: [], other: [{ body: message.body }, ...questions.flatMap(questionTexts), inboxAgentName(message.author)] };
   }
@@ -913,7 +918,7 @@ export class InboxSearchIndex {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
-      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
+      this.put(`m:${message.id}`, "message", { ...meta, from: inboxNoteAuthor(message) ? "agent" : "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
       return;
     }
     const fields = this.messageFields(message, root, peeked);
@@ -945,7 +950,7 @@ export class InboxSearchIndex {
     let me = false;
     for (const message of messages ?? this.store.threadMessageIds(threadId).map((id) => this.store.message(id))) {
       if (!message) continue;
-      if (message.author.kind === "agent") agent = true;
+      if (message.author.kind === "agent" || inboxNoteAuthor(message)) agent = true;
       else if (!isInboxNote(message) && !isInboxRunNote(message)) me = true;
     }
     const facts: ThreadFacts = {
@@ -1216,15 +1221,15 @@ export class InboxSearchIndex {
     const parsed = parseInboxSearchQuery(q);
     const terms = parsed.terms;
     const tags = query.tags?.length ? new Set(query.tags) : null;
-    const filtered = Boolean(query.project || query.status || query.from || tags);
+    const filtered = Boolean(query.thread || query.project || query.status || query.from || tags);
     // The threads in any picked tag, read once per answer.
     const tagged = tags ? new Set([...this.store.allThreadTags()].filter(([, ids]) => ids.some((id) => tags.has(id))).map(([thread]) => thread)) : null;
     // The answer's `terms` are the marks: a phrase as one entry (`"file viewer"`), so every highlight marks it as one run.
-    const base = { q, terms: parsed.marks, indexing: false, threads: this.threadCount() };
+    const base = { q, terms: parsed.marks, indexing: false, threads: this.threadCount(), ...(query.thread ? { thread: query.thread } : {}) };
     // Every folder, each read as the project it shows under: a combined project's hits name the group.
     const labels = new Map(this.store.allProjects().map((project) => [project.id, { id: this.store.canonicalProjectId(project.id), name: project.name }]));
     if (terms.length === 0 && !filtered) {
-      return { ...base, took_ms: this.now() - started, totals: null, groups: null, recent: this.recentThreads(labels) };
+      return { ...base, took_ms: this.now() - started, totals: null, groups: null, recent: this.recentThreads(labels, query.inbox ?? "all") };
     }
     const groups: Record<InboxSearchGroupId, { doc: number; score: number }[]> = { threads: [], messages: [], files: [], projects: [] };
 
@@ -1245,6 +1250,8 @@ export class InboxSearchIndex {
       return doc.from === query.from;
     };
     const admit = (doc: Doc): { group: InboxSearchGroupId; facts: ThreadFacts | null } | null => {
+      if (query.thread && (doc.type !== "message" || doc.threadId !== query.thread)) return null;
+      if (query.inbox && doc.threadId && !this.store.inboxes.holds(query.inbox, doc.threadId)) return null;
       if (query.project && !this.store.sameProject(doc.projectId, query.project)) return null;
       // A combined project is found through the project it went into: only that one has a page.
       if (doc.type === "project" && this.store.canonicalProjectId(doc.ref) !== doc.ref) return null;
@@ -1274,7 +1281,7 @@ export class InboxSearchIndex {
     const score = (tier: number, title: boolean, archived: boolean, current: boolean, at: number): number =>
       ((((tier * 2 + (title ? 1 : 0)) * 2 + (archived ? 0 : 1)) * 2 + (current ? 1 : 0)) * 1e13) + Math.max(0, Math.min(at, 9.99e12));
 
-    if (terms.length === 0) {
+    if (terms.length === 0 && !query.thread) {
       // Filters with no words: the matching threads, newest first.
       for (const [key, number] of this.byKey) {
         if (!key.startsWith("t:")) continue;
@@ -1283,7 +1290,7 @@ export class InboxSearchIndex {
         if (!admitted) continue;
         groups.threads.push({ doc: number, score: doc.at });
       }
-    } else {
+    } else if (terms.length > 0) {
       // Newest, for a project: its threads' latest message (a combined project's too), read once and only when a project
       // matched; a project with no thread keeps the time it was added.
       let projectLatest: Map<string, number> | null = null;
@@ -1304,7 +1311,8 @@ export class InboxSearchIndex {
         const doc = this.docs[hit.doc]!;
         const admitted = admit(doc);
         if (!admitted) continue;
-        const held = reader === "agent" && doc.type === "message" && doc.from === "me" ? this.heldBody(doc.ref) : null;
+        if (query.thread && !this.saysInThread(doc, parsed)) continue;
+        const held = reader === "agent" && doc.type === "message" ? this.heldBody(doc.ref) : null;
         if (held !== null && inboxSearchMarksFound(replyWordsMarkdown(held), parsed.marks) < parsed.marks.length) continue;
         const archived = admitted.facts?.archived ?? false;
         // Newest: by the latest message alone (a thread's latest message, a message's own time, a project's latest
@@ -1317,7 +1325,7 @@ export class InboxSearchIndex {
     const answer: Partial<Record<InboxSearchGroupId, InboxSearchRow[]>> = {};
     const scores: Partial<Record<InboxSearchGroupId, number[]>> = {};
     // An exact phrase: the index's candidates are confirmed in their text, best first, as far as the page and the count need.
-    const confirm = terms.length > 0 && parsed.exact.length > 0;
+    const confirm = !query.thread && terms.length > 0 && parsed.exact.length > 0;
     const holds = (doc: number) => inboxSearchPhrasesHold(this.docTexts(this.docs[doc]!, true), parsed.exact);
     for (const id of INBOX_SEARCH_GROUPS) {
       const list = groups[id];
@@ -1342,13 +1350,35 @@ export class InboxSearchIndex {
       answer[id] = rows;
       scores[id] = ranks;
     }
-    return { ...base, took_ms: this.now() - started, totals, groups: answer, recent: null, ...(query.scores ? { scores } : {}) };
+    const hits = query.thread ? groups.messages.map(({ doc }) => this.docs[doc]!).sort((a, b) => a.at - b.at).map((doc) => doc.ref) : null;
+    return { ...base, took_ms: this.now() - started, totals, groups: answer, recent: null, ...(query.scores ? { scores } : {}), ...(hits ? { hits } : {}) };
+  }
+
+  /** Whether the message itself, not only its author's name, holds the query. */
+  private saysInThread(doc: Doc, parsed: InboxSearchParsedQuery): boolean {
+    if (parsed.exact.length === 0) {
+      const message = this.store.message(doc.ref);
+      const author = message && (inboxNoteAuthor(message) ?? message.author);
+      if (!author || isPersonAuthor(author)) return !!author;
+      const last = parsed.terms.length - 1;
+      const name = tokenizeInboxSearchText(inboxAgentName(author));
+      if (!name.some(({ token }) => parsed.terms.some((term, i) => (parsed.prefixLast && i === last ? token.startsWith(term) : token === term)))) return true;
+    }
+    const fields = this.fieldsOf(doc)?.other ?? [];
+    const said = doc.from === "agent" ? fields.slice(0, -1) : fields;
+    const texts = said.map((field) => (typeof field === "string" ? field : inboxSearchBlockText(field.body)));
+    return inboxSearchPhrasesHold(texts, parsed.exact) && this.holdsTerms(texts, parsed);
+  }
+
+  private holdsTerms(texts: readonly string[], { terms, prefixLast }: InboxSearchParsedQuery): boolean {
+    const tokens = texts.flatMap((text) => tokenizeInboxSearchText(text).map(({ token }) => token));
+    return terms.every((term, i) => tokens.some((token) => (prefixLast && i === terms.length - 1 ? token.startsWith(term) : token === term)));
   }
 
   /** The threads the person looked at last (`person_seen_seq`), newest look first. */
-  private recentThreads(labels: Map<string, InboxSearchProjectRef>): InboxSearchThreadRow[] {
+  private recentThreads(labels: Map<string, InboxSearchProjectRef>, inbox: InboxScope): InboxSearchThreadRow[] {
     const looked: { id: string; seq: number }[] = [];
-    for (const id of this.store.threadIds()) {
+    for (const id of this.store.threadIds(inbox)) {
       const seq = this.store.rootSeenSeq(id);
       if (seq !== null) looked.push({ id, seq });
     }
@@ -1389,13 +1419,14 @@ export class InboxSearchIndex {
         const message = this.store.message(doc.ref);
         if (!message || !facts) return null;
         const held = reader === "agent" ? this.heldBody(message.id) : null;
+        const noted = inboxNoteAuthor(message);
         const best = this.bestMessageText(held === null ? message : { ...message, body: held }, terms, quotedTerms);
         return {
           type: "message",
           id: message.id,
           thread_id: message.thread_id,
           ...where,
-          author: isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
+          author: noted ? { kind: "agent", name: noted.name, host: noted.host } : isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
           title: facts.subject || "(no subject)",
           thread_name: facts.threadName,
           snippet: inboxSearchSnippet(best.text, inboxSearchRanges(best.text, terms)),
@@ -1476,6 +1507,8 @@ export class InboxSearchIndex {
     if (isPersonAuthor(message.author)) {
       // A Re-ask note's body is the Inbox's words, not the person's: nothing to draw a row from.
       if ((message.reask?.length ?? 0) === 0) candidates.push({ text: bodyText(replyWordsOf(near(withoutInboxSkillsBlock(message.body)))), question: null });
+      const noted = inboxNoteAuthor(message);
+      if (noted) candidates.push({ text: noted.name, question: null });
     } else {
       candidates.push({ text: bodyText(near(message.body)), question: null });
       for (const q of this.store.questionsOf(message.id)) {

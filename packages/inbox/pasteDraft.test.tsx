@@ -36,7 +36,6 @@ const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 /** The update control's restart guard: what a restart would lose (null: nothing). */
 const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof import('./unsent');
-const { DRAFT_NOT_SAVED_FAILED } = (hasDom ? await import('./components/DraftLabel') : {}) as typeof import('./components/DraftLabel');
 
 /** A 40 KB log: over the 32 KB line, so it becomes a tile. */
 const LOG = Array.from({ length: 800 }, (_, i) => `2026-11-01T21:10:${String(i % 60).padStart(2, '0')}Z worker retry ${i} charged`).join('\n') + '\n';
@@ -368,20 +367,19 @@ test.skipIf(!hasDom)("another window's save brings its tile into a box with no e
   expect(replyText(el)!.selectionStart).toBe((BEFORE + LOG).length);
 }, 30_000);
 
-test.skipIf(!hasDom)('a draft of the paste alone whose save gets no answer says "Not saved", and the restart guard asks; the next save that lands holds the file', async () => {
+test.skipIf(!hasDom)('a draft of the paste alone whose save gets no answer is kept, and the restart guard asks; the next save that lands holds the file', async () => {
   const el = await renderApp(`#thread=${world.waiting}`);
   const text = await openReply(el);
   dropDraftSaves = true;
   expect(paste(text, LOG)).toBe(true);
   // No words in the box: the file is what the save carried, and it did not land.
-  await until(() => el.querySelector('[data-draft-head][data-draft-failed]') !== null, 'Not saved');
-  expect(el.querySelector('[data-draft-head] .ib-draft-saved')?.textContent).toBe(DRAFT_NOT_SAVED_FAILED);
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'Not saved');
   expect(replyText(el)!.value).toBe('');
   expect(unsentReply()).not.toBeNull();
   // The Inbox answers again; the next key saves, with the file.
   dropDraftSaves = false;
   type(replyText(el)!, 'x');
-  await until(() => el.querySelector('[data-draft-head][data-draft-failed]') === null, 'Not saved cleared');
+  await until(() => el.querySelector('[data-draft-failed]') === null, 'Not saved cleared');
   await until(async () => (await serverDraft())?.files?.length === 1, 'the draft with the file');
   await until(() => unsentReply() === null, 'the guard at rest');
 }, 30_000);
@@ -411,7 +409,6 @@ test.skipIf(!hasDom)('a draft of the paste alone, its box closed, goes with the 
 }, 30_000);
 
 test.skipIf(!hasDom)('a reopened New message draft offers Put back: the exact text back where it was, caret after it', async () => {
-  // No agent is live in this world's project, so the dialog offers Save draft.
   let el = await renderApp();
   act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement | null;
@@ -420,8 +417,7 @@ test.skipIf(!hasDom)('a reopened New message draft offers Put back: the exact te
   type(text, BEFORE + AFTER, BEFORE.length);
   expect(paste(text, LOG)).toBe(true);
   await until(() => pastedTiles(dialog()!)[0]?.getAttribute('data-compose-file') === 'done', 'the upload');
-  await until(() => !!dialog()!.querySelector('[data-compose-save]'), 'Save draft');
-  act(() => (dialog()!.querySelector('[data-compose-save]') as HTMLButtonElement).click());
+  act(() => void dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await until(() => posted.some((p) => p.path.startsWith('/api/inbox/drafts/')), 'the draft saved');
   const savedFiles = posted.find((p) => p.path.startsWith('/api/inbox/drafts/'))!.body.files as { upload_id: string; pasted: { at: number } }[];
   expect(savedFiles[0]!.pasted.at).toBe(BEFORE.length);

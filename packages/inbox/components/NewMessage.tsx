@@ -11,7 +11,7 @@ import { usePhone } from '../phone';
 import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
 import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 import { useNoProjectSkills } from '../data/skillScope';
 
 /**
@@ -69,10 +69,11 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
   // Reads overlap on a slow link (one every few seconds): an answer older than the one shown never replaces it.
   const started = useRef(0);
   const shown = useRef(0);
-  const load = useCallback(async (): Promise<LiveSessionsModel | null> => {
+  const ask = useCallback(() => inboxApi.sessions(threadId, asker), [threadId, asker]);
+  const take = useCallback(async (answer: Promise<LiveSessionsModel>): Promise<LiveSessionsModel | null> => {
     const read = ++started.current;
     try {
-      const next = await inboxApi.sessions(threadId, asker);
+      const next = await answer;
       if (read <= shown.current) return next;
       shown.current = read;
       keepModel(next);
@@ -80,7 +81,8 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
     } catch {
       return null;
     }
-  }, [threadId, asker]);
+  }, []);
+  const load = useCallback(() => take(ask()), [ask, take]);
   useEffect(() => {
     // Another thread or asker: whatever is still on its way for the last one is older than anything read from now on.
     shown.current = started.current;
@@ -89,8 +91,8 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
   useEffect(() => {
     // `enabled` false: nothing to watch (compose's "Not delivered" asks only while a message waits).
     if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), refreshMs);
-  }, [load, enabled, refreshMs, parked]);
+    return pollThread(threadId, `sessions, asked by ${asker}`, ask, take, refreshMs);
+  }, [ask, take, threadId, asker, enabled, refreshMs, parked]);
   // A session the person named (Rename… in the sidebar) reads by that name; only its id is ever sent.
   const names = useAgentNames();
   const named = useMemo(() => {

@@ -2,7 +2,7 @@
  * A swarm thread's members as the window draws them (the summary row, the status view, the ghost pane's "to"):
  * pure, from the thread read's `swarm` (packages/shared/inbox/swarm.ts `swarmWire`).
  */
-import { isPersonAuthor } from '@plannotator/core/inbox-types';
+import { inboxNoteAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
@@ -19,8 +19,8 @@ export function swarmMemberState(member: MemberState): 'working' | 'idle' | 'wai
 }
 
 /** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
-export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined'> & MemberState): string | null {
-  if (!member.joined) return 'not joined yet';
+export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined' | 'not_started'> & MemberState): string | null {
+  if (!member.joined) return member.not_started ? "didn't start" : 'not joined yet';
   const state = swarmMemberState(member);
   return state === 'waiting' ? 'waiting on you' : state;
 }
@@ -72,6 +72,6 @@ export function ghostToWords(message: Pick<InboxMessage, 'tags'>, nameOf: (messa
 }
 
 /** Who wrote a ghost message. */
-export function ghostFromWords(message: Pick<InboxMessage, 'author'>, agentName: (author: InboxMessage['author']) => string): string {
-  return isPersonAuthor(message.author) ? 'You' : agentName(message.author);
+export function ghostFromWords(message: Pick<InboxMessage, 'author' | 'coordinator_note'>, agentName: (author: InboxMessage['author']) => string): string {
+  return inboxNoteAuthor(message)?.name ?? (isPersonAuthor(message.author) ? 'You' : agentName(message.author));
 }

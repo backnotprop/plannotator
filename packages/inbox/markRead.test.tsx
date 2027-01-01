@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { resumeSingleKeys } from './shortcuts/guards';
 import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
@@ -148,6 +149,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resumeSingleKeys();
   // Which groups are closed is kept for the page (listGroups.ts): each test starts with Quiet and Snoozed closed.
   resetListGroupsForTests();
   root = null;
@@ -317,8 +319,8 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
   // A thread marked read draws no bar of its own (the owner, 2026-12-01): the way back is ⋯'s Mark unread.
   expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
-  expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
-  expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
+  expect(toast.querySelector('[data-toast-lead]')?.textContent).toBe('Marked read');
+  expect(toast.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
   expect(toast.querySelector('[data-toast-reply]')).not.toBeNull();
   // The window's live region says it once, as sentences (the toast itself is not a live region).
   await until(() => document.querySelector('[data-inbox-live]')?.textContent === 'Marked read. Claude Code was stopped. Press Z to undo.', 'the live region');
@@ -429,7 +431,7 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!.classList.contains('ib-u')).toBe(false);
   // A plain toast that names the row, which has not moved: no warning, no Reply.
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
-  expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
+  expect(toast.querySelector('[data-toast-lead]')?.textContent).toBe('Marked read');
   expect(toast.textContent).toContain(subject);
   expect(toast.textContent).not.toContain('Moved to Quiet');
   expect(toast.querySelector('[data-toast-reply]')).toBeNull();
@@ -450,14 +452,14 @@ test.skipIf(!hasDom)('with another thread open, marking a row read names that ro
   expect(subject).toBeTruthy();
   const toastSays = () => {
     const toast = document.querySelector('[data-inbox-toast]');
-    return toast ? [toast.querySelector('.ib-tlead')?.textContent, toast.querySelector('.ib-tdetail')?.textContent] : null;
+    return toast ? [toast.querySelector('[data-toast-lead]')?.textContent, toast.querySelector('[data-toast-name]')?.textContent] : null;
   };
 
   // The row's hover action.
   act(() => (el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) as HTMLButtonElement).click());
   await until(() => toastSays() !== null, 'the toast');
   expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${ids.waiting}/read`);
-  expect(toastSays()).toEqual(['Marked read', `“${subject}”`]);
+  expect(toastSays()).toEqual(['Marked read', subject]);
   // The open thread was not marked.
   expect(await markedRead(el)).toBe(false);
   press('z');
@@ -469,7 +471,7 @@ test.skipIf(!hasDom)('with another thread open, marking a row read names that ro
   press('e', rowButton);
   await until(() => toastSays() !== null, 'the toast after E');
   expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${ids.waiting}/read`);
-  expect(toastSays()).toEqual(['Marked read', `“${subject}”`]);
+  expect(toastSays()).toEqual(['Marked read', subject]);
 });
 
 test.skipIf(!hasDom)("the warning toast's Reply moves the thread back and opens the reply box", async () => {

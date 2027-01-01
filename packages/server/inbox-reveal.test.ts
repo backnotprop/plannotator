@@ -118,6 +118,10 @@ interface Options {
    * below, so the other offers are what these cases see.
    */
   viewChoice?: "open";
+  /** "open": the list's new default (`list_default`) never shown. Default: shown 3 days ago. */
+  listDefault?: "open";
+  /** "open": the introduction to several Inboxes (`inboxes`) never shown. Default: shown 3 days ago. */
+  severalInboxes?: "open";
   /** "open": Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`) never shown. Default: shown 3 days ago. */
   simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
@@ -178,7 +182,7 @@ async function world(options: Options = {}) {
   };
   // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
   const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
-  if (options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  if (options.listDefault !== "open" || options.severalInboxes !== "open" || options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.listDefault !== "open" ? { list_default: settled } : {}), ...(options.severalInboxes !== "open" ? { inboxes: settled } : {}), ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -441,7 +445,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open" });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", severalInboxes: "open", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -461,6 +465,8 @@ describe("the Board reveal at day 4", () => {
         inboxSnoozeIntro: { firstUseAt: new Date(Date.now() - 4 * DAY).toISOString(), shownAt: hourAgo },
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
+      listDefault: "open",
+      severalInboxes: "open",
       viewChoice: "open",
       simpleIntro: "open",
     });
@@ -504,7 +510,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", listDefault: "open", severalInboxes: "open", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -566,6 +572,29 @@ describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s
     expect(w.saved().inboxReveals?.view_choice).toBeUndefined();
     expect((((await (await w.post("/api/inbox/reveal", { id: "list_view" })).json()) as Json).code)).toBe("validation_error");
   });
+});
+
+test("the introduction to several Inboxes is due only with the switch on, one Inbox and three threads", async () => {
+  const on = await world({ severalInboxes: "open", threads: 3, days: 0 });
+  expect(await on.next()).toBe("inboxes");
+  await on.post("/api/inbox/inboxes", { name: "Work", colour: "blue" });
+  expect(await on.next()).not.toBe("inboxes");
+  const off = await world({ severalInboxes: "open", threads: 3, days: 0, config: { inboxMultipleInboxes: false } });
+  expect(await off.next()).not.toBe("inboxes");
+  const fresh = await world({ severalInboxes: "open", threads: 2, days: 0 });
+  expect(await fresh.next()).not.toBe("inboxes");
+});
+
+test("the list's new default is everyone's first dialog, on a first day too, shown once; under three threads it waits and holds nobody back", async () => {
+  const w = await world({ listDefault: "open", threads: 3, days: 0 });
+  expect(await w.next()).toBe("list_default");
+  expect((await w.claim("list_default", "list-key-1")).show).toBe(true);
+  expect((await w.claim("list_default", "list-key-2")).show).toBe(false);
+  expect(await w.next()).not.toBe("list_default");
+  const few = await world({ listDefault: "open", threads: 2, config: { inboxSnoozeIntro: { firstUseAt: new Date(Date.now() - 4 * DAY).toISOString() } } });
+  expect(await few.next()).toBe("snooze");
+  const reviewOnly = await world({ listDefault: "open", threads: 3, config: { inboxReviewOnly: true } });
+  expect(await reviewOnly.next()).not.toBe("list_default");
 });
 
 test("Simple list's dialogs and Priority's are retired: never offered, and an older page's claim shows none", async () => {
@@ -920,7 +949,7 @@ describe("the queue with Snooze", () => {
   test("list options is skipped for someone who already picked a look (the owner, 2026-11-09): never due, never claimed, and the dialogs behind it go", async () => {
     const due = { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } };
     // Picked before the dialog became due (a save from Settings → Rows or the ⋮ menu: the list and its save count).
-    const picked = await world({ config: { ...due, inboxRows: ["smallNames"], inboxRowsRev: 3, inboxRowsDefaults: 2 } });
+    const picked = await world({ config: { ...due, inboxRows: ["smallNames"], inboxRowsRev: 3, inboxRowsDefaults: 3 } });
     expect((await picked.settings()).list_intro).toEqual({ due: false });
     expect(await picked.next()).toBe("board");
     expect(((await (await picked.post("/api/inbox/list-intro")).json()) as Json).show).toBe(false);

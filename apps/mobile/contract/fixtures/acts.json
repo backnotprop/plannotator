@@ -31,7 +31,6 @@
     { "action": "unread", "made": 1, "held": 0, "held_on": [], "refused": 0, "refusal": null, "detail": null },
     { "action": "star", "made": 2, "held": 0, "held_on": [], "refused": 0, "refusal": null, "detail": null },
     { "action": "unstar", "made": 2, "held": 0, "held_on": [], "refused": 0, "refusal": null, "detail": null },
-    { "action": "priority-add", "made": 5, "held": 0, "held_on": [], "refused": 0, "refusal": null, "detail": null },
     { "action": "priority-remove", "made": 1, "held": 0, "held_on": [], "refused": 0, "refusal": null, "detail": null }
   ],
   "set_aside": [

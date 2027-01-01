@@ -8,12 +8,12 @@
  * `taggable`). An agent the Inbox cannot wake (an MCP reader) or one on an older Plannotator stays the `@` list's, with
  * its words there. Linked computers' rows are the `@` list's own (it lists them only where tags cross).
  */
-import type { TagOption } from '../tags';
+import { canJoinThread, type TagOption } from '../tags';
 import type { RecipientPerson, RecipientRow } from '../replyRecipients';
 
 /** The sessions "Add an agent" offers, in the `@` list's order; the thread's own are dropped by the list (recipientList.ts). */
 export function addAgentPeople(options: readonly TagOption[] | null | undefined): RecipientPerson[] {
-  return (options ?? []).filter((o) => !o.owner && o.wakes && o.taggable).map((o) => ({ host: o.host, session: o.id }));
+  return (options ?? []).filter((o) => !o.owner && canJoinThread(o)).map((o) => ({ host: o.host, session: o.id }));
 }
 
 /** The ids of a Send's other recipients that were picked under "Add an agent": their tags go with `mode: "add"`. */

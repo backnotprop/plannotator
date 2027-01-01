@@ -27,7 +27,8 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
-const { useListShown, leaveRecentViewOnEscape } = (hasDom ? await import('./app/useListView') : {}) as typeof import('./app/useListView');
+const { useListShown } = (hasDom ? await import('./app/useListView') : {}) as typeof import('./app/useListView');
+const { leaveRecentViewOnEscape } = (hasDom ? await import('./app/listEscape') : {}) as typeof import('./app/listEscape');
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
@@ -35,7 +36,7 @@ const { SidebarCustomizer } = (hasDom ? await import('./components/SidebarCustom
 const { drawnSidebarItems } = await import('./sidebarItems');
 const { openSidebarCustomizer, resetSidebarLayoutForTests } = await import('./sidebarLayout');
 const { listGroups } = await import('./held');
-const { LIST_FILTER_COOKIE, NO_LIST_FILTER, resetListFilterForTests } = await import('./listFilter');
+const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
@@ -143,7 +144,7 @@ function Harness({ route }: { route: Route }) {
     heldOpen: () => null,
     listSort: { epoch: sortEpoch, keep: null },
     heldRead: new Set(),
-    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
   });
   return (
     <>
@@ -237,11 +238,11 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     // One list, newest act first; no Snoozed band under it (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(bands()).toEqual([]);
-    // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle,
-    // and its name says the view is on.
+    // Not a filter: no badge and no "N active", nothing written; the bar shows the view, so the funnel stays quiet and only
+    // its name says the view is on.
     expect(badge()).toBeNull();
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
-    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect(funnel().hasAttribute('data-set')).toBe(false);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
     // The menu again: every count as it was, the row still with none, now ticked and checked for a screen reader.
     await press(funnel());
@@ -270,7 +271,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(row.querySelector('.ib-pc-tick svg')).toBeNull();
   });
 
-  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; its button again leaves it, the bar staying", async () => {
+  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; New leaves it, the bar staying", async () => {
     draw();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     await turnOn();
@@ -285,7 +286,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
-    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
+    await act(async () => $('[data-view-switch-new]')!.click());
     expect(bar()).toBeNull();
     expect($('[data-view-bar]')).not.toBeNull();
     // The list as it was: every thread.
@@ -303,13 +304,13 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
   });
 
-  test('a saved Not seen beside it comes back as the Not seen view: its rows, the bar with Not seen on (the way out), the colour and no badge', () => {
+  test('a saved Not seen beside it is ignored too: the whole list, New lit, the funnel at rest', () => {
     stored.set(LIST_FILTER_COOKIE, JSON.stringify({ notSeen: true, recent: true }));
     draw();
-    expect(bar()?.querySelector('[aria-pressed="true"]')?.getAttribute('data-view-switch-to')).toBe('notSeen');
-    expect(badge()).toBeNull();
-    expect(funnel().hasAttribute('data-set')).toBe(true);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(bar()).toBeNull();
+    expect($('[data-view-switch-new]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
   });
 
   test('it holds while a thread opens and closes; leaving the list for another place ends it, and coming back finds it off', async () => {
@@ -347,8 +348,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds()).toEqual(['t-harbor']);
     expect(badge()).toBe('2');
     expect(bar()).not.toBeNull();
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ ...NO_LIST_FILTER, projects: ['prj_fern-api', 'prj_harbor'] });
-    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
+    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_fern-api', 'prj_harbor'], updated: null, agents: [], pulls: [], tags: [], routines: [] });
+    await act(async () => $('[data-view-switch-new]')!.click());
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
     expect(badge()).toBe('2');
   });
@@ -508,7 +509,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
 
 test("the folded Done band holds only threads acted in lately: an open one never draws every finished thread under the view", async () => {
   const { recentViewSections } = await import('./listRecentView');
-  const done = { at: hoursAgo(30), how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
+  const done = { at: hoursAgo(30), end_known: true as const, how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
   const listed = listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [{ ...row('t-done', 'harbor', 'quiet'), done }, { ...row('t-done-acted', 'harbor', 'quiet', { acted: 2 }), done }, row('t-ledger', 'ledger', 'quiet', { acted: 1 })] }] as InboxListSection[] });
   const kept = listed.map((section) => ({ ...section, threads: [...section.threads] }));
   const shown = recentViewSections(listed, kept, (_listed, recent) => recent, NOW.getTime());

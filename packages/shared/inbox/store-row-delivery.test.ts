@@ -242,10 +242,14 @@ describe("the row's delivery while the reply waits on T3 (approval \"inbox-t3-re
     // T3 quit: its Claude's last poll is still inside the live window, idle.
     connections.set(session, { busy: false, send_now: false });
     expect(row(asked.id).delivery).toMatchObject({ state: "sending", reason: "idle" });
-    store.recordT3Wait(reply.id, "closed");
+    store.recordT3Wait(reply.id, "closed", session);
     expect(row(asked.id).delivery).toMatchObject({ state: "queued", t3_wait: "closed" });
+    // T3 holds it: said in a field of its own, as an older window throws on a reason it does not know.
+    store.recordT3Wait(reply.id, "queued", session);
+    expect(row(asked.id).delivery).toMatchObject({ state: "queued", t3_queued: true });
+    expect(row(asked.id).delivery).not.toHaveProperty("t3_wait");
     store.recordDelivery(reply.id, { host: "t3", session });
     expect(row(asked.id).delivery).toMatchObject({ state: "delivered" });
-    expect(row(asked.id).delivery).not.toHaveProperty("t3_wait");
+    expect(row(asked.id).delivery).not.toHaveProperty("t3_queued");
   });
 });

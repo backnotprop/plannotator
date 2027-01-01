@@ -98,6 +98,8 @@ test.beforeAll(async () => {
     projects[key] = { path, id: '', threads };
   }
   const url = started.stdout.trim();
+  // The first words under the name say when the list has read an answer.
+  await fetch(`${url.replace(/\/$/, '')}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'] }) });
   const list = (await (await fetch(`${url.replace(/\/$/, '')}/api/inbox/projects`)).json()) as { projects: { id: string; root: string }[] };
   for (const project of Object.values(projects)) project.id = list.projects.find((p) => p.root === project.path)!.id;
   world = { root, env, url: url.replace(/\/$/, ''), agent, projects };

@@ -96,7 +96,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit calls a load its own reload cut off this.
+  page.on('pageerror', (error) => void (error.message.endsWith('due to access control checks.') || errors.push(error.message)));
   const url = started.stdout.trim();
   await page.goto(url);
   world = { url, agents: [claude, codex], context, page, errors, ids };
@@ -327,5 +328,58 @@ test('a phone, 390 wide: the row in the sheet, the field under the header, typin
   await page.keyboard.press('Escape');
   await expect(field(page)).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 900 });
+  expect(world.errors).toEqual([]);
+});
+
+test("Cmd/Ctrl+F opens and focuses the field; pressed again in it, or with a thread of one message just opened, the key is the browser's; Escape goes back to the same place", async () => {
+  const { page, ids } = world;
+  const list = page.locator('.ib-listcol .ib-lbody');
+  const at = () => list.evaluate((el) => el.scrollTop);
+  /** Presses it: whether the page took it from the browser. */
+  const press = async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as { took?: boolean };
+      delete w.took;
+      window.addEventListener('keydown', function on(event) {
+        if (event.key.toLowerCase() !== 'f') return;
+        window.removeEventListener('keydown', on, true);
+        setTimeout(() => (w.took = event.defaultPrevented), 0);
+      }, true);
+    });
+    await page.keyboard.press('ControlOrMeta+f');
+    return (await page.waitForFunction(() => (window as unknown as { took?: boolean }).took !== undefined)) && page.evaluate(() => (window as unknown as { took: boolean }).took);
+  };
+  await page.setViewportSize({ width: 1440, height: 320 });
+  await expect(field(page)).toHaveCount(0);
+  await list.evaluate((el) => void (el.scrollTop = 60));
+  await page.waitForTimeout(400);
+  const was = await at();
+  expect(was).toBeGreaterThan(20);
+
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type('page');
+  await expect.poll(() => listOrder(page)).toHaveLength(3);
+  expect(await press()).toBe(false);
+  await expect(field(page)).toHaveValue('page');
+
+  // From elsewhere in the list it goes back into the field, the words kept.
+  await funnel(page).focus();
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue('page');
+  await page.keyboard.press('Escape');
+  await expect(field(page)).toHaveCount(0);
+  await expect.poll(() => listOrder(page)).toHaveLength(6);
+  await page.waitForTimeout(400);
+  expect(Math.abs((await at()) - was)).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await list.locator(`[data-thread-id="${ids.webhook}"]`).click();
+  await expect(page.locator('section.ib-pane[data-thread-id]')).toHaveCount(1);
+  expect(await press()).toBe(false);
+  await expect(field(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('section.ib-pane[data-thread-id]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });

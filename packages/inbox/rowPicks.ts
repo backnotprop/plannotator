@@ -5,12 +5,13 @@
  * picks' bar, and Escape or Done leaves. The bar's actions take every picked row at once, with one toast and one Undo.
  * The state is the list's own (InboxList.tsx); what each action takes is decided here. Pure but for the hook.
  */
+import { doneAction, type DoneAction } from './doneMenu';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { offersRowReask, reaskReaches } from './markAllRead';
-import { priorityAction } from './priority';
 import type { NudgeItem } from './nudgeWrites';
+import type { PriorityAction } from './priority';
 
 export type PickPress = 'toggle' | 'range';
 
@@ -47,7 +48,7 @@ export function boxState(ids: readonly string[], picked: ReadonlySet<string>): B
 }
 
 /** What the bar and a picked row's menu do to the picked rows. */
-export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | 'priority-add' | 'priority-remove' | 'hide-pulls';
+export type BulkAction = DoneAction | 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | PriorityAction | 'hide-pulls';
 
 /** What a row can take: the menus' own rules (rowMenu.ts), and its machine's (machines.ts). */
 export interface PickRules {
@@ -56,7 +57,8 @@ export interface PickRules {
   snoozes: (row: InboxListRow) => boolean;
   /** Starred now, or null when its machine takes no star from this one (or the Inbox keeps none). */
   starred: (row: InboxListRow) => boolean | null;
-  prioritizes: (row: InboxListRow) => boolean;
+  /** The Priority item the row offers (priority.ts), or null when its machine does not take it from this one. */
+  priority: (row: InboxListRow) => PriorityAction | null;
   /** The nudge the row takes now (nudgeWrites.ts `listNudgeRule`), or null; absent: no Nudge here. */
   nudge?: (row: InboxListRow) => NudgeItem | null;
 }
@@ -66,6 +68,9 @@ export function bulkTargets(rows: readonly InboxListRow[], action: BulkAction, r
   return rows.filter((row) => {
     const archived = inboxRowArchived(row);
     switch (action) {
+      case 'done':
+      case 'not-done':
+        return doneAction(row) === action;
       case 'archive':
         return row.resolved_at === null;
       case 'snooze':
@@ -83,7 +88,7 @@ export function bulkTargets(rows: readonly InboxListRow[], action: BulkAction, r
         return rules.starred(row) === true;
       case 'priority-add':
       case 'priority-remove':
-        return rules.prioritizes(row) && priorityAction(row) === action;
+        return rules.priority(row) === action;
       case 'nudge':
         // An agent to wake, a message to reply to, nothing waiting on the person, not nudged since its agent last wrote.
         return !!rules.nudge?.(row);

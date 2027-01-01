@@ -36,7 +36,7 @@ function changes() {
       }
       return subscribe?.((id) => {
         // Presence and reconnect already have their own paths. Neither should read every worker.
-        if (!lines.has(id)) return;
+        if (typeof id === 'object' || !lines.has(id)) return;
         if (visible) change(id);
         else pending.add(id);
       });

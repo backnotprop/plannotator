@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxClaimName } from "./connection";
 import { INBOX_ASK_HOLD_MS } from "./handover";
 import { InboxStore } from "./store";
+import { joinSwarm, saySwarm, startSwarm } from "./swarm";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -59,6 +60,43 @@ describe("take back and the one hand-over step", () => {
     expect(store.message(read.id)!.taken_back_at ?? null).toBeNull();
   });
 
+  test("a tagged agent's reply is no longer listed as handed to it once that agent took it", () => {
+    const { store, asked } = setup();
+    store.sendMessage({ project_id: store.message(asked.id)!.project_id, reply_to: asked.id, author: { ...AGENT, session: "ses_b" }, body: "Here too.", wakes: true });
+    const tagged = store.sendReply(asked.id, { words: "Both of you.", idempotency_key: "k1", tags: [{ host: "pi", session: "ses_b", wakes: true }] }).reply!;
+    store.handover.hand(tagged, "ses_b", "pi");
+    expect(store.handover.handedTo("ses_b")).toEqual([tagged.id]);
+    store.recordDelivery(tagged.id, { host: "pi", session: "ses_b" });
+    expect(store.message(tagged.id)!.delivery ?? null).toBeNull();
+    expect(store.handover.handedTo("ses_b")).toEqual([]);
+  });
+
+  test("a message sent to its agent again is listed as handed again, in the order first handed", () => {
+    const { store, reply } = setup();
+    const a = reply("Parquet.", "k1");
+    const b = reply("And gzip.", "k2");
+    store.handover.hand(a, "ses_a", "pi");
+    store.handover.hand(b, "ses_a", "pi");
+    store.recordDelivery(a.id, { host: "pi", session: "ses_a" });
+    expect(store.handover.handedTo("ses_a")).toEqual([b.id]);
+    store.sendAgain(a.id, "ses_a");
+    expect(store.handover.handedTo("ses_a")).toEqual([a.id, b.id]);
+  });
+
+  test("what a session has is read from what it has not taken: a long swarm already delivered costs the list nothing", () => {
+    const { store, asked } = setup();
+    startSwarm(store, asked.id);
+    for (const session of ["ses_a", "ses_b"]) joinSwarm(store, asked.id, { session, host: "pi", name: null });
+    const said = Array.from({ length: 40 }, (_, i) => saySwarm(store, asked.id, { session: "ses_a", host: "pi", name: null }, `Part ${i}`).message);
+    for (const message of said) store.handover.hand(message, "ses_b", "pi");
+    for (const message of said.slice(1)) store.recordDelivery(message.id, { host: "pi", session: "ses_b" });
+    const read = spyOn(store, "message");
+    expect(store.handover.handedTo("ses_b")).toEqual([said[0]!.id]);
+    expect(store.handover.handedTo("ses_a")).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+  });
+
   test("a connection's last ask holds what it listed until it claims one of them, and at most 10 s", () => {
     const { store, clock, reply, refusal } = setup();
     const a = reply("Parquet.", "k1");
@@ -74,6 +112,31 @@ describe("take back and the one hand-over step", () => {
     expect(refusal(c.id)?.by).toBe("handing");
     clock.now += 1;
     expect(refusal(c.id)).toBeNull();
+    const d = reply("Zstd.", "k4");
+    store.handover.asked([d], "ses_a");
+    store.handover.letGo("ses_b");
+    expect(refusal(d.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a");
+    expect(refusal(d.id)).toBeNull();
+  });
+
+  test("two connections of one session: giving back ends only the hold of the one that gave back", () => {
+    const { store, reply, refusal } = setup();
+    const a = reply("Parquet.", "k1");
+    store.handover.asked([a], "ses_a", "one");
+    store.handover.asked([a], "ses_a", "two");
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(a.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a", "two");
+    expect(refusal(a.id)).toBeNull();
+    // Two asks while one has it claimed: one gives it back, and two still goes for it.
+    const b = reply("And gzip.", "k2");
+    const claim = join(store.dir, "claims", inboxClaimName(b.id, "ses_a"));
+    mkdirSync(claim, { recursive: true });
+    store.handover.asked([b], "ses_a", "two");
+    rmdirSync(claim);
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(b.id)?.by).toBe("handing");
   });
 
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {

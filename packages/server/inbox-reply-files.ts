@@ -6,6 +6,8 @@
  * place in `uploads`, an answer's by its file name.
  */
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
+import { inboxAttachmentCurrentInfo } from "@plannotator/shared/inbox/attachments";
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { assertInboxUploadsPending, inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
@@ -45,4 +47,27 @@ export async function replyAttachments(
     }
   }
   return { attachments, uploads };
+}
+
+const COMMENTED_FILES_WAIT_MS = 1_000;
+
+/**
+ * The sha256, by comment, of each file the Send's comments are on as it is now. A file that cannot be read, is not read
+ * within a second, or whose folder has not answered is left out: it never holds back the Send, and is never taken for
+ * unchanged.
+ */
+export async function commentedFiles(store: Pick<InboxStore, "attachment" | "annotation">, ids: unknown): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  const reads = Promise.all((Array.isArray(ids) ? ids : []).map(async (id) => {
+    const record = typeof id === "string" ? store.annotation(id) : null;
+    if (!record || record.version !== "current" || record.guide || record.message || record.live) return;
+    const attachment = store.attachment(record.attachment_id)?.attachment;
+    if (!attachment || folderHeld(attachment.path)) return;
+    const now = await inboxAttachmentCurrentInfo(attachment, { hash: "small" }).catch(() => null);
+    if (now?.ok && /^[0-9a-f]{64}$/.test(now.sha256) && !folderHeld(attachment.path, true)) files.set(record.id, now.sha256);
+  }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([reads, new Promise((done) => (timer = setTimeout(done, COMMENTED_FILES_WAIT_MS)))]);
+  clearTimeout(timer);
+  return new Map(files);
 }

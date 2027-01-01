@@ -1,13 +1,12 @@
 /** Which rows of one group a frame draws: numbers in, numbers out. */
 import { rowAt, type Range } from '../coordinator/VisibleRows';
 
-/** Shares of a screen. Rows are kept this far past the view, topped up once a quarter of it is used, in the frame after the scroll; the scroll's own frame draws only when less than `LEAST` is left. */
-const TOP_UP = 0.75;
-/** Rows further than this from the view and its way go, or page keys would leave every row they pass drawn. */
-const MOST = 3;
+/** Shares of a screen. Rows are kept `READY` past the view, topped up once a quarter of it is used, in the frame after the scroll; the scroll's own frame draws only when less than `LEAST` is left. */
+const READY = 0.75;
+const TOP_UP = 0.56;
 export const LEAST = 0.25;
 /** The most rows one frame puts in beside the view: few while enough is ready, more when it is not. */
-const FEW_ROWS = 0.25;
+const FEW_ROWS = 0.18;
 const MORE_ROWS = 0.75;
 
 /** The rows of a view and `past` (shares of a screen) each side. */
@@ -19,12 +18,12 @@ export const covers = (had: Range, need: Range) => need.start === need.end || (h
 /** `range` and the rows of `also`, which touch it. */
 export const both = (range: Range, also: Range | null): Range =>
   !also || covers(range, also) ? range : range.start === range.end ? also : { start: Math.min(range.start, also.start), end: Math.max(range.end, also.end) };
-/** The rows of a view, and of the `way` a page key takes it. The same object while what is drawn is enough, and not far too much. */
+/** The rows of a view, and of the `way` a page key takes it. The same object while what is drawn is enough. */
 export const wanted = (tops: Float64Array, from: number, to: number, had: Range, way: Range | null = null): Range => {
   const past = (by: number) => both(span(tops, from, to, by), way);
-  const all = past(1);
+  const all = past(READY);
   if (all.start === all.end) return had.start === had.end ? had : all;
-  return had.end < tops.length && had.start < had.end && covers(had, past(TOP_UP)) && covers(past(MOST), had) ? had : all;
+  return had.end < tops.length && had.start < had.end && covers(had, past(TOP_UP)) ? had : all;
 };
 /** Of the rows wanted, those one frame draws: the view's first, then up to a share of a screen beside them. The rest is the next frame's. */
 const share = (view: Range, had: Range, next: Range, most: number): Range => {
@@ -47,5 +46,5 @@ export const nextRange = (tops: Float64Array, from: number, to: number, had: Ran
   // A group past the view fills from the edge the view is nearer to.
   const view = from >= tops[count]! ? { start: count, end: count } : span(tops, from, to, 0);
   const screen = ((to - from) * count) / tops[count]!;
-  return share(view, had, next, Math.ceil(screen * (covers(had, span(tops, from, to, 0.5)) ? FEW_ROWS : MORE_ROWS)));
+  return share(view, had, next, Math.ceil(screen * (covers(had, span(tops, from, to, READY / 2)) ? FEW_ROWS : MORE_ROWS)));
 };

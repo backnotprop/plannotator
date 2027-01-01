@@ -66,3 +66,20 @@ describe('a question', () => {
     expect(after.map((q) => [q.key, q.state, q.answer ?? null])).toEqual(before.map((q) => [q.key, 'open', null]));
   });
 });
+
+describe('a comment sent again by itself (`was`)', () => {
+  test('goes only over the save it was made on; what is there already is answered, not written again', () => {
+    const { store, say } = setup();
+    const first = say('Here is the plan.');
+    const words = (text: string) => comment('ann-was', 'the plan', text);
+    const made = store.saveMessageAnnotation(first.id, words('One'), null);
+    expect(store.saveMessageAnnotation(first.id, words('One'), null)).toEqual(made);
+    const mine = store.saveMessageAnnotation(first.id, words('Mine'), made.updated_at);
+    expect(store.saveMessageAnnotation(first.id, words('Mine'), made.updated_at)).toEqual(mine);
+    const changed = expect.objectContaining({ code: 'annotation_changed' });
+    expect(() => store.saveMessageAnnotation(first.id, words('Late'), made.updated_at)).toThrow(changed);
+    expect(() => store.removeAnnotation('ann-was', made.updated_at, words('One'))).toThrow(changed);
+    expect(store.saveMessageAnnotation(first.id, words('Pressed')).annotation.text).toBe('Pressed');
+    expect(store.removeAnnotation('ann-was', null, words('Pressed')).removed_at).not.toBeNull();
+  });
+});

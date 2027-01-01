@@ -15,6 +15,7 @@ import {
   type InboxSearchStatus,
   type InboxSearchThreadRow,
 } from '@plannotator/core/inbox-search';
+import { projectNameParts } from '@plannotator/core/inbox-project-labels';
 import { INBOX_SECTIONS, inboxProjectDisplayName, type InboxSectionId } from '@plannotator/core/inbox-types';
 import { threadChipName } from '../threadChip';
 import { shortTime } from '@plannotator/core/inbox-format';
@@ -51,6 +52,8 @@ export interface SearchFilters {
    * tag (searchTags.ts), so the server finds its own threads in the tag whatever id the window lists it by.
    */
   tags: readonly string[];
+  /** Every Inbox, not only the one shown. A wider search, so no filter (`filtersSet`). */
+  inbox?: 'all';
 }
 
 export const NO_FILTERS: SearchFilters = { project: null, status: null, from: null, tags: [] };
@@ -139,7 +142,7 @@ export function chipText(kind: 'project' | 'status' | 'from', filters: SearchFil
 }
 
 /**
- * Project names as the person reads them: a second project with the same name gets its parent folder ("api · work").
+ * Project names as the person reads them: a second project with the same name gets its parent folder ("work/api").
  * A project the person renamed (`display_name`) reads that name as it is.
  */
 export function projectNames(projects: readonly { id: string; name: string; root: string; display_name?: unknown }[]): Map<string, string> {
@@ -154,19 +157,22 @@ export function projectNames(projects: readonly { id: string; name: string; root
     }
     const parts = p.root.split(/[\\/]+/).filter(Boolean);
     const parent = parts.length >= 2 ? parts[parts.length - 2] : null;
-    out.set(p.id, (counts.get(p.name) ?? 0) > 1 && parent ? `${p.name} · ${parent}` : p.name);
+    out.set(p.id, (counts.get(p.name) ?? 0) > 1 && parent ? `${parent}/${p.name}` : p.name);
   }
   return out;
 }
 
-/** "Searched only plannotator, Archived", or with a picked type "Searched only files in plannotator": the scope a "No matches" names. */
-export function scopeWords(filters: SearchFilters, projectName: (id: string) => string, type: InboxSearchGroupId | null = null, tagWords: string | null = null): string[] {
+/** With several Inboxes (`shown`: the name of the one searched) that one too, unless every one was. "Searched only plannotator, Archived", or with a picked type "Searched only files in plannotator": the scope a "No matches" names. */
+export function scopeWords(filters: SearchFilters, projectName: (id: string) => string, type: InboxSearchGroupId | null = null, tagWords: string | null = null, shown: string | null = null): string[] {
   const out: string[] = [];
-  if (type) out.push(filters.project ? `${GROUP_LABELS[type].noun} in ${projectName(filters.project)}` : GROUP_LABELS[type].noun);
+  const inbox = filters.inbox ? null : shown;
+  const place = filters.project ? projectName(filters.project) : inbox;
+  if (type) out.push(place ? `${GROUP_LABELS[type].noun} in ${place}` : GROUP_LABELS[type].noun);
   else if (filters.project) out.push(projectName(filters.project));
   if (filters.status) out.push(STATUS_OPTIONS.find((o) => o.value === filters.status)!.label);
   if (filters.from) out.push(filters.from === 'me' ? 'From me' : 'From agents');
   if (tagWords) out.push(tagWords);
+  if (inbox && (filters.project || !type)) out.push(inbox);
   return out;
 }
 
@@ -232,13 +238,14 @@ export function termMarks(text: string, terms: readonly string[]): [number, numb
 /**
  * A thread row's project marks: the words of the name the index holds
  * (`indexed`, the row's `project.name`), placed on the name this window shows
- * (`shown`: a renamed project's own name, or "api · work") only where the shown
+ * (`shown`: a renamed project's own name, or "work/api") only where the shown
  * name holds the indexed one. A project shown as "Cloud app" but found as
- * "plannotator" gets no mark; "api · work" marks "api", never "work".
+ * "plannotator" gets no mark; "work/api" marks "api", never "work".
  */
 export function projectMarks(shown: string, indexed: string, terms: readonly string[]): [number, number][] {
   if (terms.length === 0 || !indexed) return [];
-  const at = shown.indexOf(indexed);
+  const own = shown.indexOf(indexed, projectNameParts(shown).parents?.length ?? 0);
+  const at = own < 0 ? shown.indexOf(indexed) : own;
   if (at < 0) return [];
   return termMarks(indexed, terms).map(([start, length]) => [at + start, length]);
 }

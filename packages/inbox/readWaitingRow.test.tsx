@@ -105,7 +105,7 @@ function look(el: HTMLElement, id: string) {
 describe.if(hasDom)('a thread you have read', () => {
   test('stops being bold on open and after the look lands, in its group with its chips; a new agent message makes it bold again', () => {
     const { store, send, ids } = seed();
-    const shown = inboxListSections(store.listRows());
+    const shown = inboxListSections(store.listRows({ inbox: "all" }));
     let el = draw(shown);
     expect(look(el, ids.stopped)).toEqual({ bold: true, group: 'stopped', mark: 'stop', open: '1' });
     expect(look(el, ids.holding)).toEqual({ bold: true, group: 'holding', mark: 'hold', open: '1' });
@@ -121,7 +121,7 @@ describe.if(hasDom)('a thread you have read', () => {
 
     // The look lands for all three: the server's list draws them read, each where it was.
     for (const id of Object.values(ids)) store.markSeen(id);
-    el = draw(inboxListSections(store.listRows()));
+    el = draw(inboxListSections(store.listRows({ inbox: "all" })));
     expect(look(el, ids.stopped)).toEqual({ bold: false, group: 'stopped', mark: 'stop', open: '1' });
     expect(look(el, ids.holding)).toEqual({ bold: false, group: 'holding', mark: 'hold', open: '1' });
     expect(look(el, ids.waiting)).toEqual({ bold: false, group: 'waiting', mark: 'open', open: '1' });
@@ -133,7 +133,7 @@ describe.if(hasDom)('a thread you have read', () => {
 
     // The agent writes again in the Waiting thread: bold again, still in Waiting; the others stay read.
     send('ses_w', 'One more note: the webhook retries for 3 days.', ids.waiting);
-    el = draw(inboxListSections(store.listRows()));
+    el = draw(inboxListSections(store.listRows({ inbox: "all" })));
     expect(look(el, ids.waiting)).toEqual({ bold: true, group: 'waiting', mark: 'open', open: '1' });
     expect(look(el, ids.holding)!.bold).toBe(false);
     expect(look(el, ids.stopped)!.bold).toBe(false);

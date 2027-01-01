@@ -885,7 +885,7 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
   await page.keyboard.press('ControlOrMeta+Enter');
-  const compose = page.getByRole('dialog', { name: /New message/ });
+  const compose = page.getByRole('dialog', { name: /New thread/ });
   await page.keyboard.type('abc');
   await expect(compose).toBeHidden();
   // A `/` inside words that go on is one of them.
@@ -970,7 +970,7 @@ test('J6: Decide mode stays its own', async () => {
   // The answer waits as a draft on the thread's own card.
   const threadCard = page.locator(`section.ib-pane fieldset[data-question-key="${key}"]`);
   await expect(threadCard.locator('input[data-question-control]').first()).toBeChecked();
-  await expect(threadCard.locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(threadCard.locator('[data-question-status-word]')).toHaveText('Picked');
   expect(await page.evaluate(() => history.length), 'Decide adds no history: Back never reopens it').toBe(entries);
 });
 
@@ -1076,6 +1076,13 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   expect(hash(), 'no single key acted in the thread').toBe(inside);
   await tabTo(page.locator('section.ib-pane [data-attachment-id]').first());
   await press('Enter');
+  // A picture opens large first; the file viewer is in its ⋯.
+  const large = page.locator('[data-image-lightbox]');
+  await expect(large).toBeFocused();
+  await tabTo(large.locator('[data-lightbox-more] > button'));
+  await page.keyboard.press('Enter');
+  await tabTo(page.locator('[data-lightbox-open-viewer]'));
+  await page.keyboard.press('Enter');
   await expect(pane()).toBeFocused();
   const opened = await fileName();
   await press(']');

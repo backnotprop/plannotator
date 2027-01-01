@@ -322,7 +322,11 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   const src = (await preview.locator('img').getAttribute('src'))!;
   expect(await page.evaluate((url) => fetch(url).then((r) => r.status), src)).toBe(200);
   await preview.locator('img').click();
-  await expect(page.locator('.ib-docarea img').first()).toBeVisible({ timeout: 15_000 });
+  const viewer = page.locator('[data-image-lightbox]');
+  await expect(viewer.locator('[data-lightbox-image]')).toBeVisible({ timeout: 15_000 });
+  const inPane = await context.newPage();
+  await inPane.goto(`${studio.url}#thread=${far.thread}&file=${board}`);
+  await expect(inPane.locator('.ib-docarea img').first()).toBeVisible({ timeout: 15_000 });
   const other = await context.newPage();
   await other.goto(`${studio.url}#artifacts`);
   const tile = wallTile(other, board);
@@ -333,9 +337,11 @@ test("4c. Trashed and emptied while Studio shows the picture: without a reload i
   await other.locator('[data-trash-empty]').click();
   await expect.poll(async () => (await markOn(laptop, board))?.removed !== undefined, { timeout: 15_000 }).toBe(true);
   await other.close();
-  // Not reloaded: the viewer and the frame draw no picture and say Removed; every address of its bytes is refused.
-  await expect(page.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
-  await expect(page.locator('.ib-docarea img')).toHaveCount(0);
+  // Not reloaded: the large viewer closes, the file viewer and the frame say Removed; every address of its bytes is refused.
+  await expect(viewer).toHaveCount(0, { timeout: 20_000 });
+  await expect(inPane.locator('[data-file-away="removed"]')).toContainText('Removed', { timeout: 20_000 });
+  await expect(inPane.locator('.ib-docarea img')).toHaveCount(0);
+  await inPane.close();
   const line = page.locator(`[data-removed-line][data-attachment-id="${board}"]`);
   await expect(line).toContainText('Removed', { timeout: 20_000 });
   await expect(preview).toHaveCount(0);

@@ -3,7 +3,7 @@ import {
 	isCodeFilePath,
 	isCodeFilePathStrict,
 } from "./code-file";
-import { codeFenceCloseIndex } from "./markdown-structure";
+import { codeFenceCloseIndex, htmlCommentEndAt } from "./markdown-structure";
 
 /**
  * The text without its fenced code blocks, each taken out where the document
@@ -11,8 +11,8 @@ import { codeFenceCloseIndex } from "./markdown-structure";
  * indent, with ``` opens a fence, and the fence runs to the line
  * `codeFenceCloseIndex` closes it at (a run of at least as many backticks),
  * that line included, or to the end of the text when nothing closes it.
- * `~~~` is ordinary text there, so it is here too. The lines left are joined
- * with line breaks.
+ * `~~~` is ordinary text there, so it is here too, and so is a ``` line in a
+ * comment over several lines. The lines left are joined with line breaks.
  *
  * One forward walk: each line is read once by the walk or once by the close
  * search, so time grows with the text's length.
@@ -21,7 +21,11 @@ function withoutFencedCode(text: string): string {
 	const lines = text.split("\n");
 	const kept: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
-		if (lines[i]!.trim().startsWith("```")) i = codeFenceCloseIndex(lines, i);
+		const commentEnd = htmlCommentEndAt(lines, i);
+		if (commentEnd > i) {
+			while (i < commentEnd) kept.push(lines[i++]!);
+			kept.push(lines[i]!);
+		} else if (lines[i]!.trim().startsWith("```")) i = codeFenceCloseIndex(lines, i);
 		else kept.push(lines[i]!);
 	}
 	return kept.join("\n");

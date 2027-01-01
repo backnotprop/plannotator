@@ -15,13 +15,18 @@
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
  *   computer's own gh is signed in to it (#2187's rule).
+ *   Run as gh's active account; when GitHub refuses it, each other account
+ *   signed in on that host is tried once through its own token for that
+ *   query only, and the one that saw a repo is remembered for it in memory
+ *   (the hover cards' rule, #2157).
  * - GitLab, Bitbucket Cloud, Forgejo and Gitea: the hover cards' lookup
  *   (`RefCards`), with its own cap, cache and rate-limit hold. Bitbucket reads
  *   through the review app's API token (`fetchBbPRCard`), since Bitbucket has
  *   no CLI; a Forgejo or Gitea through the review app's token for that host
  *   (`fetchFjPRCard`), and only a host with one (#4700).
  * - Only PRs still in play (open, a draft, or not read yet) are read: merged
- *   and closed are final. Only on view: when the window lists threads (the
+ *   and closed are final (one stored without its end: inbox-pull-ends.ts).
+ *   Only on view: when the window lists threads (the
  *   threads not archived), when it reads one thread's PRs, and when an agent
  *   reads the thread (read_thread, `thread_pulls`: inbox-mcp-pulls.ts).
  * - Cache per PR: an answer is fresh for 5 min, a failure for 1 min, and the
@@ -85,7 +90,7 @@ import type { ProblemDiag } from "@plannotator/core/problem";
 import { createToolStatus, type ToolStatus } from "@plannotator/shared/tool-state";
 import { githubPullFailure, gitlabPullFailure, type ThreadPullFailure } from "./inbox-thread-pull-problem";
 import { threadPullLogLine, threadPullLogState, type ThreadPullSilentFailure } from "./inbox-thread-pull-log";
-import { createRefSlots, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
+import { createRefSlots, readOtherGithubAccounts, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_REPO_ACCOUNTS_MAX, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, remember, touch, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
 
 /** What the reader learns about one PR. */
 export interface ThreadPullRead {
@@ -95,6 +100,8 @@ export interface ThreadPullRead {
   head: string | null;
   checks: InboxThreadPullChecks | null;
   review: InboxThreadPullReview | null;
+  /** Merged or closed: when, as the forge says. */
+  ended_at?: string | null;
 }
 
 /** The batch query for one repository's coupled PRs: what the mark, the stacks and the popover need, nothing else. */
@@ -102,7 +109,7 @@ export function githubThreadPullsQuery(numbers: readonly number[]): string {
   const items = numbers
     .map((n) => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error("thread pulls: a PR number is a whole number");
-      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
+      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergedAt closedAt commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
     })
     .join("\n    ");
   return `query ThreadPulls($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${items}\n  }\n}`;
@@ -112,6 +119,16 @@ if (!/^query\b/.test(githubThreadPullsQuery([1]))) throw new Error("thread pulls
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/** The repository object of a batch answer, or null when the answer has none (a refusal, or not JSON). */
+function githubRepositoryOf(stdout: string): Json | null {
+  try {
+    const r = obj(obj(JSON.parse(stdout)).data).repository;
+    return r && typeof r === "object" ? (r as Json) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** One PR from the batch answer's node; null when the node is not a PR the answer describes. */
 export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
@@ -123,7 +140,7 @@ export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
     rollup === "SUCCESS" ? "passing" : rollup === "FAILURE" || rollup === "ERROR" ? "failing" : rollup === "PENDING" || rollup === "EXPECTED" ? "running" : null;
   const review: InboxThreadPullReview | null =
     n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : n.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : null;
-  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review };
+  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review, ended_at: str(n.mergedAt) ?? str(n.closedAt) };
 }
 
 /** The hover card's data as a read (GitLab, Bitbucket). */
@@ -139,6 +156,7 @@ export function cardDataThreadPullRead(data: ForgeRefCardData): ThreadPullRead |
     head: data.pull?.head || null,
     checks: checks === "success" ? "passing" : checks === "failure" ? "failing" : checks === "pending" ? "running" : null,
     review: data.pull?.review ?? null,
+    ended_at: data.closedAt || null,
   };
 }
 
@@ -169,9 +187,9 @@ export interface ThreadPullStates {
    * write each change on every thread that holds that PR. `refresh`: a read
    * older than 30 s counts as stale (a thread opened, the window's focus);
    * `retry`: the person's Try again, so a held failure is read again too.
-   * Never throws.
+   * `ends`: a merged or closed PR stored without when it ended is read too (inbox-pull-ends.ts). Never throws.
    */
-  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean }): Promise<void>;
+  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean; ends?: boolean }): Promise<void>;
 }
 
 /**
@@ -237,6 +255,8 @@ export function createThreadPullStates(options: {
   // A rate-limit answer holds its host, longer each time in a row (60 s, doubling to 15 min), so the reader does not
   // try again into the same burst every minute for hours; the first read that gets through starts it at 60 s again.
   const holdFor = new Map<string, number>();
+  /** host/owner/repo → the env of the other GitHub account that could see it (a token, in memory only). */
+  const accountFor = new Map<string, Record<string, string>>();
   const rateLimited = (host: string) => {
     // A batch beside it already held the host for this burst: one answer, one step.
     if (now() < (holdUntil.get(host) ?? 0)) return;
@@ -352,13 +372,29 @@ export function createThreadPullStates(options: {
       }
       const numbers = [...new Set(items.map((i) => i.number))];
       const startedAt = now();
-      const result = await run("gh", ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`]);
+      const args = ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`];
+      const repoKey = `${host}/${owner}/${repo}`.toLowerCase();
+      const known = accountFor.get(repoKey);
+      if (known) touch(accountFor, repoKey, known);
+      // The active account first (or the one that last saw this repo); when GitHub refuses it, each other signed-in
+      // account once, through its own token for that child only (the hover cards' rule, #2157).
+      const tries: (Record<string, string> | undefined)[] = [known];
+      let result = await run("gh", args, known);
       let repository: Json | null = null;
-      try {
-        const r = obj(obj(JSON.parse(result.stdout)).data).repository;
-        repository = r && typeof r === "object" ? (r as Json) : null;
-      } catch {
-        repository = null;
+      for (let i = 0; i < tries.length; i++) {
+        if (i > 0) result = await run("gh", args, tries[i]);
+        repository = githubRepositoryOf(result.stdout);
+        if (repository) {
+          if (tries[i]) remember(accountFor, repoKey, tries[i]!, REF_REPO_ACCOUNTS_MAX);
+          break;
+        }
+        // Only a refusal moves on: a rate limit or a timeout would be the same for the next account.
+        if (refErrorOf("gh", { ...result, exitCode: result.exitCode || 1 }) !== "refused") break;
+        if (i === 0) {
+          accountFor.delete(repoKey);
+          if (tries[0]) tries.push(undefined);
+          tries.push(...(await readOtherGithubAccounts(run, host)));
+        }
       }
       if (!repository) {
         const failed = { ...result, exitCode: result.exitCode || 1 };
@@ -399,7 +435,7 @@ export function createThreadPullStates(options: {
     land(
       pull.pull,
       named?.state
-        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null }
+        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null, ended_at: named.ended_at }
         : null,
       undefined,
       { quiet: true },
@@ -442,7 +478,7 @@ export function createThreadPullStates(options: {
     diag(key) {
       return cache.get(key)?.failure?.diag;
     },
-    async refresh(pulls, { refresh = false, retry = false } = {}) {
+    async refresh(pulls, { refresh = false, retry = false, ends = false } = {}) {
       const githubBatches = new Map<string, { host: string; owner: string; repo: string; items: { key: string; number: number; url: string; projectHost: string | null }[] }>();
       const jobs: Promise<void>[] = [];
       const seen = new Set<string>();
@@ -453,8 +489,9 @@ export function createThreadPullStates(options: {
         // Merged is final: never read again. Closed can be reopened: one closed in the last week is read again, at most
         // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark). A closed taken from
         // another thread and not read since is read as an unknown one would be.
-        if (pull.state === "merged") continue;
-        if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
+        const endWanted = ends && pull.ended_at === undefined;
+        if (pull.state === "merged" && !endWanted) continue;
+        if (pull.state === "closed" && !endWanted && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
         // A github.com row an older Inbox stored for the project's own path while the project is on another forge
         // (#4700): never asked of github.com, which would get the private path on every read. It keeps its place and
         // its last state ("unknown"); another project that holds the same PR still reads it.

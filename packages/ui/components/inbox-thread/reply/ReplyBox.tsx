@@ -48,6 +48,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   draftStamp,
   draftAboveRef,
   draftNotSaved,
+  draftFailed = false,
   dropOver,
   dropHandlers,
   onPaste,
@@ -188,6 +189,11 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
     </button>
   ) : null;
   const summary = Summary ? <Summary skip={replySkip} dropped={dropped} comments={comments ? { ...comments, list: comments.list?.card ? null : comments.list } : null} /> : null;
+  const notSaved = draftNotSaved ? (
+    <div className="ib-rnote" data-reply-note="">
+      {draftStamp}
+    </div>
+  ) : null;
   return (
     <>
       {/* Above the box (approval "inbox-reply-recipient"): after a conflict its line and choice, and on a phone the
@@ -209,6 +215,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         data-variant={variant?.kind}
         hidden={away}
         data-drop-over={dropOver ? '' : undefined}
+        data-draft-failed={draftFailed ? '' : undefined}
         {...dropHandlers}
         // A press beside the text (the row of chips under it) puts the caret in the reply.
         onMouseDown={(event) => focusReplyFromBox(event, textRef.current)}
@@ -223,13 +230,8 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {/* The words, files, answers and actions scroll in one region capped near half the window (decision D1), so
             the row with Send under it is always in view however much the reply holds. */}
         {!chat && editor}
-        {/* A computer: a draft that did not save says so on its own line over the row, in full (a phone says it in
-            the Draft line above the box). */}
-        {(!phone || chat) && draftNotSaved && (
-          <div className="ib-rnote" data-reply-note="">
-            {draftStamp}
-          </div>
-        )}
+        {/* Words too long for a draft say so by the bin on a computer (a phone: in the Draft line above the box; a chat: over its row). */}
+        {chat && notSaved}
         {/* A phone: what goes with the reply, on one quiet line over the row (who gets it is in the row). */}
         {phone && !chat && Summary && (
           <div className="ib-rline" data-reply-line="" data-empty={replySummaryShown ? undefined : ''}>
@@ -277,7 +279,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
             // The comments list the full-screen card draws is not open in the box.
             summary={summary}
             pill={phone ? recipientPill : null}
-            aside={aside}
+            aside={phone ? aside : <>{aside}{notSaved}</>}
             hint={skills?.noneHint ? w.noSkills : null}
             discard={
               // While the live-session choice is open it stands in for Send and the bin, as it did for Send's

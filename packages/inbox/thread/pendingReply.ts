@@ -1,6 +1,7 @@
-import type { InboxAttachmentState, InboxMessageWire, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
+import type { InboxAttachmentState, InboxMessageWire, InboxQuestion, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { SendDrawn } from '../data/actions/sendDraw';
+import { fileNowSha } from '../data/artifactMarks';
 import { sentAnswersOf } from '../sentReply';
 import { latestBy } from '../replyRecipients';
 import { wordsMessage } from '../sendTargets';
@@ -48,16 +49,22 @@ export function pendingReply(thread: InboxThread, words: string, picks: Readonly
   return { key, words, message, answers, writing };
 }
 
-/** The attachments read can arrive after the thread read. The message already has the sent metadata. */
-export function replyTiles(message: InboxMessageWire, files: readonly InboxAttachmentState[]): InboxAttachmentState[] {
+/**
+ * A message's files as its tiles draw them. The thread's files are read after the thread, and after a new message: until
+ * then the message's own record of each stands in, at the same height, with what this window last heard of the file on disk.
+ */
+export function messageTiles(message: InboxMessageWire, files: readonly InboxAttachmentState[]): InboxAttachmentState[] {
   return (message.attachments ?? []).map(a => files.find(file => file.id === a.id) ?? {
-    ...a, message_id: message.id, current: { sha256: a.sent_sha256, size: a.size, mtime: a.sent_mtime },
+    ...a, message_id: message.id, current: { sha256: fileNowSha(a.id, a.sent_sha256) ?? a.sent_sha256, size: a.size, mtime: a.sent_mtime },
     changed_since_sent: false, unavailable: null,
   });
 }
 
 /** The answer holds words of the person's own: an "Other…", a free-text answer or a note. */
 const hasWords = (answer: QuestionAnswer | null | undefined) => !!(answer?.other || answer?.text || answer?.note);
+
+/** A question whose picked answer goes with a reply already drawn: its card is small from that frame on, so it never shrinks under the reply. */
+export type ClosingQuestion = InboxQuestion & { closing?: boolean };
 
 /**
  * Collapse a picked card as its reply leaves, so confirmation cannot move the text below it; until then (its answers
@@ -67,12 +74,13 @@ const hasWords = (answer: QuestionAnswer | null | undefined) => !!(answer?.other
  */
 export function previewPicks(message: InboxMessageWire, sends: readonly Pick<SendDrawn, 'message' | 'answers' | 'writing' | 'leaving'>[]): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
-  const groups = sends.filter(send => send.leaving).flatMap(send => send.answers.filter(group => group.messageId === message.id)
-    .map(group => ({ group, id: send.message.id, writing: send.writing })));
+  const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
+    .map(group => ({ group, id: send.message.id, writing: send.writing, leaving: send.leaving })));
   if (!groups.length) return message;
   return { ...message, questions: message.questions.map(q => {
     const sent = groups.find(({ group }) => group.answers.some(a => a.key === q.key));
-    return sent && !sent.writing.has(message.id + '/' + q.key) && !hasWords(q.answer) ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
+    if (!sent || sent.writing.has(message.id + '/' + q.key) || hasWords(q.answer)) return q;
+    return sent.leaving ? { ...q, state: 'sent', sent_reply_id: sent.id } : { ...q, closing: true };
   }) };
 }
 

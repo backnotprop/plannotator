@@ -10,7 +10,7 @@
  * list (no steps) shows nothing. Done of total counts every step but dropped
  * ones (`inboxStepsProgress`). A row's right side: a done step's time, a
  * doing, todo or dropped step's note, and for a waiting step "Waiting on
- * you ›", which goes to that session's open question (or action item).
+ * you ›", which goes to the open ask the step names, else that session's open question (or action item).
  */
 
 import { inboxStepsProgress, type InboxStep, type InboxStepStatus, type InboxStepsPresence, type InboxStepsWire } from '@plannotator/core/inbox-types';
@@ -98,15 +98,26 @@ export function stepsListFolds(list: Pick<InboxStepsWire, 'presence'>, lists: re
   return list.presence === 'ended' && lists.some((other) => other.presence !== 'ended');
 }
 
-/** Where "Waiting on you ›" goes: an open question, or else an open action item, of that session first. */
+/**
+ * Where a waiting step's "Waiting on you ›" goes: the open question or action item the step names (its `question`,
+ * `<message id>/<key>`) while that one is still open; else an open question, or else an open action item, of that
+ * session first.
+ */
 export type StepsWaitTarget = { kind: 'question' | 'action'; messageId: string; key: string };
 
 export function stepsWaitTarget(
+  step: Pick<InboxStep, 'question'> | null | undefined,
   session: string | null,
   questions: readonly OpenQuestion[],
   actions: readonly OpenActionItem[],
   sessionOf: (messageId: string) => string | null,
 ): StepsWaitTarget | null {
+  if (step?.question) {
+    const named = questions.find((q) => q.id === step.question);
+    if (named) return { kind: 'question', messageId: named.messageId, key: named.key };
+    const action = actions.find((a) => a.id === step.question);
+    if (action) return { kind: 'action', messageId: action.messageId, key: action.key };
+  }
   const mine = <T extends { messageId: string }>(items: readonly T[]) => (session ? items.find((item) => sessionOf(item.messageId) === session) : undefined);
   const question = mine(questions);
   if (question) return { kind: 'question', messageId: question.messageId, key: question.key };
@@ -117,6 +128,15 @@ export function stepsWaitTarget(
   if (actions[0]) return { kind: 'action', messageId: actions[0].messageId, key: actions[0].key };
   return null;
 }
+
+/** The list of the session the thread says is stopped draws as ended: the Inbox can still wake that session, so its presence never says so. */
+export function stepsAfterStop(lists: InboxStepsWire[], stopped: string | null): InboxStepsWire[] {
+  return stopped ? lists.map((list) => (list.agent.session === stopped ? { ...list, presence: 'ended' } : list)) : lists;
+}
+
+/** Work left on it, and a session to do it. */
+export const stepsUnderWay = (list: Pick<InboxStepsWire, 'steps' | 'presence'>): boolean =>
+  list.presence !== 'ended' && list.steps.some((step) => step.status !== 'done' && step.status !== 'dropped');
 
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {

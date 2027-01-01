@@ -10,10 +10,11 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { noteLeftBehind, withLeftBehind } from './commentSaves';
 import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
-import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
+import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxAfterRead, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine, trimDelivered } from './machines';
 
 const SELF = `ibx_01K${'0'.repeat(22)}S`;
 const MAC = `ibx_01K${'0'.repeat(22)}M`;
@@ -134,7 +135,7 @@ describe('linked', () => {
       { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['work/api', 'srv/api']);
   });
 
   test('off, two on this machine and one on another: the other keeps its machine beside the folders that tell ours apart', () => {
@@ -144,7 +145,7 @@ describe('linked', () => {
       { id: 'prj_mac', root: '/home/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['api · work', 'api · srv', 'api · MacBook']);
+    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['work/api', 'srv/api', 'api · MacBook']);
   });
 
   test('off, one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {
@@ -227,6 +228,13 @@ describe('held answers', () => {
     expect(outboxLine(held, asleep)).toEqual({ tone: 'waiting', text: 'Will send when MacBook is back' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)).toEqual({ tone: 'waiting', text: 'Sending to MacBook…' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'delivered'), online)).toBeNull();
+    // A comment still held for that computer stayed behind: the reply's line says so, waiting and once it went.
+    noteLeftBehind('k1', 1);
+    expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)!.text).toBe('Sending to MacBook… · 1 comment waits for your next reply');
+    noteLeftBehind('k1', 2);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex · 2 comments wait for your next reply');
+    noteLeftBehind('k1', 0);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex.');
     for (const state of ['queued', 'sending'] as const) {
       for (const m of [asleep, online]) expect(outboxLine(outbox('k', 'messages/msg_1/reply', state), m)!.text).not.toMatch(/deliver/i);
     }
@@ -395,6 +403,25 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(machineOf(message)).toBe(MAC);
     expect(isKnownLocal(REMOTE)).toBe(false);
     expect(isKnownLocal(LOCAL)).toBe(true);
+  });
+
+  test("a chat opened cold, with or without only its newest messages, belongs to the machine that owns it: a linked one's stays there, this one's stays here", async () => {
+    for (const options of [undefined, { newest: 24 } as const]) {
+      for (const [thread, owner] of [[REMOTE, MAC], [LOCAL, null]] as const) {
+        resetMachineRoutes();
+        const message = `msg_01K${thread === REMOTE ? 'REMOTE' : 'LOCAL0'}000000000000000009`;
+        const asked = await withFetch(() => {
+          const response = json({ thread: { thread_id: thread, messages: [{ id: message, body: 'Ready' }] }, cursor: 1 });
+          if (owner) response.headers.set('X-Plannotator-Thread-Owner', owner);
+          return response;
+        }, () => inboxApi.thread(thread, undefined, undefined, options));
+        const label = `${owner ? 'linked' : 'own'} ${options ? 'newest=24' : 'whole'}`;
+        expect(asked, label).toEqual([`/api/inbox/threads/${thread}?machines=1${options ? '&newest=24' : ''}`]);
+        expect(machineOf(thread), label).toBe(owner);
+        expect(machineOf(message), label).toBe(owner);
+        expect(isKnownLocal(message), label).toBe(!owner);
+      }
+    }
   });
 
   test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
@@ -688,5 +715,24 @@ describe('Update on a linked machine', () => {
     expect(snoozeBlockedBy(row('own', 'waiting'), model)).toBeNull();
     const keeps = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { snooze_old: true, snoozes: true })]);
     expect(snoozeBlockedBy(row('mac', 'waiting', MAC), keeps)).toBeNull();
+  });
+});
+
+describe('the held writes this window keeps', () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 60_000).toISOString();
+  const byKey = (...entries: OutboxView[]) => new Map(entries.map((entry) => [entry.key, entry] as const));
+  const keys = (entries: ReadonlyMap<string, OutboxView>) => [...entries.keys()].sort();
+
+  test('a delivered one no read lists stays; a waiting one the read no longer has goes', () => {
+    const shown = byKey(outbox('gone', 'messages/msg_1/reply', 'delivered'), outbox('settled', 'messages/msg_1/reply', 'queued'));
+    expect(keys(outboxAfterRead(shown, shown, []))).toEqual(['gone']);
+  });
+
+  test('of many delivered ones the last to land stay, however long ago they were held; every other stays', () => {
+    const old = Array.from({ length: 400 }, (_, n) => outbox(`d${n}`, 'messages/msg_1/reply', 'delivered', { settled_at: at(n) }));
+    const entries = byKey(outbox('late', 'messages/msg_1/reply', 'delivered', { settled_at: at(9_000) }), outbox('waits', 'messages/msg_1/reply', 'queued'), outbox('lost', 'messages/msg_1/reply', 'dropped', { settled_at: at(0) }), ...old);
+    trimDelivered(entries);
+    expect([...entries.values()].filter((entry) => entry.state === 'delivered').length).toBe(300);
+    expect(['late', 'waits', 'lost', 'd399', 'd0'].map((key) => entries.has(key))).toEqual([true, true, true, true, false]);
   });
 });

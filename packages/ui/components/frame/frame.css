@@ -62,44 +62,44 @@
   --frame-r-floating: 10px;
   --frame-r-dialog: 12px;
   --frame-ground: var(--background);
-  --frame-surface-0: color-mix(in oklch, var(--muted) 40%, var(--background));
+  --frame-surface-0: color-mix(in var(--pn-mix, oklab), var(--muted) 40%, var(--background));
   /* Selected, hover and subtle border are fixed by default; FrameGround colors="theme" derives them from the theme. */
   --frame-surface-hover: oklch(0.90 0.01 260 / 0.07);
   --frame-selected: oklch(0.72 0.15 280 / 0.13);
   --frame-selected-fg: oklch(0.72 0.15 280);
   --frame-muted-fg: var(--muted-foreground);
-  --frame-tertiary: color-mix(in oklch, var(--muted-foreground) 86%, var(--background));
+  --frame-tertiary: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 86%, var(--background));
   --frame-divider: var(--border);
   --frame-border-subtle: oklch(0.90 0.02 260 / 0.055);
-  --frame-ring-soft: color-mix(in oklch, var(--ring) 30%, transparent);
+  --frame-ring-soft: color-mix(in oklab, var(--ring) 30%, transparent);
   --frame-overlay: rgb(0 0 0 / 0.45);
-  --frame-quiet-fill: color-mix(in oklch, var(--muted) 60%, transparent);
-  --frame-quiet-fill-hover: color-mix(in oklch, var(--muted) 90%, transparent);
-  --frame-quiet-fg: color-mix(in oklch, var(--muted-foreground) 75%, var(--foreground));
+  --frame-quiet-fill: color-mix(in oklab, var(--muted) 60%, transparent);
+  --frame-quiet-fill-hover: color-mix(in oklab, var(--muted) 90%, transparent);
+  --frame-quiet-fg: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 75%, var(--foreground));
   --frame-shadow-ink: var(--background);
-  --frame-pane-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 6%, transparent), inset 0 1px 0 color-mix(in oklch, var(--foreground) 4%, transparent), 0 8px 24px -10px color-mix(in oklch, var(--frame-shadow-ink) 60%, transparent);
-  --frame-float-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent), 0 16px 40px -10px color-mix(in oklch, var(--frame-shadow-ink) 70%, transparent);
+  --frame-pane-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent), inset 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent), 0 8px 24px -10px color-mix(in oklab, var(--frame-shadow-ink) 60%, transparent);
+  --frame-float-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent), 0 16px 40px -10px color-mix(in oklab, var(--frame-shadow-ink) 70%, transparent);
 }
 
 .light {
-  --frame-ground: color-mix(in oklch, var(--muted) 55%, var(--background));
+  --frame-ground: color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--background));
   --frame-surface-hover: oklch(0.30 0.02 260 / 0.06);
   --frame-selected: oklch(0.50 0.23 280 / 0.08);
   --frame-selected-fg: oklch(0.50 0.25 280);
-  --frame-tertiary: color-mix(in oklch, var(--muted-foreground) 82%, var(--background));
+  --frame-tertiary: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 82%, var(--background));
   --frame-border-subtle: oklch(0.35 0.02 260 / 0.09);
-  --frame-ring-soft: color-mix(in oklch, var(--ring) 22%, transparent);
+  --frame-ring-soft: color-mix(in oklab, var(--ring) 22%, transparent);
   --frame-quiet-fg: var(--muted-foreground);
   --frame-shadow-ink: var(--foreground);
-  --frame-pane-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 55%, transparent), 0 1px 2px color-mix(in oklch, var(--frame-shadow-ink) 5%, transparent), 0 6px 18px -8px color-mix(in oklch, var(--frame-shadow-ink) 12%, transparent);
-  --frame-float-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent), 0 12px 32px -8px color-mix(in oklch, var(--frame-shadow-ink) 22%, transparent);
+  --frame-pane-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 55%, transparent), 0 1px 2px color-mix(in oklab, var(--frame-shadow-ink) 5%, transparent), 0 6px 18px -8px color-mix(in oklab, var(--frame-shadow-ink) 12%, transparent);
+  --frame-float-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent), 0 12px 32px -8px color-mix(in oklab, var(--frame-shadow-ink) 22%, transparent);
 }
 
 @supports (color: oklch(from red calc(0.5 - sign(l - 0.6) * 0.5) 0 h)) {
   :root {
-    --frame-shadow-ink: oklch(from var(--background) calc(l * 0.2) calc(c * 0.5) h);
+    --frame-shadow-ink: oklab(from var(--background) calc(l * 0.2) calc(a * 0.5) calc(b * 0.5));
     --frame-card-ink: oklch(from var(--card) calc(0.5 - sign(l - 0.6) * 0.5) 0 none);
-    --frame-quiet-fg: color-mix(in oklch, var(--muted-foreground) 82%, var(--frame-card-ink));
+    --frame-quiet-fg: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 82%, var(--frame-card-ink));
   }
   .light {
     --frame-shadow-ink: var(--foreground);
@@ -116,18 +116,18 @@
  * as well to reach the phone sheets, which portal out.
  */
 [data-frame-colors="theme"] {
-  --frame-selected: color-mix(in oklch, var(--primary) 13%, transparent);
+  --frame-selected: color-mix(in oklab, var(--primary) 13%, transparent);
   --frame-selected-fg: var(--foreground);
-  --frame-surface-hover: color-mix(in oklch, var(--foreground) 7%, transparent);
-  --frame-border-subtle: color-mix(in oklch, var(--foreground) 5.5%, transparent);
+  --frame-surface-hover: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --frame-border-subtle: color-mix(in oklab, var(--foreground) 5.5%, transparent);
 }
 
 .light[data-frame-colors="theme"],
 .light [data-frame-colors="theme"] {
-  --frame-selected: color-mix(in oklch, var(--primary) 7.5%, transparent);
+  --frame-selected: color-mix(in oklab, var(--primary) 7.5%, transparent);
   --frame-selected-fg: var(--foreground);
-  --frame-surface-hover: color-mix(in oklch, var(--foreground) 5.5%, transparent);
-  --frame-border-subtle: color-mix(in oklch, var(--foreground) 7.5%, transparent);
+  --frame-surface-hover: color-mix(in oklab, var(--foreground) 5.5%, transparent);
+  --frame-border-subtle: color-mix(in oklab, var(--foreground) 7.5%, transparent);
 }
 
 /* FrameGround's `tone`: the host picks a plain or tinted ground behind the cards. */
@@ -136,7 +136,7 @@
 }
 
 [data-frame-tone="tinted"] {
-  --frame-ground: color-mix(in oklch, var(--muted) 55%, var(--background));
+  --frame-ground: color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--background));
 }
 
 /* ── layout: every child of the frame row becomes a card from 768px up ── */
@@ -185,22 +185,22 @@
 /* Inside a dark pane, the frame's own quiet text is a little brighter; the host's --muted-foreground is left as it is. */
 :root:not(.light) [data-frame-pane] {
   --frame-muted-fg: var(--frame-quiet-fg);
-  --frame-tertiary: color-mix(in oklch, var(--frame-quiet-fg) 86%, var(--background));
+  --frame-tertiary: color-mix(in var(--pn-mix, oklab), var(--frame-quiet-fg) 86%, var(--background));
 }
 
 /* ── the card (card/Card.tsx): preview well, paper and the document type scale; its motions are in card/motions.css ── */
 :root {
-  --frame-paper: color-mix(in oklch, var(--card) 94%, var(--foreground));
-  --frame-paper-edge: color-mix(in oklch, var(--foreground) 12%, transparent);
-  --frame-ink-2: color-mix(in oklch, var(--foreground) 55%, transparent);
-  --frame-ink-3: color-mix(in oklch, var(--foreground) 22%, transparent);
-  --frame-card-ring: color-mix(in oklch, var(--foreground) 9%, transparent);
-  --frame-card-ring-hover: color-mix(in oklch, var(--foreground) 16%, transparent);
+  --frame-paper: color-mix(in var(--pn-mix, oklab), var(--card) 94%, var(--foreground));
+  --frame-paper-edge: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --frame-ink-2: color-mix(in oklab, var(--foreground) 55%, transparent);
+  --frame-ink-3: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --frame-card-ring: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --frame-card-ring-hover: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 
 .light {
   --frame-paper: var(--card);
-  --frame-paper-edge: color-mix(in oklch, var(--foreground) 11%, transparent);
+  --frame-paper-edge: color-mix(in oklab, var(--foreground) 11%, transparent);
 }
 
 [data-frame-card] {
@@ -208,7 +208,7 @@
 }
 @media (hover: hover) {
   [data-frame-card]:hover {
-    box-shadow: 0 0 0 1px var(--frame-card-ring-hover), 0 10px 24px -14px color-mix(in oklch, var(--frame-shadow-ink) 30%, transparent);
+    box-shadow: 0 0 0 1px var(--frame-card-ring-hover), 0 10px 24px -14px color-mix(in oklab, var(--frame-shadow-ink) 30%, transparent);
   }
 }
 [data-frame-card]:has(:focus-visible:not([data-frame-card-action] *)) {
@@ -219,16 +219,16 @@
 }
 
 [data-frame-card-well] {
-  --frame-card-ground: color-mix(in oklch, var(--foreground) 4%, var(--card));
+  --frame-card-ground: color-mix(in var(--pn-mix, oklab), var(--foreground) 4%, var(--card));
   background: var(--frame-card-ground);
-  box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--foreground) 7%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
   color: var(--foreground);
 }
 [data-frame-card-well][data-frame-card-face="ready"][data-frame-card-kind="document"] {
   --frame-card-ground: color-mix(in oklab, var(--primary) 12%, var(--card));
 }
 [data-frame-card-well][data-frame-card-face="ready"][data-frame-card-kind="page"] {
-  --frame-card-ground: color-mix(in oklch, var(--foreground) 5%, var(--card));
+  --frame-card-ground: color-mix(in var(--pn-mix, oklab), var(--foreground) 5%, var(--card));
 }
 [data-frame-card-well][data-frame-card-face="ready"][data-frame-card-kind="image"] {
   --frame-card-ground: color-mix(in oklab, var(--warning) 12%, var(--card));
@@ -252,7 +252,7 @@
   position: absolute;
   overflow: hidden;
   background: var(--frame-paper);
-  box-shadow: 0 0 0 1px var(--frame-paper-edge), 0 2px 8px -4px color-mix(in oklch, var(--frame-shadow-ink) 18%, transparent);
+  box-shadow: 0 0 0 1px var(--frame-paper-edge), 0 2px 8px -4px color-mix(in oklab, var(--frame-shadow-ink) 18%, transparent);
 }
 .frame-card-sheet {
   inset: 10% 10% -14px;
@@ -261,7 +261,7 @@
 [data-frame-card-back] {
   transform: var(--frame-card-back-rest);
   transform-origin: 50% 100%;
-  background: color-mix(in oklch, var(--frame-paper) 92%, var(--foreground));
+  background: color-mix(in var(--pn-mix, oklab), var(--frame-paper) 92%, var(--foreground));
   box-shadow: 0 0 0 1px var(--frame-paper-edge);
 }
 .frame-card-window {
@@ -274,13 +274,13 @@
   gap: 4px;
   height: 16px;
   padding: 0 8px;
-  box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--foreground) 7%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 .frame-card-window-bar > i {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: color-mix(in oklch, var(--foreground) 18%, transparent);
+  background: color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 .frame-card-window-body {
   position: absolute;
@@ -297,7 +297,7 @@
   border-radius: 6px 6px 0 0;
 }
 [data-frame-card-thumb] {
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 [data-frame-card-thumb] .frame-card-sheet {
   bottom: -2px;
@@ -491,7 +491,7 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--primary);
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
 }
 [data-frame-card-updates]::after {
   content: "";
@@ -500,7 +500,7 @@
 }
 @media (hover: hover) {
   [data-frame-card-updates]:hover {
-    background: color-mix(in oklch, var(--primary) 16%, transparent);
+    background: color-mix(in oklab, var(--primary) 16%, transparent);
   }
 }
 [data-frame-card-updates]:focus-visible {
@@ -514,7 +514,7 @@
   }
 }
 [data-frame-card-row]:has(:focus-visible:not([data-frame-card-action] *)) {
-  background: color-mix(in oklch, var(--primary) 16%, transparent);
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
 }
 [data-frame-card-row]:has(:focus-visible:not([data-frame-card-action] *)) [data-frame-card-title] {
   text-decoration: underline;
@@ -546,7 +546,7 @@
 [data-frame-card-blank] {
   background: transparent;
   box-shadow: none;
-  outline: 1px dashed color-mix(in oklch, var(--foreground) 24%, transparent);
+  outline: 1px dashed color-mix(in oklab, var(--foreground) 24%, transparent);
   outline-offset: -1px;
 }
 
@@ -581,7 +581,7 @@
   margin: 0 0 10px;
   font-size: 15px;
   line-height: 24px;
-  color: color-mix(in oklch, var(--foreground) 82%, transparent);
+  color: color-mix(in oklab, var(--foreground) 82%, transparent);
 }
 .frame-card-document :is(ul, ol) {
   margin: 0 0 10px;
@@ -620,7 +620,7 @@
 }
 .frame-card-document td {
   padding: 8px 8px 8px 0;
-  box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--foreground) 9%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--foreground) 9%, transparent);
 }
 .frame-card-document td:first-child {
   font-family: var(--font-mono);
@@ -630,7 +630,7 @@
   margin: 0 0 10px;
   padding: 12px 14px;
   border-radius: 8px;
-  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 20px;

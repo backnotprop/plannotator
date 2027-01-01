@@ -509,12 +509,12 @@ export type InboxAssistant = ReturnType<typeof createInboxAssistant>;
 
 /**
  * Why a pick did not work, said to the person on the thread and to the agent: the first sentence only, without its
- * period. A place's refusal goes on with advice for whoever pressed Send ("Pick a live session, or save it as a draft."),
+ * period. A place's refusal goes on with advice for whoever pressed Send ("Pick a live session, or keep it as a draft."),
  * which is neither the person's next step here nor the agent's.
  */
 const reasonOf = (error: unknown): string => {
   const text = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
-  return (text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text).replace(/[.\s]+$/, "") || "it was refused";
+  return (text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text).replace(/(?<![.\s])[.\s]+$/, "") || "it was refused";
 };
 
 /** A ticket: one run (a message to place, or none). */

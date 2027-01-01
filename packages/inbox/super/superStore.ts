@@ -23,7 +23,7 @@ import { curateSupportedOf, type CurateInput } from './curateApi';
  * One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts.
  * `machine`: a linked computer's (the merged read, server inbox-super-machines.ts), read and changed there.
  */
-export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry; machine?: string };
+export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry; machine?: string; inbox?: string };
 /**
  * The GitHub connection as the server says it (`sources.github`, `GET /api/inbox/super/sources/github/status`):
  * `state` ok, gh_missing, signed_out, token_rejected, rate_limited (with `retry_at`) or error (with `error`).

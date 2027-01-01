@@ -1,4 +1,6 @@
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
+import type { InboxFilmSize } from "@plannotator/core/inbox-types";
+import { readInboxVideoMetadata } from "@plannotator/shared/inbox/attachments";
 import { INBOX_INLINE_IMAGES_MAX, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
 import { inboxMessageMediaRefsInOrder, inboxMessageRemoteImageRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
@@ -22,12 +24,16 @@ export interface MediaNotShown {
   not_yet?: true;
 }
 
-export async function mediaNotShown(body: string, where: { root: string; base: string | null }): Promise<MediaNotShown[]> {
+/** The sounds and videos a body plays, looked at as it is sent: which will not play, and each video's frame size. */
+export async function lookAtMedia(body: string, where: { root: string; base: string | null }): Promise<{ notShown: MediaNotShown[]; filmSizes: InboxFilmSize[] }> {
   const out: MediaNotShown[] = [];
+  const filmSizes: InboxFilmSize[] = [];
   for (const [index, ref] of inboxMessageMediaRefsInOrder(body).slice(0, INBOX_INLINE_IMAGES_MAX).entries()) {
     if (index > 0) await yieldToLoop();
     const opened = await openInboxMessageMedia({ body, root: where.root, base: where.base, path: ref, anywhere: true }).catch(() => null);
     if (opened?.ok) {
+      const { width, height } = (await readInboxVideoMetadata(opened.handle, opened.size, opened.head)) ?? {};
+      if (width && height) filmSizes.push({ ref, width, height });
       await opened.handle.close().catch(() => {});
       continue;
     }
@@ -38,7 +44,7 @@ export async function mediaNotShown(body: string, where: { root: string; base: s
   for (const ref of inboxMessageRemoteImageRefsInOrder(body)) {
     if (inboxInlineMediaKind(ref)) out.push({ ref, reason: MEDIA_REMOTE_REASON });
   }
-  return out;
+  return { notShown: out, filmSizes };
 }
 
 function named(list: readonly MediaNotShown[], withReason: boolean): string {

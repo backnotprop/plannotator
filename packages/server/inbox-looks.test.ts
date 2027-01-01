@@ -443,11 +443,11 @@ test("what is merged and not in a release is named to the coordinator, on either
 test("Review's items read only the threads that hold one, and are the ones reading every thread gave", () => {
   const w = everyThreadWorld();
   try {
-    const before = ownLooksRead(unindexed(w.store), [], 5_000);
+    const before = ownLooksRead(unindexed(w.store), [], 5_000, "all");
     expect(before.items.length).toBeGreaterThan(3);
-    expect(ownLooksRead(w.store, [], 5_000)).toEqual(before);
+    expect(ownLooksRead(w.store, [], 5_000, "all")).toEqual(before);
     const evicted = w.evicted();
-    const { value, reads } = withReads(evicted, () => ownLooksRead(evicted, [], 5_000));
+    const { value, reads } = withReads(evicted, () => ownLooksRead(evicted, [], 5_000, "all"));
     expect(value).toEqual(before);
     expect(reads).toBeLessThanOrEqual(new Set(before.items.map((item) => item.thread.id)).size);
   } finally {

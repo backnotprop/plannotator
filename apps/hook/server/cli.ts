@@ -2,6 +2,7 @@ import { INBOX_ROWS_USAGE_LINE } from "@plannotator/core/inbox-types";
 import { GUIDE_CLI_USAGE } from "@plannotator/server/guide-cli";
 import { T3_CLI_USAGE } from "@plannotator/t3-code/usage";
 import { INBOX_CARD_COLUMNS, INBOX_CARD_INITIATIVE_CLEAR_OUT, INBOX_CARD_INITIATIVE_FIELD, INBOX_CARD_INITIATIVE_RULE } from "@plannotator/core/inbox-types";
+import { CARD_INBOX_DESCRIPTION } from "@plannotator/shared/inbox/agent-inbox-words";
 import { INBOX_REF_LINK_RULE, INBOX_TOOL_ACTIONS } from "@plannotator/shared/inbox/connection";
 import { INBOX_AGENT_CALL_ACTIONS } from "@plannotator/shared/inbox/agent-pairing";
 import { FEEDBACK_HEREDOC_END } from "@plannotator/core/product-feedback";
@@ -269,7 +270,7 @@ export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
  * a thin client over the Inbox's `card` MCP tool.
  */
-export const CARD_COMMAND_USAGE = [
+const CARD_USAGE_LINES = [
   "Usage:",
   "  plannotator card create <title> [--column <column>] [--say <text>] [--you <text>] [--thread <id>] [--pr <ref>] [--ref <issue or PR>] [--key <key>] [--initiative <name>]",
   "  plannotator card create --thread <id> [...]      (the thread's subject is the title; pass a short <title> too, as subjects run long)",
@@ -294,7 +295,12 @@ export const CARD_COMMAND_USAGE = [
   `In --say and --you: ${INBOX_REF_LINK_RULE.replace(/^A/, "a")}`,
   "Works only while the person has the Board on (Inbox Settings → Capabilities); off, it exits 1 with board_off.",
   "Run 'plannotator inbox --help' for the full guide (its card section, shown while the Board is on).",
-].join("\n");
+];
+
+/** `several`: the person keeps several Inboxes. */
+export const cardCommandUsage = (several: boolean): string =>
+  CARD_USAGE_LINES.flatMap((line) => (several && line.startsWith("--ref:") ? [line, `--inbox <name> (create): ${CARD_INBOX_DESCRIPTION}`] : [line])).join("\n");
+export const CARD_COMMAND_USAGE = cardCommandUsage(false);
 
 /**
  * `plannotator routine …` (routine-command.ts): the Inbox's routines from a shell, a thin client over the `routine`
@@ -483,7 +489,7 @@ export const ROUTINE_OP_USAGE: Record<RoutineOp, string> = {
     "  plannotator routine run <routine id> [--thread <id>]",
     "",
     "Starts one run now, outside its schedule. Only when the person asks you to. The run",
-    "starts its agent the way New message in the Inbox does, in the person's own",
+    "starts its agent the way New thread in the Inbox does, in the person's own",
     "permission mode, and replies in the routine's own thread. Until the person has",
     "turned the routine on once, it answers routine_not_approved; while a run is going,",
     "routine_running; while starting agents from the Inbox is off, launch_off: tell the",
@@ -1199,7 +1205,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   theme: THEME_COMMAND_USAGE,
   review: [
     "Usage:",
-    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
+    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--agent-only] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
     "",
     "Review local VCS changes or a GitHub, GitLab, Bitbucket Cloud or Forgejo / Gitea pull request in the browser.",
     "",
@@ -1214,6 +1220,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "                Session-only; never changes your saved defaults. Git only.",
     "  --local       For PR review, prepare a local checkout for full file access (default)",
     "  --no-local    For PR review, skip the local checkout (diff only)",
+    "  --agent-only  For PR review, send the review back to you only: the page offers no",
+    "                way to post it to the pull request, and the server refuses to post it",
     "  --patch-file  Display a static unified diff from a file, or use - for stdin",
     "  --no-git-remote-check",
     "                Never contact the git remote this session: no ls-remote for the",

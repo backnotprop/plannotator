@@ -23,7 +23,9 @@ import { formatCount } from '@plannotator/core/inbox-format';
 import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { routineSuperPick, useListFilter } from '../listFilter';
+import { routineSuperPick, useListFilter, withoutView } from '../listFilter';
+import { leaveRecentView } from '../listRecentView';
+import { leaveSentView } from '../listSentView';
 import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowLook';
 import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
@@ -34,6 +36,7 @@ import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
 import { routineComputer, useScheduled } from '../scheduled/store';
 import { RoutineSettingsItem } from './RoutineSettingsItem';
+import { useRowsHere } from '../inboxes/useInboxes';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -67,7 +70,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
   const stats = useMemo(() => superRowStats(rows, todayStart()), [rows]);
-  const { records, counts, github, computers } = useSuperThreads(open);
+  const { records: every, counts, github, computers } = useSuperThreads(open);
+  const records = useRowsHere(every ?? null);
   // A linked computer's super thread names its computer (SuperComputers.tsx).
   const homes = useMemo(() => new Map(records?.map((r) => [r.id, superComputerOf(r.machine, computers)])), [records, computers]);
   const [filter, setFilter] = useListFilter();
@@ -94,7 +98,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   // Every row's icon slot is as wide as the group's widest stack, so the names share one left edge.
   const slots = Math.max(1, ...list.map((s) => stackSlots(1 + (s.apps?.length ?? 0), 'tile')));
   const toggle = (superId: string) => {
-    setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
+    // Its list opens on New, as every list does (listFilter.ts).
+    leaveRecentView();
+    leaveSentView();
+    setFilter({ ...withoutView(filter), supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
     toInbox?.();
   };
   const body = useRef<HTMLDivElement>(null);

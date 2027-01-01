@@ -127,9 +127,9 @@ export function trashable(threadId: string): boolean {
   return linkedMachineFacts(machine)?.marks.includes('artifact-marks') ?? false;
 }
 
-type Say = (toast: { icon: 'check'; lead: string; detail?: string; onUndo?: () => void }) => void;
+type Say = (toast: { icon: 'check'; lead: string; name?: string; onUndo?: () => unknown }) => void;
 let sayToast: Say | null = null;
-type Refused = (cause: unknown, words?: { fallback: string; gone: string }) => void;
+type Refused = (cause: unknown, words?: { fallback: string; gone: string }) => number | void;
 let sayError: Refused | null = null;
 /** App's toasts: the Undo toast, and the error and held toasts (returns the forget). */
 export function sayArtifactMarks(toast: Say, error: Refused): () => void {
@@ -140,13 +140,13 @@ export function sayArtifactMarks(toast: Say, error: Refused): () => void {
   };
 }
 
-async function send(threadId: string, body: Record<string, unknown>, path = '/artifact-marks', words?: Parameters<Refused>[1]): Promise<boolean> {
+async function send(threadId: string, body: Record<string, unknown>, path = '/artifact-marks', words?: Parameters<Refused>[1]): Promise<number | boolean> {
   try {
     await post(inboxUrl(path, undefined, machineOf(threadId)), body);
     return true;
   } catch (cause) {
-    sayError?.(cause, words);
-    return cause instanceof InboxHeldError;
+    const told = sayError?.(cause, words) ?? false;
+    return cause instanceof InboxHeldError || told;
   } finally {
     threadFilesStale.emit();
     changed();
@@ -174,14 +174,15 @@ export function wallReadAt(): () => void {
 const TRASH_REFUSED = { fallback: 'The file was not moved to Trash.', gone: 'This file is no longer in its thread.' };
 
 /** Move to trash or Restore: one press, the Undo toast after a trash. */
-export async function setTrashed(threadId: string, key: string, name: string, trashed: boolean): Promise<boolean> {
+export async function setTrashed(threadId: string, key: string, name: string, trashed: boolean): Promise<number | boolean> {
   const marks = byThread.get(threadId);
   if (marks) byThread.set(threadId, marks.map((m) => (m.key === key ? { ...m, trashed_at: trashed ? new Date().toISOString() : undefined } : m)));
   heard.delete(threadId);
   const press = { trashed, answered: Infinity };
   pressed.set(key, press);
   changed();
-  const ok = await send(threadId, { thread_id: threadId, key, trashed }, undefined, trashed ? TRASH_REFUSED : undefined);
+  const sent = await send(threadId, { thread_id: threadId, key, trashed }, undefined, trashed ? TRASH_REFUSED : undefined);
+  const ok = sent === true;
   if (pressed.get(key) === press) {
     if (ok) press.answered = wallReads;
     else {
@@ -189,8 +190,8 @@ export async function setTrashed(threadId: string, key: string, name: string, tr
       changed();
     }
   }
-  if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', detail: name, onUndo: () => void setTrashed(threadId, key, name, false) });
-  return ok;
+  if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', name, onUndo: () => setTrashed(threadId, key, name, false) });
+  return sent;
 }
 
 /** Empty trash: each machine's own, naming what this window showed there (so a held one empties nothing newer). */

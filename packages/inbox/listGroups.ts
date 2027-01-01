@@ -16,8 +16,8 @@ import { storage } from '@plannotator/ui/utils/storage';
 export const LIST_GROUPS_COOKIE = 'plannotator-inbox-list-groups';
 
 // Tagged you (drawn only from a Spaces server) folds like any group and starts open.
-const GROUPS: readonly InboxListGroupId[] = inboxEverySection(['priority', 'stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet', 'snoozed', 'shipping', 'done', 'landed']);
-const CLOSED_BY_DEFAULT: ReadonlySet<InboxListGroupId> = new Set(['quiet', 'snoozed', 'shipping', 'done']);
+const GROUPS: readonly InboxListGroupId[] = inboxEverySection(['stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet', 'snoozed', 'shipping', 'done', 'landed', 'waits']);
+const CLOSED_BY_DEFAULT: ReadonlySet<InboxListGroupId> = new Set(['quiet', 'snoozed', 'shipping', 'done', 'waits']);
 const PAGE_LOADED = Date.now();
 
 /** A group's state: open, or closed since a time (ms). */
@@ -83,6 +83,8 @@ export function useListGroups(remember = true): {
   toggle: (id: InboxListGroupId) => void;
   /** Back to its default (closed), as the Snoozed band comes back folded each time it shows. */
   reset: (id: InboxListGroupId) => void;
+  /** Open each of these that is closed, as a click on its header does. */
+  open: (ids: readonly InboxListGroupId[]) => void;
 } {
   const raw = useSyncExternalStore(subscribe, read, () => '');
   const [local, setLocal] = useState<Choices>(() => new Map());
@@ -108,7 +110,20 @@ export function useListGroups(remember = true): {
         return next;
       });
     },
+    open: (ids) => {
+      if (!remember) return setLocal((last) => opened(last, ids));
+      const now = parseListGroups(read());
+      const next = opened(now, ids);
+      if (next !== now) write(next);
+    },
   };
+}
+
+/** The same choices when none of `ids` is closed. */
+function opened(choices: Choices, ids: readonly InboxListGroupId[]): Choices {
+  let next = choices;
+  for (const id of ids) if (!groupState(next, id).open) next = toggled(next, id, Date.now());
+  return next;
 }
 
 /** Tests only: forget every choice (the cookie and the page's own copy), so each test starts at the defaults. */

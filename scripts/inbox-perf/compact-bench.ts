@@ -96,7 +96,7 @@ function addHistory(dataDir: string, seed = 7, say: (what: string) => void = () 
   let s = seed;
   const random = () => ((s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
   const store = InboxStore.open(dataDir, { now: () => NOW });
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const agents = new Map<string, { kind: "agent"; host: string; session: string; name: string | null }>();
   for (const message of store.latestAgentMessages().values()) if (message.author.kind === "agent") agents.set(message.author.session!, message.author as never);
   const agentList = [...agents.values()];
@@ -190,7 +190,7 @@ const children: { project: string; ms: number; childMs: number; maxRssMb: number
 for (const project of store.allProjects()) {
   const snapshot = compaction.snapshot(project);
   if (!snapshot || snapshot.compact.length === 0) continue;
-  const job = { snapshot, now: NOW.toISOString(), pid: process.pid };
+  const job = { snapshot, now: NOW.toISOString(), pid: process.pid, version: "dev" };
   const child = run(["inbox-compact"], JSON.stringify(job));
   const result = JSON.parse(child.out) as InboxCompactResult;
   const swapped = result.compacted.length > 0 && compaction.swap(snapshot, result.compacted);

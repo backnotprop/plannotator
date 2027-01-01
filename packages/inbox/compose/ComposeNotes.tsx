@@ -8,6 +8,7 @@ import { whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
 import { hostLabel } from './model';
 import { SessionDetail } from './ToPicker';
+import { noAgentRunning } from '../inboxes/current';
 
 /** No live agent and none to start: nothing can be sent. */
 export function NoAgentNote({ projectName, box }: { projectName: string | null; box: boolean }) {
@@ -15,8 +16,8 @@ export function NoAgentNote({ projectName, box }: { projectName: string | null; 
     <div className="ib-cp-note" data-compose-note="none">
       <Icon name="info" size={16} />
       <div>
-        <b>No agent is running{projectName ? ` in ${projectName}` : ''}.</b>
-        <p>{box ? `A review needs one. Start Claude Code, Pi or OpenCode in the project and it shows up here.` : <>Nothing can be sent until one is. Save it as a draft; it waits under Drafts, and you send it when Claude Code, Pi or OpenCode is running.</>}</p>
+        <b>{noAgentRunning(projectName ? ` in ${projectName}` : '')}.</b>
+        <p>{box ? `A review needs one. Start Claude Code, Pi or OpenCode in the project and it shows up here.` : <>Nothing can be sent until one is. It is kept as a draft under Drafts, and you send it when Claude Code, Pi or OpenCode is running.</>}</p>
       </div>
     </div>
   );
@@ -93,5 +94,19 @@ export function EndedNote({ ended, draft, onPick }: { ended: InboxDraftTo; draft
         )}
       </div>
     </div>
+  );
+}
+
+/** The draft changed in another window: keep what is written here, or take the other. */
+export function DraftConflict({ onMine, onOther }: { onMine: () => void; onOther: () => void }) {
+  return (
+    <span className="ib-cp-conflict">
+      <button type="button" className="ib-lnk" onClick={onMine}>
+        Keep mine
+      </button>
+      <button type="button" className="ib-lnk" onClick={onOther}>
+        Use the other
+      </button>
+    </span>
   );
 }

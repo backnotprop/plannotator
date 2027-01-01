@@ -2,8 +2,9 @@
  * The thread pane, "Work and decisions" (threadPane/), in the real ThreadPane over a mocked fetch. What regresses:
  * - the header button drawn on a thread with nothing for the pane, missing on one that has, or its waiting count wrong
  *   (a launched agent's permission prompt counted);
- * - a way in landing on the wrong tab (the button on the tab last used, the open questions list on Waiting on you, the
- *   checklist on Working on), the last tab forgotten, or the pane kept open on another thread;
+ * - a way in landing on the wrong tab (the button on Decided, or on a tab clicked before, while something waits or
+ *   there is a checklist; the open questions list on Waiting on you, the checklist on Working on), or the pane kept open
+ *   on another thread;
  * - the file pane and this pane open together;
  * - Escape not closing it, closing it while a field or a menu has the key, or reaching the thread's close as well;
  * - an item not taking the person to its card (scrolled to, focused, ringed);
@@ -41,7 +42,6 @@ const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { useThreadSidePane } = (hasDom ? await import('./useThreadSidePane') : {}) as typeof import('./useThreadSidePane');
 
-const TAB_KEY = 'plannotator-inbox-thread-pane-tab';
 /** Each build of the pane's model (it still builds it). */
 const modelBuilt = spyOn(paneModel, 'threadPaneModel');
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-12-01T09:00:00.000Z' };
@@ -137,7 +137,6 @@ beforeEach(() => {
   if (!hasDom) return;
   // Experimental, off by default: every test here but the switch's own runs with it on.
   adoptThreadPaneOn(true);
-  localStorage.removeItem(TAB_KEY);
   steps = [LIST];
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -157,7 +156,6 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
-  localStorage.removeItem(TAB_KEY);
   adoptThreadPaneOn(false);
   modelBuilt.mockClear();
 });
@@ -316,18 +314,25 @@ test.skipIf(!hasDom)('each way in lands on its tab: the button on Waiting on you
   expectFocusWithin(pane(), 'the pane, after its way in from the open questions list');
 });
 
-test.skipIf(!hasDom)('the tab last used is remembered; whether the pane is open is not: another thread starts closed', async () => {
+test.skipIf(!hasDom)('the button opens on Waiting on you while something waits, else on Working on, and on Decided only when it alone has rows, whatever tab was clicked before; another thread starts closed', async () => {
   await render(THREAD);
   await press(paneButton());
   await press(q('[data-thread-pane-tab="decided"]'));
   await press(paneButton());
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
+  await press(q('[data-thread-pane-tab="decided"]'));
+
+  // Another thread, where nothing waits.
+  const answeredOnly = THREAD.messages.slice(0, 2);
+  await rerender({ ...THREAD, thread_id: id(9), messages: answeredOnly } as InboxThread);
   expect(pane()).toBeNull();
   await press(paneButton());
-  expect(selectedTab()).toBe('decided');
+  expect(selectedTab()).toBe('working');
 
-  act(() => root!.render(<ThreadPane {...paneProps({ ...THREAD, thread_id: id(9) } as InboxThread, {})} />));
-  await settle();
-  expect(pane()).toBeNull();
+  // Another, with no checklist either.
+  steps = [];
+  await rerender({ ...THREAD, thread_id: id(8), messages: answeredOnly } as InboxThread);
   await press(paneButton());
   expect(selectedTab()).toBe('decided');
 });
@@ -804,10 +809,8 @@ test.skipIf(!hasDom)('a part of the thread drawn while the pane covers it is out
 /** Anything of the pane in the page: its button, the pane, and each way in. */
 const anyOfThePane = () => document.querySelector('[data-thread-pane-button], .ib-tp-btn, [data-thread-pane], [data-open-questions-pane], [data-steps-pane], [data-thread-pane-menu-item]');
 
-test.skipIf(!hasDom)("switched off (everyone's default): no header button, no way in from the open questions list or the checklist, no remembered tab reopening it, and no model built; turned on, it is all there at once; off again, the open pane goes", async () => {
+test.skipIf(!hasDom)("switched off (everyone's default): no header button, no way in from the open questions list or the checklist, and no model built; turned on, it is all there at once; off again, the open pane goes", async () => {
   adoptThreadPaneOn(false);
-  // A tab used before (the pane was on once): it opens nothing by itself.
-  localStorage.setItem(TAB_KEY, 'decided');
   await render(THREAD);
   expect(anyOfThePane()).toBeNull();
   // The foot's two lists are as they were before the pane: the open questions list ends with "Skip…".
@@ -831,7 +834,7 @@ test.skipIf(!hasDom)("switched off (everyone's default): no header button, no wa
   expect(modelBuilt).toHaveBeenCalled();
   expect(paneButton()?.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
   await press(paneButton());
-  expect(selectedTab()).toBe('decided');
+  expect(selectedTab()).toBe('waiting');
   // Off again while it is open: the pane and the button go.
   act(() => adoptThreadPaneOn(false));
   await settle();

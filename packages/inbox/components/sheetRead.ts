@@ -5,6 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
+import type { SheetViewerHandle, UnsentSheetComment } from '@plannotator/ui/components/sheet/SheetViewer';
+import type { Annotation } from '@plannotator/ui/types';
 import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheetModel';
 import { sheetsOn } from '@plannotator/ui/utils/sheet';
 import { sheetViewReady } from '../lazyParts';
@@ -69,4 +71,24 @@ export function useSheetAttachment(url: string | null, attachment: Pick<InboxAtt
   }, [url, attachment.current?.sha256]);
   const refuse = useCallback((reason: SheetFallbackReason) => setRefusal(reason), []);
   return { bytes, refusal, refuse };
+}
+
+/** A spreadsheet's unsent words whose cells went: listed with the comments; `reveal` runs when one more is added. */
+export function useUnsentSheetComments(reveal: () => void) {
+  const [unsent, setUnsent] = useState<readonly UnsentSheetComment[]>([]);
+  const unsentRef = useRef(unsent);
+  const onUnsent = (next: readonly UnsentSheetComment[]) => {
+    const was = unsentRef.current;
+    unsentRef.current = next;
+    if (next.length > 0 || was.length > 0) setUnsent(next);
+    if (next.length > was.length) reveal();
+  };
+  return { unsent, unsentRef, onUnsent };
+}
+
+/** Open a comment kept as the file closed on its cells again: `opened` once its box is open, `later` when the sheets are not drawn yet. */
+export function reopenInSheet(viewer: SheetViewerHandle | null, annotation: Annotation, opened: () => void, later: () => void): void {
+  const answer = viewer?.reopenComment(annotation) ?? 'not-drawn';
+  if (answer === 'opened') opened();
+  else if (answer === 'not-drawn') later();
 }

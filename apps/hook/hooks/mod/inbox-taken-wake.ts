@@ -22,7 +22,7 @@ export interface TakenReply {
   readonly command: InboxReplyCommand
   /**
    * Rows of the conversation that named it before it went in: one sent again after a turn that failed has some. Null:
-   * the conversation could not be read then; the first read that works counts them.
+   * one sent again, and the conversation could not be read then; the first read that works counts them.
    */
   before: number | null
 }
@@ -40,6 +40,8 @@ export interface TakenWake {
   readonly ran: Set<string>
   /** Said not run: `no_turn` is in their claims. */
   flagged: boolean
+  /** Another process said it did not run, and this one could not read the conversation yet: looked at again every tick. */
+  unread?: boolean
   /** Its lead's claim was seen on disk when it was handed over: gone later, the Inbox removed it (Try again). */
   readonly claimed: boolean
 }

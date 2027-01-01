@@ -54,6 +54,7 @@ const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "threa
 const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE];
 
 /** Settings → Storage counts these files; the thread ones line by line. */
+const USAGE_STEP_LINES = 100;
 const USAGE_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
 const USAGE_THREAD_FILES: ReadonlySet<string> = new Set([MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]);
 
@@ -421,9 +422,10 @@ class JsonlInboxLog implements InboxLog {
   }
 
   /** Byte counts from the file sizes and each thread line's length; a record is parsed only when its line does not start the usual way. */
-  usage(project: InboxProject, onLine: (line: InboxLogLine) => void): number {
+  *usage(project: InboxProject, onLine: (line: InboxLogLine) => void): Generator<void, number> {
     const folder = this.folder(project);
     let bytes = 0;
+    let read = 0;
     for (const name of USAGE_FILES) {
       const path = join(folder, name);
       // The project line, an older store's decisions file and the cards count for the project, not a thread.
@@ -441,6 +443,7 @@ class JsonlInboxLog implements InboxLog {
       for (let raw = reader.next(); raw; raw = reader.next()) {
         const head = headOf(raw) ?? parseInboxLine(raw.toString("utf8"));
         if (head) onLine({ kind: head.kind, id: head.id, bytes: raw.length + 1 });
+        if (++read % USAGE_STEP_LINES === 0) yield;
       }
     }
     return bytes;
@@ -652,7 +655,7 @@ function syncToDisk(fd: number): void {
 }
 
 /** A rename in `dir` on disk; Windows opens no folder to flush. */
-function syncDir(dir: string): void {
+export function syncDir(dir: string): void {
   if (process.platform === "win32") return;
   try {
     const fd = openSync(dir, "r");

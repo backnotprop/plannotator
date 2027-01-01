@@ -8,7 +8,7 @@ import type { ForgeRefCardError } from '@plannotator/core/forge-ref-card';
 import { parseLinearRefUrl, type LinearCardData, type LinearCardFields } from '@plannotator/core/linear-ref-card';
 import { codeFenceFor, DROPPED_HTML_BLOCK_TAGS, HTML_BLOCK_OPEN_RE, HTML_BLOCK_TAGS, isHtmlTagSpelling } from '@plannotator/core/markdown-structure';
 import { parseMarkdownToBlocks } from '../utils/parser';
-import { RefCardAvatar, RefCardMarkdown, RefCardStateIcon, refCardTimeAgo, type RefCardViewProps } from './RefHoverCard';
+import { RefCardAvatar, RefCardCopyLink, RefCardMarkdown, RefCardStateIcon, refCardTimeAgo, type RefCardViewProps } from './RefHoverCard';
 
 const BODY_MAX = 216;
 const BODY_MAX_PINNED = 340;
@@ -121,6 +121,8 @@ export function LinearStateIcon({ type, color, className = '' }: { type: LinearC
 
 export function LinearRefCardView({ target, href, result, pinned, onClose, sheet, tight, noKeyText }: RefCardViewProps & { noKeyText?: string }) {
   const identifier = `${target.repo}-${target.number}`;
+  const url = openHref(result, href);
+  const copy = <RefCardCopyLink url={url} of={identifier} />;
   const btn = sheet ? 'min-h-11 px-3' : 'h-7 px-2.5';
   const footer = (extra?: React.ReactNode) => (
     <div className="flex flex-none items-center gap-2 border-t border-border px-3.5 py-2 text-[11.5px] text-muted-foreground" data-ref-card-foot="">
@@ -131,7 +133,7 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
         </button>
       ) : null}
       <a
-        href={openHref(result, href)}
+        href={url}
         target="_blank"
         rel="noopener noreferrer"
         className={`${btn} inline-flex items-center gap-1 rounded-md bg-primary/10 font-medium text-primary hover:bg-primary/15`}
@@ -144,9 +146,9 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
 
   if (result === undefined) {
     return (
-      <div aria-busy="true" data-ref-card-loading="" data-ref-card-linear="">
+      <div className="relative" aria-busy="true" data-ref-card-loading="" data-ref-card-linear="">
         <div className="px-3.5 pb-3 pt-3">
-          <div className="text-[11.5px] text-muted-foreground">
+          <div className="pr-7 text-[11.5px] text-muted-foreground">
             {target.owner} · {identifier}
           </div>
           <div className="mt-2 h-4 w-4/5 animate-pulse rounded bg-muted" />
@@ -154,6 +156,7 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
           <div className="mt-3 h-3 w-full animate-pulse rounded bg-muted/70" />
         </div>
         {footer()}
+        {copy}
       </div>
     );
   }
@@ -161,15 +164,16 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
   if (!result || !result.ok) {
     const error = result && 'error' in result ? result.error : 'unavailable';
     return (
-      <div data-ref-card-linear="">
+      <div className="relative" data-ref-card-linear="">
         <div className="px-3.5 pb-3 pt-3">
-          <div className="text-[11.5px] text-muted-foreground">{target.owner}</div>
+          <div className="pr-7 text-[11.5px] text-muted-foreground">{target.owner}</div>
           <div className="mt-1 text-[13.5px] font-semibold text-foreground">Issue {identifier}</div>
           <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground" data-ref-card-error={error}>
             {noKeyText && (error === 'signed_out' || error === 'cli_missing') ? noKeyText : FAILURE_TEXT[error]}
           </p>
         </div>
         {footer()}
+        {copy}
       </div>
     );
   }
@@ -179,10 +183,10 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
   const together = !!tight && !sheet;
   const scroller = { 'data-ref-card-scroll': '', tabIndex: 0 };
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-ref-card-linear="">
+    <div className="relative flex min-h-0 flex-1 flex-col" data-ref-card-linear="">
       <div className={together ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'flex min-h-0 flex-1 flex-col'} {...(together ? { ...scroller, 'aria-label': 'Issue details' } : {})}>
         <div className="flex-none px-3.5 pt-3" data-ref-card-head="">
-          <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 pr-7 text-[11.5px] text-muted-foreground">
             <span className="truncate">{ln.team || d.repo}</span>
             <span aria-hidden="true">·</span>
             <span className="flex-none">opened {refCardTimeAgo(d.createdAt)}</span>
@@ -280,6 +284,7 @@ export function LinearRefCardView({ target, href, result, pinned, onClose, sheet
           {pinned && !sheet ? <span className="ml-1.5 text-muted-foreground/80">· pinned</span> : null}
         </span>,
       )}
+      {copy}
     </div>
   );
 }

@@ -19,7 +19,8 @@ export function draftAnswersOf(messages: readonly InboxMessageWire[], pending: R
           if (q.state !== 'open' && q.state !== 'picked') return [];
           const id = `${m.id}/${q.key}`;
           const answer = pending.has(id) ? pending.get(id)! : q.answer;
-          if (!answer || isQuestionAnswerEmpty(answer)) return [];
+          // Of an open question whose record did not read, nothing says it was answered.
+          if (!answer || isQuestionAnswerEmpty(answer) || (q.state === 'open' && answer.unread && answer === q.answer)) return [];
           const messageName = `${nameOf(m)}'s message, ${whenTime(m.created_at)}`;
           // A question inside an attached file (issue #2828): its own group, named by the file.
           return [{ id, messageId: m.id, key: q.key, number: q.position + 1, prompt: q.prompt, answer: draftAnswerWords(answer), messageName: q.attachment ? fileGroupName(q.attachment.name, messageName) : messageName, ...(q.attachment ? { fileId: q.attachment.id } : {}) }];

@@ -698,6 +698,7 @@ const DOOR_ROUTES = [
   "GET ^\\/api\\/inbox\\/capability$",
   "POST ^\\/api\\/inbox\\/canvas\\/agent$",
   "POST ^\\/api\\/inbox\\/swarm$",
+  "POST ^\\/api\\/inbox\\/join$",
 ];
 const PLACE = /path|folder|file|attach|dir|cwd|root|url|cmd|command/i;
 

@@ -28,6 +28,8 @@ export const RECORD_PAUSE_MS = 80;
 export const RECORD_QUIET_MS = 500;
 /** One write's records (a message, its questions, its thread's own line) reach the window within this. */
 export const RECORD_GATHER_MS = 16;
+/** How long a record's list is waited for on the stream (the Inbox sends one at most every 100 ms) before it is read. */
+export const RECORD_LIST_WAIT_MS = 400;
 /** The What's new page asks again this often while the server fetches the notes (its request gives up after 10 s). */
 export const WHATS_NEW_RETRIES = 15;
 export const WHATS_NEW_RETRY_MS = 1000;

@@ -30,6 +30,7 @@
 import {
   contentHash,
   deleteDraft,
+  draftKeyOf,
   getDraftGeneration,
   getDraftTombstoneGeneration,
   loadDraft,
@@ -225,14 +226,17 @@ export interface ReviewDraftState {
    *  client must raise its own counter to at least this, or every save it
    *  makes is rejected as stale. */
   draftGeneration: number | null;
+  /** draft.ts DRAFT_KEY_HEADER's value for those keys. */
+  draftKey?: string;
 }
 
 export function reviewDraftState(keys: ReviewDraftKeys): ReviewDraftState {
   const loaded = loadReviewDraft(keys);
-  if (!loaded.found) return { found: false, draftGeneration: loaded.draftGeneration };
+  const draftKey = keys.targetKey ? { draftKey: draftKeyOf(keys) } : {};
+  if (!loaded.found) return { found: false, draftGeneration: loaded.draftGeneration, ...draftKey };
   const gens = [generationOf(loaded.draft), getDraftGeneration(keys.patchKey), keys.targetKey ? getDraftGeneration(keys.targetKey) : null]
     .filter((g): g is number => g !== null);
-  return { found: true, draftGeneration: gens.length > 0 ? Math.max(...gens) : null };
+  return { found: true, draftGeneration: gens.length > 0 ? Math.max(...gens) : null, ...draftKey };
 }
 
 /**

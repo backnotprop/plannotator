@@ -10,7 +10,7 @@
  * sits in the document and follows the host's scale where it has one.
  */
 .pn-cbox {
-  --pn-cbox-line: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --pn-cbox-line: color-mix(in oklab, var(--foreground) 12%, transparent);
   position: fixed; z-index: 100; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   background: var(--popover); color: var(--popover-foreground);
   border: 1px solid var(--pn-cbox-line); border-radius: 14px;
@@ -19,7 +19,7 @@
   animation: pn-cbox-in 120ms ease-out;
 }
 .light .pn-cbox {
-  --pn-cbox-line: color-mix(in oklch, var(--foreground) 11%, transparent);
+  --pn-cbox-line: color-mix(in oklab, var(--foreground) 11%, transparent);
   box-shadow: 0 1px 2px rgb(20 20 30 / 0.06), 0 10px 28px -12px rgb(20 20 30 / 0.22);
 }
 @keyframes pn-cbox-in { from { opacity: 0; translate: 0 4px; } }
@@ -64,7 +64,7 @@
   border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground);
   font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; white-space: nowrap; cursor: pointer; opacity: 1;
 }
-.pn-cbox-save:hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 88%, black); }
+.pn-cbox-save:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 88%, black); }
 .pn-cbox-save:disabled { background: color-mix(in srgb, var(--primary) 65%, var(--popover)); color: var(--primary-foreground); opacity: 1; cursor: default; }
 
 /* Docked at the foot of the view (a phone, opened to full, no room by the words). */
@@ -80,7 +80,7 @@
 /* The way back to a card scrolled out of view. */
 .pn-cbox-back {
   position: fixed; left: 50%; translate: -50% 0; z-index: 101; display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 12px; border: 1px solid color-mix(in oklch, var(--foreground) 12%, transparent); border-radius: 15px;
+  height: 30px; padding: 0 12px; border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent); border-radius: 15px;
   background: var(--popover); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); cursor: pointer;
   box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.4);
 }
@@ -118,7 +118,7 @@ mark.annotation-highlight.comment-draft { background: color-mix(in oklab, var(--
 /* The press reaches 44 px around it on a touch screen, and 24 px with a mouse; the badge itself stays small. */
 .pn-cdraft::before { content: ''; position: absolute; inset: -5px -4px; }
 @media (pointer: coarse) { .pn-cdraft::before { inset: -15px -8px; } }
-.pn-cdraft:hover { background: color-mix(in oklch, var(--primary) 88%, black); }
+.pn-cdraft:hover { background: color-mix(in oklab, var(--primary) 88%, black); }
 .pn-cdraft:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* On paper a draft is nothing yet: no badge, no tint. */
@@ -139,7 +139,7 @@ mark.annotation-highlight.comment-draft { background: color-mix(in oklab, var(--
 .pn-cbox-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 28px; padding: 0 2px 0 8px; border-radius: 8px; background: var(--muted); color: var(--foreground); font-size: 12px; }
 .pn-cbox-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-cbox-file button { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); cursor: pointer; }
-.pn-cbox-file button:hover { background: color-mix(in oklch, var(--foreground) 8%, transparent); color: var(--foreground); }
+.pn-cbox-file button:hover { background: color-mix(in oklab, var(--foreground) 8%, transparent); color: var(--foreground); }
 .pn-cbox-file button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (pointer: coarse) {
   .pn-cbox-file { height: 36px; }

@@ -4,7 +4,7 @@
  * Read only; nothing here rides a Send.
  */
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
-import { inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { INBOX_ANNOTATION_CURRENT, inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { annotationOf, annotationQuote, annotationTag, codeRangeOf, compareVideoTimes } from './attachments';
 import { clockTime, dateTime, dayWords } from './format';
 import { isWordlessMarkup } from './markup';
@@ -53,11 +53,21 @@ function spotOf(annotation: Annotation): string | null {
 }
 
 /** "Today, 6:30 PM", "Yesterday, 6:30 PM", else "Oct 3, 6:30 PM". */
-function replyWhen(iso: string, now: Date): string {
+export function replyWhen(iso: string, now: Date): string {
   const day = dayWords(iso, now);
   if (day === 'today') return `Today, ${clockTime(iso)}`;
   if (day === 'yesterday') return `Yesterday, ${clockTime(iso)}`;
   return dateTime(iso, now);
+}
+
+/**
+ * Whether a sent comment was made on this version of the file. One sent before its Send kept the version
+ * (`current_sha256`) counts only on the file it was made on, and only while that is unchanged.
+ */
+export function sentOnVersion(record: InboxAnnotationRecord, file: Pick<InboxAttachmentState, 'id' | 'path' | 'changed_since_sent'>, sha256: string): boolean {
+  if (record.sent_reply_id === null || !isSameFile(record, file)) return false;
+  const on = record.version === INBOX_ANNOTATION_CURRENT ? record.current_sha256 : record.version;
+  return on === undefined ? record.attachment_id === file.id && !file.changed_since_sent : on === sha256;
 }
 
 /** The earlier comments on this file by the reply that carried them, the newest reply first. */

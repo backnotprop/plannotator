@@ -158,9 +158,10 @@ function placeRecord(model: HeldThread, event: InboxEvent): RecordOutcome {
     case 'thread_pull':
     case 'scheduled':
       return NONE;
-    case 'project':
     // A thread's swarm (swarm/): the read carries it, so the thread is read again.
     case 'swarm':
+      return event.quiet ? NONE : REREAD;
+    case 'project':
       return REREAD;
     default: {
       const unknown: never = event;

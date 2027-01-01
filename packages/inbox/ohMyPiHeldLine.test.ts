@@ -24,13 +24,13 @@ function threadAnsweredBy(name: string | null) {
   const project = store.ensureProject({ name: "harbor", root });
   const started = store.startPersonThread({ project_id: project.id, body: "Tidy the readme.", to: { host: "pi", session: "ses_1" }, idempotency_key: "k1", thread_name: "Readme" }).message;
   store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: "ses_1", name }, body: "Done.", reply_to: started.id });
-  return store.listRows().find((row) => row.thread_id === started.thread_id)!;
+  return store.listRows({ inbox: "all" }).find((row) => row.thread_id === started.thread_id)!;
 }
 
 describe("a thread one Oh My Pi session answers", () => {
   test("the row names the writer Oh My Pi, so the held line does", () => {
     const row = threadAnsweredBy("Oh My Pi");
-    expect(row.last_agent).toEqual({ host: "pi", name: "Oh My Pi" });
+    expect(row.last_agent).toEqual({ host: "pi", session: "ses_1", name: "Oh My Pi" });
     expect(arrivalOf(row, undefined).agent).toBe("Oh My Pi");
   });
 

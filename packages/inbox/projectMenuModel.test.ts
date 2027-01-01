@@ -93,26 +93,30 @@ describe('projectBatchToast', () => {
     expect(stopped.icon).toBe('warn');
     expect(stopped.detail).toBe('Claude Code was stopped');
     expect(stopped.speech).toBe('Marked 2 threads read in pando. Claude Code was stopped.');
-    // A phone: what happened first, so the line's "…" only ever cuts the name; other warnings name no agent.
-    expect(stopped.phoneDetail).toBe('Stopped · Claude Code');
     const two = projectBatchToast('archive', 'pando', 2, [row({ section: 'stopped', questions: asks({ stopped: true }) }), row({ section: 'stopped', questions: asks({ stopped: true }) })]);
     expect(two.detail).toContain('2 agents were stopped');
-    expect(two.phoneDetail).toBeUndefined();
     const held = projectBatchToast('read', 'pando', 1, [row({ section: 'holding', questions: asks({ holds_up: ['deploy', 'billing'] }) })]);
     expect(held.icon).toBe('warn');
     expect(held.detail).toContain('2 things');
   });
 
+  test('threads that stayed are counted and said, in words and to a screen reader; all of them stayed is no "nothing to archive"', () => {
+    const some = projectBatchToast('archive', 'pando', 2, [row({ questions: asks({}) }), row({})], 1);
+    expect(some).toMatchObject({ lead: 'Archived 2 of 3 threads', detail: 'Closed 1 question · 1 did not change: An agent just wrote there, so the thread stays.', icon: 'warn', wrap: true });
+    expect(some.speech).toBe('Archived 2 of 3 threads in pando. Closed 1 question. 1 did not change: An agent just wrote there, so the thread stays.');
+    expect(projectBatchToast('read', 'pando', 0, [], 2)).toMatchObject({ lead: 'An agent just wrote there, so the thread stays.', icon: 'warn' });
+  });
+
   test('Archive all with nothing closed names the project; one thread is singular; the screen reader hears it comes back', () => {
     const copy = projectBatchToast('archive', 'ux-meeting', 1, [row({ section: 'quiet', unseen: 0 })]);
     expect(copy.lead).toBe('Archived 1 thread');
-    expect(copy.detail).toBe('ux-meeting');
+    expect(copy.name).toBe('ux-meeting');
     expect(copy.speech).toBe('Archived 1 thread in ux-meeting. Back when an agent writes there.');
     expect(copy.icon).toBe('archive');
     const read = projectBatchToast('read', 'ux-meeting', 2, [row({ section: 'new' }), row({ section: 'new' })]);
-    expect(read.detail).toBe('ux-meeting');
+    expect(read.name).toBe('ux-meeting');
     expect(read.speech).toBe('Marked 2 threads read in ux-meeting. Back when an agent writes.');
-    // A warning is the whole detail, so a long project name never pushes it to a second line.
+    // A warning is the whole detail, so a long project name never crowds it.
     const warned = projectBatchToast('archive', 'a-very-long-project-name', 1, [row({ section: 'stopped', questions: asks({ stopped: true }) })]);
     expect(warned.detail).toBe('Claude Code was stopped');
   });

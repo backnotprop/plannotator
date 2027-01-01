@@ -41,7 +41,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { inboxReminderRulesFor, loadConfig, resolveInboxReminder, resolveInboxReminderText, resolvePiInboxTool, type PlannotatorConfig } from "./generated/config.ts";
 import { getPlannotatorDataDir } from "./generated/data-dir.ts";
 import {
@@ -51,7 +51,9 @@ import {
 	inboxRegistryFileOf,
 	inboxStepInput,
 	InboxWake,
+	type InboxWakeTarget,
 } from "./generated/inbox/agent-link.ts";
+import { InboxEditReader, readPiEdit } from "./generated/inbox/edit-reader.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
 import { getAssistantMessageText } from "./assistant-message.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, INBOX_WAKE_CLOSING_LINE, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
@@ -95,6 +97,7 @@ const DELIVERY_WATCHDOG_MS = 15_000;
 const NOT_ACTIVE_ON_REGISTRATION = { defaultActive: false } as const;
 
 type InboxPi = Pick<ExtensionAPI, "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> & {
+	getThinkingLevel?: ExtensionAPI["getThinkingLevel"];
 	on(event: string, handler: (event: any, ctx?: any) => unknown): unknown;
 };
 
@@ -651,7 +654,7 @@ export function registerPiInbox(
 			}
 		});
 
-	const target = {
+	const target: InboxWakeTarget = {
 		blocked: () => prompts.blocked(),
 		// Never steer into this session's own "Ask this session" question (its answer streams to
 		// Plannotator; the Claude Code mod's rule): the reply waits for idle, and the poll stops offering Send now.
@@ -727,6 +730,24 @@ export function registerPiInbox(
 						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
 					},
 				}),
+		sessionFacts: () => {
+			const current = ctx;
+			if (!current || !isCtxAlive(current)) return {};
+			const model = current.model?.id;
+			const effort = pi.getThinkingLevel?.();
+			try {
+				const usage = current.getContextUsage?.();
+				// Oh My Pi answers 0% when its model's window is not known.
+				const percent = usage?.contextWindow ? usage.percent : null;
+				// After compaction Pi may not know the new usage yet. Don't invent a zero.
+				if (typeof percent === "number" && Number.isFinite(percent) && percent >= 0) {
+					return { model, effort, context: Math.min(100, Math.round(percent)) };
+				}
+			} catch {
+				// Pi may still have the model and thinking level when the estimate is unavailable.
+			}
+			return { model, effort };
+		},
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {
@@ -928,8 +949,12 @@ export function registerPiInbox(
 		const diff = event?.result?.details?.diff;
 		if (wake?.wantsSteps) wake.step({ type: "tool_execution_end", toolCallId: event?.toolCallId, isError: event?.isError === true, ...(typeof diff === "string" ? { result: { details: { diff } } } : {}) });
 	});
-	pi.on("message_update", (event) => {
+	const edits = new InboxEditReader();
+	pi.on("message_start", () => edits.clear());
+	pi.on("message_update", (event, ctx) => {
 		const part = event?.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
+		const edit = wake?.wantsSteps ? readPiEdit(edits, part) : null;
+		if (edit) wake?.step({ ...edit, path: resolve(ctx?.cwd ?? process.cwd(), edit.path) });
 		if ((part?.type === "thinking_delta" || part?.type === "text_delta") && typeof part.delta === "string") {
 			const type = part.type;
 			wake?.words(type, part.delta, (delta) => ({ type: "message_update", assistantMessageEvent: { type, delta } }));

@@ -11,7 +11,7 @@
  * menu (`menuOf`, parts/AuthorNameMenu.tsx). Display only: nothing an agent reads or the store keeps changes.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { inboxAuthorShownName, type InboxAgent, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, inboxNoteAuthor, type InboxAgent, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import { renameOffers, type RecipientRename, type RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import type { MachineView, TaggableModel } from '../api';
 import type { ThreadSession } from '../agents/model';
@@ -19,16 +19,18 @@ import { agentTakesNewMessage } from '../agents/agentNewMessage';
 import type { RecipientPerson } from '../replyRecipients';
 import { sessionFolder } from '../replyRecipients';
 import { isScriptPost, messageAuthorName } from '../scriptAuthor';
-import type { SessionLabels } from '../sessionLabels';
+import { titledOnly, type SessionLabels } from '../sessionLabels';
 import { threadParticipants } from '../tags';
 import { AuthorNamesContextProvider, publishAuthorNames } from './authorNameContext';
 import { createAuthorMenuStore, ThreadAuthorMenu, type AuthorMenuStore } from '../parts/AuthorNameMenu';
 import { authorModelOn } from './authorModel';
 import { replyRecipientList, threadFolderOf } from './recipientList';
 import { recipientNames, type RecipientName } from './recipientNames';
-import { threadRowNames, type GroupOf } from './threadNames';
+import { keptNames, threadRowNames, type GroupOf } from './threadNames';
 import { agentOfSession, recipientRename, type RecipientRenameHost } from './recipientRename';
 import { threadSpeaker } from './speaker';
+import { startsOf } from './startedWith';
+import type { ThreadNames } from './useThreadSessions';
 
 export interface AuthorName {
   /** The name the "to" list gives the session. */
@@ -62,9 +64,10 @@ export interface AuthorMenuActs {
 const NO_GONE: ReadonlyMap<string, string | null> = new Map();
 
 /**
- * The names by session, or null for a thread with one agent. `sessions`: the thread's sessions as its header groups
- * them (agents/model.ts `threadSessions`): a conversation that went on under a new id is one session, named as its
- * first id.
+ * The names by session (`names`: null for a thread with one agent, but for those a reply there started; `had`: the
+ * names a new agent can't take; `kept`: what the `@` list and the swarm's panel call them). `sessions`: the thread's
+ * sessions as its header groups them (agents/model.ts `threadSessions`): a conversation that went on under a new id is
+ * one session, named as its first id.
  */
 export function threadAuthorNames(input: {
   participants: readonly RecipientPerson[];
@@ -74,25 +77,35 @@ export function threadAuthorNames(input: {
   labels: SessionLabels;
   givenNameOf?: (session: string) => string | null;
   sessions: readonly ThreadSession[];
-}): { names: ReadonlyMap<string, AuthorName>; rows: readonly RecipientRow[] } | null {
+}): { several: boolean; names: ReadonlyMap<string, AuthorName> | null; had: ReadonlySet<string>; kept: ThreadNames; rows: readonly RecipientRow[] } {
   const { thread, taggable, sessions, labels } = input;
-  if (input.participants.length < 2 || sessions.length < 2) return null;
+  const several = input.participants.length >= 2 && sessions.length >= 2;
   const groupOf = sessionGroups(sessions);
   // The list's own rows for the thread's sessions: named from the thread's sessions alone (threadNames.ts), so the
   // rows it adds (live sessions standing in for an ended asker, a session refused as ended, a swarm's members no
   // message names) change none of them.
-  const rows = replyRecipientList({ participants: input.participants, thread, askerEnded: false, asking: null, live: input.live, taggable, gone: NO_GONE, rcptDefault: null, start: null, givenNameOf: input.givenNameOf, groupOf });
+  const rows = !several ? [] : replyRecipientList({ participants: input.participants, thread, askerEnded: false, asking: null, live: input.live, taggable, gone: NO_GONE, rcptDefault: null, start: null, givenNameOf: input.givenNameOf, groupOf });
   const folderOf = (session: string) => sessionFolder(session, thread, taggable) ?? thread.project.name;
   const names = new Map<string, AuthorName>();
   const keep = (named: ReadonlyMap<string, RecipientName>) => {
     for (const [session, n] of named) names.set(session, { name: n.name, own: n.title !== null, title: n.title });
   };
   keep(recipientNames(rows, labels, folderOf));
-  // A session the person removed keeps the name its messages had: its slot, else the name given to it.
+  // One a reply started, one the person removed and a swarm's member that never wrote: the name given, else its slot.
   const slots = threadRowNames({ thread, added: [], folderOf: (session) => threadFolderOf(session, thread, taggable, input.live), addedFolderOf: () => null, groupOf });
-  const removed = threadParticipants(thread, true).filter((p) => !names.has(p.session));
-  keep(recipientNames(removed.map((p) => ({ session: p.session, host: p.host, label: input.givenNameOf?.(p.session) || slots.get(p.session)!.label, short: slots.get(p.session)!.short, fallback: slots.get(p.session)!.label, state: 'ended' as const })), labels, folderOf));
-  return { names, rows };
+  const started = thread.messages.flatMap(startsOf);
+  const members = thread.swarm?.members ?? [];
+  const slotOf = (session: string) => slots.get(session) ?? { label: members.find((m) => m.session === session)?.name ?? '', short: '' };
+  const rest = [...threadParticipants(thread, true), ...started, ...members].filter((p, i, list) => !names.has(p.session) && list.findIndex((o) => o.session === p.session) === i);
+  keep(recipientNames(rest.map((p) => ({ session: p.session, host: p.host, label: input.givenNameOf?.(p.session) || slotOf(p.session).label, short: slotOf(p.session).short, fallback: slotOf(p.session).label, state: 'ended' as const })), labels, folderOf));
+  const all = new Map([...names].map(([session, { name }]) => [session, { name, label: slots.get(session)?.label ?? name }]));
+  // What the `@` list and the swarm's panel call them: the kept names, or from an older Inbox only one the person gave.
+  const stored = keptNames(thread);
+  const inThread = stored ? all : new Map([...all].filter(([session]) => !!input.givenNameOf?.(session)).map(([session, { name }]) => [session, { name }]));
+  const had = new Set([...[...all.values()].flatMap((one) => [one.name, one.label]), ...[...(stored?.values() ?? [])].flatMap((one) => one.was ?? [])]);
+  if (several) return { several, names, had, kept: inThread, rows };
+  const own = new Map(started.map((s) => [s.session, names.get(s.session)!]));
+  return { several, names: own.size > 0 ? own : null, had, kept: inThread, rows };
 }
 
 /** Each session id's group (`ThreadSession.sessions`, first id first). */
@@ -147,18 +160,18 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [participants, thread, live, taggable, shown, sessions],
   );
-  const names = read?.names ?? null;
+  const { names, several } = read;
   const sharedName = useCallback(
     (message: InboxMessageWire | undefined): string | null => (message?.author.kind === 'agent' && !isScriptPost(message) ? (names?.get(message.author.session ?? '')?.name ?? null) : null),
     [names],
   );
   // Parts drawn outside the pane (the review screen, the swarm's ghost thread) read the same names (authorNameContext.ts).
   useEffect(() => publishAuthorNames(thread.thread_id, sharedName), [thread.thread_id, sharedName]);
-  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : inboxAuthorShownName(message.author)), [sharedName]);
-  const models = useMemo(() => new Map(names ? sessions.flatMap((s) => s.sessions.map((id) => [id, s.model ?? null] as const)) : []), [names, sessions]);
+  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : (inboxNoteAuthor(message)?.name ?? inboxAuthorShownName(message.author))), [sharedName]);
+  const models = useMemo(() => new Map(several ? sessions.flatMap((s) => s.sessions.map((id) => [id, s.model ?? null] as const)) : []), [several, sessions]);
   const menus = useMemo(() => {
     const out = new Map<string, AuthorMenu>();
-    for (const row of read?.rows ?? []) {
+    for (const row of read.rows) {
       if (!names?.has(row.session)) continue;
       const agent = agentOf(row.session);
       const message = !!newMessage && !!agent && agentTakesNewMessage(agent, machine);
@@ -173,6 +186,10 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
   const modelOf = (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? authorModelOn(message.author.session ?? '', models.get(message.author.session ?? '') ?? null, message.created_at) : null);
   return {
     names,
+    /** Every name the thread's agents have or had, its only one's too: a new agent takes none of them. */
+    had: read.had,
+    /** For the `@` list and the swarm's panel. */
+    kept: read.kept,
     /** The labels the "to" list reads, the same the messages read. */
     labels: shown,
     /** The thread's sessions as the header groups them, for the "to" list (`replyRecipientList`). */
@@ -182,11 +199,11 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     modelOf,
     /** The session's name (thread moves), or null. */
     sessionName: (session: string) => names?.get(session)?.name ?? null,
-    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. */
+    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. Alone in its thread, a title its host made up is no name. */
     speakerOf: (message: InboxMessageWire, coordinator: ReadonlyMap<string, string> | null, label: string | null) => {
       const session = message.author.kind === 'agent' ? (message.author.session ?? '') : '';
       const shared = message.author.kind === 'agent' && !isScriptPost(message) ? names?.get(session) : undefined;
-      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message) });
+      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), !shared && titledOnly(session) ? null : label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message), said: [thread.thread_name ?? '', thread.subject ?? '', thread.project.name], alone: coordinator?.has(session) === true });
     },
     /** The open head's name menu for a message, or null (the person's, a script's, a session nothing can be done for). */
     menuOf: (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? (menus.get(message.author.session ?? '') ?? null) : null),

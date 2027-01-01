@@ -8,7 +8,7 @@ import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types'
 import type { SettingsModel } from '../api';
 import type { Route } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
 import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
@@ -22,6 +22,7 @@ import { THIS_COMPUTER, type RoutineHome } from './RunsOn';
 import { ScheduledTable, type RowActs } from './ScheduledTable';
 import { computerName, farRoutinesOn, putScheduled, readScheduled, routineComputer, rowAway, useScheduledPage } from './store';
 import { timeFrom } from './words';
+import { useRowsHere } from '../inboxes/useInboxes';
 
 export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
@@ -29,7 +30,7 @@ export { RoutineChangedLine } from './ChangedLine';
 /** The capability switch: `loading` until the settings are read. */
 export type ScheduledSwitch = 'on' | 'off' | 'loading';
 
-type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
+type Toast = (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
 
 export interface ScheduledPageProps {
   /** The open one's id, `new` for a new one, or null for the table alone. */
@@ -89,7 +90,8 @@ const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine
 export function ScheduledPage(props: ScheduledPageProps) {
   const snap = useScheduledPage();
   const { openId } = props;
-  const rows = snap.rows ?? [];
+  const every = snap.rows ?? [];
+  const rows = useRowsHere(every);
   // A write held for a linked computer that is away: the window's waiting toast ("Waiting for Studio: …").
   const toast = props.onToast;
   useEffect(() => {
@@ -98,7 +100,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
   }, [toast]);
   // Where a new one can be made: this computer while Routines are on here, then each linked one with them on there.
   const homes: RoutineHome[] = [...(props.switch === 'on' ? [homeOf(null)] : []), ...snap.computers.filter((c) => c.on).map((c) => homeOf(c.id))];
-  const openRow = rows.find((row) => row.id === openId) ?? null;
+  const openRow = every.find((row) => row.id === openId) ?? null;
   const openHome = openId === 'new' ? (homes[0] ?? homeOf(null)) : homeOf(openRow?.machine ?? machineOf(openId));
   const [actError, setActError] = useState<string | null>(null);
   const settle = (call: Promise<{ scheduled: InboxScheduledRow }>) => {
@@ -128,7 +130,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
         (answer) => putScheduled(answer.scheduled),
         (cause: unknown) => props.onToast?.({ icon: 'warn', wrap: true, lead: `${row.name} could not be brought back. ${errorText(cause, 'Try again.')}` }),
       );
-    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
+    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', name: row.name, onUndo: undo });
   };
   const acts: RowActs = {
     computer: (row) => routineComputer(snap, row),

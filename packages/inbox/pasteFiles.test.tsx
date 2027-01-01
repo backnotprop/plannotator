@@ -62,6 +62,8 @@ let readGate: Promise<void> | null = null;
 let heldReads = 0;
 /** Set: the next reply POST reaches the server, and the window is told it failed (it went through). */
 let replyFailsAfter = false;
+/** An older Inbox: a reply's answer does not carry the thread, so the Send reads it. */
+let olderInbox = false;
 /** The Inbox is down: a reply and a thread read fail before reaching it. */
 let inboxDown = false;
 
@@ -171,6 +173,7 @@ beforeEach(() => {
       await readGate;
     }
     const answer = await loopback(path, method, body);
+    if (isReply && olderInbox) answer.text = JSON.stringify({ ...JSON.parse(answer.text), thread_read: undefined });
     if (isReply && replyFailsAfter) {
       replyFailsAfter = false;
       return new Response(JSON.stringify({ error: 'The connection dropped.' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
@@ -192,6 +195,7 @@ afterEach(() => {
   if (!hasDom) return;
   inboxDown = false;
   replyFailsAfter = false;
+  olderInbox = false;
   readGate = null;
   heldReads = 0;
   act(() => root?.unmount());
@@ -532,12 +536,13 @@ test.skipIf(!hasDom)('Send pressed while the Send before it still reads the thre
   expect(JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text).draft).toBeNull();
 }, 30_000);
 
-test.skipIf(!hasDom)('words typed while the Send before them still reads the thread join the empty box, are saved as its draft, and come back after a reload', async () => {
+test.skipIf(!hasDom).each([['still reads the thread (an older Inbox)', true], ['has just gone', false]] as const)('words typed while the Send before them %s join the empty box, are saved as its draft, and come back after a reload', async (_when, older) => {
   const el = await renderApp(`#thread=${world.waiting}`);
   await until(() => el.querySelectorAll('fieldset[data-question-key]').length === 1, 'the question');
   act(() => button(el, 'Reply').click());
   await until(() => replyBox(el) !== null, 'the reply box');
   type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'First shot.');
+  olderInbox = older;
   let open: () => void = () => {};
   let go: () => void = () => {};
   replyGate = new Promise<void>((r) => (go = r));
@@ -550,7 +555,8 @@ test.skipIf(!hasDom)('words typed while the Send before them still reads the thr
     replyGate = null;
   }
   try {
-    await until(() => heldReads > 0, 'the first Send went, reading the thread again');
+    if (older) await until(() => heldReads > 0, 'the first Send went, reading the thread again');
+    else await until(() => replyBox(el) === null, 'the first Send went');
     if (!replyBox(el)) act(() => el.querySelector<HTMLElement>('[data-reply-button]')!.click());
     await until(() => !!replyBox(el)?.querySelector('textarea'), 'the box for the next words');
     type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'Second thought.');

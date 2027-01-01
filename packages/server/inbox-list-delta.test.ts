@@ -22,6 +22,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
 import { inboxAgentsApart, inboxAgentsTogether } from "@plannotator/core/inbox-list-delta";
 import type { InboxAgent, InboxAgentsGroup } from "@plannotator/core/inbox-types";
+import { random } from "../../tests/helpers/inbox-random-changes";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxListVersions } from "./inbox-list-delta";
 
@@ -65,14 +66,14 @@ function windowReader(server: () => InboxServer) {
   const answers: ("delta" | "whole")[] = [];
   const reader = createListReader<Model>(async (since) => {
     // `same=1` and `apart=1` as the window asks: what is left out comes from the list the reader holds.
-    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
+    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=2&order=2&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
     answers.push("delta" in answer && answer.delta ? "delta" : "whole");
     return answer;
   });
   return { reader, answers };
 }
 
-const withoutVersion = ({ list_version: _version, agents_more: _more, boats: _boats, places: _places, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats, places: _places }) });
+const withoutVersion = ({ list_version: _version, order_at: _order, agents_more: _more, boats: _boats, places: _places, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats, places: _places }) });
 
 /** The reader's list equals a full read of the same store, field for field. */
 async function expectSameAsFull(server: InboxServer, merged: Model, step: string) {
@@ -408,14 +409,15 @@ describe("a linked machine's rows in the window's list", () => {
   }, 60_000);
 });
 
-test("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are", async () => {
+test.each([false, true])("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are (the first 40 apart too: %p)", async (first) => {
   const one = (i: number, state: InboxAgent["state"] = "idle", machine = `bx_${i}`) =>
     ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, ...(i % 2 === 0 ? { boat: { machine } } : { runs_in: { in: "conductor" } }) }) as InboxAgent;
   let mine = Array.from({ length: 1000 }, (_, i) => one(i));
+  let top = first ? Array.from({ length: 40 }, (_, i) => one(5000 + i)) : [one(5000)];
   const theirs = [one(0, "working", "bx_far")];
   const groups = (): InboxAgentsGroup[] => [
     {
-      machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0,
+      machine: "ibx_a", agents: top, total: mine.length + top.length, ended_today: 0,
       ...(mine.length ? {
         past_cap: mine,
         boats: mine.filter((a) => a.boat).map((a) => a.session),
@@ -428,7 +430,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   let bytes = 0;
   let fields: string[] = [];
   const reader = createListReader<Model>(async (since) => {
-    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups()) }, since || null, { same: true, maps: ["agents_more"] }));
+    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups(), first) }, since || null, { same: true, maps: ["agents_more"] }));
     bytes = text.length;
     fields = Object.keys(JSON.parse(text));
     return JSON.parse(text);
@@ -446,6 +448,14 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   expect(await read()).toBeLessThan(1_500);
   expect(fields).not.toContain("boats");
   expect(fields).not.toContain("places");
+  if (first) {
+    top = top.map((a, i) => (i === 3 ? one(5003, "working") : a));
+    expect(await read()).toBeLessThan(1_500);
+    // Another order, and one trades places with an agent past the first 40.
+    top = [mine[0]!, ...top.slice(1).reverse()];
+    mine = [one(5000), ...mine.slice(1)];
+    await read();
+  }
   const left = mine[7]!;
   mine = mine.filter((a) => a !== left);
   await read();
@@ -457,7 +467,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
 
 test("two windows on one shared model each get what changed since their own list, and a row is hashed once for both", () => {
   let hashed = 0;
-  const versions = createInboxListVersions({ hash: (text) => ((hashed += 1), Bun.hash(text)) });
+  const versions = createInboxListVersions({ hash: (text) => ((hashed += text.startsWith("{") ? 1 : 0), Bun.hash(text)) });
   const model = (...at: number[]) => ({ sections: [{ id: "new", label: "New", threads: at.map((n, i) => ({ thread_id: `msg_${i}`, at: n })) }] }) as never;
   const ids = (answer: unknown) => (answer as Model).delta?.rows.map((row: Json) => row.thread_id);
   const older = (versions.answer("k", model(1, 1, 1), null) as Model).list_version!;
@@ -468,4 +478,59 @@ test("two windows on one shared model each get what changed since their own list
   const once = hashed;
   expect(ids(versions.answer("k", shared, newer))).toEqual(["msg_2"]);
   expect(hashed).toBe(once);
+});
+
+test("an order that moved comes as the threads that moved, and only for the order it started from: any other is read again", async () => {
+  const next01 = random(7);
+  const pick = (n: number) => Math.floor(next01() * n);
+  const versions = createInboxListVersions();
+  let next = 0;
+  let sections = ["new", "waiting", "quiet"].map((id) => ({ id, label: id, threads: Array.from({ length: 300 }, () => ({ thread_id: `msg_${next++}`, at: 0 })) }));
+  const answer = (since: string | null) => JSON.parse(JSON.stringify(versions.answer("window", { sections } as never, since, { same: true, order: true, moves: true }))) as Model & { list_version: string };
+  const window = () => {
+    let reads = 0;
+    const reader = createListReader<Model>(async (since) => (reads++, answer(since || null) as ListReadAnswer<Model>));
+    return { ...reader, reads: () => reads };
+  };
+  const plain = (all: Json[]) => all.map((section) => section.threads.map((row: Json) => `${row.thread_id}:${row.at}`));
+  const shows = (model: unknown) => expect(plain((model as Model).sections)).toEqual(plain(sections));
+  /** A few threads written to and moved, one gone, one new; `quietly`: moved with their rows as they were. */
+  const change = (n: number, quietly = false) => {
+    sections = sections.map((section) => ({ ...section, threads: [...section.threads] }));
+    for (let i = 0; i < n; i++) {
+      const from = sections[pick(3)]!.threads;
+      const [row] = from.splice(pick(from.length), 1);
+      const to = sections[pick(3)]!.threads;
+      to.splice(pick(to.length), 0, quietly ? row! : { ...row!, at: row!.at + 1 });
+    }
+    sections[pick(3)]!.threads.splice(pick(200), 1);
+    sections[pick(3)]!.threads.unshift({ thread_id: `msg_${next++}`, at: 0 });
+  };
+  const near = window();
+  const far = window();
+  let since = answer(null).list_version;
+  shows(await near.read());
+  shows(await far.read());
+  let small = 0;
+  let misses = 0;
+  for (let round = 0; round < 200; round++) {
+    change(1 + pick(4), round % 10 === 9);
+    // Between two frames one window reads: what it holds is not what the next frame starts from.
+    if (round % 3 === 0) shows(await near.read());
+    if (round % 3 === 0) change(2);
+    const frame = answer(since);
+    since = frame.list_version;
+    if (frame.delta?.order_moved) {
+      small++;
+      expect(JSON.stringify(frame).length).toBeLessThan(4_000);
+    }
+    for (const w of [near, far]) {
+      const taken = w.take({ asked: "", ...frame } as never);
+      if (taken === null) misses++;
+      shows(taken === null || taken === "held" ? await w.read() : taken);
+    }
+  }
+  expect(small).toBeGreaterThan(150);
+  expect(misses).toBeGreaterThan(20);
+  expect(far.reads()).toBe(1);
 });

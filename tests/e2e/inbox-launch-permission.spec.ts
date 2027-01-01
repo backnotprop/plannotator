@@ -401,6 +401,71 @@ test('allow once: the question in the launch thread, the waiting line and the fo
   expect(world.errors).toEqual([]);
 });
 
+/** Every different foot the page draws while a card waits, frame by frame: its words, its height and where Reply is. */
+const watchFoot = (page: Page) => page.evaluate(() => {
+  const seen: string[] = [];
+  (window as unknown as { feet: string[] }).feet = seen;
+  const frame = () => {
+    const foot = document.querySelector<HTMLElement>('section.ib-pane .ib-pfoot');
+    if (foot && document.querySelector('section.ib-pane [data-permission]')) {
+      const reply = foot.querySelector('[data-reply-button]')?.getBoundingClientRect();
+      const now = `${foot.innerText.replace(/\s+/g, ' ').trim()} | ${foot.getBoundingClientRect().height} | ${reply ? `${reply.x},${reply.y}` : 'no Reply'}`;
+      if (!seen.includes(now)) seen.push(now);
+    }
+    requestAnimationFrame(frame);
+  };
+  frame();
+});
+const feetOf = (page: Page) => page.evaluate(() => (window as unknown as { feet: string[] }).feet);
+
+test('an Approve on its way is no draft: the foot stays as it was in every window, a failed one says so on the card and goes again, and a real draft stays', async ({ browser }) => {
+  const { page, fake } = world;
+  fake.configure({ prompts: [BUILD, { ...BUILD, tool_input: { command: 'bun run --cwd apps/review build', description: 'Build the review bundle' } }] });
+  const { threadId } = await launch(page, 'Build both bundles.');
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  const phone = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
+  try {
+    const small = await phone.newPage();
+    await small.goto(`${world.url}#thread=${threadId}`);
+    await expect(card(small)).toBeVisible();
+    // The card's answer is saved at once and leaves late: the first is lost, the next ones take a second.
+    let lost = 1;
+    await page.route('**/api/inbox/messages/*/reply', async (route) => {
+      await new Promise((r) => setTimeout(r, 1_000));
+      return lost-- > 0 ? route.abort() : route.continue();
+    });
+    await armed(page);
+    await small.waitForTimeout(500); // the phone's thread has slid in
+    for (const one of [page, small]) await watchFoot(one);
+    await answer(page, { choice: 'Allow once' });
+    await expect(card(page)).toContainText('Your answer was not sent. Try again.');
+    await answer(page, { choice: 'Allow once' });
+    for (const one of [page, small]) {
+      await expect(record(one, 'once')).toHaveCount(1, { timeout: 30_000 });
+      expect(await feetOf(one)).toHaveLength(1);
+      expect((await feetOf(one))[0]).toMatch(/^Reply/);
+    }
+
+    // The person's own words wait beside the next one: they stay, and the answer is not counted with them.
+    await expect(card(page)).toBeVisible({ timeout: 30_000 });
+    await pane(page).locator('[data-reply-button]').click();
+    await pane(page).getByRole('textbox', { name: /^Reply to Claude Code/ }).fill('Then compare their sizes.');
+    await page.keyboard.press('Escape');
+    const foot = pane(page).locator('.ib-pfoot');
+    await expect(foot.getByRole('button', { name: 'Edit draft' })).toBeVisible();
+    await page.waitForTimeout(500);
+    await watchFoot(page);
+    await answer(page, { choice: 'Allow once' });
+    await expect(record(page, 'once')).toHaveCount(2, { timeout: 30_000 });
+    expect(await feetOf(page)).toHaveLength(1);
+    expect((await feetOf(page))[0]).not.toMatch(/pick/);
+    await expect(foot.getByRole('button', { name: 'Edit draft' })).toBeVisible();
+  } finally {
+    await page.unroute('**/api/inbox/messages/*/reply');
+    await phone.close();
+  }
+});
+
 test('allow for this session: allow with the update for this session (never the person\'s settings files)', async () => {
   const { page, fake } = world;
   const before = fake.permissions().length;

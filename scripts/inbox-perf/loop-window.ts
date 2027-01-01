@@ -38,6 +38,17 @@ async function press(target: string, selector: string): Promise<number> {
   return page.evaluate<number>("window.__press");
 }
 
+/** The list draws the rows near the view: this scrolls down, as a person would, until `selector` is one of them. */
+async function scrollTo(selector: string) {
+  await page.evaluate(`(async () => {
+    const list = document.querySelector(".ib-lbody");
+    for (let i = 0; i < 40 && !document.querySelector(${JSON.stringify(selector)}); i++) {
+      list.scrollTop += innerHeight / 2;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  })()`);
+}
+
 async function openInbox() {
   await page.goto("about:blank");
   await page.call("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
@@ -75,6 +86,7 @@ try {
   }
   for (let n = 0; n < OPENS; n++) {
     if (n > 0) await openInbox();
+    await scrollTo(row(long));
     open.push(await press(row(long), `section.ib-pane[data-thread-id="${long}"] .ib-body[data-message-id]`));
   }
   process.stderr.write(`window: refresh ${refresh.map(Math.round)} open ${open.map(Math.round)}\n`);

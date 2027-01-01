@@ -47,6 +47,7 @@ export const inboxThreadShortcuts = defineShortcutScope({
       preventDefault: true,
       displayOrder: 5.2,
     },
+    find: { description: 'Search this thread', hint: 'Pressed again in the field, the browser’s own find opens.', bindings: ['Mod+F'], section: 'Thread', preventDefault: true, displayOrder: 0.5 },
     reply: {
       description: 'Reply',
       bindings: ['R'],
@@ -64,7 +65,7 @@ export const inboxThreadShortcuts = defineShortcutScope({
       description: 'Send',
       bindings: ['Mod+Enter'],
       section: 'Thread',
-      hint: 'Anywhere in an open thread where Send shows (your picks, a note, the reply box), in a new message, and in a pull request’s Reply under Reviews. In a coordinator’s chat Enter sends from its box too. Not while a menu or dialog is open.',
+      hint: 'Anywhere in an open thread where Send shows (your picks, a note, the reply box), in a new thread, and in a pull request’s Reply under Reviews. In a coordinator’s chat Enter sends from its box too. Not while a menu or dialog is open.',
       preventDefault: true,
       displayOrder: 1,
     },

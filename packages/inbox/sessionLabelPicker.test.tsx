@@ -126,19 +126,22 @@ test.skipIf(!hasDom)('a pick names the session, whatever the row reads', () => {
 });
 
 test.skipIf(!hasDom)('To reads the label then the project, and a " · " in the label stays in the label', () => {
-  render(<SessionDetail name="main · workspaces/worktrees" root="/w/main" label="冲突筛查圆桌 · kelu" />);
+  render(<SessionDetail name="workspaces/worktrees/main" root="/w/main" label="冲突筛查圆桌 · kelu" />);
   const detail = host!.querySelector('[data-compose-detail]')!;
-  expect(detail.textContent).toBe('· 冲突筛查圆桌 · kelu · main · workspaces/worktrees');
+  expect(detail.textContent).toBe('· 冲突筛查圆桌 · kelu · workspaces/worktrees/main');
   // The label is the part that stays whole; the project gives way first, as a parent folder does.
   expect(detail.querySelector('.ib-cp-tdf')!.textContent).toBe('冲突筛查圆桌 · kelu');
-  expect(detail.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('main · workspaces/worktrees');
+  expect(detail.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('workspaces/worktrees/main');
 });
 
-test.skipIf(!hasDom)('To with no label splits the project as it always did', () => {
-  render(<SessionDetail name="main · workspaces/worktrees" root="/w/main" />);
+test.skipIf(!hasDom)('To with no label cuts the parent folders first, and what an older Inbox writes after the name', () => {
+  render(<SessionDetail name="workspaces/worktrees/main" root="/w/main" />);
   const detail = host!.querySelector('[data-compose-detail]')!;
-  expect(detail.querySelector('.ib-cp-tdf')!.textContent).toBe('main');
-  expect(detail.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('workspaces/worktrees');
+  expect(detail.querySelector('.ib-cp-tdf')!.textContent).toBe('workspaces/worktrees/main');
+  expect(detail.querySelector('.ib-cp-tdf [data-cuts-first]')!.textContent).toBe('workspaces/worktrees');
+  render(<SessionDetail name="main · workspaces/worktrees" root="/w/main" />);
+  expect(host!.querySelector('.ib-cp-tdf')!.textContent).toBe('main');
+  expect(host!.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('workspaces/worktrees');
 });
 
 test.skipIf(!hasDom)('two folders of the same name: the part of the path that is never cut keeps their parents, so the rows tell them apart', () => {

@@ -10,6 +10,7 @@
  * every sidebar on the page follows it (the docked one, the peek, the phone sheet).
  */
 import { useSyncExternalStore } from 'react';
+import { compareProjectNames } from '@plannotator/core/inbox-project-labels';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import type { IconName } from './icons';
@@ -55,17 +56,15 @@ export function projectActivity(sections: readonly InboxListSection[]): Readonly
   return latest;
 }
 
-const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-
 /**
  * The projects in the chosen order. `added` is the order they came in. A to Z
- * goes by the name on screen, ignoring case and accents and counting numbers as
+ * goes by the folder's own name on screen, ignoring case and accents and counting numbers as
  * numbers (`app2` before `app10`). Most recent puts a project with no thread in
  * the list (the one the list still shows after its last was archived) last. A
  * tie keeps the order they came in.
  */
 export function sortProjects<P extends { id: string; name: string }>(projects: readonly P[], sort: ProjectSort, activity: ReadonlyMap<string, string> = new Map()): readonly P[] {
-  if (sort === 'name') return [...projects].sort((a, b) => BY_NAME.compare(a.name, b.name));
+  if (sort === 'name') return [...projects].sort((a, b) => compareProjectNames(a.name, b.name));
   if (sort === 'recent') {
     const at = (project: P) => activity.get(project.id) ?? '';
     return [...projects].sort((a, b) => (at(a) === at(b) ? 0 : at(a) > at(b) ? -1 : 1));

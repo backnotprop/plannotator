@@ -20,8 +20,8 @@
  *    through a real MediaStream stands in for the microphone), at 320 to 430 px, the keyboard a stand-in: the mic at the
  *    row's right end and still when it starts, the level drawn and moving, nothing over the clock, "Listening" whole or
  *    not there. Words land where they
- *    did; compose's Cancel mid-take leaves no microphone open; To ends a take and keeps its words; a save waits for
- *    a take on its way. On a desktop Save draft stays put when listening starts.
+ *    did; compose's Cancel mid-take leaves no microphone open; To ends a take and keeps its words; closing waits for
+ *    a take on its way.
  *  - The announcement: once, on a computer with a ChatGPT login only, its Phones only option saved by Turn on voice. It
  *    waits for its moment (approval "inbox-one-time-dialogs"): a reply of 40 or more words just sent.
  *  - A file or the artifacts opening over the box closes the microphone.
@@ -1840,22 +1840,18 @@ test.describe('New message dictates as the reply box does', () => {
     await page.waitForTimeout(250);
     const rest = await readRow(sheet(page));
     onTheRight(rest, 'New message');
-    const save = sheet(page).locator('[data-compose-save]');
-    const saveAtRest = (await save.boundingBox())!;
     await mic(sheet(page)).click();
     await expect(line(sheet(page), 'tap')).toBeVisible();
     await expect.poll(async () => (await readRow(sheet(page))).mic.left).toBeCloseTo(rest.mic.left, 0);
-    expect((await save.boundingBox())!.x, 'starting to listen moves Save draft nowhere').toBeCloseTo(saveAtRest.x, 0);
     await page.waitForTimeout(1200);
     const live = await readRow(sheet(page));
     expect(live.bars, 'the level has its room').toBeGreaterThanOrEqual(20);
     const send = (await sheet(page).locator('[data-compose-send]').boundingBox())!;
     expect(send.x, 'Send is after the mic').toBeGreaterThanOrEqual(live.mic.right);
     const bars = (await sheet(page).locator('.ib-vbars').boundingBox())!;
-    expect(bars.x + bars.width, 'the status stops short of Save draft').toBeLessThanOrEqual(saveAtRest.x + 0.5);
+    expect(bars.x + bars.width, 'the status stops short of the mic').toBeLessThanOrEqual(live.mic.left + 0.5);
     await page.locator('[data-voice-cancel]').click();
     await expect(line(sheet(page), 'tap')).toHaveCount(0);
-    expect((await save.boundingBox())!.x, 'nor does stopping').toBeCloseTo(saveAtRest.x, 0);
     await context.close();
   });
 
@@ -2070,23 +2066,6 @@ test.describe('New message dictates as the reply box does', () => {
     await context.close();
   });
 
-  test('a phone: the bar’s Save draft waits for the words too', async () => {
-    const w = await mainWorld();
-    const { context, page } = await open(speech, w, { phone: true });
-    await takeOnItsWay(page, w);
-    const save = sheet(page).locator('[data-compose-save]');
-    await expect(save, 'Save draft waits, as Send does').toBeDisabled();
-    await save.evaluate((button: HTMLButtonElement) => button.click());
-    await page.waitForTimeout(300);
-    await expect(sheet(page), 'the press before the answer did not leave').toBeVisible();
-    w.send({ release: true });
-    await expect(field(page)).toHaveValue('Before. After.');
-    await save.tap();
-    await expect(sheet(page)).toHaveCount(0);
-    await expect.poll(() => savedDrafts(w)).toContain('Before. After.');
-    await context.close();
-  });
-
   test('a phone with the keyboard up: a refused clip and a blocked microphone say so where they can be read', async () => {
     const w = await mainWorld();
     const { context, page } = await open(speech, w, { phone: true, viewport: { width: 390, height: 660 } });
@@ -2184,7 +2163,7 @@ test.describe('the announcement', () => {
     await sendLong(page, w, w.threads[0]!);
     await expect(dialog(page)).toBeVisible({ timeout: 15_000 });
     await dialog(page).locator('[data-voice-intro-on]').click();
-    const toast = page.locator('.ib-toast');
+    const toast = page.locator('[data-inbox-toast]');
     await expect(toast).toContainText('Voice isn’t on');
     await toast.getByRole('button', { name: 'Voice settings' }).click();
     await expect(page).toHaveURL(/#settings\/voice$/);

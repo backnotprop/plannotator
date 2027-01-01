@@ -2,6 +2,7 @@
  * This computer's part of the approval record (core inbox-approvals.ts), read from the threads the store holds.
  * Nothing is written here.
  */
+import { type InboxScope } from "./inbox-set";
 import type { InboxApproval, InboxApprovalHow, InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { inboxThreadPullText, type InboxMessage, type InboxQuestion, isPersonAuthor } from "@plannotator/core/inbox-types";
@@ -86,8 +87,8 @@ function threadApprovals(store: InboxStore, threadId: string): InboxApproval[] {
   return out;
 }
 
-/** Every entry of this computer's threads, unsettled: the caller joins computers, then settles. A side thread is left out. */
-export function ownApprovals(store: InboxStore): InboxApproval[] {
+/** Every entry of this computer's threads in `inbox`, unsettled: the caller joins computers, then settles. A side thread is left out. */
+export function ownApprovals(store: InboxStore, inbox: InboxScope): InboxApproval[] {
   const threads = store.approvalThreads();
-  return store.threadIds().flatMap((id) => (!threads.has(id) || store.ghostParentOf(id) ? [] : threadApprovals(store, id)));
+  return store.threadIds(inbox).flatMap((id) => (!threads.has(id) || store.ghostParentOf(id) ? [] : threadApprovals(store, id)));
 }

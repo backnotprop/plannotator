@@ -5,6 +5,7 @@
  * packages/core/inbox-tidy.ts for the rules and the record.
  */
 
+import { type InboxScope } from "./inbox-set";
 import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   INBOX_CARD_COLUMN_LABELS,
@@ -46,6 +47,8 @@ const TIDY_CARD_COLUMNS: ReadonlySet<InboxCardColumn> = new Set(["todo", "in_pro
 export type InboxTidySurface = "list" | "board";
 
 export interface InboxTidyOptions {
+  /** The Inbox whose list or Board it is pressed on. */
+  inbox: InboxScope;
   /** The list's or the Board's project filter; null for every project. */
   projectId: string | null;
   surface: InboxTidySurface;
@@ -144,7 +147,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
 
   // The cards in view, and on the Board the sessions and threads Tidy looks at.
   const projectIds = projectId ? new Set([projectId]) : null;
-  const cards = options.boardOn ? store.listCards({ projectIds }) : [];
+  const cards = options.boardOn ? store.listCards({ inbox: options.inbox, projectIds }) : [];
   const boardSessions = new Set<string>();
   const boardThreads = new Set<string>();
   if (options.surface === "board") {
@@ -189,7 +192,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
   const flagged = store.sessionThreads(asks);
   const stepsStale = options.stepsStale;
   if (stepsStale) for (const id of store.threadsWithSteps((record) => asks(record.agent.session) && stepsStale(record))) flagged.add(id);
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds(options.inbox)) {
     if (!flagged.has(threadId)) continue;
     const root = store.message(threadId);
     if (!root || root.resolved_at !== null) continue;
@@ -362,7 +365,7 @@ function cooling(store: InboxStore, session: string, now: number): boolean {
   const after = store.messageCursor(last.id) ?? 0;
   // A person's message goes to the session it names (`to`) or to the one that wrote what it answers.
   const threads = store.sessionThreads((s) => s === session);
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds("all")) {
     if (!threads.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
@@ -488,7 +491,7 @@ export function inboxTidyRun(
   // Every thread each session wrote in since its delivery.
   const wrote = new Map<string, Set<string>>();
   const woken = store.sessionThreads((session) => sessions.has(session));
-  for (const threadId of store.threadIds()) {
+  for (const threadId of store.threadIds("all")) {
     if (!woken.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
@@ -503,7 +506,7 @@ export function inboxTidyRun(
     const at = note.delivery?.at ?? null;
     const threads = [...(wrote.get(session) ?? [])].filter((id) => listed.get(session)?.has(id)).length;
     const wroteAny = (wrote.get(session)?.size ?? 0) > 0;
-    const cardWrite = at !== null && store.listCards({ agentSession: session }).some((c) => c.heard_by.kind === "agent" && c.heard_by.session === session && c.heard_at > at);
+    const cardWrite = at !== null && store.listCards({ inbox: "all", agentSession: session }).some((c) => c.heard_by.kind === "agent" && c.heard_by.session === session && c.heard_at > at);
     const idle = options.idleSince(session);
     const reach = options.reachOf(session);
     const state: InboxTidyRunAgent["state"] =

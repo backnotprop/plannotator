@@ -1,22 +1,41 @@
-/** The person's Priority pin: which item a row offers. Pure. */
+/** Priority in the window: a list without marks, and which item a row offers. Pure. */
 
-import { inboxRowArchived, inboxSectionWaitsOnPerson, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxRankingWithoutMarks, inboxRowWithoutMark } from '@plannotator/core/inbox-priority';
+import { inboxRowArchived, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
+import type { IconName } from './icons';
+
+export type PriorityAction = 'priority-add' | 'priority-remove';
 
 /**
- * Add to Priority or Remove from Priority for a row, or null where neither is
- * offered: a row from an Inbox that keeps no priority, and Add on an archived
- * row. Remove on whatever has a place there, an agent's item too: a look does not end one. A linked machine's row also needs that machine to take it
- * (`machineTakes(row, model, 'priority')`, which the callers ask).
+ * The item a row offers: Remove from Priority while it is in it, an agent's or the person's, else Add to Priority. Null
+ * on an archived or snoozed row that is not in it, and on one from an Inbox that keeps no Priority.
  */
-export function priorityAction(row: Pick<InboxListRow, 'priority' | 'ranked' | 'resolved_at' | 'back_from_archive'>): 'priority-add' | 'priority-remove' | null {
+export function priorityAction(row: Pick<InboxListRow, 'priority' | 'ranked' | 'snoozed' | 'resolved_at' | 'back_from_archive'>): PriorityAction | null {
   if (row.priority === undefined) return null;
-  if (row.priority !== null || row.ranked) return 'priority-remove';
-  return inboxRowArchived(row) ? null : 'priority-add';
+  if (row.ranked === true) return 'priority-remove';
+  return row.snoozed || inboxRowArchived(row) ? null : 'priority-add';
 }
 
-/** The row is in Priority with no pin and no rank: it waits on the person. */
-export const waitsInPriority = (row: Pick<InboxListRow, 'section' | 'snoozed' | 'resolved_at' | 'back_from_archive'>): boolean => !row.snoozed && !inboxRowArchived(row) && inboxSectionWaitsOnPerson(row.section);
+export const PRIORITY_ITEMS: Record<PriorityAction, { label: string; icon: IconName }> = {
+  'priority-add': { label: 'Add to Priority', icon: 'toTop' },
+  'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
+};
 
-/** `priority-remove`'s words: a ranked row that waits on the person loses its rank, not its place in the view. */
-export const priorityRemoveLabel = (row: Pick<InboxListRow, 'priority' | 'ranked' | 'section' | 'snoozed' | 'resolved_at' | 'back_from_archive'>): string =>
-  row.ranked && !row.priority && waitsInPriority(row) ? 'Clear its ranking' : 'Remove from Priority';
+/** The list as read, without the marks an older linked computer still sends. Unchanged rows, and a list with no marks, stay the same objects. */
+export function withoutMarks<M extends { sections: InboxListSection[]; snoozed?: InboxListRow[]; ranking?: InboxRankedThread[] }>(model: M): M {
+  const ranking = model.ranking && inboxRankingWithoutMarks(model.ranking);
+  const ranked = ranking ? new Set(ranking.map((entry) => entry.thread_id)) : null;
+  let changed = model.ranking !== undefined && (ranking!.length !== model.ranking.length || ranking!.some((entry, i) => entry !== model.ranking![i]));
+  const clean = (rows: InboxListRow[]): InboxListRow[] => {
+    const out = rows.map((row) => inboxRowWithoutMark(row, ranked));
+    if (out.every((row, i) => row === rows[i])) return rows;
+    changed = true;
+    return out;
+  };
+  const sections = model.sections.map((section) => {
+    const threads = clean(section.threads);
+    return threads === section.threads ? section : { ...section, threads };
+  });
+  const snoozed = model.snoozed && clean(model.snoozed);
+  return changed ? { ...model, sections, ...(snoozed ? { snoozed } : {}), ...(ranking ? { ranking } : {}) } : model;
+}

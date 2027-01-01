@@ -119,7 +119,7 @@ function look(...on: InboxRowsOption[]) {
   act(() => adoptSavedRows(['smallNames', ...on], 1));
 }
 
-function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>): HTMLElement {
+function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>, sections = SECTIONS): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   host.setAttribute('data-pn-tooltip-root', '');
@@ -128,7 +128,7 @@ function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>)
   act(() =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={SECTIONS} filtered={false} narrow={shape === 'narrow'} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} phone={shape === 'phone'} pinned={pinned as Set<string> | undefined} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={shape === 'narrow'} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} phone={shape === 'phone'} pinned={pinned as Set<string> | undefined} />
       </SidebarProvider>,
     ),
   );
@@ -197,6 +197,7 @@ describe('the options in the look', () => {
 describe.if(hasDom)('the notes-list look on the rows', () => {
   test('off by default: every shape draws as before (time on line 1, counts beside the preview, no mark, no divider class)', () => {
     for (const shape of SHAPES) {
+      look();
       const el = mount(shape);
       const column = el.querySelector('.ib-listcol')!;
       for (const cls of ['ib-lk-tbelow', 'ib-lk-div', 'ib-lk-stm', 'ib-lk-bold']) expect(column.classList.contains(cls)).toBe(false);
@@ -238,7 +239,7 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
     const el = mount('wide');
     const wide = rowOf(el, 'msg_wait');
     expect(wide.querySelector(':scope > .ib-t')).not.toBeNull();
-    expect(wide.querySelector(':scope > .ib-cq .ib-qn')).not.toBeNull();
+    expect(wide.querySelector(':scope > .ib-marks .ib-qn')).not.toBeNull();
     expect(el.querySelectorAll('.ib-l4, .ib-m4').length).toBe(0);
   });
 
@@ -251,7 +252,7 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
       // In place of the counts: no open `?N`, no open action pill, on any row (a blocked row keeps its filled mark).
       expect(el.querySelectorAll('.ib-qn[data-wait-step="open"], [data-action-count][data-wait-step="open"]').length).toBe(0);
       expect(rowOf(el, 'msg_wait').querySelectorAll('.ib-qn, [data-action-count]').length).toBe(0);
-      if (shape === 'wide') expect(rowOf(el, 'msg_wait').querySelector(':scope > .ib-cq .ib-stm')).not.toBeNull();
+      if (shape === 'wide') expect(rowOf(el, 'msg_wait').querySelector(':scope > .ib-marks .ib-stm')).not.toBeNull();
       else expect(lines(rowOf(el, 'msg_wait')).third!.querySelector('.ib-stm')).not.toBeNull();
       unmount();
     }
@@ -291,9 +292,31 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
     const css = readFileSync(new URL('./inbox.css', import.meta.url), 'utf8');
     const rules = [...css.matchAll(/([^{}]*\.ib-lk-div[^{}]*)\{([^}]*)\}/g)];
     expect(rules.length).toBeGreaterThan(0);
-    for (const [, , body] of rules) {
+    for (const [, selector, body] of rules) {
+      expect(selector).not.toMatch(/\[data-item\]\s*[+~]/);
       expect(body).not.toMatch(/\b(border|outline|box-shadow)\s*:/);
       expect(body).toMatch(/background-(image|size)/);
+    }
+  });
+  test('what the agent is doing: on no row by default, the questions behind it shown; the switch brings it back', () => {
+    const since = new Date(Date.now() - 8.5 * 60_000).toISOString();
+    const rows = [
+      WORKING,
+      row('msg_starting', { run: 'starting' }),
+      row('msg_background', { waiting_on: { what: 'Compile assets', since, more: 0 } }),
+      { ...WAIT, thread_id: 'msg_asks', run: 'working' as const },
+      row('msg_draft', { run: 'working', unsent: { reply_at: since, picks: 0, comments: 0 } }),
+    ];
+    const sections: InboxListSection[] = [{ id: 'new', label: 'New since you looked', threads: rows }];
+    const read = (el: HTMLElement) => rows.map((r) => [rowOf(el, r.thread_id).querySelector('[data-count-words]')?.getAttribute('data-count-words')?.replace(/\d+ min/, 'N min') ?? null, rowOf(el, r.thread_id).querySelector('.ib-qn') !== null]);
+    for (const shape of SHAPES) {
+      look();
+      const el = mount(shape, undefined, sections);
+      expect([shape, read(el)]).toEqual([shape, [[null, false], [null, false], [null, false], [null, true], ['Draft · Your reply', false]]]);
+      act(() => adoptSavedRows(['smallNames', 'agentDoing'], 2));
+      expect([shape, read(el)]).toEqual([shape, [['Working', false], ['Starting', false], ['Waiting on Compile assets · N min', false], ['Working', false], ['Draft · Your reply', false]]]);
+      unmount();
+      resetListLookForTests();
     }
   });
   test('Status mark on a done row: the tick alone; other words stay, with the mark off too', () => {
@@ -301,11 +324,11 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
     for (const shape of SHAPES) {
       look();
       let el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], []]);
       unmount();
       look('statusMark');
       el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], []]);
       expect(rowOf(el, 'msg_acked').querySelector('.ib-stm')!.getAttribute('data-status')).toBe('done');
       unmount();
       resetListLookForTests();
@@ -418,6 +441,7 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
   test('a pinned row on a phone with the time under the preview keeps its pin with the row\'s end, never on line 1', () => {
     // The New row has no preview, badge or count: by default its pin sits on line 1, before the time.
     const pinned = new Set(['msg_new']);
+    look();
     let el = mount('phone', pinned);
     expect(lines(rowOf(el, 'msg_new')).first.querySelector('[data-pin-mark]')).not.toBeNull();
     unmount();

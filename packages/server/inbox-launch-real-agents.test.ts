@@ -58,9 +58,9 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     const project = join(home, `Jo's ${name} project`);
     for (const dir of [project, join(home, ".codex"), join(home, ".pi", "agent"), join(home, ".omp", "agent"), join(home, ".config", "opencode"), join(home, "AppData", "Roaming"), join(home, "AppData", "Local")]) mkdirSync(dir, { recursive: true });
     const quoted = JSON.stringify;
-    writeFileSync(join(home, ".profile"), `export PATH='${process.env.PATH}'\n`);
+    writeFileSync(join(home, ".profile"), `export PATH='${process.env.PATH}'\n${process.env.NPM_CONFIG_REGISTRY ? `export NPM_CONFIG_REGISTRY='${process.env.NPM_CONFIG_REGISTRY}'\n` : ""}`);
     writeFileSync(join(home, ".codex", "config.toml"), [
-      `model = "scripted"`, `model_provider = "scripted"`, `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"`,
+      `model = "scripted"`, `model_provider = "scripted"`, `model_reasoning_effort = "medium"`, `model_context_window = 200000`, `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"`,
       `[model_providers.scripted]`, `name = "Scripted"`, `base_url = ${quoted(model.baseUrl)}`, `wire_api = "responses"`, `requires_openai_auth = false`,
       `[mcp_servers.plannotator-inbox]`, `command = ${quoted(binary)}`, `args = ["inbox", "mcp"]`, "",
     ].join("\n"));
@@ -71,7 +71,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     writeFileSync(join(home, ".omp", "agent", "config.yml"), JSON.stringify({ modelRoles: { default: "scripted/scripted" }, tools: { approvalMode: "always-ask" } }));
     writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({
       plugins: ["@plannotator/opencode"],
-      providers: { scripted: { package: "@opencode/ai/providers/openai-compatible", settings: { apiKey: "scripted", baseURL: model.baseUrl }, models: { scripted: { name: "Scripted" }, second: { name: "Second" } } } },
+      providers: { scripted: { package: "@opencode/ai/providers/openai-compatible", settings: { apiKey: "scripted", baseURL: model.baseUrl }, models: { scripted: { name: "Scripted", limit: { context: 200_000, output: 8_192 } }, second: { name: "Second", limit: { context: 200_000, output: 8_192 } } } } },
       model: "scripted/scripted",
       permissions: [{ action: "shell", resource: "*", effect: "ask" }],
     }));
@@ -144,6 +144,22 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       log(`  OFFER ${lastOffer}`);
       throw error;
     });
+  const HOSTS: Record<string, string> = { "oh-my-pi": "pi" };
+  /** Its row in the agents list once it says what it runs on: the scripted model's 50k tokens of a 200k window. */
+  async function runsOn(m: Machine, session: string) {
+    let last: unknown;
+    const row = await until(`what ${session} runs on, on ${m.name}`, async () => {
+      const { agents } = await get<{ agents: { agents: { host: string; session: string; model?: string; effort?: string; context?: number }[] }[] }>(m, "/api/inbox/threads?machines=1");
+      last = agents.flatMap((group) => group.agents);
+      const one = agents.flatMap((group) => group.agents).find((agent) => agent.session === session);
+      return one?.model === "scripted" && one.context !== undefined && one.context > 20 && one.context < 32 ? one : null;
+    }, 45_000).catch((error) => {
+      log(`  AGENTS on ${m.name}: ${JSON.stringify(last).slice(0, 2000)}`);
+      throw error;
+    });
+    log(`  runs on, seen from ${m.name}: ${row.host} ${row.model} effort=${row.effort} context=${row.context}`);
+    return row;
+  }
   let lastOffer = "";
   let linkedTo = "";
 
@@ -198,6 +214,13 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         expect(ref).toBeTruthy();
         log(`  processes: ${agentRows(agent).map((one) => `${one.pid}<${one.parent} ${one.name}`).join(", ")}`);
       }, 240_000);
+
+      test("the agents list shows the model and context it says it runs on", async () => {
+        started();
+        const row = await runsOn(a, ref!);
+        expect(row.host).toBe(HOSTS[agent] ?? agent);
+        if (agent === "codex") expect(row.effort).toBe("medium");
+      }, 60_000);
 
       test("a later message wakes the same session", async () => {
         started();
@@ -287,6 +310,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await offered(b, agent, prefix);
         const there = await send(b, a, agent, `MARK-linked-${agent}`, { prefix });
         await answered(a, there, `MARK-linked-${agent}`);
+        await runsOn(b, (await launchOf(a, there)).session_ref!);
         await reply(b, there, `Again. MARK-linked-again-${agent}`, prefix);
         await answered(a, there, `MARK-linked-again-${agent}`);
         await post(b, `${prefix}/launch/${(await launchOf(a, there)).id}/stop`, { idempotency_key: `stop-linked-${agent}` });

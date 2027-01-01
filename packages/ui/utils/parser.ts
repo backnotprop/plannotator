@@ -4,7 +4,7 @@ import { planDenyFeedback } from '@plannotator/core/feedback-templates';
 import { parseHtmlDisplayedContext } from '@plannotator/core/html-anchor';
 import { resolveReplyParents } from '@plannotator/core/annotation-threads';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
-import { imageRegionLocationLines, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
+import { imageRegionLocationLines, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
 import { parseSheetAnchor, sheetAnchorLocationLine, sheetCode } from '@plannotator/core/sheet-anchor';
 import {
   formatQuestionAnswerLines,
@@ -88,7 +88,7 @@ const isElementPlaceholderQuote = (text: unknown): boolean =>
  *  annotation keeps the quote line exactly as before. */
 const commentHeadingLine = (ann: any): string => {
   const region = imageRegionOf(ann);
-  if (region) return `Feedback on a region of the image ${safeInline(region.src, 600)}`;
+  if (region) return `Feedback on a ${isImagePin(region.box) ? 'point in' : 'region of'} the image ${safeInline(region.src, 600)}`;
   const element = elementSubject(ann);
   if (element) return `Feedback on ${element}`;
   // Cells' values ("$49,980", "2*3") as inline code, so a reader that renders the feedback never reads `$` as math.
@@ -392,7 +392,7 @@ const imageRegionExportLines = (region: ImageRegion): string =>
  *  a malformed anchor (an older or foreign writer) is skipped, never thrown. */
 const diagramLocationExportLine = (ann: any): string => {
   const region = imageRegionOf(ann);
-  if (region) return imageRegionExportLines(region);
+  if (region) return `${hostLocationExportLine(ann)}${imageRegionExportLines(region)}`;
   const anchor = ann?.diagramAnchor === undefined ? null : parseDiagramAnchor(ann.diagramAnchor);
   if (anchor !== null) return `${safeInline(diagramAnchorLocationLine(anchor), 600)}\n`;
   // A comment on spreadsheet cells names the sheet, the cell, its labels and its formula.
@@ -1048,7 +1048,7 @@ export const formatDraftAnnotationsForAsk = (input: DraftAnnotationsForAsk): str
       const anchor = ann.diagramAnchor === undefined ? null : parseDiagramAnchor(ann.diagramAnchor);
       const region = imageRegionOf(ann);
       const target = region
-        ? `a region of the image ${quote(region.src)} [${safeInline(imageRegionLocationLines(region).replace('\n', '; '), 300)}]`
+        ? `a ${isImagePin(region.box) ? 'point in' : 'region of'} the image ${quote(region.src)} [${safeInline(imageRegionLocationLines(region).replace('\n', '; '), 300)}]`
         : anchor ? `${subject} [${safeInline(diagramAnchorLocationLine(anchor), 300)}]` : subject;
       // A label's tip is its instruction to the agent: it takes the place a
       // comment's words take, on the draft's one line (#2626).

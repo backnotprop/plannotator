@@ -266,7 +266,7 @@ test.skipIf(!hasDom)('a renamed or titled session is its own name on every messa
   expect(names()).toEqual(['Claude Code', 'Dead-letter page', 'Codex', 'You', 'Claude Code', 'Dead-letter page']);
 });
 
-test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message… and Rename…; a rename shows on every message of the session at once', async () => {
+test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New thread… and Rename…; a rename shows on every message of the session at once', async () => {
   setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
   await render(threadOf(SEVERAL()));
   // The newest message is open: its name is a button that opens a menu.
@@ -275,7 +275,7 @@ test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message
   expect(name.closest('[aria-hidden="true"]')).toBeNull();
   await press(name);
   const menu = document.querySelector<HTMLElement>('[data-author-menu="ses_b"]')!;
-  expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['New message…', 'Rename…']);
+  expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())).toEqual(['New thread…', 'Rename…']);
   // Escape closes it, focus back on the name.
   await act(async () => {
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -620,4 +620,19 @@ test('a thread session with no folder of its own counts as the thread\'s project
   const thread = threadOf([message(claude('ses_a'), 29), message(claude('ses_b'), 30)]);
   expect(threadFolderOf('ses_b', thread, null, null)).toBe('harbor');
   expect(threadFolderOf('ses_b', thread, null, { sessions: [] })).toBe('harbor');
+});
+
+test.skipIf(!hasDom)('agents a reply started are called the same on its line and over their messages, whoever writes first', async () => {
+  labels.setSessionLabels({ ses_own: 'Harbor main agent' });
+  const start = (reply: InboxMessageWire, session: string, label: string, minute: number) => ({ ...message(YOU, minute), reply_to: reply.id, to: { host: 'claude-code', session }, started_with: { reply: reply.id, label } });
+  const kept = [['ses_own', 'Claude Code'], ['ses_a', 'Claude Code 2'], ['ses_b', 'Claude Code 3']].map(([session, name]) => ({ session: session!, name: name! }));
+  const first = { ...message(claude('ses_own'), 29), agent_names: kept };
+  const reply = message(YOU, 30);
+  const sent = [first, reply, start(reply, 'ses_a', 'New Claude Code 2', 31), start(reply, 'ses_b', 'New Claude Code 2', 32)];
+  const line = () => document.querySelector('[data-started-names]')?.textContent;
+  await render(threadOf(sent));
+  expect(line()).toBe(' · started Claude Code 2, Claude Code 3');
+  await rerender(threadOf([...sent, message(claude('ses_b'), 33), message(claude('ses_a'), 34)]));
+  expect(names().filter((name) => name?.startsWith('Claude Code'))).toEqual(['Claude Code 3', 'Claude Code 2']);
+  expect(line()).toBe(' · started Claude Code 2, Claude Code 3');
 });

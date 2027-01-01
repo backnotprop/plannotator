@@ -1,5 +1,11 @@
 import type { Page } from '@playwright/test';
 
+/** From the large viewer a press on a picture or a film opens, on to the file viewer: ⋯, Open in viewer. */
+export async function openInFileViewer(page: Page): Promise<void> {
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
+}
+
 /**
  * The thread's file viewer over a question's picture choices, on the choice whose picture's alt is `alt`: the address a
  * link to it carries (`&file=…&set=<message>:<question>@<choice>`, packages/inbox/optionSets.ts). A picture choice's own

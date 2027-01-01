@@ -9,6 +9,7 @@
  * Which rows of the list take one is `rowNudgeOf` (shared/inbox/grid-nudge-row.ts); here, the facts it needs from the
  * window: the Agents data (is the agent live, is it at work), the outbox (a nudge already held) and the clocks.
  */
+import { bringsBack } from './broughtBack';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { agentClockTime } from '@plannotator/core/inbox-format';
 import { gridNudgeWords } from '../shared/inbox/grid-nudge';
@@ -63,12 +64,12 @@ export function nudgeWriter() {
       throw cause;
     }
   };
-  const takeBack = (item: NudgeItem, reply: string) => apiPost(inboxUrl(`/messages/${encodeURIComponent(reply)}/take-back`, undefined, item.machine), {});
+  const takeBack = (item: NudgeItem, reply: string) => bringsBack(item.thread_id, apiPost(inboxUrl(`/messages/${encodeURIComponent(reply)}/take-back`, undefined, item.machine), {}));
   const back = async (item: NudgeItem, sent: NudgeSent | undefined): Promise<unknown> => {
     const key = held.get(item.thread_id);
     if (key) {
       try {
-        return await inboxApi.cancelOutbox(key);
+        return await bringsBack(item.thread_id, inboxApi.cancelOutbox(key));
       } catch (cause) {
         // Delivered while it was held: Take back the reply it wrote there. Refused there (the work moved, a nudge
         // already went): nothing was written, so nothing is left to take back, and it counts as undone.

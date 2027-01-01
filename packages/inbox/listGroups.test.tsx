@@ -1,5 +1,5 @@
 /**
- * The list's folded bands (Snoozed, Shipping, Done) close and open by a click on their header (approval
+ * The list's folded bands (Snoozed, Shipping) close and open by a click on their header (approval
  * "inbox-list-groups-close"). What is proved, on the window's own InboxList: a band's header is a button with
  * aria-expanded that hides and shows its rows; its only chevron is a decorative one that shows at once while the
  * pointer is on the header, or on keyboard focus, never on a touch (owner, 2026-11-08: no wait, as the sidebar's
@@ -80,7 +80,7 @@ function row(id: string, section: InboxSectionId, extra: Partial<InboxListRow> =
   } as InboxListRow;
 }
 
-const LABELS = { snoozed: 'Snoozed', shipping: 'Shipping', done: 'Done' } as const;
+const LABELS = { snoozed: 'Snoozed', shipping: 'Shipping' } as const;
 type Band = keyof typeof LABELS;
 const GROUPS = Object.keys(LABELS) as Band[];
 /** Three rows in the list, one in every band (the Snoozed band's a snoozed Stopped row), plus `more` rows by band. */
@@ -179,15 +179,15 @@ test.skipIf(!hasDom)('a header shows its chevron at once while the pointer is on
     const cascade = loadCascade(CSS);
     const chev = (id: InboxListGroupId) => header(id).querySelector('svg.ib-band-chev')!;
     // The pointer on the header: shown with no wait, and drawn (opacity 1), closed or open; gone on leave.
-    pointer(header('done'), 'pointerover');
-    expect(chevShown('done')).toBe(true);
-    expect(cascade.resolved(chev('done'), 'opacity')).toBe('1');
+    pointer(header('shipping'), 'pointerover');
+    expect(chevShown('shipping')).toBe(true);
+    expect(cascade.resolved(chev('shipping'), 'opacity')).toBe('1');
     expect(chevShown('snoozed')).toBe(false);
-    click(header('done'));
-    expect(isOpen('done')).toBe(true);
-    expect(chevShown('done')).toBe(true);
-    pointer(header('done'), 'pointerout');
-    expect(chevShown('done')).toBe(false);
+    click(header('shipping'));
+    expect(isOpen('shipping')).toBe(true);
+    expect(chevShown('shipping')).toBe(true);
+    pointer(header('shipping'), 'pointerout');
+    expect(chevShown('shipping')).toBe(false);
     // A touch shows nothing, however long.
     pointer(header('snoozed'), 'pointerover', 'touch');
     wait(2000);
@@ -205,11 +205,11 @@ test.skipIf(!hasDom)('a header shows its chevron at once while the pointer is on
 test.skipIf(!hasDom)('the chevron is hidden until shown, and points right on a closed band and down on an open one', () => {
   if (!hasDom) return;
   draw(sections());
-  click(header('done'));
+  click(header('shipping'));
   const cascade = loadCascade(CSS);
   const chev = (id: InboxListGroupId) => header(id).querySelector('svg.ib-band-chev')!;
-  expect(cascade.resolved(chev('done'), 'opacity')).toBe('0');
-  expect(cascade.resolved(chev('done'), 'rotate')).toBe('90deg');
+  expect(cascade.resolved(chev('shipping'), 'opacity')).toBe('0');
+  expect(cascade.resolved(chev('shipping'), 'rotate')).toBe('90deg');
   expect(cascade.resolved(chev('snoozed'), 'rotate') ?? 'none').not.toBe('90deg');
 });
 
@@ -218,11 +218,11 @@ test.skipIf(!hasDom)('the open bands are this browser’s, kept across a remount
   stored.set(LIST_GROUPS_COOKIE, 'waiting:1762400000000,quiet:open');
   draw(sections());
   expect(group('list').querySelectorAll('[data-thread-id]')).toHaveLength(3);
-  click(header('done'));
-  expect(stored.get(LIST_GROUPS_COOKIE)).toContain('done:open');
+  click(header('shipping'));
+  expect(stored.get(LIST_GROUPS_COOKIE)).toContain('shipping:open');
   remount(sections());
-  expect(GROUPS.filter(isOpen)).toEqual(['done']);
-  expect(rowsIn('done')).toBe(1);
+  expect(GROUPS.filter(isOpen)).toEqual(['shipping']);
+  expect(rowsIn('shipping')).toBe(1);
   // The tour draws every band closed whatever this browser chose, and does not keep its toggles.
   const before = stored.get(LIST_GROUPS_COOKIE);
   remount(sections(), { remember: false });
@@ -235,29 +235,29 @@ test.skipIf(!hasDom)('the open bands are this browser’s, kept across a remount
 test.skipIf(!hasDom)('something new inside a closed band bolds its count and never opens it', () => {
   if (!hasDom) return;
   draw(sections());
-  expect(count('done').hasAttribute('data-new')).toBe(false);
-  const now = new Date(Date.now() + 1000).toISOString();
-  // Done: an agent's message. Shipping: only an old row the person marked unread (no new message).
-  const news = { done: [row('t_news', 'new', { last_at: now, last_agent_at: now })], shipping: [row('t_old', 'waiting', { last_at: now })] };
-  draw(sections(news));
-  expect(isOpen('done')).toBe(false);
-  expect(rowsIn('done')).toBe(0);
-  expect(count('done').hasAttribute('data-new')).toBe(true);
   expect(count('shipping').hasAttribute('data-new')).toBe(false);
-  click(header('done'));
-  expect(count('done').hasAttribute('data-new')).toBe(false);
-  expect(rowsIn('done')).toBe(2);
+  const now = new Date(Date.now() + 1000).toISOString();
+  // Shipping: an agent's message. Snoozed: only an old row the person marked unread (no new message).
+  const news = { shipping: [row('t_news', 'new', { last_at: now, last_agent_at: now })], snoozed: [row('t_old', 'waiting', { last_at: now })] };
+  draw(sections(news));
+  expect(isOpen('shipping')).toBe(false);
+  expect(rowsIn('shipping')).toBe(0);
+  expect(count('shipping').hasAttribute('data-new')).toBe(true);
+  expect(count('snoozed').hasAttribute('data-new')).toBe(false);
+  click(header('shipping'));
+  expect(count('shipping').hasAttribute('data-new')).toBe(false);
+  expect(rowsIn('shipping')).toBe(2);
 });
 
 test.skipIf(!hasDom)('focus in a row of the band that closes moves to its header', () => {
   if (!hasDom) return;
   draw(sections());
-  click(header('done'));
-  act(() => group('done').querySelector<HTMLElement>('[data-thread-id]')!.focus());
+  click(header('shipping'));
+  act(() => group('shipping').querySelector<HTMLElement>('[data-thread-id]')!.focus());
   // A click that does not move focus itself (Safari does not focus a clicked button).
-  click(header('done'));
-  expect(isOpen('done')).toBe(false);
-  expectFocusOn(header('done'), 'the Done header');
+  click(header('shipping'));
+  expect(isOpen('shipping')).toBe(false);
+  expectFocusOn(header('shipping'), 'the Shipping header');
   // Focus elsewhere stays where it is.
   const other = group('list').querySelector<HTMLElement>('[data-thread-id]')!;
   act(() => other.focus());
@@ -269,11 +269,11 @@ test.skipIf(!hasDom)('with storage that keeps nothing (cookies blocked), a heade
   if (!hasDom) return;
   setStorageBackend({ getItem: () => null, setItem: () => {}, removeItem: () => {} });
   draw(sections());
-  click(header('done'));
-  expect(isOpen('done')).toBe(true);
-  expect(rowsIn('done')).toBe(1);
-  click(header('done'));
-  expect(isOpen('done')).toBe(false);
+  click(header('shipping'));
+  expect(isOpen('shipping')).toBe(true);
+  expect(rowsIn('shipping')).toBe(1);
+  click(header('shipping'));
+  expect(isOpen('shipping')).toBe(false);
 });
 
 /** What a list key reaches from `from`, in words. */
@@ -355,14 +355,13 @@ test.skipIf(!hasDom)('a closed header looks as an open one: same fill, words, we
   draw(sections());
   click(header('snoozed'));
   const now = new Date(Date.now() + 1000).toISOString();
-  draw(sections({ done: [row('t_news', 'new', { last_at: now, last_agent_at: now })] }));
+  draw(sections({ shipping: [row('t_news', 'new', { last_at: now, last_agent_at: now })] }));
   expect(GROUPS.filter(isOpen)).toEqual(['snoozed']);
   const cascade = loadCascade(CSS);
   const look = (el: Element) =>
     ['background', 'background-color', 'color', 'font-weight', 'box-shadow', 'border', 'outline', 'opacity'].map((prop) => `${prop}: ${cascade.resolved(el, prop) ?? '-'}`);
-  // Closed (Shipping), and closed with something new inside (Done), against open Snoozed.
-  for (const id of ['shipping', 'done'] as const) expect(look(header(id))).toEqual(look(header('snoozed')));
-  expect(look(count('shipping'))).toEqual(look(count('snoozed')));
-  expect(cascade.resolved(count('done'), 'font-weight')).toBe('700');
+  // Closed with something new inside (Shipping), against open Snoozed.
+  expect(look(header('shipping'))).toEqual(look(header('snoozed')));
+  expect(cascade.resolved(count('shipping'), 'font-weight')).toBe('700');
   expect(cascade.resolved(count('snoozed'), 'font-weight')).not.toBe('700');
 });

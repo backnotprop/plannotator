@@ -46,7 +46,7 @@ export const COORDINATOR_ANSWER_WORDS = {
   asText: (labels: readonly string[]) => `${labels.map((label) => `"${label}"`).join(", ")} ${labels.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${labels.length === 1 ? "it goes" : "they go"} to it as text.`,
   passedUp: (ids: readonly string[]) => `Passed up to the person: ${ids.join(", ")}. They see it in your chat as it is.`,
   alreadyPassedUp: (ids: readonly string[]) => `Already passed up: ${ids.join(", ")}. Nothing changed.`,
-  notPassedUp: (item: string) => `You have not passed up ${item}.`,
+  notPassedUp: (item: string) => `${item} is no message you sent, and you have not passed it up.`,
   alreadyAnswered: (item: string) => `${item} was already answered; there is nothing to take back.`,
   tookBack: (ids: readonly string[]) => `Took back ${ids.join(", ")}.`,
   picked: (id: string) => `The person has picked an answer to ${id} and not sent it yet. Leave it to them.`,
@@ -92,6 +92,8 @@ export interface CoordinatorAnswerDeps {
   standIn?: Pick<CoordinatorStandIn, "linkSent" | "unlink">;
   /** Whether words for this agent may go (inbox-coordinator-run.ts `mayWake`). Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
+  /** The coordinator's own messages here, which `take-back` takes back too. */
+  unread?: { isOwn: (messageId: string, coordinator: string) => boolean; takeBack: (messageId: string, coordinator: string) => Answer };
   now: () => number;
 }
 
@@ -184,6 +186,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
   const takeBack = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
     const item = ask.item!;
     const parts = questionParts(item);
+    if (!parts && deps.unread?.isOwn(item, c.id)) return deps.unread.takeBack(item, c.id);
     const threadId = deps.threadOfMessage(parts?.message ?? item);
     const entry = threadId ? c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) : undefined;
     if (threadId && !entry) throw new InboxError("thread_not_managed", W.notManaged(threadId));

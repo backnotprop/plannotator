@@ -5,7 +5,7 @@ import { inboxApi, type ReplyResult } from '../../api';
 import { sendReadMs } from '../../apiWrite';
 import { threadDrawReady } from '../../threadDrawReady';
 import { inboxKeys } from '../keys';
-import { putThread, readMark } from '../queries/thread';
+import { putSentAnswer, readMark } from '../queries/thread';
 import { sendOverSameAnswers } from './sendSameAnswers';
 import { laterSchedule } from '../later';
 
@@ -34,7 +34,7 @@ export function useSendReply() {
       onMutate: () => ({ sentAt: readMark() }),
       onSuccess: (answer, _input, sent) => {
         const read = answer.thread_read;
-        if (read) putThread(client, read.thread.thread_id, read, sent.sentAt);
+        if (read) putSentAnswer(client, read.thread.thread_id, read, sent.sentAt);
       },
     },
     client,

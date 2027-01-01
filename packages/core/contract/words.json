@@ -36,11 +36,6 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_SECTIONS quiet"
     },
-    "group.priority": {
-      "text": "Priority",
-      "parts": [],
-      "source": "packages/core/inbox-types.ts INBOX_PRIORITY_GROUP"
-    },
     "group.snoozed": {
       "text": "Snoozed",
       "parts": [],
@@ -179,6 +174,11 @@
         "name"
       ],
       "source": "packages/core/inbox-delivery-line.ts sentRowLine(name, true)"
+    },
+    "delivery.script_saved": {
+      "text": "Saved, but no agent gets this: a script sent the message. To reach an agent, tag it with @.",
+      "parts": [],
+      "source": "packages/core/inbox-delivery-line.ts INBOX_SCRIPT_SAVED_TEXT"
     },
     "delivery.sent_saved": {
       "text": "Saved for {name}. It sees it when it next reads this thread.",

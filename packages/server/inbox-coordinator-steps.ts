@@ -28,7 +28,9 @@ export function createCoordinatorSteps(store: InboxStore, enabled: () => boolean
     if (!lists.length) return [];
     const names = new Map(threadAgents(store, thread).map((agent) => [agent.session, agent.name]));
     // A session can send a checklist before writing a message. Reserve the names tell --to already uses.
-    const taken = new Set([...names.values()].map((name) => name.toLowerCase()));
+    const kept = store.agentNames(thread) ?? [];
+    for (const one of kept) if (!names.has(one.session)) names.set(one.session, one.name);
+    const taken = new Set([...names.values(), ...kept.flatMap((one) => one.was ?? [])].map((name) => name.toLowerCase()));
     for (const list of [...lists].sort((a, b) => a.id.localeCompare(b.id))) {
       const session = list.agent.session!;
       if (names.has(session)) continue;
@@ -67,12 +69,12 @@ export function createCoordinatorSteps(store: InboxStore, enabled: () => boolean
         targets.set(list, labels);
       }
       for (const [list, labels] of targets) {
-        const next = list.steps.map(({ step, status, note }) => {
+        const next = list.steps.map(({ step, status, note, question }) => {
           if (labels.has(step) && status !== target) {
             status = target;
             changed++;
           }
-          return { step, status, note };
+          return { step, status, note, question };
         });
         store.setThreadSteps({ thread_id: thread, agent: list.agent, steps: next, correction: { by, why } });
       }

@@ -18,7 +18,7 @@
  *   takes the lock within seconds, two streams at most, nothing missed or
  *   twice, and the old leader follows when it runs again;
  * - notifications once and the sound once across the tabs; a follower in
- *   front raises the notice itself and keeps the sound quiet; a question in
+ *   front raises the notice itself and rings; a question seen arriving in
  *   the thread it has open raises nothing;
  * - notify_reach as tabs open, close and crash;
  * - an Inbox restart: every tab reconnects through one stream;
@@ -336,7 +336,7 @@ test('the leader stalls (debugger-paused, no freeze) while an agent writes: the 
   results.stallLeader = await handover(browser, 'stall');
 });
 
-test('notifications once and the sound once across the tabs; a follower in front raises the notice and keeps the sound quiet; nothing for the thread it has open', async ({ browser }) => {
+test('notifications once and the sound once across the tabs; a follower in front raises the notice and rings; nothing for a question seen arriving', async ({ browser }) => {
   const w = await world(browser);
   await seed(w);
   for (let i = 0; i < 4; i++) {
@@ -371,7 +371,7 @@ test('notifications once and the sound once across the tabs; a follower in front
   expect(initial.at(-1)).toMatchObject({ tag: queueTag, renotify: true, silent: true });
   expect(await rings()).toBe(r0 + 1);
 
-  // (b) A follower in front (the leader in the background): it raises the notice itself; nothing rings.
+  // (b) A follower in front (the leader in the background): it raises the notice and rings itself.
   await setFront(follower, true, true);
   await new Promise((done) => setTimeout(done, 600));
   const n1 = await alerts();
@@ -383,27 +383,26 @@ test('notifications once and the sound once across the tabs; a follower in front
   await new Promise((done) => setTimeout(done, 1500));
   expect(await alerts()).toBe(n1 + 1);
   const inFront = await follower.evaluate((from) => window.__noticeCalls.slice(from), frontBefore);
-  expect(inFront).toEqual([expect.objectContaining({ tag: queueTag, renotify: true, silent: false })]);
-  expect(await rings()).toBe(r1);
+  expect(inFront).toEqual([expect.objectContaining({ tag: queueTag, renotify: true, silent: true })]);
+  expect(await rings()).toBe(r1 + 1);
 
-  // (c) A question in the open thread updates the existing count without alerting or ringing.
+  // (c) A question the person sees arrive in the open thread: no tab raises or updates a notice, and none rings.
   // (Its row may wait behind "N new · Show": the thread's own link opens it, as an agent's link does.)
   await follower.evaluate((id) => {
     location.hash = `thread=${id}`;
   }, second.thread_id as string);
   await expect(follower.locator('.ib-pbody').first()).toBeVisible();
   await new Promise((done) => setTimeout(done, 600));
-  const n2 = await alerts();
+  await follower.mouse.move(700, 300);
+  await follower.mouse.move(720, 320);
+  const n2 = (await calls()).length;
   const r2 = await rings();
   await sim.send({ project_path: w.project, body: question('And the EU region too?'), reply_to: second.message_id });
   await expectEveryRecordOnce(w);
   await new Promise((done) => setTimeout(done, 2000));
-  expect(await alerts()).toBe(n2);
-  expect(await follower.evaluate(() => window.__noticeCalls.at(-1))).toMatchObject({
-    title: expect.stringMatching(/^3 /), tag: queueTag, silent: true, renotify: false,
-  });
+  expect(await calls()).toHaveLength(n2);
   expect(await rings()).toBe(r2);
-  results.notifications = { background: { notices: 1, rings: 1 }, followerInFront: { notices: 1, raisedByFront: true, rings: 0 }, openThread: { notices: 0, rings: 0 }, firstThread: first.thread_id };
+  results.notifications = { background: { notices: 1, rings: 1 }, followerInFront: { notices: 1, raisedByFront: true, rings: 1 }, openThread: { notices: 0, rings: 0 }, firstThread: first.thread_id };
 });
 
 test('notify_reach follows the tabs: open, a follower closes, a follower crashes, the leader closes', async ({ browser }) => {

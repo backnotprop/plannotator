@@ -9,11 +9,12 @@
  *
  * Starts Inboxes: CI runs it.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { joinSwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -162,6 +163,49 @@ describe("a coordinator's words reach the thread's own agent", () => {
     for (const session of [author, reviewer, COORD + m.name]) expect(await poll(m, session)).not.toContain("Lost words.");
   }, 30_000);
 
+  test("--to means the names the thread shows: one it had before too; a name two agents had sends nothing and lists both", async () => {
+    const [m] = machines;
+    const [first, a, b] = [`ses-first-${++n}`, `ses-a-${n}`, `ses-b-${n}`];
+    for (const session of [first, a, b]) await poll(m, session);
+    const thread = says(m, first, "Claude Code", "The PR is up.");
+    await command(m, { verb: "adopt", thread });
+    const { store } = m.server;
+    // Two agents the person brought in, and the second writes first.
+    store.sendReply(thread, { words: "Both of you.", questions: [], idempotency_key: `both-${n}`, to: { host: "claude-code", session: first }, tags: [a, b].map((session) => ({ host: "claude-code", session, wakes: true })) } as never);
+    for (const session of [b, a]) says(m, session, "Claude Code", "Here.", { reply_to: thread });
+    for (const session of [first, a, b]) await poll(m, session);
+    const shown = Object.fromEntries(store.windowThread(thread)!.messages[0]!.agent_names!.map((one) => [one.name, one.session]));
+    expect(shown).toEqual({ "Claude Code": first, "Claude Code 2": a, "Claude Code 3": b });
+    startSwarm(store, thread);
+    joinSwarm(store, thread, { session: a, host: "claude-code", name: null }, { as: "Reviewer" });
+    for (const [to, session, name] of [["Reviewer", a, "Reviewer"], ["Claude Code 2", a, "Reviewer"], ["claude code 3", b, "Claude Code 3"]] as const)
+      expect((await command(m, { verb: "tell", thread, to, text: `For ${to}.` })).json.json.to).toEqual({ name, session });
+    const [toA, toB] = [await poll(m, a), await poll(m, b)];
+    expect([toA.includes("For Reviewer."), toA.includes("For Claude Code 2."), toA.includes("For claude code 3."), toB.includes("For claude code 3.")]).toEqual([true, true, false, true]);
+    store.writeAgentNames(thread, store.agentNames(thread)!.map((one) => (one.session === first ? one : { ...one, was: [...(one.was ?? []), "Scribe"] })));
+    const refused = await command(m, { verb: "tell", thread, to: "Scribe", text: "Lost words." });
+    expect([refused.status, refused.json.code]).toEqual([409, "agent_ambiguous"]);
+    expect(refused.json.error).toContain('"Reviewer", "Claude Code 3"');
+    for (const session of [first, a, b]) expect(await poll(m, session)).not.toContain("Lost words.");
+  }, 30_000);
+
+  test("--to a name a branched conversation shares with the one it came from, both live: nothing is sent, and either is reached by its session", async () => {
+    const [m] = machines;
+    const [first, second, branch] = [`ses-from-${++n}`, `ses-beside-${n}`, `ses-branch-${n}`];
+    const thread = says(m, first, "Claude Code", "The PR is up.");
+    await command(m, { verb: "adopt", thread });
+    for (const session of [second, branch, first]) says(m, session, "Claude Code", "Here.", { reply_to: thread });
+    // As the thread keeps it when the branch wrote while the first was closed.
+    m.server.store.writeAgentNames(thread, [{ session: first, name: "Claude Code" }, { session: second, name: "Claude Code 2" }, { session: branch, name: "Claude Code" }]);
+    for (const session of [first, second, branch]) await poll(m, session);
+    const refused = await command(m, { verb: "tell", thread, to: "Claude Code", text: "Lost words." });
+    expect([refused.status, refused.json.code]).toEqual([409, "agent_ambiguous"]);
+    for (const session of [first, branch]) expect(refused.json.error).toContain(session);
+    for (const session of [first, second, branch]) expect(await poll(m, session)).not.toContain("Lost words.");
+    expect((await command(m, { verb: "tell", thread, to: first, text: "For the first." })).json.json.to.session).toBe(first);
+    expect([(await poll(m, first)).includes("For the first."), (await poll(m, branch)).includes("For the first.")]).toEqual([true, false]);
+  }, 30_000);
+
   test("a thread the coordinator itself started: tell is refused and names who else is there, never sent back to it", async () => {
     const [m] = machines;
     const { reviewer } = await authored(m);
@@ -233,6 +277,89 @@ describe("a coordinator's words reach the thread's own agent", () => {
     }
   }, 120_000);
 
+  const answer = (m: Machine, message: string, words: string) =>
+    post(m, `/api/inbox/messages/${message}/reply`, { serverSession: m.server.serverSession, idempotency_key: `r-${++n}`, words, questions: [] }, window(m));
+
+  test("words not had yet: a tell is taken back, on a done thread too; one its agent has is not; the person's reply stays", async () => {
+    const [m] = machines;
+    const { author, thread } = await authored(m);
+    const told = async (text: string) => (await command(m, { verb: "tell", thread, text })).json.json.message as string;
+    const back = (item: string) => command(m, { verb: "take-back", item });
+    const [first, second] = [await told("Rename the flag."), await told("Bump the version.")];
+    expect((await back(first)).json.json.taken_back).toEqual([first]);
+    expect((await back(first)).status).toBe(200);
+    expect((await back(thread)).status).toBeGreaterThanOrEqual(400);
+    await answer(m, thread, "Thank you.");
+    // Another agent reads the thread between the tell and done.
+    m.server.store.markAgentChecked(thread, Number.POSITIVE_INFINITY, undefined, "ses-reader");
+    const done = await command(m, { verb: "done", thread });
+    expect(done.json.json.waiting).toEqual([{ id: second, at: m.server.store.message(second)!.created_at }]);
+    expect(done.json.text).toContain(`${second} (written `);
+    expect((await back(second)).status).toBe(200);
+    const read = await poll(m, author);
+    expect([read.includes("Rename the flag."), read.includes("Bump the version."), read.includes("Thank you.")]).toEqual([false, false, true]);
+
+    await command(m, { verb: "adopt", thread });
+    const third = await told("What the person said: merge main in.");
+    expect((await command(m, { verb: "done", thread })).json.json.waiting).toHaveLength(1);
+    // Done ends nothing.
+    expect(await poll(m, author)).toContain("merge main in.");
+    const refused = await back(third);
+    expect(refused.json.code).toBe("agent_has_it");
+  }, 30_000);
+
+  test("the agent runs on the other computer: words it has not had are named by done, and taken back there", async () => {
+    for (const [here, there] of [machines, [machines[1], machines[0]]] as const) {
+      const author = `ses-unread-author-${++n}`;
+      await poll(there, author);
+      const thread = says(here, author, "Author", "The PR is up.", { by: { machine: there.id, machine_name: there.name } });
+      await command(here, { verb: "adopt", thread });
+      const told = async (text: string) => (await command(here, { verb: "tell", thread, text })).json.json.message as string;
+      const first = await told("Rename the flag.");
+      await told("Bump the version.");
+      await Bun.sleep(1_000);
+      // Online, and all the same not known here until that computer says so.
+      const back = await command(here, { verb: "take-back", item: first });
+      expect([back.status, back.json.json.may_have_it]).toEqual([200, true]);
+      await waitFor("the other computer confirms it", async () => !(await command(here, { verb: "take-back", item: first })).json.json.may_have_it, 20_000);
+      const waiting = (await command(here, { verb: "done", thread })).json.json.waiting as { id: string }[];
+      expect(waiting).toHaveLength(1);
+      expect((await command(here, { verb: "take-back", item: waiting[0]!.id })).status).toBe(200);
+      await answer(here, thread, "Thank you.");
+      let read = "";
+      await waitFor("the person's reply there", async () => (read += await poll(there, author)).includes("Thank you."), 30_000);
+      expect([read.includes("Rename the flag."), read.includes("Bump the version.")]).toEqual([false, false]);
+    }
+  }, 120_000);
+
+  test("words that waited for hours say when they were written, on this computer and for an agent on the other", async () => {
+    const [here, there] = machines;
+    const { author, thread } = await authored(here);
+    const far = `ses-late-far-${n}`;
+    await poll(there, far);
+    const theirs = says(here, far, "Far author", "The PR is up.", { by: { machine: there.id, machine_name: there.name } });
+    await answer(here, thread, "Go on, here.");
+    await answer(here, theirs, "Go on, there.");
+    await Bun.sleep(1_000);
+    setSystemTime(new Date(Date.now() + 5 * 60 * 60_000));
+    try {
+      for (const [m, session] of [[here, author], [there, far]] as const) {
+        const read = await poll(m, session);
+        expect(read).toContain("Go on,");
+        expect(read).toContain("written 5 hours ago");
+      }
+      // Sent once more to the agent that had it (a usage limit over): it is not late.
+      const had = here.server.store.threadMessageIds(thread).map((id) => here.server.store.message(id)!).find((message) => message.body.includes("Go on, here."))!;
+      here.server.store.sendAgain(had.id, author);
+      const again = await poll(here, author);
+      expect([again.includes("Go on, here."), again.includes("hours ago")]).toEqual([true, false]);
+    } finally {
+      setSystemTime();
+    }
+    await answer(here, thread, "And now.");
+    expect(await poll(here, author)).not.toContain("hours ago");
+  }, 60_000);
+
   test("the person's own reply keeps its rule: it goes to the agent whose message they answer", async () => {
     const [m] = machines;
     const { author, reviewer, thread } = await authored(m);
@@ -241,4 +368,21 @@ describe("a coordinator's words reach the thread's own agent", () => {
     await post(m, `/api/inbox/messages/${last}/reply`, { serverSession: m.server.serverSession, idempotency_key: `own-${n}`, words: "Thanks.", questions: [] }, window(m));
     expect([await poll(m, reviewer), await poll(m, author)]).toEqual([expect.stringContaining("Thanks."), "[]"]);
   }, 30_000);
+
+  test("the agent's computer is away: a take-back says the agent may already have it", async () => {
+    const [here, there] = machines;
+    const author = `ses-away-author-${++n}`;
+    await poll(there, author);
+    const thread = says(here, author, "Author", "The PR is up.", { by: { machine: there.id, machine_name: there.name } });
+    await command(here, { verb: "adopt", thread });
+    there.server.stop();
+    const online = async () => (((await (await fetch(`${at(here)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === there.id)?.state === "online";
+    await waitFor("away", async () => !(await online()), 60_000);
+    const message = (await command(here, { verb: "tell", thread, text: "Rename the flag." })).json.json.message as string;
+    const done = await command(here, { verb: "done", thread });
+    expect([done.json.json.waiting.length, done.json.json.may_have_it]).toEqual([1, true]);
+    const back = await command(here, { verb: "take-back", item: message });
+    expect(back.json.json).toMatchObject({ taken_back: [message], may_have_it: true });
+    expect(back.json.text).toContain("may already have it");
+  }, 90_000);
 });

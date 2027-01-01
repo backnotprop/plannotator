@@ -330,6 +330,20 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
     return { right: ghostPane.left >= thread.right - 1, threadShown: thread.width > 300 };
   });
   expect(beside).toEqual({ right: true, threadShown: true });
+  // The list steps aside, so with the sidebar closed the thread's title is what clears the window strip's buttons.
+  const toggle = page.locator('[data-window-strip] [data-sidebar="trigger"]');
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'collapsed');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const strip = Math.max(...[...document.querySelectorAll('[data-window-strip] button')].map((b) => b.getBoundingClientRect().right));
+        return document.querySelector('section.ib-pane .ib-phead h1, section.ib-pane .ib-phead h2')!.getBoundingClientRect().left - strip;
+      }),
+    )
+    .toBeGreaterThan(0);
+  await toggle.click();
+  await expect(page.locator('.ib-sb').first()).toHaveAttribute('data-state', 'expanded');
   const lines = pane.locator('[data-ghost-message] .ib-ghost-line');
   await expect(lines).toHaveCount(2);
   await expect(lines.nth(0)).toContainText('Claude Code');
@@ -339,7 +353,6 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   // Looked at: the count is none on the next read too.
   await expect.poll(async () => (await read<{ swarm: { ghost_unread?: number } }>(`/api/inbox/threads/${threadId}/swarm`)).swarm.ghost_unread ?? 0).toBe(0);
 
-  await expect(pane.locator('[data-ghost-to]')).toContainText('everyone');
   await pane.locator('[data-ghost-input]').fill('Keep every amount in cents, and list the refunds in the thread when you are done.');
   await pane.locator('[data-ghost-send]').click();
   await expect(pane.locator('[data-ghost-message]')).toHaveCount(3);
@@ -374,7 +387,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   // The Ghost button's, the pane's header's and the empty state's.
   await expectGhostsUnstretched(page, 3);
   // The shot once New message's "Sent to" toast has gone by itself (it sits over the pane's Send while it is up).
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await shot(page, '05-ghost-pane-empty');
 });
 
@@ -463,7 +476,7 @@ test("the plan: Claude Code's proposal is its first reply in the thread, drawn a
   const [light, dark] = [await bandIn('light'), await bandIn('dark')];
   expect(dark).not.toBe(light);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await cardShot(page, '08-plan-card-first-reply');
 });
 
@@ -664,7 +677,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 600]] as const) 
       byBadge: Math.max(p.note.left - p.badge.right, p.badge.left - p.note.right, p.note.top - p.badge.bottom, p.badge.top - p.note.bottom) <= 12,
     });
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });
-    // The draft saves while it is open: "Draft · saved" comes into the To row and the badge moves; still off the message.
+    // The draft saves while it is open: still off the message.
     await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 20_000 });
     await expect(note).toBeVisible();
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });

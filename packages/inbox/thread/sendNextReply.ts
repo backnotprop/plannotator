@@ -18,6 +18,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '.
 import { recipientTag, sendTagsByTarget, type TagOption } from '../tags';
 import { replyWordsWithMentions } from '../threadMentions';
 import { newUuid } from '../uuid';
+import { START_NOT_HERE, type StartToSend } from './newAgents';
 import { pendingReply } from './pendingReply';
 import { queueReply, withPicks } from './replyQueue';
 import { filesNotSent, sendable, sendFilesOf, type SendFiles } from './sendFiles';
@@ -37,11 +38,14 @@ interface NextReply {
   typedTags: readonly string[];
   tagOptions: readonly TagOption[] | null;
   mode: TagMode;
+  /** The new agents the words name (newAgents.ts). */
+  starts: readonly StartToSend[];
   skillFilter: Parameters<typeof inboxSkillsBlock>[3];
   linked: boolean;
   draw: ReturnType<typeof useSendsDrawn>['drawSend'];
   post: ReturnType<typeof useSendReply>['mutateAsync'];
   onSentRead?: (read: ThreadModel) => Promise<boolean>;
+  onSentThere?: (messageId: string) => Promise<void>;
   onChanged: () => Promise<void>;
 }
 
@@ -83,6 +87,7 @@ export function sendNextReply(next: NextReply) {
       ...(last && uploads.length && !files.waiting.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
       ...(last && tags?.length ? { tags } : {}),
       ...(last ? ownTag : {}),
+      ...(last && next.starts.length ? { starts: [...next.starts] } : {}),
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };
@@ -99,7 +104,7 @@ export function sendNextReply(next: NextReply) {
   return true;
 }
 
-type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'onSentThere' | 'saves' | 'skillFilter'>;
 
 /** A page that went took the files still uploading with it: the reply it kept is shown, and sent, without them. */
 function withoutLostFiles(saved: KeptReply): KeptReply {
@@ -178,7 +183,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
           if (written) drawing.written(written.id);
           drawing.went();
           if (next.linked) {
-            void next.onChanged().then(drawing.read, drawing.read);
+            void (written && next.onSentThere ? next.onSentThere(written.id) : next.onChanged()).then(drawing.read, drawing.read);
             return;
           }
           if (!(result.thread_read && await next.onSentRead?.(result.thread_read))) await next.onChanged();
@@ -206,7 +211,9 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
 
 /** At most one consumption per render, including a second click before React
  * commits. Read the live text because key presses needn't rerender the pane. */
-export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' | 'picks'> & {
+export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' | 'picks' | 'starts'> & {
+  /** Null: one the words name can't be started now, so nothing is sent (`startsNamed`). */
+  starts: readonly StartToSend[] | null;
   draft: ReturnType<typeof import('../coordinator/useNextChatDraft').useNextChatDraft>;
   files: ReturnType<typeof useComposeFiles>;
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
@@ -247,8 +254,10 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
   return { keys, picks, send: !ready ? undefined : () => {
     const words = draft.field!.get().trim();
     if (used || (!words && !going.size && !picks.size)) return;
+    const { starts } = host;
+    if (!starts) return host.setError(START_NOT_HERE);
     used = true;
-    if (!sendNextReply({ ...host, words, quote: draft.quote, files: sendFilesOf(files.take(going)), picks })) {
+    if (!sendNextReply({ ...host, starts, words, quote: draft.quote, files: sendFilesOf(files.take(going)), picks })) {
       used = false;
       files.letGo(going);
       host.setError('Could not save the next reply. Your draft is still here.');

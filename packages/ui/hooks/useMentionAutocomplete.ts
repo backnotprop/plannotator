@@ -3,6 +3,7 @@ import type React from 'react';
 import {
   applyMentionPick,
   mentionMatches,
+  mentionToken,
   mentionTrigger,
   survivingMentions,
   type MentionPerson,
@@ -72,6 +73,7 @@ export interface UseMentionAutocompleteResult {
  */
 const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_PEOPLE: readonly MentionPerson[] = Object.freeze([]);
+const ONE_TEXT = {};
 
 export function useMentionAutocomplete(options: {
   text: string;
@@ -86,14 +88,26 @@ export function useMentionAutocomplete(options: {
   quietOnDelete?: boolean;
   /** The words are out of the field while they are sent, and may come back: the tags wait with them, unreported. */
   wordsAway?: boolean;
+  /**
+   * Which text the field shows, for one that swaps between two (the reply on its way and the next one): each has its
+   * own tags again when it is back, and words moved from one to the other keep theirs.
+   */
+  textKey?: object;
   /** Once a letter is typed the first row is active (opt-in; a box whose Enter sends), so Enter tags it. A bare `@` has none. */
   firstActive?: boolean;
 }): UseMentionAutocompleteResult {
-  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, firstActive = false } = options;
+  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, textKey = ONE_TEXT, firstActive = false } = options;
   const enabled = !!source;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [tagged, setTagged] = useState<readonly MentionPerson[]>(NO_PEOPLE);
+  const kept = useRef(new WeakMap<object, readonly MentionPerson[]>());
+  const [shownKey, setShownKey] = useState(textKey);
+  if (shownKey !== textKey) {
+    setShownKey(textKey);
+    const back = [...(kept.current.get(textKey) ?? []), ...(kept.current.get(shownKey) ?? [])];
+    setTagged(back.filter((person, at) => back.findIndex((p) => p.id === person.id) === at));
+  }
   const [anchor, setAnchor] = useState<MentionAnchor | null>(null);
   // Escape dismisses the menu for the trigger it was open on; the same trigger
   // does not reopen until the caret leaves it.
@@ -105,8 +119,15 @@ export function useMentionAutocomplete(options: {
 
   const trigger: MentionTrigger | null = useMemo(() => {
     if (!enabled || caret === null) return null;
-    return mentionTrigger(text, caret, source?.names ?? false);
-  }, [enabled, text, caret, source?.names]);
+    const found = mentionTrigger(text, caret, source?.names ?? false);
+    if (!found || !source?.match) return found;
+    const typed = text.slice(found.from, caret);
+    const past = (person: MentionPerson) => {
+      const token = mentionToken(person);
+      return typed.startsWith(token) && /^[^\p{L}\p{N}_-]/u.test(typed.slice(token.length));
+    };
+    return /^@\s/u.test(typed) || tagged.some(past) ? null : found;
+  }, [enabled, text, caret, source?.names, source?.match, tagged]);
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
@@ -118,10 +139,15 @@ export function useMentionAutocomplete(options: {
     if (back.length > 0) setTagged((prev) => [...prev, ...back.filter((person) => !prev.some((p) => p.id === person.id))]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoreKey, source?.people]);
-  const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
+  const standing = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
-    if (survivors.length !== tagged.length) setTagged(survivors);
-  }, [survivors, tagged]);
+    if (standing.length !== tagged.length) setTagged(standing);
+    // An emptied text may be one just moved or taken by a Send: what it held is kept for the swap.
+    if (text && !wordsAway) kept.current.set(textKey, standing);
+  }, [standing, tagged, text, textKey, wordsAway]);
+  // Still picked, so "@Claude Code 2nd" tags again once it is typed out, but not tagged while the words say another.
+  const fullNames = source?.fullNames;
+  const survivors = useMemo(() => (wordsAway || !fullNames ? standing : survivingMentions(text, standing, fullNames)), [text, standing, fullNames, wordsAway]);
 
   const taggedIds = useMemo(() => new Set(survivors.map((p) => p.id)), [survivors]);
   const mentionIds = useMemo(
@@ -145,6 +171,7 @@ export function useMentionAutocomplete(options: {
 
   const items = useMemo(() => {
     if (!source || !trigger) return [];
+    if (source.match) return source.match(trigger.query, taggedIds);
     const found = mentionMatches(source.people, trigger, taggedIds, source.kinds, source.matchDetail ?? true, source.names ?? false);
     const extra = source.offer?.(trigger.query, found);
     return extra ? [...found, extra] : found;
@@ -270,16 +297,17 @@ export function useMentionAutocomplete(options: {
         case 'ArrowUp':
           if (items.length === 0) return false; // the empty-notice row is not navigable
           e.preventDefault();
-          if (e.key === 'ArrowDown') {
-            setActiveIndex(boundedActive === null ? 0 : (boundedActive + 1) % items.length);
-          } else {
-            setActiveIndex(
-              boundedActive === null
-                ? items.length - 1
-                : (boundedActive - 1 + items.length) % items.length,
-            );
-          }
+          setActiveIndex(nextMentionRow(items, boundedActive, e.key === 'ArrowDown'));
           return true;
+        case 'ArrowLeft':
+        case 'ArrowRight': {
+          // The caret's own keys, unless the line of inline people is the active row.
+          if (e.shiftKey || boundedActive === null || !items[boundedActive]?.inline) return false;
+          e.preventDefault();
+          const next = boundedActive + (e.key === 'ArrowRight' ? 1 : -1);
+          if (items[next]?.inline) setActiveIndex(next);
+          return true;
+        }
         case 'Enter':
         case 'Tab':
           // NO row active means these keys were NOT aimed at the menu: Enter
@@ -298,7 +326,7 @@ export function useMentionAutocomplete(options: {
           return false;
       }
     },
-    [boundedActive, items.length, open, select, trigger],
+    [boundedActive, items, open, select, trigger],
   );
 
   return {
@@ -312,4 +340,13 @@ export function useMentionAutocomplete(options: {
     mentionIds,
     mentions,
   };
+}
+
+/** Up or Down from `active`: the inline people at the end are one row, entered at its first. */
+export function nextMentionRow(items: readonly Pick<MentionPerson, 'inline'>[], active: number | null, down: boolean): number {
+  const line = items.findIndex((person) => person.inline);
+  const rows = line === -1 ? items.length : line + 1;
+  const at = active === null ? null : Math.min(active, rows - 1);
+  if (at === null) return down ? 0 : rows - 1;
+  return (at + (down ? 1 : -1) + rows) % rows;
 }

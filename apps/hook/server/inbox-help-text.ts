@@ -10,6 +10,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import type { AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { formatInboxHelp } from "./inbox-help";
+import { severalInboxesHere } from "./inbox-join-command";
 import { INBOX_HELP_TOPICS } from "./inbox-help-before-after";
 
 /** The topics `plannotator inbox --help <topic>` prints alone, by name. */
@@ -33,8 +34,8 @@ export function inboxHelpText(command: readonly string[], topic?: string | null,
     codeReview,
     branchReviews: codeReview && config.inboxBranchReviews === true,
     words: inboxAgentWords(config),
-    ranking: resolveExperimental(config, "priority-ranking"),
     swarm: resolveExperimental(config, "swarm"),
+    severalInboxes: severalInboxesHere(config),
     coordinators: resolveExperimental(config, "coordinator"),
     agentEnvironment: options.agentEnvironment,
   });

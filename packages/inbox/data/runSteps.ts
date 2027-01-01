@@ -4,6 +4,7 @@ import { INBOX_RUN_STEPS_MARK } from '@plannotator/core/inbox-types';
 import { apiGet } from '../api';
 import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines, selfMachineId } from '../inboxUrl';
 import { thisWindowId, windowStamp } from '../thisWindow';
+import { filesShown, takeFileNews, type FileNews } from './fileNews';
 
 /**
  * A launched agent's steps (docs/agent-guides/inbox-launch.md, "The rolling lines"), this Inbox's and a linked
@@ -39,14 +40,14 @@ const tell = () => {
 };
 
 /** A launch's key: its id alone for this Inbox's own, `<machine>/<id>` for a linked machine's. */
-const keyOf = (launchId: string, machine: string | null): string => (machine ? `${machine}/${launchId}` : launchId);
+export const keyOf = (launchId: string, machine: string | null): string => (machine ? `${machine}/${launchId}` : launchId);
 /**
  * Steps kept under a thread's id are of an agent the Inbox did not start (server inbox-outside-steps.ts): this Inbox's
  * own come, as a linked machine's do, only while a window says it shows that thread.
  */
 const asked = (launchId: string, machine: string | null): boolean => machine !== null || launchId.startsWith('msg_');
 /** The machine a line names, or null when it is this Inbox (no machine, or this Inbox's own id). */
-const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
+export const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
 
 /** A step held here, and when its Inbox had heard what is held of it (`heard_at` of the answer or frame that said it). */
 type HeldStep = InboxRunStep & { heard?: number };
@@ -80,6 +81,14 @@ export const runSteps = {
   get(launchId: string, machine: string | null = null): InboxRunSteps | null {
     return turns.get(keyOf(launchId, farMachine(machine))) ?? null;
   },
+  /** The turn an agent is in, of those held: its launch's, or its own under a thread the window shows. Asks for nothing. */
+  of(agent: { launch: string | null; sessions: readonly string[] }, machine: string | null): InboxRunSteps | null {
+    const far = farMachine(machine);
+    const own = agent.launch ? turns.get(keyOf(agent.launch, far)) : undefined;
+    if (own) return own.ended_at === undefined ? own : null;
+    for (const [key, turn] of turns) if (turn.session && turn.ended_at === undefined && agent.sessions.includes(turn.session) && key === keyOf(turn.launch_id, far)) return turn;
+    return null;
+  },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -106,7 +115,8 @@ export const inboxNow = (machine: string | null = null): number => Date.now() - 
 
 export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   try {
-    const parsed = JSON.parse(data) as { machine?: unknown; whole?: unknown };
+    const parsed = JSON.parse(data) as { machine?: unknown; whole?: unknown; launch_id?: unknown; file?: FileNews };
+    if (takeFileNews(parsed)) return;
     const steps = readInboxRunSteps(parsed);
     if (!steps) return;
     // A linked machine's frame says so (`machine`, added by this Inbox as it passes it on).
@@ -151,7 +161,7 @@ let told: string | null = '';
 
 function watchNow(force = false): void {
   // This Inbox's own launches come anyway; a thread of its own whose agent it did not start is named with no machine.
-  const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []));
+  const watch = [...filesShown(), ...[...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []))];
   const key = watch.map((w) => `${w.machine ?? ''}/${w.launch_id}`).sort().join(',');
   if (!force && key === told) return;
   told = key;
@@ -173,7 +183,7 @@ function watchNow(force = false): void {
 }
 
 /** Lines come and go together as a thread opens: one report after them, never one per line. */
-function watchSoon(): void {
+export function watchSoon(): void {
   if (watchTimer) return;
   watchTimer = setTimeout(() => {
     watchTimer = null;

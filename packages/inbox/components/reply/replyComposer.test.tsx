@@ -452,7 +452,7 @@ test.skipIf(!hasDom)('reload: an untouched box takes newer words from another de
   expect(handle.current.draft.conflict?.theirs?.body ?? null).toBe('From the phone, again.');
 }, LONG);
 
-test.skipIf(!hasDom)('a save that did not land draws no empty line; the host\'s own line shows when it gives one', async () => {
+test.skipIf(!hasDom)('a save that did not land is marked on the box and says nothing', async () => {
   const bare = mount(host({ send: fakeSend().send, draftStore: fakeStore({ refuse: true }).store, uploader: fakeUploader().uploader }));
   await wait(30);
   typeIn(bare.el, 'Not saved yet.');
@@ -463,29 +463,31 @@ test.skipIf(!hasDom)('a save that did not land draws no empty line; the host\'s 
   await wait(30);
   typeIn(slotted.el, 'Not saved yet.');
   await wait(SAVED);
-  expect(slotted.el.querySelectorAll('[data-reply-note] [data-host-stamp]').length).toBe(1);
+  expect(slotted.el.querySelector('[data-draft-failed]') !== null).toBe(true);
+  expect(slotted.el.querySelector('[data-reply-note]') === null).toBe(true);
 }, LONG);
 
-test.skipIf(!hasDom)('"Not saved": a failed save says it while the box holds words or a file, not once it is emptied, never beside a conflict (words too long to save included)', async () => {
+test.skipIf(!hasDom)('a failed save marks the box while the box holds words or a file, not once it is emptied, words too long to save are never said beside a conflict', async () => {
   const stamp = { draftStamp: <span data-host-stamp="">Not saved</span> };
   const stamps = (el: HTMLElement) => el.querySelectorAll('[data-reply-note] [data-host-stamp]').length;
+  const marked = (el: HTMLElement) => el.querySelector('[data-draft-failed]') !== null;
   const failing = mount(host({ send: fakeSend().send, draftStore: fakeStore({ refuse: true }).store, uploader: fakeUploader().uploader, slots: stamp }));
   await wait(30);
   typeIn(failing.el, 'Words that never land.');
   await wait(SAVED);
-  expect(stamps(failing.el)).toBe(1);
+  expect(marked(failing.el)).toBe(true);
   // Every word deleted: the save still fails, the box holds nothing, and nothing is said.
   typeIn(failing.el, '');
   await wait(SAVED);
   expect(failing.handle.current.draft.failed).toBe(true);
-  expect(stamps(failing.el)).toBe(0);
+  expect(marked(failing.el)).toBe(false);
   // A file, no words: the box holds something again.
   const input = failing.el.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [notes('a.txt')] });
   act(() => void input.dispatchEvent(new Event('change', { bubbles: true })));
   await wait(30);
   expect(tiles(failing.el)).toBe(1);
-  expect(stamps(failing.el)).toBe(1);
+  expect(marked(failing.el)).toBe(true);
   // A conflict, then words longer than a draft holds: the conflict's own line says it, and "Not saved" does not.
   const s = strictStore();
   const conflicted = mount(host({ send: fakeSend().send, draftStore: s.store, uploader: fakeUploader().uploader, slots: stamp }));

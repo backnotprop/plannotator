@@ -18,6 +18,9 @@ const approvalWaits = (store: InboxStore, threadId: string): { approval_waits?: 
   return ids.length > 0 ? { approval_waits: ids } : {};
 };
 
+/** `quiet` (additive): a ghost message's later line (a delivery mark): nothing its thread shows changed. */
+const ghostLine = (seq: number, id: string, threadId: string, first: boolean) => ({ seq, kind: "swarm" as const, id, thread_id: threadId, ...(first ? {} : { quiet: true as const }) });
+
 /** A store line as the event stream and the phone get it (`event: record`). */
 export function inboxEventPayload(store: InboxStore, line: InboxLine) {
   switch (line.kind) {
@@ -27,7 +30,7 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
     case "message": {
       // Swarm: a ghost thread's words are never a message a window lists or notifies about; its parent's swarm changed.
       const ghostOf = store.ghostParentOf(line.record.thread_id);
-      if (ghostOf) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: ghostOf };
+      if (ghostOf) return ghostLine(line.seq, line.id, ghostOf, store.alertsOn(line));
       // Its alert waits (do-it.ts): the thread is read again, and nothing rings until the line that lets it go.
       if (line.record.alert_held_until) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: line.record.thread_id };
       // `first` (additive): this line is the message's first, not a later rewrite (a look, a resolve, an Unarchive).
@@ -72,7 +75,7 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
 export function inboxEventPayloadParts(store: InboxStore, line: InboxLine | InboxStoredMessageLine): [string] | [string, Uint8Array, string] {
   if (!isStoredMessageLine(line)) return [JSON.stringify(inboxEventPayload(store, line))];
   const ghostOf = store.ghostParentOf(line.thread);
-  if (ghostOf) return [JSON.stringify({ seq: line.seq, kind: "swarm", id: line.id, thread_id: ghostOf })];
+  if (ghostOf) return [JSON.stringify(ghostLine(line.seq, line.id, ghostOf, line.first))];
   const waits = approvalWaits(store, line.thread);
   return [`{"seq":${line.seq},"kind":"message","id":${JSON.stringify(line.id)},"first":${line.first},"message":`, line.json, waits.approval_waits ? `,"approval_waits":${JSON.stringify(waits.approval_waits)}}` : "}"];
 }

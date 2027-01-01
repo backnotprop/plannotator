@@ -55,10 +55,10 @@ function colorsOf(id: string, half: ThemeHalf): ThemeColors {
 
 /** A window in small, in one half's colours: a sidebar with its selection, a few lines, a button. */
 function MiniWindow({ colors }: { colors: ThemeColors }) {
-  const ink = (percent: number) => `color-mix(in oklch, ${colors.foreground} ${percent}%, transparent)`;
+  const ink = (percent: number) => `color-mix(in oklab, ${colors.foreground} ${percent}%, transparent)`;
   return (
     <span className="ib-tset-win" style={{ background: colors.background, color: colors.foreground }}>
-      <span className="ib-tset-side" style={{ background: `color-mix(in oklch, ${colors.foreground} 9%, ${colors.background})` }}>
+      <span className="ib-tset-side" style={{ background: `color-mix(in oklab, ${colors.foreground} 9%, ${colors.background})` }}>
         <span style={{ background: colors.primary }} />
       </span>
       <span className="ib-tset-lines">

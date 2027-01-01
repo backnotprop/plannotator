@@ -62,14 +62,6 @@
   ],
   "groups": [
     {
-      "id": "priority",
-      "label": "Priority",
-      "threads": [
-        "msg_R0000000000000000000000015",
-        "msg_R0000000000000000000000003"
-      ]
-    },
-    {
       "id": "stopped",
       "label": "Stopped on you",
       "threads": [
@@ -82,6 +74,7 @@
       "id": "holding",
       "label": "Holding up work",
       "threads": [
+        "msg_R0000000000000000000000015",
         "msg_R0000000000000000000000002"
       ]
     },
@@ -89,6 +82,7 @@
       "id": "waiting",
       "label": "Waiting on you",
       "threads": [
+        "msg_R0000000000000000000000003",
         "msg_R0000000000000000000000018"
       ]
     },
@@ -170,11 +164,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -204,11 +199,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -229,20 +225,21 @@
     },
     {
       "thread_id": "msg_R0000000000000000000000003",
-      "drawn": "priority",
+      "drawn": "waiting",
       "menu": [
         "pin",
-        "priority-remove",
+        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -272,11 +269,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -306,11 +304,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -339,11 +338,12 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": null,
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -373,11 +373,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -465,18 +466,18 @@
       "drawn": "snoozed",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
         "snooze",
         "unsnooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -505,11 +506,12 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": null,
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -533,18 +535,18 @@
       "drawn": "snoozed",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
         "snooze",
         "unsnooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -568,7 +570,6 @@
       "drawn": "archived",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -606,11 +607,12 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -641,11 +643,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -666,20 +669,21 @@
     },
     {
       "thread_id": "msg_R0000000000000000000000015",
-      "drawn": "priority",
+      "drawn": "holding",
       "menu": [
         "pin",
-        "priority-remove",
+        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -710,11 +714,12 @@
         "snooze",
         "mark-unread",
         "hide-pulls",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 0,
@@ -776,11 +781,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 2,
@@ -810,11 +816,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -844,11 +851,12 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "read",
-        "trail": "archive"
+        "trail": "done"
       },
       "set_aside": {
         "questions": 1,
@@ -882,11 +890,12 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
         "lead": "mark-unread",
-        "trail": "archive"
+        "trail": "done"
       }
     },
     {
@@ -911,7 +920,6 @@
       "note": "in the Archived group, with a priority mark",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",

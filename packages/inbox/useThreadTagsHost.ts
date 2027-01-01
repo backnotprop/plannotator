@@ -11,13 +11,14 @@ import { showTagColoursAcross, type TagsAcross } from './tagsAcross';
 import { rowTint } from './tagColours';
 import { keepTints } from './tagTintSheet';
 import type { ListTagColours } from './parts/RowTint';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import { eachRow, tagsToast } from './bulkWrites';
 import { useProjectTags } from './useProjectTags';
 import { tagWrites } from './tagWrites';
 import { tagActivity } from './tagSort';
 import type { ProjectFolder } from './api';
 import { because } from './readCauses';
+import { errorToast } from './toastError';
 
 const NO_PROJECTS: readonly ProjectFolder[] = [];
 
@@ -38,9 +39,8 @@ interface TagsInputs {
   openRow?: InboxListRow | null;
   latestSections: readonly InboxListSection[];
   rowOf: (threadId: string) => InboxListRow | undefined;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
   openTag: (tagId: string) => void;
   tagGone: (tag: ListTag) => void;
@@ -72,13 +72,13 @@ export interface TagColourControls {
 
 export type { ListTagColours };
 
-export function useThreadTagsHost({ listTags, across, routeTag, machines, windowRows, openRow, latestSections, rowOf, showError, showToast, dismissToast, refreshList, openTag, tagGone, tagColours, projects = NO_PROJECTS, usedMark = false }: TagsInputs) {
+export function useThreadTagsHost({ listTags, across, routeTag, machines, windowRows, openRow, latestSections, rowOf, showError, showToast, refreshList, openTag, tagGone, tagColours, projects = NO_PROJECTS, usedMark = false }: TagsInputs) {
 const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string[]>>(() => new Map());
   // Of two quick ticks, only the latest write takes its tick back (tagWrites.ts).
   const [tagWritesHere] = useState(tagWrites);
   const tagsOfRow = useCallback((row: Pick<InboxListRow, 'thread_id' | 'tags' | 'machine'>) => rowTagsHere(row, machines, tagPatches), [tagPatches, machines]);
   // Project tags (projectTags.ts): the filters read a row's own tags and its project's; the project's ⋯ sets them.
-  const { filterTagsOfRow, projectTagsHost } = useProjectTags({ projects, machines, tagsOfRow, showError, showToast, dismissToast, refreshList });
+  const { filterTagsOfRow, projectTagsHost } = useProjectTags({ projects, machines, tagsOfRow, showError, showToast, refreshList });
   const filterTag = routeTag && listTags ? tagById(listTags, routeTag) : null;
   const shownTagId = filterTag?.id ?? routeTag;
   const tagCounts = useMemo(() => tagThreadCounts(windowRows, tagsOfRow), [windowRows, tagsOfRow]);
@@ -112,7 +112,9 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
       await inboxApi.setThreadTag(threadId, tagWrite(tag, machineOf(threadId), machines.self), on);
     } catch (cause) {
       unpatch();
-      showError(cause);
+      showToast(errorToast(cause, 'The thread did not change.', { plain: true }));
+      // The tag may have changed elsewhere since: the list says what it is now.
+      because('own-act'); await refreshList(false);
       return;
     }
     if (on) setSidebarSectionOpen('tags', true);
@@ -120,16 +122,13 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     because('own-act'); await refreshList(false).finally(() => {
       if (rowOf(threadId)) unpatch();
     });
-    if (!undo) {
-      dismissToast();
-      return;
-    }
+    if (!undo) return;
     showToast({
       icon: 'check',
       lead: on ? 'Tagged' : 'Removed',
-      detail: on ? tag.name : `from ${tag.name}`,
+      name: on ? tag.name : `from ${tag.name}`,
       speech: on ? `Tagged ${tag.name}.` : `Removed from ${tag.name}.`,
-      onUndo: () => void setThreadTag(threadId, tag, !on, false),
+      onUndo: () => setThreadTag(threadId, tag, !on, false),
     });
   };
   /** The picks' Add tag: each thread through its own machine (`tagWrite`), one toast and one Undo for them all. */
@@ -141,8 +140,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     because('own-act'); await refreshList(false);
     if (!undo) {
       const refused = outcomes.find((o) => !o.ok);
-      if (refused && !refused.ok) showError(refused.cause);
-      else dismissToast();
+      if (refused && !refused.ok) return showError(refused.cause);
       return;
     }
     const copy = tagsToast(outcomes, tag.name, on);
@@ -151,7 +149,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
       if (refused && !refused.ok) showError(refused.cause);
       return;
     }
-    showToast({ ...copy, onUndo: () => void setThreadsTag(made, tag, !on, false) });
+    showToast({ ...copy, onUndo: () => setThreadsTag(made, tag, !on, false) });
   };
   const createTag = async (name: string): Promise<InboxInitiative | null> => {
     try {
@@ -235,15 +233,16 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     }
     tagGone(tag);
     because('own-act'); await refreshList(false);
-    showToast({ icon: 'check', ...initiativeDeletedToast([tag]), onUndo: () => void undoDeleteTag(tag) });
+    showToast({ icon: 'check', ...initiativeDeletedToast([tag]), onUndo: () => undoDeleteTag(tag) });
   };
   const undoDeleteTag = async (tag: ListTag) => {
     if (!across) return;
-    dismissToast();
     const { left, line, refused } = await across.restore([tag]);
-    if (line) showToast({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => void undoDeleteTag(tag) } : {}) });
-    else if (refused) showError(refused);
+    let told: ToastShown = undefined;
+    if (line) told = showToast({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => undoDeleteTag(tag) } : {}) });
+    else if (refused) told = showError(refused);
     because('own-act'); await refreshList(false);
+    return refused ? told : undefined;
   };
   // Tag colours (tagColours.ts): what this window just picked shows at once, until the list read after the write has
   // it; a colour being tried (the hue strip, a typed code) shows over it until it is kept or the menu closes.

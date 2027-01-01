@@ -17,7 +17,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import { DRAFT_NOT_SAVED_FAILED } from './components/DraftLabel';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -253,15 +252,15 @@ test.skipIf(!hasDom)('a draft save that did not land says "Not saved", never the
   type(el, 'Ship the usage panel, and the totals fix');
   await settle(700);
   await settle(50);
-  expect(el.querySelector('[data-draft-head] .ib-draft-saved')?.textContent).toBe(DRAFT_NOT_SAVED_FAILED);
-  expect(el.querySelector('[data-draft-head]')?.hasAttribute('data-draft-failed')).toBe(true);
+  expect(el.querySelector('[data-draft-failed]') !== null).toBe(true);
+  expect(el.querySelector('[data-reply-note]') === null).toBe(true);
 
   // A refusal says the same.
   draftSave = () => Response.json({ error: 'base: not a time', code: 'validation_error' }, { status: 400 });
   type(el, 'Ship the usage panel, and the totals fix, today');
   await settle(700);
   await settle(50);
-  expect(el.querySelector('[data-draft-head] .ib-draft-saved')?.textContent).toBe(DRAFT_NOT_SAVED_FAILED);
+  expect(el.querySelector('[data-draft-failed]') !== null).toBe(true);
 
   draftSave = null;
   type(el, 'Ship the usage panel, and the totals fix, today.');

@@ -28,7 +28,7 @@ function world() {
   const project = store.ensureProject({ name: "fern-api", root: "/work/fern-api" });
   const told = { windows: 0 };
   const route = createInboxBoardColumnsRoute({
-    columns: createInboxBoardColumns(store),
+    columns: () => createInboxBoardColumns(store),
     serverSession: "page-1",
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),

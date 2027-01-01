@@ -32,4 +32,7 @@
 
   --code-bg: #d5cea3;
   --focus-highlight: #4e8ca2;
+
+  --pn-mix: oklch;
+  --pn-lch: ;
 }

@@ -124,6 +124,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
+        pictureComments={isAgent && d.live}
         onOpenChoiceFile={acts.current.openOptionSet ? (key, image, choice) => acts.current.openOptionSet?.(id, key, image, choice) : undefined}
         onTryPrototype={isAgent ? (key, question) => acts.current.tryPrototype(id, key, question) : undefined}
         readOnly={d.readOnly}
@@ -134,15 +135,15 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
         skipStays={isAgent && d.live}
-        renderReplacedCard={(key, number) => {
+        renderReplacedCard={(key) => {
           const i = at(key);
           const q = questions[i];
           const shown = d.replaced[i];
           if (q?.state === 'answered_in_reply' && q.answered_in_reply) {
-            return <AnsweredInReplyCard question={q} number={number} total={questions.length} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
+            return <AnsweredInReplyCard question={q} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
           }
           if (!q || !shown?.[0]) return undefined;
-          return <ReplacedQuestionCard question={q} number={number} total={questions.length} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
+          return <ReplacedQuestionCard question={q} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
         }}
         renderReplacesLine={(key) => {
           const old = d.replaced[at(key)]?.[2] ?? [];
@@ -164,7 +165,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           d.comments
             ? {
                 annotations: d.comments,
-                onDelete: acts.current.deleteMessageComment,
+                onDelete: acts.current.deleteMessageComment && ((commentId) => acts.current.deleteMessageComment!(commentId)),
                 onSave: (annotation) => acts.current.saveMessageComment(id, annotation),
                 onUnanchored: (report) => acts.current.noteUnanchored(report),
                 onPainted: () => acts.current.repaintHits(id),

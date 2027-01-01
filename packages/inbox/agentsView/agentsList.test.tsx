@@ -289,7 +289,7 @@ describe.skipIf(!hasDom)('the Agents view', () => {
 });
 
 describe.skipIf(!hasDom)('what the Agents view hides stays out of reach', () => {
-  const bulk = { archive: async () => {}, snooze: async () => {}, markRead: async () => {}, markUnread: async () => {}, star: async () => {}, priority: async () => {} } as unknown as BulkWrites;
+  const bulk = { archive: async () => {}, snooze: async () => {}, markRead: async () => {}, markUnread: async () => {}, star: async () => {}, setPriority: async () => {} } as unknown as BulkWrites;
   const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
   const count = () => document.querySelector('[data-pick-bar] [role="status"]')?.textContent ?? null;
 

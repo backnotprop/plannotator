@@ -8,7 +8,7 @@
  * store that deleted something has counted a re-read a fresh one has not), and the bytes of Settings →
  * Storage when `bytes: false` (another log stores the same records in another number of bytes).
  *
- * The tests compare `everyRead` whole; compaction (`compact.ts`) compares `everyReadDigest`, one part at a time.
+ * The tests compare `everyRead` whole; compaction (`compact.ts`) compares `everyReadDigest`, one value at a time.
  */
 import { createHash } from "node:crypto";
 import type { InboxTidyReach } from "@plannotator/core/inbox-types";
@@ -48,9 +48,28 @@ function usageAsReported(days: InboxUsageDays, firstAgent: (number | undefined)[
   return { days: snapshot, firstAgent: firstAgent.map((at) => (at !== undefined && at < fromMs ? "before" : at)) };
 }
 
+/**
+ * A list read one item at a time, wherever it stands in a part: the digest holds one item, `everyRead` the whole list.
+ * `order`: the items come in no promised order, so they are compared sorted by it (the digest sorts each item's hash).
+ */
+class Each<T = unknown> {
+  constructor(
+    readonly items: () => Iterable<T>,
+    readonly order?: (item: T) => string | number,
+  ) {}
+}
+
+const compared = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);
+const sortedEntries = (map: Map<unknown, unknown>) => [...map.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
 /** A plain value: Maps and Sets as sorted arrays, functions dropped, so `toEqual` compares what a reader sees. */
 function plain(value: unknown): unknown {
-  if (value instanceof Map) return [...value.entries()].map(([k, v]) => [plain(k), plain(v)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  if (value instanceof Each) {
+    const { order } = value;
+    const items = [...value.items()];
+    return (order ? items.sort((a, b) => compared(order(a), order(b))) : items).map(plain);
+  }
+  if (value instanceof Map) return sortedEntries(value).map(([k, v]) => [plain(k), plain(v)]);
   if (value instanceof Set) return [...value].map(plain).sort();
   if (Array.isArray(value)) return value.map(plain);
   if (value && typeof value === "object") {
@@ -101,21 +120,21 @@ const tidyReach = (session: string): InboxTidyReach | null => (session.endsWith(
 
 /** What reads every thread for a few (`openDecisions`, `setAsideDue`, approvals, Tidy), with its filters. */
 export function everyThreadReads(store: InboxStore) {
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const projects = store.allProjects();
   const only = new Set(threads.filter((_, i) => i % 3 === 0));
   const counts = new Map<string, number>();
-  const window = store.openDecisions({ only, counts, bare: true });
+  const window = store.openDecisions({ inbox: "all", only, counts, bare: true });
   const picked = new Set(threads.filter((_, i) => i % 4 === 1));
   const tidy = (now: number, surface: InboxTidyOptions["surface"], projectId: string | null, threadIds: ReadonlySet<string> | null, stepsStale: InboxTidyOptions["stepsStale"]) =>
-    inboxTidyPlan(store, { projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
+    inboxTidyPlan(store, { inbox: "all", projectId, surface, now, reachOf: tidyReach, boardOn: true, stepsStale, threadIds });
   // Just after the last Tidy (its run still shown), and long after.
   const lastTidy = store.tidyNotes().at(-1);
   const times = [lastTidy ? Date.parse(lastTidy.created_at) + 60_000 : 0, Date.parse("2027-01-01T00:00:00.000Z")];
   return {
-    decisions: { perProject: projects.map((p) => store.openDecisions({ projectId: p.id })), bare: store.openDecisions({ bare: true }), window, counts },
+    decisions: { perProject: projects.map((p) => store.openDecisions({ inbox: "all", projectId: p.id })), bare: store.openDecisions({ inbox: "all", bare: true }), window, counts },
     setAsideDue: [0, 60_000, 3_600_000_000].map((afterMs) => store.setAsideDue(afterMs)),
-    approvals: ownApprovals(store),
+    approvals: ownApprovals(store, "all"),
     tidy: times.flatMap((now) => [
       tidy(now, "list", null, null, () => true),
       tidy(now, "board", null, null, null),
@@ -127,23 +146,27 @@ export function everyThreadReads(store: InboxStore) {
   };
 }
 
+function* readEach(ids: readonly string[], read: (id: string) => unknown): Generator<unknown> {
+  for (const id of ids) yield read(id);
+}
+
 /** Each read as `[name, value]`, one thread and one message at a time, so a reader can take one part at a time. */
 function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generator<[string, unknown]> {
-  const threads = store.threadIds();
+  const threads = store.threadIds("all");
   const projects = store.allProjects();
-  const cards = store.listCards();
+  const cards = store.listCards({ inbox: "all" });
   yield ["cursor", store.cursor()];
-  yield ["changes", store.changesSince(0)];
+  yield ["changes", new Each(() => store.eachChangeSince(0))];
   yield ["projects", { all: projects, listed: store.listProjects(), groups: projects.map((p) => [p.id, store.canonicalProjectId(p.id), store.projectGroup(p.id)]) }];
   yield [
     "list",
     {
-      rows: store.listRows(),
-      perProject: projects.map((p) => store.listRows({ projectId: p.id })),
-      sections: store.listSections(),
+      rows: store.listRows({ inbox: "all" }),
+      perProject: projects.map((p) => store.listRows({ inbox: "all", projectId: p.id })),
+      sections: store.listSections(null, "all"),
       // In no order (the server sorts them, inbox-compose.ts): compared by thread.
-      unsent: byThread(store.unsentRows()),
-      decisions: store.openDecisions(),
+      unsent: byThread(store.unsentRows({ inbox: "all" })),
+      decisions: store.openDecisions({ inbox: "all" }),
     },
   ];
   yield ["threads", threads];
@@ -154,7 +177,8 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
       {
         window: store.windowThread(id),
         full: store.thread(id),
-        agent: (options.threadSessions?.(id) ?? options.sessions).map((s) => store.agentThread(id, s)),
+        // A long thread many agents wrote in is as many whole reads of it: never all held at once.
+        agent: new Each(() => readEach(options.threadSessions?.(id) ?? options.sessions, (s) => store.agentThread(id, s))),
         summary: store.threadSummary(id),
         row: store.listRow(id),
         subject: store.threadSubject(id),
@@ -206,8 +230,8 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
     "board",
     {
       cards: cards.map((c) => ({ wire: store.cardWire(c), history: store.cardHistory(c.id) })),
-      initiatives: store.initiatives(),
-      initiativeThreads: store.initiativeThreads(),
+      initiatives: store.initiatives("all"),
+      initiativeThreads: store.initiativeThreads({ inbox: "all" }),
       steps: store.allSteps(),
       pulls: store.allThreadPulls(),
     },
@@ -246,7 +270,7 @@ function* everyReadParts(store: InboxStore, options: EveryReadOptions): Generato
   // Its messages as a list in log order (the walk's order is not promised), without `byId`, the store's own lookup.
   const { byId: _byId, messages, ...decisionData } = store.decisionDataInput();
   const cursor = (id: string) => store.messageCursor(id) ?? 0;
-  yield ["decisionData", { ...decisionData, messages: [...messages].sort((a, b) => cursor(a.id) - cursor(b.id)) }];
+  yield ["decisionData", { ...decisionData, messages: new Each(() => messages, (message: { id: string }) => cursor(message.id)) }];
   yield ["storage", options.bytes ? store.diskUsage() : withoutBytes(store.diskUsage())];
 }
 
@@ -257,27 +281,80 @@ export function everyRead(store: InboxStore, options: EveryReadOptions): Record<
 }
 
 /**
- * One hash of every read, taken a part at a time (an array part an item at a time), so it never holds every read at
- * once. Objects are hashed with their keys sorted and undefined values left out: equal digests where `everyRead`'s
- * values are `toEqual`.
+ * One hash of every read, taken a value at a time: nothing is copied or put together as text first, so what it holds
+ * is one read, not every session's. Objects are hashed with their keys sorted and undefined values left out: equal
+ * digests where `everyRead`'s values are `toEqual`. `between` runs before each part.
  */
-export function everyReadDigest(store: InboxStore, options: EveryReadOptions): string {
-  const hash = createHash("sha256");
+export function everyReadDigest(store: InboxStore, options: EveryReadOptions, between?: () => void): string {
+  const text = new HashedText();
   for (const [name, value] of everyReadParts(store, options)) {
-    const read = plain(value);
-    if (!Array.isArray(read)) {
-      hash.update(`${name}\n${canonical(read)}\n`);
-      continue;
-    }
-    hash.update(`${name}[${read.length}]\n`);
-    for (const item of read) hash.update(`${canonical(item)}\n`);
+    between?.();
+    text.write(`${name}\n`);
+    canonical(text, value);
+    text.write("\n");
   }
-  return hash.digest("hex");
+  return text.digest();
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? "null" : canonical(item))).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+/** Text hashed as it is written, handed to the hash in pieces of about this many characters. */
+const HASHED_PIECE = 64 * 1024;
+
+class HashedText {
+  private readonly hash = createHash("sha256");
+  private pending = "";
+
+  write(text: string): void {
+    this.pending += text;
+    if (this.pending.length < HASHED_PIECE) return;
+    this.hash.update(this.pending);
+    this.pending = "";
+  }
+
+  digest(): string {
+    this.hash.update(this.pending);
+    this.pending = "";
+    return this.hash.digest("hex");
+  }
+}
+
+/** The canonical text of `plain(value)`, written as it is walked. */
+function canonical(out: HashedText, value: unknown): void {
+  if (value === null || typeof value !== "object") return out.write(JSON.stringify(value) ?? "null");
+  if (value instanceof Each) {
+    if (value.order) {
+      const { order } = value;
+      const items = Array.from(value.items(), (item) => {
+        const one = new HashedText();
+        canonical(one, item);
+        return { at: order(item), hash: one.digest() };
+      });
+      return canonical(out, items.sort((a, b) => compared(a.at, b.at)).map((item) => item.hash));
+    }
+    return list(out, value.items());
+  }
+  if (value instanceof Map) return list(out, sortedEntries(value));
+  if (value instanceof Set) return list(out, plain(value) as unknown[]);
+  if (Array.isArray(value)) return list(out, value);
+  const record = value as Record<string, unknown>;
+  let first = true;
+  out.write("{");
+  for (const key of Object.keys(record).sort()) {
+    const item = record[key];
+    if (item === undefined || typeof item === "function") continue;
+    out.write(`${first ? "" : ","}${JSON.stringify(key)}:`);
+    first = false;
+    canonical(out, item);
+  }
+  out.write("}");
+}
+
+function list(out: HashedText, items: Iterable<unknown>): void {
+  let first = true;
+  out.write("[");
+  for (const item of items) {
+    if (!first) out.write(",");
+    first = false;
+    canonical(out, item);
+  }
+  out.write("]");
 }

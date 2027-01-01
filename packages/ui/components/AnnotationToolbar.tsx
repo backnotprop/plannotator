@@ -3,6 +3,7 @@ import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
 import { portalHost } from "../utils/portalHost";
 import { countToolbarAction } from "../utils/usageCount";
+import { openTyped } from "../utils/typedOpening";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -418,7 +419,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       if (e.key === "Tab" || e.key === "Enter") return;
       if (e.key.length !== 1) return;
 
-      onRequestComment?.(e.key);
+      if (!onRequestComment) return;
+      // The comment starts with this letter, and its box takes the focus inside this key press: the key must not type
+      // the letter there again.
+      e.preventDefault();
+      openTyped(e.key, element, () => onRequestComment(e.key));
     };
 
     window.addEventListener("keydown", handleKeyDown);

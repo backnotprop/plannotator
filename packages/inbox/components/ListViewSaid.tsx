@@ -1,8 +1,7 @@
 /**
  * The list's views' words for a screen reader (listViewSwitch.ts; their bar is ViewSwitchBar.tsx): as Recent activity,
  * Not seen or Last sent turns on, a live region says the view's name (Recent activity's and Last sent's with their
- * quieter notes). Once per turn, not per redraw, and never for Not seen read back from the filter's cookie as the page
- * loads. Nothing is said as the list goes back to every thread.
+ * quieter notes). Once per turn, not per redraw. Nothing is said as the list goes back to every thread.
  */
 import { useEffect, useState } from 'react';
 import { recentViewTurn } from '../listRecentView';
@@ -13,6 +12,7 @@ import type { ListFilterSource } from './ListFilter';
 const RECENT_SAID = 'Recent activity · threads you acted in, newest first';
 const SENT_SAID = 'Last sent · threads you wrote in, newest first';
 const NOT_SEEN_SAID = 'Not seen';
+const DONE_SAID = 'Done · threads whose work ended, the latest first';
 /** Each view's turn already said: the list drawn anew with the view still on (a full-screen file closed) says nothing. */
 let saidTurn = 0;
 let saidSentTurn = 0;
@@ -42,8 +42,8 @@ export function ListViewSaid({ source }: { source: ListFilterSource }) {
       saidNotSeenTurn = notSeenTurn;
       return setSaid(NOT_SEEN_SAID);
     }
-    setSaid('');
-  }, [on.recent, on.sent, on.notSeen, notSeenTurn]);
+    setSaid(on.done ? DONE_SAID : '');
+  }, [on.recent, on.sent, on.notSeen, on.done, notSeenTurn]);
   return (
     <span className="ib-sr" role="status" aria-live="polite" data-recent-view-said="">
       {said}

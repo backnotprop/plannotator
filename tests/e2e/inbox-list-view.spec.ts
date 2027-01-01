@@ -25,7 +25,6 @@ import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
-import { expectWordsColumnsPlain } from './row-words-plain';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -221,17 +220,17 @@ test.afterAll(async () => {
   }
 });
 
-test('the ⋮ menu: View, Simple list or Agents, each heard with its state; Simple list shows every thread, no bands but the Snoozed one', async () => {
+test('the ⋮ menu: View, Simple list, Smart groups or Agents, each heard with its state; Simple list shows every thread, no bands but the Snoozed one', async () => {
   const { page, threads } = world;
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
-  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Simple list', 'Agents']);
+  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Simple list', 'Smart groups', 'Agents']);
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.mouse.move(1300, 400);
   await page.waitForTimeout(200);
   await shot(page, 'menu-open');
   await page.locator('[data-tidy-menu-popup] [data-list-view="agents"]').click();
-  await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await expect(radios.nth(2)).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.ib-listcol [data-agent-head]').first()).toBeVisible();
   await page.locator('[data-tidy-menu-popup] [data-list-view="list"]').click();
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
@@ -240,7 +239,15 @@ test('the ⋮ menu: View, Simple list or Agents, each heard with its state; Simp
   const { snoozed, ...live } = threads;
   expect(new Set(listed)).toEqual(new Set(Object.values(live)));
   expect(listed).not.toContain(snoozed);
-  await expectWordsColumnsPlain(page, 'in Simple list');
+  // A row's words draw nothing of their own and stay in the title's cell (#5570's panel once made each a card).
+  const words = await page.locator('.ib-lbody .ib-row .ib-w-head > :is([data-wait-words], .ib-lend > *)').evaluateAll((els) =>
+    els.map((el) => {
+      const c = getComputedStyle(el);
+      return [c.backgroundColor, c.borderTopWidth, c.boxShadow, c.paddingLeft, el.getBoundingClientRect().right <= el.closest('.ib-w-head')!.getBoundingClientRect().right + 0.5];
+    }),
+  );
+  expect(words.length).toBeGreaterThan(1);
+  for (const cell of words) expect(cell).toEqual(['rgba(0, 0, 0, 0)', '0px', 'none', '0px', true]);
   // No bands but the folded Snoozed one; the snoozed thread stays in it.
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   await expect(page.locator('.ib-listcol .ib-lbody [data-section-id="snoozed"] .ib-band')).toHaveAttribute('aria-expanded', 'false');

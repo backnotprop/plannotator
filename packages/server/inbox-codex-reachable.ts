@@ -107,7 +107,8 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
     cached = { cursor: store.cursor(), reloads, bySession };
     return bySession;
   };
-  const known = (session: string) => wake.status(session) === "alive" && wroteIn().has(session);
+  // A linked computer's Codex is that computer's: listed here as our own, what it writes back is refused.
+  const known = (session: string) => wake.status(session) === "alive" && wroteIn().has(session) && (store.sessionMachine(session) ?? "here") === "here";
   return {
     holds: (session) => known(session) && wake.knownCli() !== null && wroteIn().get(session)!.moved >= inboxAgentsEndedSince(now()),
     sessions: () => new Map([...wroteIn()].filter(([session]) => known(session)).map(([session, { root, at }]) => [session, { root, at }])),

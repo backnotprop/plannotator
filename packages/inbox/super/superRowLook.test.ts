@@ -33,7 +33,8 @@ describe('the row look', () => {
     expect(superLook(r, true)).toBe(look);
     // A row the look did not mark (a plain row, or the server's own object) names none.
     expect(superOf(r)).toBeUndefined();
-    expect(superLook(row('msg_2'), true)).toEqual(row('msg_2'));
+    const plain = row('msg_2');
+    expect(superLook(plain, true)).toEqual({ ...plain });
   });
 
   test('1,000 rows: the look reads each row alone, never a list', () => {

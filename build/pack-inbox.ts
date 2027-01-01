@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import type { Plugin } from 'vite';
 import { packApp, PACKED_ASSET_ROUTE_PREFIX, type PackedAsset } from '../packages/shared/packed-app';
+import { withFirstPaintTheme } from './first-paint-theme';
 import { FIRST_LIST_SCRIPT } from './inbox-first-list';
 import { PRELOADED_FONTS } from './pack-app';
 
@@ -221,7 +222,7 @@ export function packedInboxApp(): Plugin {
         html = `${html.slice(0, at)}\n    ${inboxPreloads(Object.keys(assets))}${FIRST_LIST_SCRIPT}${html.slice(at)}`;
         const entries = [...html.matchAll(/<script type="module"[^>]*\ssrc="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
         if (entries.length !== 1 || !assets[entries[0]!]) throw new Error(`packed-inbox: expected one packed entry script, found ${JSON.stringify(entries)}`);
-        page.source = packApp(html, assets);
+        page.source = packApp(withFirstPaintTheme(html, 'system'), assets);
       },
     },
   };

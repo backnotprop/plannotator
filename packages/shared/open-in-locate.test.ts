@@ -146,3 +146,18 @@ describe("locateOpenInApp on Linux", () => {
     expect(locateOpenInApp(app("rubymine"), deps({ platform: "linux" }))).toBeNull();
   });
 });
+
+describe("locateOpenInApp for a Linux terminal", () => {
+  const installed = (...bins: string[]) => (bin: string) => (bins.includes(bin) ? `/usr/bin/${bin}` : null);
+
+  test("no screen: no terminal, whatever is installed", () => {
+    expect(locateOpenInApp(app("terminal"), deps({ platform: "linux", which: installed("xdg-terminal-exec", "xterm") }))).toBeNull();
+  });
+
+  test("the person's own default comes before a terminal that is only installed", () => {
+    const found = (...bins: string[]) => locateOpenInApp(app("terminal"), deps({ platform: "linux", which: installed(...bins), env: { WAYLAND_DISPLAY: "wayland-0" } }));
+    expect(found("konsole", "xdg-terminal-exec")).toBe("xdg-terminal-exec");
+    expect(found("konsole")).toBe("konsole");
+    expect(found()).toBeNull();
+  });
+});
