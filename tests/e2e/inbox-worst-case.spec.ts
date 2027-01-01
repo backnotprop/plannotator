@@ -262,7 +262,7 @@ test('the names: real folder names, a parent folder for two "api", days and year
     await page.waitForSelector('section.ib-pane');
     expect((await page.locator('.ib-lhead').boundingBox())!.height).toBe(46);
     // Yesterday's message says its day (row 10).
-    await expect(page.locator('section.ib-pane :is(.ib-tm, .ib-fl-tm)').first()).toContainText(/[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/);
+    await expect(page.locator('section.ib-pane :is(.ib-tm, .ib-fl-tm)').first()).toContainText(/[A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d{1,2}:\d{2} [AP]M/);
   } finally {
     await context.close();
   }

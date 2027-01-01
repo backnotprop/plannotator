@@ -883,7 +883,7 @@ test.skipIf(!hasDom)('desktop: the time in its own column and the key footer; a 
   await type('saved');
   await waitFor(() => resultRows().length === 5);
   const thread = resultRows()[0]!;
-  expect(thread.querySelector(':scope > [data-result-time]')!.textContent).toBe(', Oct 9');
+  expect(thread.querySelector(':scope > [data-result-time]')!.textContent).toMatch(/^, Oct 9(, \d{4})?$/);
   expect(thread.querySelector('.ib-sp-at')).toBeNull();
   // A file row shows no time, as before.
   expect(resultRows()[4]!.querySelector('[data-result-time]')).toBeNull();

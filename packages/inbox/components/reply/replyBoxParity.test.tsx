@@ -270,7 +270,9 @@ function normalized(html: string): string {
       if (!ids.has(id)) ids.set(id, `_r_${ids.size}_`);
       return ids.get(id)!;
     })
-    .replace(/\b\d{1,2}:\d{2}(:\d{2})?[\s ]?[AaPp][Mm]\b/g, '<time>');
+    .replace(/\b\d{1,2}:\d{2}(:\d{2})?[\s ]?[AaPp][Mm]\b/g, '<time>')
+    // A day of another year says it.
+    .replace(/\b([A-Z][a-z]{2} \d{1,2}), \d{4}\b/g, '$1');
 }
 
 /** The thread's foot as drawn now, against what main drew in the same state (or written, under REPLYBOX_PARITY_WRITE). */

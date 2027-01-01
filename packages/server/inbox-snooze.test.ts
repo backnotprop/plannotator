@@ -61,6 +61,9 @@ const sectionOf = (model: ListModel, threadId: string) => model.sections.find((s
 const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 const ASK = "Which index?\n\n:::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
+/** A day a snooze may end on, whatever today is. */
+const SOON = new Date(Date.now() + 100 * 86_400_000).toISOString().slice(0, 10);
+
 describe("snooze_thread, the agent's call", () => {
   const call = async (client: Client, args: Record<string, unknown>) =>
     (await client.callTool({ name: "snooze_thread", arguments: args })) as { isError?: boolean; content: { text: string }[]; structuredContent?: { snoozed: { until: string } | null } };
@@ -122,7 +125,7 @@ describe("snooze_thread, the agent's call", () => {
       expect(refused.content[0]!.text).toStartWith("validation_error: until: an ISO 8601 time with its zone");
     }
     expect(server.store.snoozes()).toEqual([]);
-    for (const until of [`${year}-06-01T09:00:00-05:00`, `${year}-06-01T09:00:00Z`, `${year}-06-01T09:00+01:00`, `${year}-06-01T09:00:00.250Z`]) {
+    for (const until of [`${SOON}T09:00:00-05:00`, `${SOON}T09:00:00Z`, `${SOON}T09:00+01:00`, `${SOON}T09:00:00.250Z`]) {
       expect([until, (await call(client, { thread_id: a.thread_id, until })).isError]).toEqual([until, undefined]);
     }
   });
@@ -130,8 +133,7 @@ describe("snooze_thread, the agent's call", () => {
   test("the window's own route still takes what it always took", async () => {
     const { server, send } = await setup();
     const a = await send(ASK, "ses_a");
-    const year = new Date().getUTCFullYear() + 1;
-    expect((await snooze(server, a.thread_id, `${year}-06-01T09:00:00`)).status).toBe(200);
+    expect((await snooze(server, a.thread_id, `${SOON}T09:00:00`)).status).toBe(200);
   });
 
   test("a snooze that went through marks the person as having used Snooze; ending one or a refusal does not", async () => {

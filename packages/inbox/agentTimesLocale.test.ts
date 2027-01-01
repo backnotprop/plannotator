@@ -65,11 +65,12 @@ test('in a French runtime, every time an agent reads is en-US, and the person re
   // The default really is French: the person's helper says it the French way.
   expect(plain(out.person)).toContain('20:22');
   expect(plain(out.person)).not.toMatch(/PM/);
-  // Everything an agent reads: en-US.
+  // Everything an agent reads: en-US. Some of these read the clock: in another year they say theirs.
+  const day = (s: string | null) => plain(s).replace('Oct 10, 2026,', 'Oct 10,');
   expect(out.lead).toMatch(/^Replying to your message from \d{1,2}:\d{2} [AP]M \(msg_[^)]+\):$/);
-  expect(plain(out.quote)).toBe('Oct 10, 8:22 PM');
-  expect(plain(out.file)).toBe('map.png (image in your Oct 10, 8:22 PM message)');
-  expect(plain(out.feedback)).toBe('Feedback on your message from Oct 10, 8:22 PM (msg_x)');
-  expect(plain(out.viewing)).toBe('Oct 10, 8:22 PM');
+  expect(day(out.quote)).toBe('Oct 10, 8:22 PM');
+  expect(day(out.file)).toBe('map.png (image in your Oct 10, 8:22 PM message)');
+  expect(day(out.feedback)).toBe('Feedback on your message from Oct 10, 8:22 PM (msg_x)');
+  expect(day(out.viewing)).toBe('Oct 10, 8:22 PM');
   expect(plain(out.nudge)).toBe('8:05 PM');
 });

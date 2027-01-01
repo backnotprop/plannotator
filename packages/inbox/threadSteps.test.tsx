@@ -678,7 +678,7 @@ test.skipIf(!hasDom)('the panel: "Checklist 3/6", one row per step in its state,
   expect(head.querySelector('.ib-st-lbl')!.hasAttribute('title')).toBe(false);
   expect(panel()!.querySelector('[data-steps-as-of]')).toBeNull();
   expect(rows().map((r) => [r.dataset.stepStatus, r.querySelector('.ib-st-t')!.textContent, r.querySelector('.ib-st-m')?.textContent ?? ''])).toEqual([
-    ['done', 'Classify 30 days of failed charges', expect.stringMatching(/^11:05 AM$|^Nov 3$/)],
+    ['done', 'Classify 30 days of failed charges', expect.stringMatching(/^11:05 AM$|^Nov 3(, \d{4})?$/)],
     ['done', 'Retry worker on pg-boss', expect.any(String)],
     ['done', 'Replay the failures in staging', expect.any(String)],
     ['waiting', 'Ship it behind a flag', 'Waiting on you'],

@@ -218,7 +218,7 @@ describe.if(hasDom)("a three-line or phone row's agents", () => {
       // The tiles and the "+N" are for the eye: the one name stands for them.
       for (const part of r.querySelector('.ib-atiles')!.children) expect(part.getAttribute('aria-hidden')).toBe('true');
       expect(r.querySelectorAll('[role="img"][aria-label*="Cursor"]').length).toBe(1);
-      expect(accessibleName(r)).toMatch(new RegExp(`^${LONG_PROJECT} Claude Code, Codex, OpenCode, Pi and Cursor (1 question )?(Oct 10 )?Subject msg_five`));
+      expect(accessibleName(r)).toMatch(new RegExp(`^${LONG_PROJECT} Claude Code, Codex, OpenCode, Pi and Cursor (1 question )?(Oct 10(, \\d{4})? )?Subject msg_five`));
       for (const id of [FIVE.thread_id, FOUR.thread_id, TWICE.thread_id]) {
         const text = visibleText(el.querySelector(`[data-thread-id="${id}"]`)!);
         for (const name of ['Claude Code', 'Codex', 'OpenCode', 'Pi', 'Cursor']) expect(text).not.toContain(name);
