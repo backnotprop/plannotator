@@ -245,6 +245,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const options = tagsPart ? tags?.options : undefined;
   const onTagsChange = tags?.onChange;
   const tagsRestore = tags?.restore;
+  const tagsFullNames = tags?.fullNames;
   const tagsNone = words?.tagsNone ?? REPLY_BOX_WORDS.tagsNone;
   const tagsCount = words?.tagsCount ?? REPLY_BOX_WORDS.tagsCount;
   const people = useMemo(() => (options && tagsPart ? tagsPart.people(options) : NO_PEOPLE), [options, tagsPart]);
@@ -261,11 +262,12 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
             tokenClassName: TAG_TOKEN_CLASS,
             onMentionsChange: (ids) => onTagsChange?.(ids),
             ...(tagsRestore && tagsRestore.length > 0 ? { restoreIds: tagsRestore } : {}),
+            ...(tagsFullNames ? { fullNames: tagsFullNames } : {}),
             // A session on an older Plannotator: nothing is inserted; say why.
             onPickBlocked: (person) => setAnnounce(`${person.label}: ${tagsPart.updateWords}.`),
           }
         : undefined,
-    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
+    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore, tagsFullNames],
   );
   const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, textKey, firstActive: enterPicks || !!tagsPart?.match });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
@@ -424,7 +426,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         mirrorClassName="ib-rmirror"
         skillReferences
         tokens={fieldTokens}
-        mentionChips={source ? { people: mention.mentions, tokenClassName: TAG_TOKEN_CLASS } : null}
+        mentionChips={source ? { people: mention.mentions, tokenClassName: TAG_TOKEN_CLASS, fullNames: tagsFullNames } : null}
         listboxId={listboxId}
         listboxOpen={skillMenuShown || hashMenuShown || threadMenuShown || tagMenuShown}
         activeOptionId={activeOption}

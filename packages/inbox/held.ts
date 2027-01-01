@@ -50,9 +50,12 @@ export function doneSections(sections: readonly InboxListSection[]): InboxListSe
 /** The Done list's order (listView.ts `ListSort.by`): when each ended. */
 export const doneAt = (row: InboxListRow): string => row.done?.at ?? '';
 
-/** Not one of the list's own rows (Snoozed, Simple list's Shipping, Done): the folded bands under it, and the Done list's. */
-export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_SHIPPING_BAND.id | typeof INBOX_DONE_BAND.id {
-  return id === INBOX_SNOOZED_BAND.id || id === INBOX_SHIPPING_BAND.id || id === INBOX_DONE_BAND.id;
+/** Priority's folded band: what waits on the person and is not in it. */
+export const WAITS_BAND = { id: 'waits', label: 'Waiting on you' } as const;
+
+/** Not one of the list's own rows (Snoozed, Simple list's Shipping, Done, Priority's Waiting on you): the folded bands under it, and the Done list's. */
+export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_SHIPPING_BAND.id | typeof INBOX_DONE_BAND.id | typeof WAITS_BAND.id {
+  return id === INBOX_SNOOZED_BAND.id || id === INBOX_SHIPPING_BAND.id || id === INBOX_DONE_BAND.id || id === WAITS_BAND.id;
 }
 
 /** A group's own order: the Snoozed band by return time, the Done band by when each ended, every other newest first. */

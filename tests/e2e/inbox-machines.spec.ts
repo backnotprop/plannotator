@@ -661,8 +661,8 @@ test("5b. beside a long project name a row still says which machine, the project
         });
         expect(seen, `${name}, ${id === asks ? 'a question' : 'no question'}`).toEqual({ whole: true, project: true, apart: true, inside: true });
       }
-      // No spare room before the computer's name: after a short project's name, or in the wide list after the agents, whose logos keep one line.
-      const gap = await view.locator(`.ib-lbody [data-thread-id="${macHeldThread}"]`).evaluate((el) => el.querySelector('.ib-place-name')!.getBoundingClientRect().left - (el.querySelector('.ib-w-logos > .ib-row-who') ?? el.querySelector('.ib-w-logos > .ib-row-logos') ?? el.querySelector('.ib-from .ib-p')!).getBoundingClientRect().right);
+      // No spare room before the computer's name, after a short project's.
+      const gap = await view.locator(`.ib-lbody [data-thread-id="${macHeldThread}"]`).evaluate((el) => el.querySelector('.ib-place-name')!.getBoundingClientRect().left - el.querySelector('.ib-from .ib-p')!.getBoundingClientRect().right);
       expect(gap, name).toBeLessThanOrEqual(12);
       // A computer's longer name is whole while there is room for it.
       if (width === 1440) expect(await view.locator(`.ib-lbody [data-thread-id="${macHeldThread}"] .ib-place-name`).evaluate((el) => { el.textContent = 'Anna’s old Mac mini'; return el.scrollWidth <= el.clientWidth; }), name).toBe(true);

@@ -10,6 +10,7 @@
  * these through the device door (mark `artifact-marks`), so the marks and the timer live with the bytes.
  */
 
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxTrashClock } from "@plannotator/core/inbox-artifact-marks";
 import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
@@ -39,6 +40,7 @@ function flag(body: Record<string, unknown>, name: string): boolean | undefined 
 
 export function createInboxArtifactMarks(options: {
   book: InboxArtifactMarkBook;
+  inboxes: InboxStore["inboxes"];
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -66,7 +68,10 @@ export function createInboxArtifactMarks(options: {
       if (!pressed) return json(INBOX_TRASH_WINDOW_ONLY_BODY, 403);
       const keys = body.keys === undefined ? null : Array.isArray(body.keys) && body.keys.every((k) => typeof k === "string") ? (body.keys as string[]) : null;
       if (body.keys !== undefined && keys === null) throw new InboxError("validation_error", "keys: artifact keys.", { field: "keys" });
-      const done = book.empty(keys);
+      const shown = options.inboxes.asked(body.inbox);
+      if (!keys && !shown && options.inboxes.places.list().length > 1) throw new InboxError("validation_error", "keys or inbox: whose trash.", { field: "inbox" });
+      const inbox = shown && options.inboxes.means(shown);
+      const done = book.empty(!keys && inbox ? book.all().flatMap((mark) => (options.inboxes.inboxOf(mark.thread_id) === inbox ? [mark.key] : [])) : keys);
       // Bytes a send still holds go when the hold ends, not at the next hourly run.
       if (done.held > 0) (setTimeout(timer, INBOX_SEND_HOLD_MS + 1_000) as { unref?: () => void }).unref?.();
       return json({ emptied: done.artifacts, blobs: done.blobs.length, held: done.held });

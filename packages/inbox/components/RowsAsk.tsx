@@ -15,6 +15,7 @@ import { sendThreadName, suggestThreadName } from '../compose/model';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { HostMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
+import { noAgentRunning } from '../inboxes/current';
 
 /** How often the sent thread is read for the agent's line, and for how long. */
 const REPLY_POLL_MS = 2500;
@@ -158,7 +159,7 @@ export function RowsAsk({ replyPollMs = REPLY_POLL_MS }: { replyPollMs?: number 
       </form>
       {shown && sessions && !agent && (
         <p className="ib-rws-asknote" data-rows-ask-none="">
-          No agent is running
+          {noAgentRunning()}
         </p>
       )}
       {error && (

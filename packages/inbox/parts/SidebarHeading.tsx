@@ -2,23 +2,23 @@
 // right end. With the heading hidden in Customize the two icons move to the window strip's row (useStripActs).
 
 import { TaterMark } from '../components/TaterMark';
-import { IN_DESKTOP, useStripActs, type StripActs } from '../shell/WindowStrip';
+import { useStripActs, type StripActs } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from './ListHeadSearchCompose';
+import { InboxHeadSwitch, InboxOneName, NewInboxPlus } from '../inboxes/InboxHead';
+import { useShownInbox } from '../inboxes/useInboxes';
+import { usePhone } from '../phone';
 
 export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & { logo: boolean; acts: boolean }) {
   useStripActs(acts && !logo, { onSearch, onCompose });
+  // A phone switches from the list's title, so its sheet keeps the wordmark.
+  const phone = usePhone();
+  const several = useShownInbox() !== null && !phone;
   if (!logo) return null;
   return (
     <div className="ib-brand" data-sidebar-item="logo">
-      <TaterMark />
-      {IN_DESKTOP ? (
-        <b className="ib-brand-desk">Plannotator Desktop</b>
-      ) : (
-        <div className="ib-brand-name">
-          <b>Plannotator</b>
-          <span>Inbox</span>
-        </div>
-      )}
+      {several ? <InboxHeadSwitch /> : <TaterMark />}
+      {!several && <InboxOneName phone={phone} />}
+      {!phone && <NewInboxPlus />}
       {acts && (
         <div className="ib-head-acts">
           <ListHeadSearchCompose phone={false} inSidebar onSearch={onSearch} onCompose={onCompose} />

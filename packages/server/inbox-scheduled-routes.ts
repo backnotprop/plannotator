@@ -3,6 +3,7 @@
  * `inboxScheduledThreads`) and the `/api/inbox/scheduled` routes. The contract is in
  * docs/agent-guides/inbox-routines.md. Off, every route answers `routines_off` and nothing is read.
  */
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { commandByOf } from "./inbox-command-by";
 import { inboxScheduledPreview } from "@plannotator/core/inbox-scheduled";
 import type { InboxScheduledSchedule } from "@plannotator/core/inbox-scheduled-types";
@@ -64,6 +65,8 @@ export async function scheduledRoute(
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
     now?: () => number;
+    /** The Inbox a page names (`?inbox=`). */
+    shown?: (inbox: string | null) => InboxScope;
     /** The linked computers' routines, for the window's merged read (inbox-scheduled-machines.ts). */
     far?: () => Promise<FarRoutines[]>;
     /** A press in a window of a linked computer, through this Inbox's door (its token and the window's mark). */
@@ -72,12 +75,13 @@ export async function scheduledRoute(
 ): Promise<Response | null> {
   if (path !== "/api/inbox/scheduled" && !path.startsWith("/api/inbox/scheduled/")) return null;
   const { scheduled, json } = deps;
+  const shown = () => deps.shown?.(new URL(req.url).searchParams.get("inbox")) ?? "all";
   // The window's merged read: this computer's routines (while they are on here) and every linked computer's, each
   // row with `machine`, and `computers`: which of them take routines, whether they are on there, and which are away.
   if (req.method === "GET" && path === "/api/inbox/scheduled" && deps.far && new URL(req.url).searchParams.get("machines") === "1") {
     const far = await deps.far();
     return json({
-      scheduled: [...(deps.on() ? scheduled.list() : []), ...far.flatMap((one) => one.rows)],
+      scheduled: [...(deps.on() ? scheduled.list(shown()) : []), ...far.flatMap((one) => one.rows)],
       launch_on: deps.launchOn(),
       computers: far.map(({ machine, on, launch_on, away, read_at }) => ({ id: machine, on, launch_on, away, read_at })),
     });
@@ -85,7 +89,7 @@ export async function scheduledRoute(
   if (!deps.on()) return json({ error: "Routines are off on this computer. Turn them on in Settings, Capabilities.", code: "routines_off" }, 404);
   const parts = path.slice("/api/inbox/scheduled".length).split("/").filter(Boolean);
   if (req.method === "GET") {
-    if (parts.length === 0) return json({ scheduled: scheduled.list(), launch_on: deps.launchOn() });
+    if (parts.length === 0) return json({ scheduled: scheduled.list(shown()), launch_on: deps.launchOn() });
     if (parts.length === 1) return json(scheduled.get(parts[0]!));
     return json({ error: "Not found.", code: "not_found" }, 404);
   }

@@ -163,6 +163,8 @@
 /* `data-ib-ghost-beside`: held by GhostPane while it is beside the thread (no `:has()` on the window's root). */
 .pn-inbox[data-ib-ghost-beside] .ib-main { position: relative; }
 .pn-inbox[data-ib-ghost-beside] .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+/* The thread is then against the window's left edge and clears the strip's buttons (inbox.css "Window controls"). */
+.pn-inbox[data-ib-ghost-beside] .ib-listcol + :where(.ib-pane, .ib-panehost, .ib-layout) { --ib-controls-left: inherit; }
 .ib-view.ib-ghostpane { display: flex; flex-direction: column; min-width: 0; background: var(--card); outline: none; }
 .ib-view.ib-ghostpane.ib-phone { padding-top: env(safe-area-inset-top); }
 .ib-ghost-back { flex: none; display: flex; align-items: center; height: 46px; padding: 0 10px; border-bottom: 1px solid var(--ib-hair); }
@@ -198,23 +200,40 @@
 .ib-ghost-empty-t { margin: 0; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--foreground); }
 .ib-ghost-empty-s { margin: 0; max-width: 280px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
 .ib-ghost-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
-/* The box: to everyone (or one), the words, Send. */
-.ib-ghost-box { flex: none; margin: 8px 14px 14px; padding: 8px 10px 10px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 3px color-mix(in oklab, var(--foreground) 6%, transparent); }
-.ib-ghost-box > .ib-ghost-err { margin: 0 0 6px; }
-.ib-ghost-field { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.ib-ghost-towrap { position: relative; flex: none; display: inline-flex; padding-top: 1px; }
-/* The reply's list's shape (inbox.css `.ib-tg-menu.ib-rpick`), not its class: that class marks the reply box's list. */
-.ib-tg-menu.ib-ghost-tolist { left: 0; right: auto; bottom: calc(100% + 6px); margin: 0; width: 240px; max-width: calc(100vw - 24px); padding: 6px; }
-.ib-ghost-in { flex: 1; min-width: 0; min-height: 26px; max-height: 180px; padding: 3px 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); line-height: 1.45; resize: none; outline: none; field-sizing: content; }
+.ib-ghost-foot { flex: none; }
+.ib-ghost-foot > .ib-ghost-err { margin: 8px 20px 0; }
+/* The box: the reply box's card, files and row (inbox.css `.ib-rbox`, `.ib-rfiles`, `.ib-rrow`), under the pane's own words. */
+.ib-ghost-box { position: relative; display: flex; flex-direction: column; margin: 8px 14px 14px; border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent); border-radius: 16px; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18); }
+.ib-ghost-box:focus-within { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
+:root.dark .ib-ghost-box, .dark .ib-ghost-box { background: color-mix(in var(--pn-mix, oklab), var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
+.ib-ghost-box[data-drop-over] { border-style: dashed; border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 22%, transparent); }
+.ib-ghost-box > .ib-rdrop { border-radius: 15px; }
+.ib-ghost-field { max-height: max(150px, calc(52vh - 120px)); overflow-y: auto; overscroll-behavior: contain; }
+.ib-ghost-in { display: block; width: 100%; box-sizing: border-box; padding: 14px 16px 8px; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); line-height: 1.45; resize: none; outline: none; overflow: hidden; field-sizing: content; }
 .ib-ghost-in::placeholder { color: var(--muted-foreground); }
-.ib-ghost-acts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ib-ghost-box .ib-rfiles { padding: 2px 12px 6px; }
+.ib-ghost-box .ib-rfiles .ib-cp-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 0; }
+.ib-ghost-box .ib-rfiles .ib-cp-file { flex: 1 1 190px; max-width: 280px; gap: 8px; padding: 4px 2px 4px 6px; border-radius: 9px; }
+.ib-ghost-box .ib-rfiles .ib-cp-file .ib-fi { width: 28px; height: 28px; border-radius: 6px; }
+.ib-ghost-box .ib-rfiles .ib-cp-file .ib-nm { font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-ghost-box .ib-rfiles .ib-cp-file .ib-kd { font-size: var(--ib-fs-11-5, 11.5px); }
+.ib-ghost-box > .ib-rrow > .ib-sp { flex: 1; }
+.ib-ghost-main > .ib-attachments { margin-top: 8px; }
 .ib-ghost-offline { flex: none; margin: 0; padding: 12px 20px 16px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-box { margin-bottom: max(14px, env(safe-area-inset-bottom)); }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-head { height: 52px; padding-left: 16px; }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-t { font-size: 17px; }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-body { padding: 16px; }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-words { font-size: 15px; }
-.ib-view.ib-ghostpane.ib-phone .ib-ghost-acts .ib-btn { height: 40px; padding: 0 18px; }
+.ib-view.ib-ghostpane.ib-phone .ib-ghost-box { border-radius: 18px; }
+.ib-view.ib-ghostpane.ib-phone .ib-ghost-in { padding: 13px 14px 6px; }
+.ib-view.ib-ghostpane.ib-phone .ib-rfiles .ib-cp-file { flex-basis: 100%; max-width: none; }
+.pn-inbox .ib-ghost-box > .ib-rrow[data-phone] .ib-rsend { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; margin: 0; border: 0; border-radius: 999px; }
+/* Inside the phone query, as the 16 px token must be (under 16 px iOS zooms the page to the field). */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-ghost-in { font-size: var(--ib-fs-16-in, 16px); }
+  .ib-ghost-box > .ib-rrow { padding: 0 8px 8px; }
+}
 
 /* Make this a swarm (MakeSwarm.tsx) at the foot of the opened "N sessions" list: one quiet line under the names,
    lined up with them; a phone's 44 px. */

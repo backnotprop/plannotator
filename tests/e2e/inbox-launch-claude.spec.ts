@@ -31,7 +31,7 @@
  *  4. A replayed Send (same key) starts `--bg` once.
  *  5. An untrusted folder (14): the cause, the "not delivered" tick, Open in
  *     Terminal runs plain `claude` there, Try again starts it.
- *  6. A folder that is gone (13): struck through, Send off, Save draft keeps it.
+ *  6. A folder that is gone (13): struck through, Send off, closing keeps it.
  *  7. Claude Code uninstalled (15): the reply waits; Send to another session
  *     re-addresses it, and the line goes.
  *  8. Stop while it starts again for a reply: "You stopped", never a
@@ -336,14 +336,13 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
 
-  // 02: To reads as one sentence; no status line; the button is on, no Save draft.
+  // 02: To reads as one sentence; no status line; the button is on.
   await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code session');
   await expect(d.locator(`[data-compose-folder="${plannotatorId}"]`)).toHaveText('plannotator');
   const words = 'The Settings search should match fuzzy, not prefix. Look at how the command palette does it and use the same scorer.';
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
   await expect(d.locator('[data-compose-status]')).toHaveCount(0);
   await expect(d.locator('[data-compose-send]')).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(d.locator('[data-compose-save]')).toHaveCount(0);
   await shot(page, '02-new-session-ready');
   await shot(page, '02-new-session-ready-dark', { scheme: 'dark' });
 
@@ -617,7 +616,7 @@ test('an untrusted folder (14): the cause, the not-delivered tick, Open in Termi
   await expect(p.locator('article.ib-message[data-author="agent"]')).toHaveCount(1, { timeout: 30_000 });
 });
 
-test('a project folder that is gone (13): struck through, Send off, nothing sent; Save draft keeps the words', async () => {
+test('a project folder that is gone (13): struck through, Send off, nothing sent; closing keeps the words', async () => {
   const { page, fake } = world;
   await page.goto(world.url);
   const billingId = await projectIdOf(page, world.projects.billing);
@@ -637,7 +636,7 @@ test('a project folder that is gone (13): struck through, Send off, nothing sent
   await shot(page, '13-fail-folder-missing');
   await page.keyboard.press('Meta+Enter');
   await expect(d.locator('[data-compose-error]')).toHaveText('Nothing sent: pick a folder to start in.');
-  await d.locator('[data-compose-save]').click();
+  await page.keyboard.press('Escape');
   await expect(d).toHaveCount(0);
   await expect(page.locator('[data-drafts-nav]')).toContainText('Drafts1');
   expect(fake.starts()).toHaveLength(before);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inboxApi, type ComposeSessionsModel, type ComposeTrustPick } from '../api';
 import { useAgentNames, withGivenLabels, type AgentNames } from '../agents/agentNames';
+import { useSessionsHere } from '../inboxes/useInboxes';
 
 /** Where compose reads the live sessions from: the Inbox's route, unless a transport (the tour) says otherwise. */
 export type ComposeSessionsLoader = (trust: ComposeTrustPick | null) => Promise<ComposeSessionsModel>;
@@ -56,7 +57,7 @@ export function useComposeSessions(active: boolean, loader?: ComposeSessionsLoad
     if (active && trust) void load();
   }, [active, load, trust?.agent, trust?.project]);
   const names = useAgentNames();
-  return { model: useMemo(() => withGivenSessionNames(model, names), [model, names]), load };
+  return { model: useSessionsHere(useMemo(() => withGivenSessionNames(model, names), [model, names])), load };
 }
 
 /** The model with given names as labels; the same model when no session is named. */

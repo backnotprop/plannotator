@@ -29,6 +29,7 @@ import { NO_BROWSER } from '../../../tests/helpers/no-browser';
 import { expectFocusWithin } from '../../../tests/helpers/focus';
 import { writeInboxAsk } from '../../shared/inbox/ask';
 import { PHONE_QUERY, TOUCH_QUERY } from '../phone';
+import { resumeSingleKeys } from '../shortcuts/guards';
 import { emitAskChange } from './askEvents';
 import { withoutTip } from '../testing/tooltip';
 
@@ -169,6 +170,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resumeSingleKeys();
   root = null;
   host = null;
   globalThis.fetch = savedFetch;

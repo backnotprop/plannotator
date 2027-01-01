@@ -151,9 +151,9 @@ for (const [shape, opts] of [['wide', {}], ['three-line', { narrow: true }], ['p
   });
 }
 
-test.skipIf(!hasDom)('a wide row keeps its star\'s place, star or none, so the marks stand in line; beside a thread and on a phone nothing is kept', () => {
+test.skipIf(!hasDom)('no row keeps a place for a star it does not have: its marks stand against its logos', () => {
   const room = () => host!.querySelectorAll('.ib-star-room, [data-pin-mark]').length;
-  for (const [opts, drawn] of [[{}, 2], [{ narrow: true }, 1], [{ phone: true }, 1]] as const) {
+  for (const [opts, drawn] of [[{}, 1], [{ narrow: true }, 1], [{ phone: true }, 1]] as const) {
     draw([row('plain'), row('starred')], { ...opts, pinned: ['starred'] });
     expect(room()).toBe(drawn);
     act(() => root?.unmount());

@@ -4,6 +4,8 @@
  * Every proof runs both ways. The coordinator's commands are posted to its own Inbox as its agent's shell posts them.
  */
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "bun:test";
+import { InboxPlaces } from "@plannotator/shared/inbox/inboxes";
+import { INBOX_FIRST_ID } from "@plannotator/shared/inbox/inbox-set";
 import { existsSync, mkdirSync, rmSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
@@ -1190,6 +1192,13 @@ describe("a coordinator's agents on a linked computer", () => {
         await waitFor("told of it", async () => JSON.stringify((await command(here, { verb: "inbox", kind: "handed" })).json).includes(thread));
         expect((await command(here, { verb: "tell", thread, text: "Start with the header." })).status).toBe(200);
         expect(((await getJson(from, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).at(-1)!.body).toContain("Start with the header.");
+        // --to says the names that thread's own window shows: the one the person removed keeps its number.
+        const [gone, stays] = [`${session}-gone`, `${session}-stays`];
+        for (const other of [gone, stays]) await mcp(from, { body: "Here too.", reply_to: thread, project_path: from.project.root, agent_session: other, agent_host: "claude-code" });
+        const { serverSession } = await getJson(from, "/api/inbox/health");
+        expect((await post(from, `/api/inbox/threads/${thread}/remove-agent`, { serverSession, session: gone }, true)).status).toBe(200);
+        expect((await command(here, { verb: "tell", thread, to: "Claude Code 2", text: "Lost words." })).code).toBe("agent_not_in_thread");
+        expect((await command(here, { verb: "tell", thread, to: "Claude Code 3", text: "Check the totals." })).json.to).toEqual({ name: "Claude Code 3", session: stays });
         // Run again (a retry): the same thread, never a second.
         expect((await joins(from, session, here.coordinator, line, "--json")).json!.thread).toBe(thread);
         // Another coordinator, wherever it is, is told whose it is.
@@ -1649,6 +1658,47 @@ describe("a coordinator's agents on a linked computer", () => {
       await settled(["held", "plain", "stranger", "thread"]);
     }
   }, 240_000);
+
+  test("an agent it starts on the other computer is in its chat's Inbox there, also when that computer had not heard of the Inbox", async () => {
+    const [here, there] = pairs()[0]!;
+    const switched = [here, there].map((m) => [join(m.w.dataDir, "config.json"), readFileSync(join(m.w.dataDir, "config.json"), "utf8")] as const);
+    for (const [file, was] of switched) writeFileSync(file, JSON.stringify({ ...JSON.parse(was), inboxMultipleInboxes: true }));
+    try {
+      await waitFor("both keep several", async () => {
+        const marks = ((await getJson(here, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === there.id)?.marks as string[] | undefined;
+        return marks?.includes("inboxes") ? true : (await mcp(there, { body: "Still here.", project_path: there.project.root, agent_session: `ses-${there.name}-one`, agent_host: "claude-code" }), null);
+      });
+      const rows = async (m: Machine) => ((await getJson(m, "/api/inbox/threads")).sections as { threads: Json[] }[]).flatMap((section) => section.threads);
+      // The tests before ended their coordinators.
+      const chat = (await agentThread(here, join(here.w.root, "inbox-desk"), "ses-inbox")).thread;
+      const page = (await getJson(here, "/api/inbox/health")).serverSession;
+      expect((await post(here, "/api/inbox/coordinators", { serverSession: page, thread_id: chat, name: "Inbox desk" }, true)).status).toBe(200);
+      const work = `box_${"0".repeat(25)}7` as const;
+      const every = (await rows(here)).map((row) => row.thread_id as string);
+      await stopInbox(here.w);
+      new InboxPlaces(join(here.w.dataDir, "inbox"), () => here.id).create({ id: work, name: "Work", colour: "blue", created_at: "2026-01-01T00:00:00.000Z" }, () => every);
+      cli(here, "--background");
+      await waitFor("linked again", async () => (await online(here, there)) && (await online(there, here)));
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const moved = await post(here, "/api/inbox/threads/inbox", { serverSession, items: [{ id: chat, after: null }], inbox: work, move: "move-chat-1" }, true);
+      expect(await moved.json()).toMatchObject({ moved: expect.arrayContaining([{ id: chat, from: INBOX_FIRST_ID }]) });
+      const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "In Work", body: "Look at it." }, "ses-inbox");
+      expect(started.status, started.error).toBe(200);
+      expect((await rows(there)).find((row) => row.thread_id === started.json.thread)).toMatchObject({ inbox: work });
+
+      // Another while that Inbox is deleted: in the first there for now, and with its chat when it is back.
+      const remove = async (deleted: boolean) => expect((await post(here, `/api/inbox/inboxes/${work}`, { serverSession, deleted }, true)).status).toBe(200);
+      await remove(true);
+      const later = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Later", body: "And this." }, "ses-inbox");
+      expect(later.status, later.error).toBe(200);
+      const isIn = async (inbox: string) => (await rows(there)).find((row) => row.thread_id === later.json.thread)?.inbox === inbox;
+      await waitFor("the later one in the first there", () => isIn(INBOX_FIRST_ID));
+      await remove(false);
+      await waitFor("and in Work once it is back", () => isIn(work));
+    } finally {
+      for (const [file, was] of switched) writeFileSync(file, was);
+    }
+  }, 120_000);
 
   test("a question on a computer that is away is refused by that computer's name", async () => {
     const [here, there] = pairs()[0]!;

@@ -41,7 +41,7 @@ export function rowAgentsOf(row: InboxListRow, project: string) {
  *
  * The project comes first in the DOM and the tiles after it, so a screen reader reads where, then who, not every agent's name first; CSS (`.ib-lead > .ib-atiles`, `order: -1`) draws the tiles first.
  *
- * `wide`: a one-line row has room for a third agent's tile.
+ * `wide`: a one-line row has room for a third agent's tile; with `picture` its logos stand at its end (rowLogos.tsx).
  *
  * `picture`: the project's picture leads instead, and resting on it or on the name says who the agents are.
  */
@@ -56,7 +56,7 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
     <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} style={pictured ? ({ '--name': project.length } as CSSProperties) : undefined} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
       {pictured ? <span className="ib-rwho"><RowPicture row={row} /></span> : withProject && <RowProjectMark row={row} />}
       {pictured ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} {...(pictured && { said: true, participants: row.participants && writersOf(row) })} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !picture ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} {...((pictured || (wide && picture)) && { said: true, participants: row.participants && writersOf(row) })} />}
     </span>
   );
   return pictured && tip ? <RowTip side="bottom" align="start" content={<RowWhoTip {...agents} />}>{lead}</RowTip> : lead;

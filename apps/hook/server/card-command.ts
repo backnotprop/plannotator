@@ -28,7 +28,8 @@
 import { resolve } from "node:path";
 import { INBOX_CALL_TIMEOUT_MS, inboxKeyedCall, inboxNoAnswerText, mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
-import { CARD_COMMAND_USAGE } from "./cli";
+import { CARD_COMMAND_USAGE, cardCommandUsage } from "./cli";
+import { severalInboxesHere } from "./inbox-join-command";
 import { inboxShellAgentOf, runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxShellSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
@@ -54,6 +55,7 @@ const VALUE_FLAGS: Record<string, string> = {
   "--title": "title",
   "--initiative": "initiative",
   "--project": "project",
+  "--inbox": "inbox",
 };
 
 /** The positional arguments each command takes, by the tool field they fill. */
@@ -68,7 +70,8 @@ const POSITIONAL: Record<Op, { names: readonly string[]; required: number }> = {
   initiative_delete: { names: ["initiative"], required: 1 },
 };
 
-export function parseCardCommand(argv: readonly string[]): ParsedCardCommand {
+/** `several`: whether `--inbox` is an option here; with one Inbox it is unknown. */
+export function parseCardCommand(argv: readonly string[], several = false): ParsedCardCommand {
   // `card done <crd_id>` is `card ship` (its column is Done).
   const op = (argv[0] === "done" ? "ship" : argv[0]) as Op | undefined;
   if (!op || !Object.hasOwn(POSITIONAL, op)) return { ok: false, error: op ? `Unknown card command: ${op}` : "A card command: create, move, say, link, ship, drop, list or initiative_delete." };
@@ -82,7 +85,7 @@ export function parseCardCommand(argv: readonly string[]): ParsedCardCommand {
     else if (arg === "--all" && op === "list") args.include_resolved = true;
     else if (arg === "--anyone" && op === "list") args.asked_by = "anyone";
     else if (arg === "--mine" && op === "list") args.asked_by = "me";
-    else if (Object.hasOwn(VALUE_FLAGS, arg)) {
+    else if (Object.hasOwn(VALUE_FLAGS, arg) && (arg !== "--inbox" || (several && op === "create"))) {
       const value = argv[i + 1];
       if (value === undefined) return { ok: false, error: `${arg} takes a value.` };
       i++;
@@ -121,13 +124,16 @@ export interface CardCommandDeps {
 export async function runCardCommand(argv: readonly string[], deps: CardCommandDeps): Promise<number> {
   const out = deps.out ?? writeWholeToStdout;
   const err = deps.err ?? ((text: string) => void process.stderr.write(text));
+  const several = severalInboxesHere();
+  const usage = cardCommandUsage(several);
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h") {
-    await (argv.length === 0 ? err : out)(`${CARD_COMMAND_USAGE}\n`);
+    await (argv.length === 0 ? err : out)(`${usage}\n`);
     return argv.length === 0 ? 2 : 0;
   }
-  const parsed = parseCardCommand(argv);
+  // A paired cloud agent's Inbox is elsewhere: it answers for itself.
+  const parsed = parseCardCommand(argv, several || !!deps.env.PLANNOTATOR_PAIRING);
   if (!parsed.ok) {
-    err(`${parsed.error}\n${CARD_COMMAND_USAGE}\n`);
+    err(`${parsed.error}\n${usage}\n`);
     return 2;
   }
   if (deps.env.PLANNOTATOR_PAIRING) {

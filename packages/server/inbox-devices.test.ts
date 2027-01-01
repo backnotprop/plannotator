@@ -366,7 +366,7 @@ describe("the device door, on the binary", () => {
 
   test("7.5 to 7.9: the list, projects, a thread, seen (key required), the event stream", async () => {
     const list = (await (await door("threads")).json()) as Json;
-    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "marks", "notice", "pins", "project", "projects", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version", "whats_new_seen"]);
+    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "inboxes", "marks", "notice", "pins", "project", "projects", "ranking", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version", "whats_new_seen"]);
     // The door forwards the list unchanged, the window-only fields too (`updated`, `whats_new_seen`): the phone ignores what it does not use.
     // This Inbox's own agents, one group (inbox-agents-list.ts): the list a linked machine reads them from.
     expect(list.agents).toEqual([{ agents: expect.any(Array), total: expect.any(Number), ended_today: expect.any(Number) }]);

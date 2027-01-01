@@ -33,6 +33,8 @@
  * them. Pending uploads no draft names are swept after a day (`sweep`).
  */
 
+import { rowsWithInbox } from "./inbox-several";
+import { INBOX_FIRST_ID, isInboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
 import { inboxCommentDraftUploadFiles, removeInboxCommentDraftsOfGoneThreads } from "@plannotator/shared/inbox/comment-drafts";
 import { homedir } from "node:os";
@@ -148,7 +150,7 @@ export function createInboxCompose(options: {
     byChat: (thread: string) => InboxCoordinator | undefined;
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
-  farReplies?: () => Promise<InboxReplyDraftRow[]>;
+  farReplies?: (inbox: InboxScope) => Promise<InboxReplyDraftRow[]>;
   /** The Send with this key to a linked computer, as this Inbox holds it (its outbox); null: none. */
   heldSend?: (key: string) => Pick<OutboxEntry, "state"> | null;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
@@ -197,6 +199,7 @@ export function createInboxCompose(options: {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
     const background = options.background?.();
+    const inboxesOf = store.inboxes.seenIn();
     for (const entry of entries) {
       // An own start's agent answers its one thread only: never a To to pick. Nor is a background run.
       if (entry.unlisted || background?.has(entry.session)) continue;
@@ -216,6 +219,7 @@ export function createInboxCompose(options: {
         ...(workers?.has(entry.session) ? { coordinator_started: true as const } : {}),
         ...("started" in entry ? { started: true as const } : {}),
         session: entry.session,
+        ...(inboxesOf ? { inboxes: [...inboxesOf(entry.session, head?.id ?? null, null)] } : {}),
         host: entry.host,
         started_at: iso(entry.startedAt),
         last_seen_at: iso(entry.lastSeen),
@@ -240,7 +244,7 @@ export function createInboxCompose(options: {
   };
 
   const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.isSessionLive(draft.to.session) || startedTarget(draft.to) ? "live" : "ended");
-  const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
+  const withStatus = ({ inbox, ...draft }: InboxDraft) => ({ ...draft, ...(inbox && store.inboxes.said() ? { inbox } : {}), status: draftStatus(draft) });
 
   /** What became of the Send a draft was saved with: it went, it waits for its linked computer, or it ended unsent. */
   const draftSend = (draft: InboxDraft): "went" | "waits" | "ended" | null => {
@@ -344,7 +348,7 @@ export function createInboxCompose(options: {
         ? { host: INBOX_CLOUD_HOST, session: "", root: ownProject.root }
         : (live.composeTarget(body.to) ?? startedTarget(body.to as object));
     if (!target) {
-      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
+      throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or keep it as a draft.");
     }
     // New thread's other agents (Swarm): checked before anything is written; refused while the switch is off.
     const resolveTags = body.tags === undefined || body.tags === null ? null : (options.severalAgents?.() ?? null);
@@ -416,6 +420,7 @@ export function createInboxCompose(options: {
         ...(routedBy ? { routed_by: routedBy } : {}),
         sent_from: sentFrom,
         ...(typed && !noGoal ? { typed: true as const } : {}),
+        inbox: body.inbox,
       });
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
@@ -617,13 +622,15 @@ export function createInboxCompose(options: {
       // (reply words, picks, comments), for the Drafts page's "Replies not sent" and the sidebar's count.
       // A linked machine's threads too (its rows say `machine`), newest draft first across both.
       const [far, rawDrafts] = await Promise.all([
-        options.farReplies?.().catch(() => []) ?? Promise.resolve([]),
+        options.farReplies?.(store.inboxes.shown(url.searchParams.get("inbox"))).catch(() => []) ?? Promise.resolve([]),
         listInboxDraftsAsync(store.dir),
       ]);
       const { drafts, replies } = perfPhase("drafts", () => {
-        const local = replyDraftRows();
+        const inbox = store.inboxes.shown(url.searchParams.get("inbox"));
+        const local = replyDraftRows(inbox);
+        const here = (draft: InboxDraft) => inbox === "all" || store.inboxes.means(isInboxBoxId(draft.inbox) ? draft.inbox : INBOX_FIRST_ID) === inbox;
         return {
-          drafts: unsentDrafts(rawDrafts).map(withStatus),
+          drafts: unsentDrafts(rawDrafts).filter(here).map(withStatus),
           replies: far.length === 0 ? local : [...local, ...far].sort(newestDraftFirst),
         };
       });
@@ -691,9 +698,8 @@ export function createInboxCompose(options: {
    * Open threads holding unsent work, the most recently drafted first (each with the reply's first words).
    * Only the rows of threads that may hold unsent work are built (`unsentRows`), not the whole list.
    */
-  const replyDraftRows = (): InboxReplyDraftRow[] =>
-    store
-      .unsentRows({ openOnly: true })
+  const replyDraftRows = (inbox: InboxScope): InboxReplyDraftRow[] =>
+    rowsWithInbox(store, store.unsentRows({ inbox, openOnly: true }))
       .filter((row) => inboxHasUnsent(row.unsent) && !inboxRowArchived(row))
       // A draft holding only files reads as its first: a long paste's first words, another file's name.
       .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))

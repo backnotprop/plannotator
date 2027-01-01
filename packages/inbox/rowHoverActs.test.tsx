@@ -115,7 +115,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
   // Seeding and drawing 1,000 rows takes about 1 s, and past 5 s on a slow or busy machine: its own time, so it never times out into the tests after it.
   test('a list of 1,000 rows holds no action button until one row is pointed at, then only that row has them', async () => {
     const { store } = seed(998);
-    const { el } = drawList(inboxListSections(store.listRows()));
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     const rows = el.querySelectorAll('.ib-lbody .ib-rw[data-row]');
     expect(rows.length).toBeGreaterThan(50);
     expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
@@ -136,7 +136,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test('a mouse on the row draws Done, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()));
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     expect(names(el, ids.asked)).toEqual([]);
     hover(rowButton(el, ids.asked));
     expect(names(el, ids.asked)).toEqual(['Done', 'Snooze', 'Mark read']);
@@ -160,7 +160,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("each button does what the row menu's item does; the clock opens the Snooze times and snoozes nothing by itself", async () => {
     const { store, ids } = seed();
-    const { el, calls } = drawList(inboxListSections(store.listRows()));
+    const { el, calls } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     hover(rowButton(el, ids.asked));
     act(() => button(el, ids.asked, 'data-row-mark-read')!.click());
     expect(calls.read).toEqual([ids.asked]);
@@ -186,7 +186,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("the buttons' tooltips name no key: E, Shift+E and H act on the keyboard's row or the open thread, not the pointed one", async () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()), { selected: ids.read });
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })), { selected: ids.read });
     hover(rowButton(el, ids.asked));
     const tips: Array<string | null> = [];
     for (const data of ['data-row-done', 'data-row-snooze', 'data-row-mark-read']) tips.push(await tooltipOf(button(el, ids.asked, data)!));
@@ -196,7 +196,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("the clock's menu holds the buttons while the pointer goes to it, and they go when it closes", async () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()));
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     hover(rowButton(el, ids.read));
     act(() => button(el, ids.read, 'data-row-snooze')!.click());
     await settle(50);
@@ -216,7 +216,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("a Tab from the focused row reaches only its own action: one extra Tab stop, as the row's one pill was", () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()));
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     const row = rowButton(el, ids.read);
     act(() => row.focus());
     expect(names(el, ids.read)).toEqual(['Done', 'Snooze', 'Mark unread']);
@@ -237,7 +237,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test('a row with no action of its own keeps the one Tab stop: Tab is the browser\'s, never Done', () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()), { own: false });
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })), { own: false });
     const row = rowButton(el, ids.read);
     act(() => row.focus());
     expect(names(el, ids.read)).toEqual(['Done', 'Snooze']);
@@ -251,7 +251,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test('Done by its button beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
     const { store, ids } = seed(3);
-    const rows = store.listRows();
+    const rows = store.listRows({ inbox: "all" });
     const { el, calls } = drawList(inboxListSections(rows), { selected: ids.asked });
     const order = [...el.querySelectorAll<HTMLElement>('.ib-lbody .ib-rw[data-row]')].map((w) => w.dataset.row!);
     const at = order.findIndex((id, i) => id !== ids.asked && i + 1 < order.length);
@@ -271,7 +271,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("a tap's focus draws no actions (its hover sticks on a touch screen that hovers); a key after it does", () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()));
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     const row = rowButton(el, ids.read);
     act(() => {
       row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10 }));
@@ -294,7 +294,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("on a tag-coloured row the buttons' ground carries the row's tint, so it is the row's own fill", () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()), { tinted: ids.read });
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })), { tinted: ids.read });
     hover(rowButton(el, ids.read));
     expect(rowButton(el, ids.read).getAttribute('data-tint')).toBe('green');
     expect(wrapper(el, ids.read).querySelector('.ib-racts')!.getAttribute('data-tint')).toBe('green');
@@ -305,7 +305,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
 
   test("a phone's rows draw no hover actions", () => {
     const { store, ids } = seed();
-    const { el } = drawList(inboxListSections(store.listRows()), { phone: true });
+    const { el } = drawList(inboxListSections(store.listRows({ inbox: "all" })), { phone: true });
     const phoneRow = el.querySelector<HTMLElement>(`[data-thread-id="${ids.asked}"]`)!;
     hover(phoneRow);
     act(() => phoneRow.focus());
@@ -319,7 +319,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     // The server's clock of the wait (inbox.ts): the reply has waited a minute on the agent's turn.
     const since = new Date(Date.now() - 60_000).toISOString();
     store.setDeliveryPresence({ connection: (s) => (s === 'ses_busy' ? { busy: true, send_now: true } : null), askerLive: () => true, waitOf: () => ({ since, autoSince: null }) });
-    const { el, calls } = drawList(inboxListSections(store.listRows()));
+    const { el, calls } = drawList(inboxListSections(store.listRows({ inbox: "all" })));
     hover(rowButton(el, asked.thread_id));
     expect(names(el, asked.thread_id)).toEqual(['Done', 'Snooze', 'Send now']);
     const sendNow = button(el, asked.thread_id, 'data-row-send-now')!;

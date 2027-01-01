@@ -494,6 +494,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
       ['menuitem', 'Tidy', null],
       ['menuitem', 'Refresh', null],
       ['menuitemradio', 'Simple list', 'true'],
+      ['menuitemradio', 'Smart groups', 'false'],
       ['menuitemradio', 'Agents', 'false'],
       // The agent status switch (owner, 2026-11-18): its own item after the View group, off by default, the same as Settings' row.
       ['menuitemcheckbox', 'Show agent status', 'false'],
@@ -653,14 +654,15 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect([...cell.children].map(part)).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)', 'ib-pv']);
   });
 
-  test("a saved look keeps its agents' icons on every shape; the list's own look leads with the project's picture, but not in one project's list", () => {
+  test("a saved look keeps its agents' icons on every shape; the list's own look leads with the project's picture and ends with their logos, in one project's list with the logos alone", () => {
     for (const [i, [rows, pictured]] of ([[['smallNames'], false], [['smallNames', 'hidePreview', 'titleFirst'], false], [INBOX_ROWS_DEFAULT, true]] as const).entries()) {
       act(() => adoptSavedRows([...rows], i + 1));
       for (const [shape, css] of [['wide', '.ib-row'], ['narrow', '.ib-nrow'], ['phone', '.ib-mrow']] as const) {
-        const lead = remount(shape).querySelector(`${css}[data-thread-id="msg_unread"] .ib-from`)!;
+        const row = remount(shape).querySelector(`${css}[data-thread-id="msg_unread"]`)!;
+        const lead = row.querySelector('.ib-from')!;
         // (`wide` here is one project's list.)
-        const picture = pictured && shape !== 'wide';
-        expect([rows.length, shape, !!lead.querySelector('.ib-rwho'), !!lead.querySelector('.ib-atile .ib-mk')]).toEqual([rows.length, shape, picture, !picture]);
+        expect([rows.length, shape, !!lead.querySelector('.ib-rwho'), !!lead.querySelector('.ib-atile .ib-mk'), !!row.querySelector('.ib-row-logos .ib-mk')]).toEqual([rows.length, shape, pictured && shape !== 'wide', !pictured, pictured]);
+        expect(lead.querySelectorAll('[data-row-agents]').length).toBe(1);
       }
     }
   });

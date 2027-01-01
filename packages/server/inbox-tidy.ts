@@ -15,6 +15,7 @@
  * refused here, as the other read routes do).
  */
 
+import { type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { commandAsk, commandByOf } from "./inbox-command-by";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -136,8 +137,8 @@ export function createInboxTidy(deps: InboxTidyDeps) {
     return run && words ? { ...run, words } : run;
   };
 
-  const planFor = (projectId: string | null, surface: InboxTidySurface, reachOf: (session: string) => InboxTidyReach | null, threadIds: ReadonlySet<string> | null = null) =>
-    inboxTidyPlan(store, { projectId, surface, now: now(), reachOf, runtimeOf: deps.runtimeOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
+  const planFor = (inbox: InboxScope, projectId: string | null, surface: InboxTidySurface, reachOf: (session: string) => InboxTidyReach | null, threadIds: ReadonlySet<string> | null = null) =>
+    inboxTidyPlan(store, { inbox, projectId, surface, now: now(), reachOf, runtimeOf: deps.runtimeOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
 
   /** What names an agent in the picker beside its host (`inboxCombineAgentLabel`). */
   const labelParts = (agent: InboxTidyPlanAgent): Pick<InboxTidyAgent, "title" | "thread" | "project"> => {
@@ -146,9 +147,9 @@ export function createInboxTidy(deps: InboxTidyDeps) {
     return { ...(title ? { title } : {}), ...(first ? { thread: first.subject, ...(first.project.name ? { project: first.project.name } : {}) } : {}) };
   };
 
-  const plan = (projectId: string | null, surface: InboxTidySurface, threadIds: ReadonlySet<string> | null = null): InboxTidyPlan => {
+  const plan = (inbox: InboxScope, projectId: string | null, surface: InboxTidySurface, threadIds: ReadonlySet<string> | null = null): InboxTidyPlan => {
     const reachOf = reachFor();
-    const found = planFor(projectId, surface, reachOf, threadIds);
+    const found = planFor(inbox, projectId, surface, reachOf, threadIds);
     // A session that never wrote anywhere has no thread to carry its wake: not offered.
     const agents = found.agents.filter((agent) => inboxTidyWakeThread(store, agent) !== null);
     // The list's Tidy only, and every project: a project filter does not hide a duplicate of it. Never for picked threads.
@@ -189,7 +190,9 @@ export function createInboxTidy(deps: InboxTidyDeps) {
     const threadIds = pickedOf(body.thread_ids);
     const words = inboxTidyWords(body.words);
     const by = commandByOf(body);
-    const found = planFor(scopeOf(body.project), surfaceOf(body.surface), reachOf, threadIds);
+    const asking = store.inboxes.asked(body.inbox);
+    const inbox = asking ? store.inboxes.means(asking) : "all";
+    const found = planFor(inbox, scopeOf(body.project), surfaceOf(body.surface), reachOf, threadIds);
     const run = inboxId("tdy");
     const asked: string[] = [];
     for (const agent of found.agents) {
@@ -216,7 +219,7 @@ export function createInboxTidy(deps: InboxTidyDeps) {
       if (!isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
         return deps.json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
       }
-      return deps.json(plan(scopeOf(url.searchParams.get("project")), surfaceOf(url.searchParams.get("surface")), pickedOf(url.searchParams.get("threads"))));
+      return deps.json(plan(store.inboxes.shown(url.searchParams.get("inbox")), scopeOf(url.searchParams.get("project")), surfaceOf(url.searchParams.get("surface")), pickedOf(url.searchParams.get("threads"))));
     }
     if (req.method !== "POST") return deps.json({ error: "Use GET or POST." }, 405);
     const body = await deps.readBody(req);

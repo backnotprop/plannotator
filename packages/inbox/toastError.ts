@@ -14,8 +14,8 @@ export const INBOX_UNREACHABLE = 'The Inbox did not answer. Try again in a momen
 
 const NETWORK = /failed to fetch|load failed|networkerror|network request failed|network connection was lost/i;
 
-/** Words written for logs, not people, where the caller says so (`plain`): an id (`att_01K…`, `msg_…`, `prj_…`, `sch_…`) or a file path. */
-const RAW_WORDS = /\b(?:att|msg|prj|sch)_[0-9A-Za-z]+|(?:^|[\s"'(])~?\.{0,2}\/[\w.-]/;
+/** Words written for logs, not people, where the caller says so (`plain`): an id (`att_01K…`, `ini_…`, `msg_…`, `prj_…`, `sch_…`) or a file path. */
+const RAW_WORDS = /\b(?:att|ini|msg|prj|sch)_[0-9A-Za-z]+|(?:^|[\s"'(])~?\.{0,2}\/[\w.-]/;
 
 /** A refusal that carried only its status (`readJson`'s "The Inbox answered 404."): a number is plumbing, never words. */
 const STATUS_ONLY = /\banswered \d+|\bHTTP \d{3}\b/i;

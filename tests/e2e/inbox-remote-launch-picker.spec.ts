@@ -477,7 +477,7 @@ test("two new agents picked with @ in Mac mini's thread start there once each, h
   await expect(first).toBeVisible();
   await first.click();
   await box.pressSequentially('write the notes.');
-  await expect(box).toHaveValue('Thanks. @New Claude Code check the certs. @New Claude Code 2 write the notes.');
+  await expect(box).toHaveValue('Thanks. @New Claude Code 2 check the certs. @New Claude Code 3 write the notes.');
   await page.waitForTimeout(500);
   expect(mini.fake.starts().length, 'nothing starts before Send').toBe(before.mini);
 
@@ -492,6 +492,34 @@ test("two new agents picked with @ in Mac mini's thread start there once each, h
   await page.waitForTimeout(2_000);
   expect(mini.fake.starts().length).toBe(before.mini + 2);
   expect(macbook.fake.starts().length).toBe(before.macbook);
+
+  // One name each, here and on Mac mini: on the reply's line, over its messages whoever writes first, and in the @ list.
+  const threadId = new URL(request.url()).pathname.split('/').at(-2)!;
+  const begun = ((await getJson(mini, `/api/inbox/threads/${threadId}`)).thread.messages as { started_with?: object; to?: { session: string } }[]).filter((m) => m.started_with);
+  expect(begun).toHaveLength(2);
+  for (const [i, body] of [[1, 'The notes are written.'], [0, 'The certs are fine.']] as const) {
+    const response = await fetch(`${base(mini)}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { body, reply_to: threadId, project_path: mini.projects.infra, agent_session: begun[i]!.to!.session, agent_host: 'claude-code' } } }),
+    });
+    expect(await response.text()).not.toContain('"isError":true');
+  }
+  const headOf = (words: string) => pane.locator('[data-message-article]').filter({ hasText: words }).locator('.ib-fl-nm').first();
+  await expect(headOf('The certs are fine.')).toContainText(/^Claude Code 2(?! 3)/);
+  await expect(headOf('The notes are written.')).toContainText(/^Claude Code 3/);
+  await expect(pane.locator('[data-started-names]')).toHaveText(/started Claude Code 2, Claude Code 3$/);
+  for (let i = 0; i < 10 && !(await box.isVisible()); i++) await reply.click({ timeout: 1_000 }).catch(() => {});
+  await box.pressSequentially('@');
+  const listed = page.locator('[data-tag-option]:not([data-tag-start])');
+  await expect(listed.filter({ hasText: 'Claude Code 2' })).toHaveCount(1);
+  await expect(listed.filter({ hasText: 'Claude Code 3' })).toHaveCount(1);
+  await expect(listed.filter({ hasText: 'another session' })).toHaveCount(0);
+  await page.screenshot({ path: join(repo, '.local/proof/one-name/linked-thread.png') });
+  await box.fill('');
+  // Left open on unread words, its looks would wait in the outbox once Mac mini sleeps.
+  await page.context().close();
+  contexts.splice(contexts.indexOf(page.context()), 1);
   expect(errors).toEqual([]);
 });
 
@@ -550,7 +578,7 @@ test("5. Mac mini asleep: Send waits for it, the toast says so, and Cancel takes
   await expect(page.locator('[data-inbox-toast]')).toContainText('Cancelled. Nothing was sent; your words are in Drafts.');
   await shot(page, 'cancelled-1440');
   const outbox = await getJson(macbook, '/api/inbox/outbox');
-  expect((outbox.waiting as unknown[]).length).toBe(0);
+  expect((outbox.waiting as { route: string }[]).map((entry) => entry.route)).toEqual([]);
   expect(mini.fake.starts().length).toBe(startsBefore);
   expect(errors).toEqual([]);
 });

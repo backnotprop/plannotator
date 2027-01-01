@@ -5,6 +5,8 @@ import { learnDefaultRefHost } from '../defaultRefHost';
 import { rememberLocal, rememberMachine, rowsToLearn, setSelfMachine } from '../inboxUrl';
 import { learnProjects } from '../projectPictures';
 import { learnWhatsNewSeen } from '../whatsNewSeen';
+import type { InboxDef } from '../../shared/inbox/inbox-set';
+import { takeInboxes } from '../inboxes/current';
 
 /** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
 function learnMachines(model: ListModel): void {
@@ -29,5 +31,7 @@ function learnMachines(model: ListModel): void {
 export function listTaken(read: ListModel): ListModel {
   const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
   learnMachines(model);
+  // Before the list draws: after it, the whole list would be drawn and then drawn again filtered.
+  takeInboxes(model.inboxes as InboxDef[] | undefined);
   return model;
 }

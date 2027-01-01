@@ -22,6 +22,7 @@ import { THIS_COMPUTER, type RoutineHome } from './RunsOn';
 import { ScheduledTable, type RowActs } from './ScheduledTable';
 import { computerName, farRoutinesOn, putScheduled, readScheduled, routineComputer, rowAway, useScheduledPage } from './store';
 import { timeFrom } from './words';
+import { useRowsHere } from '../inboxes/useInboxes';
 
 export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
@@ -89,7 +90,8 @@ const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine
 export function ScheduledPage(props: ScheduledPageProps) {
   const snap = useScheduledPage();
   const { openId } = props;
-  const rows = snap.rows ?? [];
+  const every = snap.rows ?? [];
+  const rows = useRowsHere(every);
   // A write held for a linked computer that is away: the window's waiting toast ("Waiting for Studio: …").
   const toast = props.onToast;
   useEffect(() => {
@@ -98,7 +100,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
   }, [toast]);
   // Where a new one can be made: this computer while Routines are on here, then each linked one with them on there.
   const homes: RoutineHome[] = [...(props.switch === 'on' ? [homeOf(null)] : []), ...snap.computers.filter((c) => c.on).map((c) => homeOf(c.id))];
-  const openRow = rows.find((row) => row.id === openId) ?? null;
+  const openRow = every.find((row) => row.id === openId) ?? null;
   const openHome = openId === 'new' ? (homes[0] ?? homeOf(null)) : homeOf(openRow?.machine ?? machineOf(openId));
   const [actError, setActError] = useState<string | null>(null);
   const settle = (call: Promise<{ scheduled: InboxScheduledRow }>) => {

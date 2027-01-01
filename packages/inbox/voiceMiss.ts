@@ -34,7 +34,7 @@ export function voiceMiss(x: number, y: number, box: VoiceHitBox): { px: number;
   return { px: Math.round(px), edge };
 }
 
-/** A tap on one of these was meant for it (Send, Save draft, Cancel): still logged, marked `other`. */
+/** A tap on one of these was meant for it (Send, Cancel): still logged, marked `other`. */
 const CONTROLS = 'button, a, input, textarea, [role="button"]';
 
 /** What a pseudo-element's negative offset adds to the box (the phone's `::after`, inset -4px). */

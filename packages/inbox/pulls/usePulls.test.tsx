@@ -8,6 +8,7 @@
  *  - Others' answer (read in the background, never waited for) not asked for again shortly, or asked forever;
  *  - a slow Others asked every 2 s for as long as it takes, or a first answer asked for later than before;
  *  - focus back on the open page reading nothing for a minute, or asking the forges while Others is on its way.
+ *  - another Inbox shown while a read is on its way: the first one's rows landing as the second's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -252,4 +253,37 @@ test.skipIf(!hasDom)('the rows from the cache: "nothing read yet" keeps what is 
   act(() => seen!.reloadRows());
   act(() => seen!.refresh());
   expect(cachedReads[1]!.signal?.aborted).toBe(true);
+});
+
+test.skipIf(!hasDom)('another Inbox shown while its rows are on their way: the first one\'s never land as the second\'s', async () => {
+  const { showInbox, takeInboxes } = await import('../inboxes/current');
+  const inbox = (n: number) => ({ id: `box_${String(n).padStart(26, '0')}` as const, name: `Inbox ${n}`, colour: 'violet' as const, created_at: '' });
+  const [one, two] = [inbox(0), inbox(1)];
+  const out: { inbox: string | null; land: () => void }[] = [];
+  const asked = globalThis.fetch;
+  // Lands whatever was aborted, as an answer already read off the wire does.
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://inbox.test');
+    if (!url.pathname.endsWith('/api/inbox/reviews')) return asked(input, init);
+    const of = url.searchParams.get('inbox');
+    return new Promise<Response>((land) => out.push({ inbox: of, land: () => land(Response.json({ rows: [of] })) }));
+  }) as typeof fetch;
+  try {
+    takeInboxes([one, two]);
+    showInbox(one.id);
+    render(true, true);
+    reads[0]!.answer();
+    await settle();
+    act(() => showInbox(two.id));
+    reads[1]!.answer();
+    await settle();
+    expect(out.map((read) => read.inbox)).toEqual([one.id, two.id]);
+    out[1]!.land();
+    await settle();
+    out[0]!.land();
+    await settle();
+    expect(seen!.reviews?.rows as unknown).toEqual([two.id]);
+  } finally {
+    takeInboxes(undefined);
+  }
 });

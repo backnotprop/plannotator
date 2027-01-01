@@ -107,8 +107,14 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST far-wake": "n/a",
   "POST agent-reply": "n/a",
   "POST far-delivered": "n/a",
+  "POST inbox-follow": "n/a",
+  // Which Inbox a thread is kept in, and an agent's ticks: the person's. An agent only joins one, with `inbox join`.
+  "POST threads/inbox": "person",
+  "POST agents/inboxes": "person",
   "POST agent-close": "n/a",
   "POST coordinator-linked": "n/a",
+  // A linked machine's agent's resolve_message, sent by that machine.
+  "POST threads/:id/agent-done": "n/a",
   "POST swarm": "not yet",
   "POST threads/:id/swarm": "not yet",
   "POST threads/:id/swarm/add": "not yet",

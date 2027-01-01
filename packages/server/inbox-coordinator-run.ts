@@ -21,6 +21,7 @@
  * - No limit on how many it starts, sends, tells or holds open, or how often.
  * Every text is cleaned and cut as the record's fields are (coordinator-fields.ts).
  */
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { coordinatorFilesLines } from "@plannotator/shared/inbox/coordinator-setup-words";
@@ -80,6 +81,8 @@ export interface CoordinatorRunAsk {
   in?: string;
   /** `start` on boat: the branch or commit its own branch starts from; absent: `boatFrom`'s own pick (inbox-launch-boat-work.ts). */
   from?: string;
+  /** `start` for a linked computer's coordinator: its chat's Inbox. Never from an agent's request. */
+  inbox?: string;
 }
 
 /** Where an agent on boat starts, at the end of a start's answer. */
@@ -98,6 +101,8 @@ const heldUpWords = (held: TellHeldUp): string => {
 
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
+  /** A thread it opens is in its chat's Inbox. Absent: the chat is on another computer. */
+  inboxes?: Pick<InboxStore["inboxes"], "realInboxOf" | "keepWith" | "said" | "places">;
   /** A thread's root on this computer (`store.message(threadId)` when it is a root), or null. */
   root: (threadId: string) => InboxMessage | null;
   /** The session the person's plain reply goes to (`store.threadOwner`): for the coordinator's own chat, and who writes where. */
@@ -300,8 +305,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** New thread's Send for a start or a send, held as `how` under the coordinator's newest chat message. */
   const opened = async (c: InboxCoordinator, session: string, t: number, how: "started" | "sent", send: () => ReturnType<CoordinatorRunDeps["start"]>) => {
     const from = deps.newestChatMessage(c.thread_id, session);
+    const was = deps.inboxes?.realInboxOf(c.thread_id);
     const sent = await send();
     deps.coordinators.add(c.id, { thread_id: sent.thread_id, how, from_message_id: from }, new Date(t));
+    if (was && !sent.replayed) deps.inboxes!.keepWith(c.thread_id, sent.thread_id, was);
     return sent;
   };
 
@@ -447,12 +454,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // With a list of projects, only that computer's ticked ones: it checks the start against them itself (`only`).
     const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
     if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
+    const inbox = deps.inboxes?.realInboxOf(c.thread_id);
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
     // A previous Inbox refuses an unfamiliar place instead of silently starting on boat.
     const place = ask.in ?? (coordinatorSettings(c).cloud?.providers.includes("boat") === false ? "local" : undefined);
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, from: ask.from, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, from: ask.from, only, ...(inbox && deps.inboxes!.said() ? { inbox, inbox_set: deps.inboxes!.places.shared() } : {}), idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -465,6 +473,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // A reading may have taken it on before this answer came.
     const known = deps.coordinators.get(c.id)?.managed.some((m) => m.thread_id === thread) === true;
     deps.coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: from, machine: machine.id }, new Date(t));
+    if (inbox) deps.inboxes!.keepWith(c.thread_id, thread, inbox, machine.id);
     if (!known) deps.coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${label} (${agent}, on ${machine.name})` }, new Date(t));
     await deps.linked!.refresh(c.id);
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
@@ -582,7 +591,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw folderUntrusted(folder);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
       throw folderUntrusted(folder, `From another computer ${agent} starts only in a project this computer's Inbox has.`);
-    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
+    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), ...(ask.inbox ? { inbox: ask.inbox } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const branch = sent.launch?.branch;
@@ -596,7 +605,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const names = others.length ? ` Agents there: ${others.map((one) => shellQuoted(one.name)).join(", ")}.` : "";
     if (to !== undefined) {
       const named = to.trim();
-      const one = others.find((agent) => agent.session === named) ?? others.find((agent) => agent.name.toLowerCase() === named.toLowerCase());
+      const is = (name: string) => name.trim().toLowerCase() === named.toLowerCase();
+      const by = [others.filter((agent) => agent.session === named), others.filter((agent) => is(agent.name)), others.filter((agent) => agent.also?.some(is))].find((found) => found.length > 0) ?? [];
+      if (by.length > 1) throw new InboxError("agent_ambiguous", `${shellQuoted(named)} means more than one agent in ${threadId}. Nothing was sent. Name one: ${by.map((agent) => (by.some((other) => other !== agent && is(other.name) && is(agent.name)) ? `${agent.session} (${shellQuoted(agent.name)})` : shellQuoted(agent.name))).join(", ")}.`);
+      const one = by[0];
       if (!one) throw new InboxError("agent_not_in_thread", `No other agent in ${threadId} is named ${shellQuoted(named)}. Nothing was sent.${names}`);
       return one;
     }

@@ -100,6 +100,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     letGo: (session, by) => store.handover.letGo(session, by),
     holder: (message) => store.handover.holder(message),
     handedTo: (session) => store.handover.handedTo(session),
+    changed: store.handover.changed,
     handedVersion: store.handover.handedVersion,
   };
 

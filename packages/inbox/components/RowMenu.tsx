@@ -10,6 +10,7 @@ import { DONE_ITEMS, doneActionOf } from '../doneMenu';
 import { PRIORITY_ITEMS } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
+import { MoveToInboxItem, MoveToInboxList } from '../inboxes/MoveToInbox';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
 import { OpenBesideItem } from '../panes/OpenBesideItem';
 import { SuperMenuItems } from '../super/SuperMenuItems';
@@ -213,20 +214,22 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const [snoozeView, setSnoozeView] = useState<SnoozeView | null>(null);
   const shownView = target ? snoozeView : null;
   const [tagView, setTagView] = useState(false);
+  const [moveView, setMoveView] = useState(false);
   const shownTags = !!target && tagView;
   useLayoutEffect(() => {
     if (menu.open) return;
     setSnoozeView(null);
     setTagView(false);
+    setMoveView(false);
   }, [menu.open]);
   // Back from a swapped-in list: focus goes to the item that opened it, not to the item now at its old index.
   const backed = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (shownView !== null || shownTags || !backed.current) return;
+    if (shownView !== null || shownTags || moveView || !backed.current) return;
     const item = backed.current;
     backed.current = null;
     return focusAfterSwap(() => document.querySelector<HTMLElement>(`[data-row-menu="${target?.thread_id ?? ''}"] ${item}`));
-  }, [shownView, shownTags, target?.thread_id]);
+  }, [shownView, shownTags, moveView, target?.thread_id]);
   const tags = useThreadTags();
   // In a tag's list (approval "inbox-thread-tags"), a row in it offers Remove from <tag>.
   const listed = tags?.listed ?? null;
@@ -373,7 +376,16 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 {picked ? pickedTitle(picked.act.rows.length) : (target.subject ?? '(no subject)')}
               </div>
             )}
-            {picked ? (
+            {target && moveView ? (
+              <MoveToInboxList
+                rows={picked ? picked.act.rows : [target]}
+                onBack={() => {
+                  backed.current = '[data-move-inbox-item]';
+                  setMoveView(false);
+                }}
+                onMoving={picked ? picked.act.onGone : () => menu.follow(target.thread_id)}
+              />
+            ) : picked ? (
               shownView ? (
                 <SnoozeTimes view={shownView} onView={setSnoozeView} onBack={() => setSnoozeView(null)} onPick={(until) => runBulk(picked.act, 'snooze', until)} onClose={menu.close} />
               ) : shownTags ? (
@@ -397,7 +409,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     </Menu.Item>
                   )}
                   <Menu.Separator className="ib-pm-sep" />
-                  <BulkItems act={picked.act} onTags={() => setTagView(true)} />
+                  <BulkItems act={picked.act} onTags={() => setTagView(true)} onMove={() => setMoveView(true)} />
                 </>
               )
             ) : shownView && target ? (
@@ -451,6 +463,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 {pinning.map(item)}
                 {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
                 {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}
+                {target && <MoveToInboxItem rows={[target]} onOpen={() => setMoveView(true)} />}
                 {removable && target && (
                   <Menu.Item className="ib-pmi" label={`Remove from ${removable.name}`} onClick={() => {
                       // Out of the tag's list: focus goes to the row now in its slot.

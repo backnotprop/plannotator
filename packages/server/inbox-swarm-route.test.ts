@@ -3,10 +3,11 @@
  * window's `threads/:id/swarm`, and what a member is handed. The failures these guard: another site's page or a
  * device door (a phone, a linked computer's window) reaching the agents' route; the route answering while the switch
  * is off; a linked computer speaking for one of this computer's sessions; a ghost message worded as the person's
- * reply; and a swarm's first message handed without its join line.
+ * reply; a swarm's first message handed without its join line; and the person's files from the ghost pane dropped,
+ * unnamed to a member, or written twice.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
@@ -16,6 +17,7 @@ import type { SkillCatalogEntry } from "@plannotator/core/skill-references-rende
 import { SWARM_SKILL, swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { SWARM_NAME_MAX, SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute, type SwarmRouteContext } from "./inbox-swarm-route";
 import { swarmWakeOf } from "./inbox-swarm-wake";
@@ -163,6 +165,36 @@ test("the window reads the ghost thread, writes as the person, turns the swarm o
   expect(store.swarmOf(plain)).toBeNull();
   state.on = false;
   expect((await call("GET")).status).toBe(404);
+});
+
+test("the person's files from the ghost pane: every member is handed their paths, a resend writes nothing more, a file that is gone sends nothing", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  joinSwarm(store, thread, { session: "ses_claude", host: "claude-code", name: null });
+  joinSwarm(store, thread, { session: "ses_codex", host: "codex", name: null });
+  const ghost = store.swarmOf(thread)!.ghost_id!;
+  const upload = async (name: string, text: string) => (await receiveInboxUpload(store.dir, name, new Blob([text]).stream(), { at: new Date().toISOString() })).upload_id;
+  const say = async (body: Record<string, unknown>) => {
+    const req = new Request(`http://127.0.0.1:1/api/inbox/threads/${thread}/swarm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return (await swarmWindowRoute(req, new URL(req.url), ctx, readBody))!.status;
+  };
+  const first = await upload("rates.md", "# Rates");
+  const send = { say: { text: "Use these.", uploads: [first] }, idempotency_key: "key-1" };
+  expect([await say(send), await say(send)]).toEqual([200, 200]);
+  const [said, ...more] = store.ghostMessages(ghost);
+  expect(more).toEqual([]);
+  expect(said!.tags!.map((t) => t.session).sort()).toEqual(["ses_claude", "ses_codex"]);
+  const path = said!.attachments![0]!.path;
+  expect(readFileSync(path, "utf8")).toBe("# Rates");
+  for (const session of ["ses_claude", "ses_codex"]) {
+    const reply = store.pendingReplies(session, { tags: true }).find((m) => m.id === said!.id)!;
+    const command = swarmWakeOf(store, reply, { type: "reply", id: reply.id, thread_id: reply.thread_id, reply_to: reply.reply_to, subject: null, body: reply.body, url: "http://x/" }, true);
+    expect(command).toMatchObject({ moved: true, notice: SWARM_WORDS.wakePerson, body: `Use these.\n\nAttached: rates.md (${path})` });
+  }
+  // Files alone go; a file that is gone, with words or without, writes nothing.
+  expect(await say({ say: { text: "", uploads: [await upload("berths.csv", "a,b")] }, idempotency_key: "key-2" })).toBe(200);
+  expect(await say({ say: { text: "And this.", uploads: [first] }, idempotency_key: "key-3" })).toBe(422);
+  expect(store.ghostMessages(ghost).map((m) => [m.body, m.attachments!.map((a) => a.name)])).toEqual([["Use these.", ["rates.md"]], ["", ["berths.csv"]]]);
 });
 
 test("a ghost message is a notice naming who wrote it; the swarm's first message ends with its join line", () => {

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MentionMenuState } from '@plannotator/ui/hooks/useMentionAutocomplete';
 import { inboxApi, type LiveSessionsModel, type TaggableModel } from '../api';
+import { useTaggableHere } from '../inboxes/useInboxes';
 import type { RecipientConnection } from '../deliveryLine';
 import { useKeptState } from '../data/keptState';
 import { pollThread } from '../data/shownPoll';
@@ -42,7 +43,7 @@ export function useTaggable(threadId: string, enabled: boolean, parked = false) 
     if (!enabled || parked) return;
     return pollThread(threadId, 'taggable', () => inboxApi.taggable(threadId), take, TAGGABLE_REFRESH_MS);
   }, [take, threadId, enabled, parked]);
-  return model;
+  return useTaggableHere(model);
 }
 
 /**

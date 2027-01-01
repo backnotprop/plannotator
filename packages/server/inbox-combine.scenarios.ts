@@ -79,7 +79,7 @@ function linkTo(there: Computer): PeerLink {
       return there.awake ? "online" : "offline";
     },
     get list() {
-      return { rows: there.store.listRows().map((row) => ({ ...row, machine: there.id })), marks: ["agent-read", "combine", "combine-across"] };
+      return { rows: there.store.listRows({ inbox: "all" }).map((row) => ({ ...row, machine: there.id })), marks: ["agent-read", "combine", "combine-across"] };
     },
     request: async (route: string, search: string) => {
       if (!there.awake) throw new Error("asleep");
@@ -151,7 +151,7 @@ export function engine(c: Computer, options: { far?: boolean; editRead?: (answer
             },
             heldWrite: (key) => c.outbox.get(key),
             // Its list as held here: the other computer's rows as they are now.
-            listedRows: () => c.other!.store.listRows(),
+            listedRows: () => c.other!.store.listRows({ inbox: "all" }),
             cancelHeld: (key) => c.outbox.cancel(key),
             fetchFile: (args) => (options.fetchFile ? options.fetchFile(args, () => read().fetchFile(args)) : read().fetchFile(args)),
             online: () => c.other!.awake,

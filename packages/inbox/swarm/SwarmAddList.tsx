@@ -6,7 +6,7 @@ import { Icon } from '../icons';
 import { useInboxAgentsWho } from '../agentsList';
 import { useAgentNames } from '../agents/agentNames';
 import { atList } from '../atList';
-import { namedTagOptions } from '../thread/useThreadSessions';
+import { namedTagOptions, type ThreadNames } from '../thread/useThreadSessions';
 import type { TaggableModel } from '../api';
 import { whenTime } from '../format';
 import { tagOptions, type TagOption } from '../tags';
@@ -35,7 +35,7 @@ export const swarmModel = (model: TaggableModel): TaggableModel => ({
  * field over it, for every agent the thread can reach less the swarm's members, and the new ones it can start. It opens
  * above the foot or below it (`addListRoom`). A pick adds that agent; Escape or a press outside closes the list.
  */
-export function SwarmAddList({ threadId, members, news = [], onPick, onClose }: { threadId: string; members: ReadonlySet<string>; /** The new agents it can start in the thread (thread/newAgents.ts). */ news?: readonly TagOption[]; onPick: (option: TagOption) => void; onClose: () => void }) {
+export function SwarmAddList({ threadId, names: inThread, members, news = [], onPick, onClose }: { threadId: string; names?: ThreadNames; members: ReadonlySet<string>; /** The new agents it can start in the thread (thread/newAgents.ts). */ news?: readonly TagOption[]; onPick: (option: TagOption) => void; onClose: () => void }) {
   const id = `ib-swarm-add-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const field = useRef<HTMLInputElement>(null);
   const model = useTaggable(threadId, true);
@@ -43,7 +43,7 @@ export function SwarmAddList({ threadId, members, news = [], onPick, onClose }: 
   const agents = useInboxAgentsWho(true);
   const [query, setQuery] = useState('');
   const [arrowed, setArrowed] = useState<number | null>(null);
-  const options = useMemo(() => [...namedTagOptions(tagOptions(model && swarmModel(model), null, null, whenTime), names, agents).filter((o) => o.taggable), ...news], [model, names, agents, news]);
+  const options = useMemo(() => [...namedTagOptions(tagOptions(model && swarmModel(model), null, null, whenTime), names, agents, inThread).filter((o) => o.taggable), ...news], [model, names, agents, inThread, news]);
   const items = useMemo(() => atList(options, query, members), [options, query, members]);
   const active = items.length === 0 ? null : arrowed !== null ? Math.min(arrowed, items.length - 1) : query.trim() ? 0 : null;
 

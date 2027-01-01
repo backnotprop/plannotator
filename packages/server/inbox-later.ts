@@ -11,6 +11,7 @@
  * The clock: one timer to the nearest time, and a check every 30 seconds that also catches a computer that slept.
  * A record still `sending` at start (the Inbox stopped mid-send) is sent again under the same key.
  */
+import { type InboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -34,6 +35,10 @@ export interface InboxLaterDeps {
   send: (path: string, body: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> }>;
   threadState: (threadId: string) => InboxLaterThreadState;
   threadOf: (messageId: string) => string | null;
+  /** The Inbox a kept message is of: its thread's, or the one its New message names. */
+  inboxOf?: (record: InboxLater) => InboxBoxId;
+  /** The Inbox a page names (`?inbox=`). */
+  shown?: (inbox: string | null) => InboxScope;
   /** Cancel and Edit with `put_back`: its words and files go back to the box as a draft (inbox-later-putback.ts). */
   putBack?: (record: InboxLater) => InboxDraft | void;
   /** One New message read alone (its page): its files' facts and To's words. */
@@ -185,9 +190,9 @@ export function createInboxLater(deps: InboxLaterDeps) {
   const visible = (record: InboxLater) => record.state !== "sent" || now() - Date.parse(record.sent?.at ?? record.updated_at) < SENT_SHOWN_MS;
 
   const api = {
-    list(threadId?: string): InboxLaterRow[] {
+    list(threadId?: string, inbox: InboxScope = "all"): InboxLaterRow[] {
       return [...records.values()]
-        .filter((record) => visible(record) && (!threadId || record.thread_id === threadId))
+        .filter((record) => visible(record) && (!threadId || record.thread_id === threadId) && (inbox === "all" || deps.inboxOf?.(record) === inbox))
         .sort((a, b) => a.send_at.localeCompare(b.send_at))
         .map(inboxLaterRow);
     },
@@ -298,7 +303,7 @@ export function createInboxLater(deps: InboxLaterDeps) {
       const reply = (body: unknown, status = 200) => Response.json(body, { status });
       try {
         if (path === "/api/inbox/later") {
-          if (req.method === "GET") return reply({ later: api.list(url.searchParams.get("thread") ?? undefined) });
+          if (req.method === "GET") return reply({ later: api.list(url.searchParams.get("thread") ?? undefined, deps.shown?.(url.searchParams.get("inbox"))) });
           if (req.method !== "POST") return reply({ error: "Use GET or POST." }, 405);
           const body = await readBody(req);
           return reply({ later: api.create(body, byOf(body, person(body))) });

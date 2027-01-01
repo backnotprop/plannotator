@@ -353,6 +353,12 @@ export function HtmlPageCommentRow({
     const kept = filesRef.current?.kept() ?? [];
     const late = filesRef.current?.flying() ?? [];
     return sentWords.current === wordsRef.current && kept.length === 0 && late.length === 0 ? null : { kind: 'row', text: wordsRef.current, markup: null, files: kept, late };
+  }, (row) => {
+    if (saving || files.uploading || wordsRef.current.trim() !== '' || files.kept().length > 0) return false;
+    sentWords.current = null;
+    setWords(row.text);
+    files.restore(row.files ?? [], []);
+    return true;
   });
   const [parked] = useState(() => (parking.current?.key === fileKey ? parking.current : null));
   const [words, setWords] = useState(() => waiting?.text ?? parked?.text ?? '');

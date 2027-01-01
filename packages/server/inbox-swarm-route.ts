@@ -44,6 +44,7 @@ import { FAR_REPLY_WORDS } from "./inbox-mcp-far-reply";
 import { inboxSkillsBlockFor } from "./inbox-skills";
 import type { SwarmFarJoins, SwarmFarPlace, SwarmHeldSay } from "./inbox-swarm-far";
 import { convertToSwarm } from "./inbox-swarm-convert";
+import { sayAsPerson, swarmJoinTextFor } from "./inbox-swarm-say";
 
 export const INBOX_SWARM_ROUTE = "/api/inbox/swarm";
 /** The door route a linked computer's agent's swarm command arrives by (inbox-devices.ts `DOOR_OWN_ROUTES`). */
@@ -137,7 +138,7 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       const threadId = swarmThreadOf(store, ask.thread);
       const joined = joinSwarm(store, threadId, caller, { as: ask.as, for: ask.for });
       const swarm = wire(threadId);
-      const text = swarmJoinText(store, threadId, swarm, joined.member.name, joined.again);
+      const text = swarmJoinTextFor(store, swarmJoinText(store, threadId, swarm, joined.member.name, joined.again), swarm.ghost_id, caller);
       return { text: joined.shared ? `${text}\n\n${SWARM_WORDS.sharedSession(joined.member.name, joined.member.for!)}` : text, swarm, thread_id: threadId };
     }
     case "say": {
@@ -286,7 +287,7 @@ export interface SwarmGhostRead {
 
 /**
  * `GET|POST /api/inbox/threads/:id/swarm` (the window, the phone): GET reads the swarm and the ghost thread; POST
- * takes `{ say: { text, to? } }` (the person's words to the agents), `{ on: boolean }` (Turn off) or `{ seen: true }`.
+ * takes `{ say: { text, uploads?, to? } }` (the person's words and files to the agents), `{ on: boolean }` (Turn off) or `{ seen: true }`.
  * Null for any other path, and while the switch is off.
  */
 export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteContext, readBody: (req: Request) => Promise<Record<string, unknown>>): Promise<Response | null> {
@@ -312,20 +313,17 @@ export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteCo
     }
     if (req.method === "GET") return Response.json(read());
     if (req.method !== "POST") return Response.json({ error: "Use GET or POST." }, { status: 405 });
-    // The door's writes carry an idempotency key in the body; these are answered now, never held, so it is not kept. The
-    // window's every write carries its page's `serverSession` (api.ts `post`): checked as every window write is (a tab
-    // from before a restart is told to reload), then not one of this route's fields.
+    // The key of a write from the window or a door: only `say` keeps it (inbox-swarm-say.ts). The window's every write carries
+    // its page's `serverSession` (api.ts `post`): checked as every window write is, then not one of this route's fields.
     const raw = await readBody(req);
     if (ctx.serverSession !== undefined && checkServerSession(raw, ctx.serverSession) === "mismatch") {
       return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
     }
-    const { idempotency_key: _key, serverSession: _session, ...body } = raw;
+    const { idempotency_key: key, serverSession: _session, ...body } = raw;
     const keys = Object.keys(body);
     if (keys.length !== 1 || !["say", "on", "seen"].includes(keys[0]!)) throw new InboxError("validation_error", "One of say, on or seen.");
     if (body.say !== undefined) {
-      const say = body.say && typeof body.say === "object" ? (body.say as Record<string, unknown>) : {};
-      if (typeof say.text !== "string" || (say.to !== undefined && say.to !== null && typeof say.to !== "string")) throw new InboxError("validation_error", "say: { text, to? }.");
-      saySwarm(store, threadId, null, say.text, (say.to as string | null | undefined) ?? null);
+      await sayAsPerson(store, threadId, body.say, key);
       markGhostSeen(store, threadId);
     } else if (body.on !== undefined) {
       if (typeof body.on !== "boolean") throw new InboxError("validation_error", "on: true or false.");

@@ -69,7 +69,8 @@ const row = (page: Page, scope: string) =>
       plannotator: word('b'),
       inbox: word('span'),
       mark: mark.width,
-      icons: [...el.querySelectorAll<HTMLElement>('.ib-head-act')].map((b) => b.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, width: r.width, height: r.height })),
+      // The plus (New Inbox) shows on hover; the name's end fades under it.
+      icons: [...el.querySelectorAll<HTMLElement>('.ib-head-act:not(.ib-ibx-plus)')].map((b) => b.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, width: r.width, height: r.height })),
       edge: side.getBoundingClientRect().right - parseFloat(getComputedStyle(side).borderRightWidth),
       sidebar: document.querySelector('.ib-sb-inner')?.getBoundingClientRect().width ?? 0,
     };

@@ -24,6 +24,7 @@ import { ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lookWithChoice, r
 import { ListRow, placed, previewOf } from './InboxList';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
+import { sampleRow as sample } from '../sampleRow';
 
 export { ROWS_PRESETS, rowsPreset, type RowsPreset } from '../rowsControls';
 
@@ -45,28 +46,6 @@ const PRESET_ROWS = 2;
 const FLASH_MS = 1700;
 
 const noop = () => {};
-
-function sample(over: Partial<InboxListRow> & Pick<InboxListRow, 'thread_id' | 'subject' | 'section' | 'last_at'>): InboxListRow {
-  return {
-    project_id: 'prj_sample',
-    author: { kind: 'agent', host: 'claude-code', session: 'ses_sample', name: null },
-    created_at: over.last_at,
-    last_author: 'agent',
-    message_count: 3,
-    resolved_at: null,
-    questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null },
-    waiting_on_person: true,
-    project: { id: 'prj_sample', name: 'storefront' },
-    thread_name: null,
-    unread: false,
-    answered_not_sent: false,
-    waiting_since: null,
-    unseen: 0,
-    sent: null,
-    guide: false,
-    ...over,
-  };
-}
 
 /** The examples for someone with no threads yet: between them, every choice changes at least one. */
 function exampleRows(): RowsPreviewRow[] {

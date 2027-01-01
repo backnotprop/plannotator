@@ -304,7 +304,7 @@ test('compose: after focus moves to another control in the dialog', async () => 
   await dictate(page, 'An idea for later. ');
   await expectLanded(message, 'An idea for later.');
   // Focus moves to another of the dialog's controls (no agent is live here, so To is plain text).
-  await page.getByRole('dialog').getByRole('button', { name: 'Save draft' }).focus();
+  await page.getByRole('dialog').locator('[data-compose-send]').focus();
   await expect(message).not.toBeFocused();
   await dictate(page, 'With one more thought. ');
   await expectLanded(message, 'With one more thought.');

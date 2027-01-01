@@ -4,7 +4,8 @@
  * - the Ghost button missing on a swarm thread, not first in the bar, drawn on a thread that is not a swarm or while
  *   Swarm is off, its count wrong or still there once pressed, or pressing it not marking the ghost thread seen;
  * - the ghost pane drawing a message without who it is from and whom it is to, its box not posting the person's words
- *   to everyone (or to the one picked), its empty state gone, or its close leaving it open;
+ *   and files to everyone, losing them when it closes unsent, dropping the files for a linked computer too old to
+ *   take them, its empty state gone, or its close leaving it open;
  * - the summary row not replacing "N sessions" or counting wrongly; the status view losing a member's state, its
  *   doing line, a sub-agent's indent under the member it works for, or Turn off not posting `on: false`.
  *
@@ -13,12 +14,14 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxMessage, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxDraftFile, InboxMessage, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { adoptSwarmOn } = (hasDom ? await import('./swarmOn') : {}) as typeof import('./swarmOn');
+const { keepGhostDraft, readGhostDraft } = (hasDom ? await import('./ghostDrafts') : {}) as typeof import('./ghostDrafts');
+const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('../inboxUrl') : {}) as typeof import('../inboxUrl');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-24T10:00:00.000Z' };
 const ROOT_ID = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMB';
@@ -197,7 +200,7 @@ test.skipIf(!hasDom)('not a swarm, or Swarm off: no Ghost button and no summary 
   expect(q('[data-ghost-pane]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box writes to everyone and to one member, its way back closes it', async () => {
+test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box writes to everyone, its way back closes it', async () => {
   adoptSwarmOn(true);
   await render(swarmThread(SWARM));
   await press(q('[data-ghost-button]'));
@@ -212,22 +215,14 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
 
   const input = pane.querySelector<HTMLTextAreaElement>('[data-ghost-input]')!;
   expect(input.placeholder).toBe('Write to the agents');
-  expect(pane.querySelector('[data-ghost-to]')?.textContent).toContain('everyone');
+  // Everyone, always: Send and + are its only buttons.
+  expect([...pane.querySelectorAll('[data-ghost-box] button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Send', 'Add']);
   expect(pane.querySelector<HTMLButtonElement>('[data-ghost-send]')!.disabled).toBe(true);
   type(input, 'Keep the refund amounts in cents.');
   await press(pane.querySelector('[data-ghost-send]'));
-  expect(swarmPosts.at(-1)).toEqual({ say: { text: 'Keep the refund amounts in cents.' } });
+  expect(swarmPosts.at(-1)).toEqual({ say: { text: 'Keep the refund amounts in cents.' }, idempotency_key: expect.any(String) });
   expect(input.value).toBe('');
   expect([...pane.querySelectorAll('[data-ghost-message]')].at(-1)?.querySelector('.ib-ghost-from')?.textContent).toBe('You');
-
-  // To one member: the "to" list names the joined members only (Pi has not joined).
-  await press(pane.querySelector('[data-ghost-to]'));
-  expect([...pane.querySelectorAll('[data-ghost-to-row]')].map((r) => r.textContent)).toEqual(['everyone', 'Claude Code', 'Codex', 'Explorer']);
-  await press(pane.querySelector('[data-ghost-to-row="Codex"] .ib-rpick-name'));
-  expect(pane.querySelector('[data-ghost-to]')?.textContent).toContain('Codex');
-  type(input, 'Run the tests on the cents change.');
-  await press(pane.querySelector('[data-ghost-send]'));
-  expect(swarmPosts.at(-1)).toEqual({ say: { text: 'Run the tests on the cents change.', to: 'Codex' } });
 
   // happy-dom lays nothing out: the room is too narrow for both, so the pane covers the thread and goes back to it.
   expect(pane.classList.contains('ib-full')).toBe(true);
@@ -235,6 +230,46 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
   expect(back.getAttribute('aria-label')).toBe('Back to Split the refunds work');
   await press(back);
   expect(q('[data-ghost-pane]')).toBeNull();
+});
+
+const UPLOAD = { upload_id: 'upl_1', name: 'rates.md', size: 7, kind: 'markdown', sha256: 'a'.repeat(64), created_at: NOW } as InboxDraftFile;
+
+test.skipIf(!hasDom)('unsent words and files are back when the pane opens again, go together, and only what was sent leaves the box', async () => {
+  adoptSwarmOn(true);
+  keepGhostDraft(ROOT_ID, { text: 'Use these rates.', files: [UPLOAD] });
+  await render(swarmThread(SWARM));
+  await press(q('[data-ghost-button]'));
+  await press(q('[data-ghost-button]'));
+  await press(q('[data-ghost-button]'));
+  const box = q('[data-ghost-box]')!;
+  expect(box.querySelector<HTMLTextAreaElement>('[data-ghost-input]')!.value).toBe('Use these rates.');
+  expect(box.querySelector('[data-compose-file-name="rates.md"]')).not.toBeNull();
+  await press(box.querySelector('[data-ghost-send]'));
+  expect(swarmPosts.at(-1)).toEqual({ say: { text: 'Use these rates.', uploads: ['upl_1'] }, idempotency_key: expect.any(String) });
+  expect(box.querySelector('[data-compose-file]')).toBeNull();
+  expect(readGhostDraft(ROOT_ID)).toEqual({ text: '', files: [] });
+});
+
+test.skipIf(!hasDom)('a thread on a linked computer too old for files here: Send says so, posts nothing and keeps the words and files; words alone go', async () => {
+  const LAPTOP = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAW';
+  setSelfMachine('ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV', [{ id: LAPTOP, name: 'Laptop', self: false, state: 'online', marks: ['swarm-starts'] }] as never);
+  rememberMachine([ROOT_ID], LAPTOP);
+  adoptSwarmOn(true);
+  keepGhostDraft(ROOT_ID, { text: 'Use these rates.', files: [UPLOAD] });
+  try {
+    await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
+    await press(q('[data-ghost-button]'));
+    await press(q('[data-ghost-send]'));
+    expect(q('.ib-ghost-foot [role="alert"]')?.textContent).toBe('Update Plannotator on Laptop to send files to the agents there. Nothing was sent.');
+    expect(swarmPosts).toEqual([]);
+    expect(q('[data-compose-file-name="rates.md"]')).not.toBeNull();
+    await press(q('[data-ghost-files] .ib-cp-fx'));
+    await press(q('[data-ghost-send]'));
+    expect(swarmPosts.map((body) => body.say)).toEqual([{ text: 'Use these rates.' }]);
+  } finally {
+    resetMachineRoutes();
+    keepGhostDraft(ROOT_ID, { text: '', files: [] });
+  }
 });
 
 test.skipIf(!hasDom)('a ghost message draws its markdown as a thread message does: bold, a list, code, a link; no raw HTML runs', async () => {

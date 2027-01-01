@@ -56,3 +56,10 @@ describe("inboxMachineTags", () => {
     expect(idOn(MAC, "ini_m_rel")).toBeNull();
   });
 });
+
+test("two Inboxes' tags of one name stay two, each joined to the linked machine's of the same Inbox", () => {
+  const work = (id: string) => ({ ...tag(id, "Bug"), inbox: "box_00000000000000000000000001" as const });
+  const { tags, idOn } = inboxMachineTags("ibx_a", [tag("ini_1", "Bug"), work("ini_2")], [{ machine: "ibx_b", tags: [work("ini_3"), tag("ini_4", "bug")] }]);
+  expect(tags.map((one) => one.id)).toEqual(["ini_1", "ini_2"]);
+  expect([idOn("ibx_b", "ini_3"), idOn("ibx_b", "ini_4")]).toEqual(["ini_2", "ini_1"]);
+});

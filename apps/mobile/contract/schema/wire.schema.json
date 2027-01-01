@@ -1962,6 +1962,18 @@
         "session": {
           "type": "string"
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inboxes_kept": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "continues": {
           "type": "array",
           "items": {
@@ -2488,6 +2500,29 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-cloud-accounts.ts"
+    },
+    "InboxAgentName": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "was": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxAgentPlace": {
       "type": "object",
@@ -3503,6 +3538,12 @@
         "session": {
           "type": "string"
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "host": {
           "type": "string"
         },
@@ -3843,6 +3884,9 @@
       "type": "object",
       "properties": {
         "id": {
+          "type": "string"
+        },
+        "inbox": {
           "type": "string"
         },
         "to": {
@@ -5446,7 +5490,8 @@
         "snoozed",
         "stopped",
         "tagged",
-        "waiting"
+        "waiting",
+        "waits"
       ],
       "x-open": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -5454,6 +5499,12 @@
     "InboxListRow": {
       "type": "object",
       "properties": {
+        "inbox": {
+          "type": "string"
+        },
+        "moved": {
+          "type": "string"
+        },
         "plan_limit": {
           "$ref": "#/$defs/InboxPlanLimit"
         },
@@ -6428,6 +6479,19 @@
             }
           ]
         },
+        "agent_names": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxAgentName"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -7238,6 +7302,10 @@
                 "type": "string"
               },
               "has": {
+                "type": "boolean",
+                "const": true
+              },
+              "kept": {
                 "type": "boolean",
                 "const": true
               }
@@ -9368,6 +9436,9 @@
         "marked_at": {
           "type": "string"
         },
+        "agent_at": {
+          "type": "string"
+        },
         "answer_unread": {
           "type": "boolean",
           "const": true
@@ -10630,6 +10701,12 @@
         "name": {
           "type": "string"
         },
+        "was": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "machine_name": {
           "anyOf": [
             {
@@ -11740,6 +11817,33 @@
             "$ref": "#/$defs/ProjectFolder"
           }
         },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "colour": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "colour",
+              "created_at"
+            ],
+            "additionalProperties": true
+          }
+        },
         "project": {
           "anyOf": [
             {
@@ -11853,6 +11957,13 @@
               },
               "updated_at": {
                 "type": "string"
+              },
+              "inbox": {
+                "type": "string"
+              },
+              "moved_in": {
+                "type": "boolean",
+                "const": true
               },
               "deleted_at": {
                 "anyOf": [

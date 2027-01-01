@@ -33,7 +33,7 @@ describe("Mark read reaches a thread an unanswered guide holds in New", () => {
     const root = store.sendMessage({ project_id: project.id, author: AGENT, body: "Here is the guide.", guide: GUIDE }).message;
     store.markSeen(root.thread_id);
     expect(store.listRow(root.thread_id)).toMatchObject({ section: "new", guide_unanswered: true });
-    const batch = markProjectRead(store, project.id);
+    const batch = markProjectRead(store, project.id, "all");
     expect(batch).toEqual({ read: [root.thread_id], looked: [] });
     expect(store.listRow(root.thread_id)).toMatchObject({ section: "quiet", unread: false });
     expect(store.listRow(root.thread_id)!.guide_unanswered).toBeUndefined();

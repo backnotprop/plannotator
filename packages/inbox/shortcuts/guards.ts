@@ -23,10 +23,14 @@ function keepSingleKeysPaused(event?: KeyboardEvent) {
     typedOn = true;
   }
   window.clearTimeout(resumeTimer);
-  resumeTimer = window.setTimeout(() => {
-    window.removeEventListener('keydown', keepSingleKeysPaused, true);
-    resumeTimer = undefined;
-  }, 600);
+  resumeTimer = window.setTimeout(resumeSingleKeys, 600);
+}
+
+/** The pause's end. It outlives a window's unmount, so a test that sends ends it before the next one. */
+export function resumeSingleKeys() {
+  window.clearTimeout(resumeTimer);
+  window.removeEventListener('keydown', keepSingleKeysPaused, true);
+  resumeTimer = undefined;
 }
 
 export function pauseSingleKeysAfterSend() {

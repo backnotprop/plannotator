@@ -7,6 +7,7 @@ import { takeReviewedMarks } from './reviewedMarks';
 import { takeDocket } from './docket';
 import { REVIEWS_AFTER_STORE_MAX_MS, REVIEWS_AFTER_STORE_MS } from '../app/boot';
 import { useKeptState } from '../data/keptState';
+import { useShownInbox } from '../inboxes/useInboxes';
 
 /** The list's PRs on a ref card: "Open in Reviews" (refCardReviews.ts). */
 export { useRefCardReviews } from './refCardReviews';
@@ -58,6 +59,8 @@ export interface PullsState {
 export function usePulls(enabled: boolean, counted = false, othersView = false): PullsState {
   const [model, setModel] = useState<InboxPullsAnswer | null>(null);
   const [reviews, keepReviews] = useKeptState<InboxReviewsAnswer | null>(null);
+  const inbox = useShownInbox()?.id ?? '';
+  const readFor = useRef({ inbox, kept: new Map<string, InboxReviewsAnswer | null>() });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
@@ -165,6 +168,16 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
     if (othersView && !wasOthers.current && enabled) read(false);
     wasOthers.current = othersView;
   }, [othersView, enabled, read]);
+
+  // Another Inbox: its rows as last read, then as they are now.
+  useEffect(() => {
+    const was = readFor.current;
+    if (was.inbox === inbox) return;
+    was.kept.set(was.inbox, reviews);
+    was.inbox = inbox;
+    keepReviews(was.kept.get(inbox) ?? null);
+    readRef.current(false);
+  }, [inbox]);
 
   // Gone from the window: whatever is in flight is dropped.
   useEffect(

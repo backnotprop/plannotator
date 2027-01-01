@@ -1,14 +1,13 @@
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { GivenRowMarks, RowAvatar, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
-import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
+import { shortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
-import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
+import { ListTitle } from './ListTitle';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
 import { notePressPointer, pressRow } from '../starPress';
@@ -29,8 +28,7 @@ import { leadEmpty } from './rowLead';
 import { formatCount } from '../format';
 import { LeadLine } from './LeadLine';
 import { GuideMark, guideWord, RowMarkIcons } from './RowMarkIcons';
-import { useRowLogos } from './rowLogos';
-import { RowPlace } from './rowWriters'; import { listParts, PartHead } from '../priorityView/parts';
+import { RowPlace, useRowLogos } from './rowLogos';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -39,6 +37,7 @@ import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type
 import { machineTakes, takesPriority, type MachinesModel } from '../machines';
 import { listLookClasses, useListLook } from '../listLook';
 import { flatRows, useListSections, useListView, type ListPlaces, type ListSort } from '../listView';
+import { drawsGroups, useOpensLanded } from '../smartGroups';
 import { useStarredAbove } from '../starredPills';
 import { StarredPills } from './StarredPills';
 import type { PinnedAction } from './PinnedRow';
@@ -78,6 +77,8 @@ export interface InboxListProps {
   decisionQueue?: ComponentProps<typeof QueueStart>;
   /** A tag shows its # before the title and its thread and project totals after it. */
   titleMark?: ReactNode;
+  /** Every thread of the Inbox: no project, machine, agent or tag picked. */
+  whole?: boolean;
   titleNote?: string | null;
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
@@ -334,18 +335,18 @@ function DesktopRow(props: DesktopRowProps) {
 }
 
 function WideCells({ row, project, place, full, filtered, pinned, pill, noPreview, relative, pictured, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
-  const bare = !useListAvatarRow() && leadEmpty(filtered, noAgents) && !scheduledOf(row) && !superOf(row);
+  const bare = !useListAvatarRow() && (leadEmpty(filtered, noAgents) || (filtered && pictured)) && !scheduledOf(row) && !superOf(row);
   // Only a full-width list says a blocked row's state in words too (the owner, 2026-10-29); they open the card on
   // keyboard focus, so the marks do not.
   const words = full && rowHasBadge(row);
-  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: 'start' });
+  const logos = useRowLogos({ row, project, on: pictured, tip: 'end' });
   const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
-      <span className={logos ? 'ib-w-proj ib-w-logos' : 'ib-w-proj'}>
+      <span className="ib-w-proj">
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
-        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} logos={logos} tip />}
+        {!filtered && <RowPlace place={place} />}
       </span>
       <span className="ib-w-head" data-alone={bare ? '' : undefined}>
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
@@ -353,7 +354,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
-      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
+      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} logos={logos} starRoom={!pictured} />
       <span className="ib-t">
         <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
       </span>
@@ -383,7 +384,7 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
+      {!filtered && <RowPlace place={place} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
       {marks}
@@ -623,9 +624,9 @@ export function InboxList(props: InboxListProps) {
   const groups = useListGroups(props.rememberLook !== false);
   // The list's look options in its ⋮ menu (listLook.ts): smaller thread names on by default, the others off.
   const [look, setLook] = useListLook(props.rememberLook !== false);
-  // Simple list or Agents (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws the one list whatever it is.
+  // This browser's view (listView.ts), its choice in the same ⋮ menu; Recent activity (`sort.by`) draws the one list whatever it is.
   const [view, setView] = useListView(props.rememberLook !== false);
-  const asList = view === 'list' || props.sort?.by !== undefined;
+  const asList = view !== 'agents' || props.sort?.by !== undefined, asGroups = drawsGroups(view, props.sort);
   // Agents (agentsView/): its drawn rows (Select all picks only those), its Shows (each opens the agents rows land under).
   const asAgents = !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
   // The starred threads as pills above the list, or (off, the default) the sidebar's Starred section (starredPills.ts).
@@ -640,10 +641,10 @@ export function InboxList(props: InboxListProps) {
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList && !props.sort?.priority && !props.sort?.whole), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
-  const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
+  const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !asGroups && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
   // The rows on screen and a little past them; it holds the reader's row through every change.
   useEffect(watchListMinute, []);
-  const mount = useListWindow(bodyRef, { open: props.selectedThreadId, beside: props.narrow === true, scope: `${props.scope ?? ''}|${props.sort?.priority ? 'priority' : asList ? 'list' : 'agents'}|${titleQuery}`, epoch: `${props.narrow}|${props.phone}|${listLookClasses(look)}` });
+  const mount = useListWindow(bodyRef, { open: props.selectedThreadId, beside: props.narrow === true, scope: `${props.scope ?? ''}|${props.sort?.priority ? 'priority' : asGroups ? 'smart' : asList ? 'list' : 'agents'}|${titleQuery}`, epoch: `${props.narrow}|${props.phone}|${listLookClasses(look)}` });
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
     when: (event: KeyboardEvent) => {
@@ -714,15 +715,6 @@ export function InboxList(props: InboxListProps) {
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
-  /** Shift+R's name on the ↻ (approval "inbox-refresh-key"), gone with single keys off. */
-  const refreshKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'refresh' });
-  const refreshTip = withShortcut('Refresh', { scope: inboxAppShortcuts, action: 'refresh' });
-  /** The name's tooltip without a project: the name while the header cuts it, else the ↻'s own "Refresh ⇧R". */
-  const [titleCut, setTitleCut] = useState(false);
-  const titleTipWhen = useCallback((trigger: Element) => {
-    setTitleCut(isTextCut(trigger));
-    return true;
-  }, []);
   const resizable = props.narrow && !isMobile;
   const visible = sections.filter((s) => s.threads.length > 0);
   /** Mark all as read (the ⋮'s, a band's menu): these drawn rows, each written as its thread is now (bulkWrites.ts `markAllRead`). */
@@ -734,14 +726,14 @@ export function InboxList(props: InboxListProps) {
   const sortEpoch = props.sort?.epoch;
   const sortKeep = props.sort?.keep ?? null;
   const flat = useMemo(
-    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority, waiting: props.sort?.waiting }) : null),
-    [asList, sections, sortEpoch, sortKeep, props.sort?.by, props.sort?.priority],
+    () => (asList && !asGroups ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by, priority: props.sort?.priority }) : null),
+    [asList, asGroups, sections, sortEpoch, sortKeep, props.sort?.by, props.sort?.priority],
   );
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
-  }, [flat]); const parts = useMemo(() => (flat ? listParts(flat.rows, props.sort) : []), [flat, props.sort]);
-  // List draws the Snoozed and Done bands folded, under the rows. Agents keeps Done rows under their agent.
-  const listBands = visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed'));
+  }, [flat]);
+  // Smart groups draws every group, List the folded bands under its rows. Agents keeps Done rows under their agent.
+  const listBands = visible.filter((s) => asGroups || (asList ? foldedBand(s.id) : s.id === 'snoozed'));
   // The rows as data, for what steps through the list or asks what is in it (listRows.ts).
   const [listRows] = useState(makeListRows);
   useLayoutEffect(() => {
@@ -761,14 +753,16 @@ export function InboxList(props: InboxListProps) {
   const [openReasons] = useState(() => new Set<string>());
   const [menuRow, setMenuRow] = useState<string | null>(null);
   // Every row the open groups can draw: a screen of them or fewer (`DRAW_ALL`) are all drawn. Agents folds its own groups, so there it is the most they can hold.
-  const rowsHeld = (flat ? flat.rows.length + listBands.filter((s) => groups.state(s.id).open).reduce((n, s) => n + s.threads.length, 0) : visible.reduce((n, s) => n + s.threads.length, 0)) + archivedRows.length;
+  const rowsHeld = (asList ? (flat?.rows.length ?? 0) + listBands.filter((s) => groups.state(s.id).open).reduce((n, s) => n + s.threads.length, 0) : visible.reduce((n, s) => n + s.threads.length, 0)) + archivedRows.length;
   mount.first(menuRow ? [menuRow] : []);
   const lit = (row: InboxListRow) => props.lit?.has(row.thread_id) === true;
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   mount.look(`${twoLine}|${bar.lines}`, rowsHeld);
-  useStraightInShow(() => void (asAgents && setShows((n) => n + 1)));
+  const opensLanded = useOpensLanded(asGroups, sections, groups.open);
+  useStraightInShow(() => (opensLanded(), void (asAgents && setShows((n) => n + 1))));
   const showNew = () => {
+    if (asGroups) groups.open(props.notice?.lands?.() ?? []);
     mount.showNew();
     if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
@@ -781,7 +775,7 @@ export function InboxList(props: InboxListProps) {
     }
     return props.archived?.rowOf(threadId) ?? null;
   };
-  const sectionOf = (threadId: string) => sections.find((section) => section.threads.some((r) => r.thread_id === threadId))?.id ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
+  const sectionOf = (threadId: string) => sections.flatMap((section) => section.threads.some((r) => r.thread_id === threadId) ? [section.id === 'waits' ? rowOf(threadId)!.section : section.id] : [])[0] ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
   const onRowAction = props.onRowAction;
   // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
   const [snoozeRequest, setSnoozeRequest] = useState<{ id: string; n: number } | null>(null);
@@ -825,7 +819,6 @@ export function InboxList(props: InboxListProps) {
   // A row's time reads "8:22 PM" today and "Oct 19" after midnight: a new day renders every row again.
   const day = new Date().toDateString();
   const scheduledRows = useScheduled().rows, superOn = useSuperOn(); // A super thread's row look reads its own row (super/rowLook.tsx).
-  /** One row, the same in both views; `drawn` is the group the held list draws it in. */
   const infos = props.sort?.priority;
   const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
     <SafeListRow
@@ -880,47 +873,7 @@ export function InboxList(props: InboxListProps) {
       {pick.bar}
       <div ref={headEl} className="ib-lhead" hidden={pick.on}>
         <PhoneSidebarTrigger />
-        {props.onRefresh ? (
-          <h1 dir="auto" className="ib-lhead-h">
-            {/* Two tooltips, each on its own part: the name's (a project's full name and folder, never beside the name;
-                else the name when the header cuts it, else the ↻'s), and the ↻'s, below it: "Refresh" with Shift+R's
-                two keycaps (the owner, on #2911; withShortcut leaves the keys out with single keys or Show keys on
-                buttons off, and Tip opens on no touch screen). The ↻'s box takes the gap, so no part of the button
-                is without a tooltip. */}
-            <button
-              type="button"
-              className="ib-lhead-title"
-              onClick={props.onRefresh}
-              aria-describedby={refreshHintId}
-              aria-keyshortcuts={refreshKeys}
-              data-list-refresh=""
-              data-refreshing={props.refreshSpin != null ? '' : undefined}
-            >
-              {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.path ? (
-                <Tip content={<ProjectTipText name={props.title} root={props.path} />}>
-                  <span className="ib-lhead-tt"><ProjectName name={props.title} /></span>
-                </Tip>
-              ) : (
-                <Tip content={titleCut ? props.title : refreshTip} when={titleTipWhen} side={titleCut ? 'top' : 'bottom'}>
-                  <span className="ib-lhead-tt">{props.title}</span>
-                </Tip>
-              )}
-              <Tip content={refreshTip} side="bottom">
-                <span className="ib-lhead-ic" data-list-refresh-icon="">
-                  <Icon key={props.refreshSpin ?? 'rest'} name="refresh" size={16} className="ib-ic-refresh" />
-                </span>
-              </Tip>
-            </button>
-          </h1>
-        ) : (
-          <Tip content={props.path ? <ProjectTipText name={props.title} root={props.path} /> : props.title} cut={!props.path}>
-            <h1 dir="auto">
-              {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.path ? <ProjectName name={props.title} /> : props.title}
-            </h1>
-          </Tip>
-        )}
+        <ListTitle title={props.title} mark={props.titleMark} path={props.path} whole={props.whole === true} hintId={refreshHintId} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />
         {props.titleNote && (
           <span className="ib-lhead-note" data-list-title-note="">
             {props.titleNote}
@@ -1005,16 +958,14 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? props.sort?.since : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
           <div data-list-lead="" aria-hidden="true" />
           {flat && flat.rows.length > 0 && (
-            // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
             <div className="ib-group" data-section-id="list" data-flat-list="" data-priority-list={infos ? '' : undefined}>
-              {parts.map((part) => <Fragment key={part.key}><PartHead part={part} />{mount.rows(part.key, part.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), part.head ?? 'Threads')}</Fragment>)}
+              {mount.rows(infos ? 'priority' : 'list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn), 'Threads')}
             </div>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
-          {/* List and Agents draw only the folded bands (Agents: Snoozed alone), under the rows. */}
           {listBands.map((section) => {
             const state = groups.state(section.id);
             const open = state.open;
@@ -1041,7 +992,7 @@ export function InboxList(props: InboxListProps) {
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
+                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id === 'waits' ? row.section : section.id))}
               </div>
             );
           })}

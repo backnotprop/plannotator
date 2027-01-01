@@ -2,7 +2,7 @@
  * What this tab holds of comments not sent (heldComments.ts, fileCommentDrafts.ts, boxDraftsReload.ts), kept in this
  * browser's localStorage under the page's own id, so closing the tab or the browser loses none of it. A page takes
  * over what a page that is gone kept (pageAlive.ts), and never what an open tab holds: a reload its own, at once as it
- * loads; a new tab, before its first draw (`closedTabsTaken`), or one shown again, any closed tab's. What it takes is moved, so one page has it, and each kind
+ * loads; a new tab, before its first draw (`closedTabsTaken`), one shown again, or one that closes a file (`lookForClosedTabs`), any closed tab's. What it takes is moved, so one page has it, and each kind
  * says how it joins what this page holds already (`onTakenOver`), or that it cannot now: it then stays for the next look.
  *
  * At most KEPT_MAX_AGE_MS from when it was last changed. A full or refused localStorage leaves it to sessionStorage (a
@@ -15,8 +15,8 @@ const PREFIX = 'plannotator-inbox-unsent:';
 /** In sessionStorage: the page this tab showed last. */
 const LAST = 'plannotator-inbox-unsent-last';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-/** A closed tab's lock can outlive it a moment. */
-const LOOK_AGAIN_MS = 1_000;
+/** A closed tab's lock can outlive it by seconds (WebKit), and nothing says when it goes: looks after the first, while the tab is shown. */
+const LOOK_AGAIN_MS = [1_000, 2_000, 4_000, 8_000];
 /** The longest the first draw waits for a closed tab's words. */
 const FIRST_LOOK_MS = 500;
 
@@ -121,6 +121,16 @@ let firstLook: Promise<void> | null = null;
 /** Null: no other page keeps anything. A file opened before its closed tab's words are here keeps its own, so the window draws after. */
 export const closedTabsTaken = (): Promise<void> | null => firstLook;
 
+let look: (() => void) | null = null;
+let looking: ReturnType<typeof setTimeout> | undefined;
+/** A file closed: what it refused while it was open is taken now, once its boxes are off the page. */
+export function lookForClosedTabs(): void {
+  clearTimeout(looking);
+  looking = setTimeout(() => {
+    if (!leaving) look?.();
+  });
+}
+
 /** For tests: forget what is kept under `prefix`, whoever keeps it. */
 export function clearKept(prefix: string): void {
   taken.clear();
@@ -160,11 +170,14 @@ export function keepOverClosing(): void {
     },
     true,
   );
-  const look = () => {
+  let again: ReturnType<typeof setTimeout>[] = [];
+  const lookNow = () => {
     void takeClosedTabs();
-    setTimeout(() => void takeClosedTabs(), LOOK_AGAIN_MS);
+    again.forEach(clearTimeout);
+    again = LOOK_AGAIN_MS.map((ms) => setTimeout(() => void (document.visibilityState !== 'hidden' && takeClosedTabs()), ms));
   };
-  look();
+  look = lookNow;
+  lookNow();
   onTabHidden(
     () => {
       // A phone may end the tab here, and without Web Locks the next page could not tell for a while.
@@ -172,8 +185,8 @@ export function keepOverClosing(): void {
     },
     () => {
       sayLast(null);
-      look();
+      lookNow();
     },
   );
-  window.addEventListener('focus', look);
+  window.addEventListener('focus', lookNow);
 }

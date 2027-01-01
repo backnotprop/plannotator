@@ -840,6 +840,9 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    no fade or scale, so its rows are there on the frame after the press; a phone's sheet keeps a short rise (below). */
 .ib-pm-pos { z-index: 80; outline: none; }
 .ib-pm { min-width: 184px; padding: 4px; border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); transform-origin: var(--transform-origin, top left); outline: none; font-size: var(--ib-fs-13, 13px); }
+/* It closes at once too: Base UI keeps it a few frames more, when what it was aimed at is already gone and it would
+   be an empty strip. Not `visibility`, which would drop the focus it still has to give back. */
+.ib-pm[data-closed] { opacity: 0; pointer-events: none; }
 /* Taller than its room (a low pane, a short window): it stays inside the window and scrolls. */
 .ib-pm-pos:not([data-phone]) > .ib-pm:is([data-thread-menu], [data-row-menu], [data-message-menu]) { max-height: var(--available-height, 100vh); overflow-y: auto; overscroll-behavior: contain; }
 @keyframes ib-pm-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
@@ -2639,7 +2642,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
 .ib-live-line[data-wait] { opacity: 0.45; }
 .ib-att-t, .ib-att-t .ib-fi { position: relative; }
-.ib-card-dots { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
 .ib-art-tile > .ib-art-cap { position: relative; }
 .ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
@@ -5599,7 +5602,7 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
 .ib-cp-conflict { display: inline-flex; gap: 12px; margin-left: 10px; }
 .pn-inbox .ib-cp-conflict .ib-lnk { margin-top: 0; }
 
-/* The footer: attach, the draft (its trash, when it was saved), the status line, Save draft and Send. */
+/* The footer: attach, the draft (its trash, when it was saved), the status line and Send. */
 .ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px 10px 10px; border-top: 1px solid var(--ib-line); flex: none; flex-wrap: wrap; }
 .ib-cp-foot .ib-sp { flex: 1; }
 /* The reply box's paperclip (approval "inbox-reply-attach"): first in the box's toolbar, left of the chips. On a phone
@@ -5708,7 +5711,7 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
   :where(.ib-drafts) .ib-draft:hover .ib-draft-tile { background: color-mix(in var(--pn-mix, oklab), var(--muted) 50%, var(--border)); }
 }
 
-/* A phone (PHONE_QUERY): compose is a full-screen sheet with Cancel · title (Save draft at the right only when nothing can be sent) and Send on the foot's row (approval inbox-phone-compose-send); the picker a second sheet. */
+/* A phone (PHONE_QUERY): compose is a full-screen sheet with Cancel · title (the saved check at the right) and Send on the foot's row (approval inbox-phone-compose-send); the picker a second sheet. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-lhead-compose { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 8px; color: var(--foreground); background: none; border: 0; }
   .ib-lhead .ib-lhead-search + .ib-lhead-compose { margin-left: 0; }
@@ -5717,15 +5720,14 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
   .pn-inbox dialog.ib-cp[data-phone], dialog.ib-cp[data-phone] { inset: 0; top: 0; width: 100%; height: var(--ib-vvh, var(--ib-cp-vvh, 100%)); max-height: none; border-radius: 0; box-shadow: none; background: var(--card); animation: none; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
   dialog.ib-cp[data-phone]::backdrop { animation: none; }
   .ib-cp-head { flex: none; }
-  /* Two equal sides, so the title stays centred with Save draft at the right or nothing there. */
+  /* Two equal sides, so the title stays centred with the saved check at the right or nothing there. */
   .ib-cp-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: start; height: 52px; padding: 0 6px; border-bottom: 1px solid var(--ib-line); }
   .ib-cp-bar h2 { grid-column: 2; margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
-  .ib-cp-bar [data-compose-save], .ib-cp-bar .ib-cp-savedline { grid-column: 3; justify-self: end; }
+  .ib-cp-bar .ib-cp-savedline { grid-column: 3; justify-self: end; }
   /* Leave To its whole width through autosave. The time, then the word, wrap out of sight as space runs out. */
   .ib-cp-bar .ib-cp-savedline { min-width: 0; margin-right: 10px; justify-content: flex-end; flex-wrap: wrap; height: 20px; overflow: hidden; line-height: 20px; white-space: nowrap; }
   .ib-cp-bar .ib-cp-savedline > svg { margin-block: 3px; }
   .pn-inbox .ib-cp-barb { min-width: 44px; height: 44px; padding: 0 10px; border: 0; background: none; color: var(--primary); font-size: var(--ib-fs-16-in, 16px); }
-  .pn-inbox .ib-cp-barb.ib-strong { font-weight: 650; }
   .ib-cp-to { min-height: 56px; padding-top: 6px; padding-bottom: 6px; --ib-cp-tdlh: 22px; }
   .pn-inbox .ib-cp-tobtn { height: 44px; padding-top: 11px; padding-bottom: 11px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-cp-none-to { padding-top: 11px; padding-bottom: 11px; }
@@ -5776,7 +5778,7 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
     .ib-cp-foot .ib-cp-sendl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   }
   /* The keyboard is up (phone.ts): the head folds to one line. To takes the top bar's line in the title's place, with
-     the room Cancel and Save draft leave. The notes and the tiles step aside until it closes (the row says how many
+     the room Cancel and the saved check leave. The notes and the tiles step aside until it closes (the row says how many
      files), except a tile that was refused. Thread stays: picking the agent puts focus in the message and raises the
      keyboard, and a Thread row hidden then read as the subject lost (the owner, 2026-11-02). */
   :root[data-ib-keyboard] .ib-cp-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; border-bottom: 1px solid var(--ib-line); }
@@ -5785,15 +5787,11 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
   :root[data-ib-keyboard] .ib-cp-bar h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   :root[data-ib-keyboard] .ib-cp-to { grid-area: 1 / 2; min-height: 0; padding: 0; border: 0; align-items: center; justify-content: flex-end; }
   :root[data-ib-keyboard] .ib-cp-to .ib-cp-tol { display: none; }
-  /* A session that ended has Save draft beside it: To stays in its box with its chevron, the name gives way, and "ended" replaces the detail, whole. */
+  /* A session that ended: To stays in its box with its chevron, the name gives way, and "ended" replaces the detail, whole. */
   :root[data-ib-keyboard] .ib-cp-tobtn[data-compose-to="ended"] s { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   :root[data-ib-keyboard] .ib-cp-tobtn[data-compose-to="ended"] .ib-cp-tod { flex: none; }
   :root[data-ib-keyboard] .ib-cp-tobtn[data-compose-to="ended"] :is(.ib-cp-tdsep, .ib-cp-tdw) { display: none; }
-  /* The narrowest phones, Save draft beside it: a struck letter says nothing. The mark says who, the button's name the rest. */
-  @media (max-width: 359px) {
-    :root[data-ib-keyboard] .ib-cp-head:has([data-compose-save]) .ib-cp-tobtn[data-compose-to="ended"] s { display: none; }
-  }
-  /* One line whatever the room: the narrowest phone has Save draft beside it. */
+  /* One line whatever the room. */
   :root[data-ib-keyboard] .ib-cp-none-to { display: block; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :root[data-ib-keyboard] .ib-cp-none-to > svg { display: none; }
   :root[data-ib-keyboard] dialog.ib-cp[data-phone] :is(.ib-cp-card, .ib-cp-note) { display: none; }
@@ -10201,7 +10199,7 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
    each host. The status shares the toolbar's row, so starting to listen moves nothing. */
 .ib-dtfoot { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .ib-rfoot > .ib-dtfoot, .ib-fcomp-foot > .ib-dtfoot { flex: 1 1 0; margin-left: 6px; }
-/* New message's row: at rest the row's room goes to the spacer before the mic and Save draft. Dictating, that room (and
+/* New message's row: at rest the row's room goes to the spacer before the mic. Dictating, that room (and
    the draft's) is the status's, so they never move, the bars have their width and nothing is drawn over the clock. */
 .ib-cp-foot .ib-dtfoot { flex: none; }
 .ib-cp-foot .ib-dtfoot:has(.ib-vline) { flex: 1 1 0; }
@@ -13540,19 +13538,18 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 /* A stack: a hairline joins the layers' icons, base first. */
 .ib-prpop-stack .ib-prpop-row:not(:last-child) .ib-prpop-ic::after { content: ''; position: absolute; left: 7.5px; top: 21px; bottom: -19px; width: 1px; background: var(--border); }
 .ib-prpop-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ib-prpop-t { font-size: var(--ib-fs-13, 13px); font-weight: 600; line-height: 1.35; color: var(--foreground); overflow-wrap: anywhere; }
-.ib-prpop-num { font-weight: 400; color: var(--muted-foreground); }
 .ib-prpop-sub { font-size: var(--ib-fs-11-5, 11.5px); color: var(--muted-foreground); }
 .ib-prpop-st-open { color: var(--ib-ref-open); }
 .ib-prpop-st-merged { color: var(--ib-ref-merged); }
 .ib-prpop-st-closed { color: var(--ib-ref-closed); }
 .ib-prpop-bad { color: var(--ib-ref-closed); }
 .ib-prpop-foot { padding: 0 14px 8px; font-size: var(--ib-fs-11, 11px); color: var(--muted-foreground); }
-/* Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
-.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 7px 8px 0 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
-.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:focus-visible { opacity: 1; }
+/* Copy link and Remove: quiet until the row is hovered or the button has focus (always there on a touch screen). */
+.ib-prpop-rm { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); opacity: 0; }
+.ib-prpop-acts { flex: none; display: flex; margin: 7px 8px 0 0; }
+.ib-prpop-row:hover .ib-prpop-rm, .ib-prpop-rm:is(:focus-visible, [data-copy-link='copied'], [data-copy-link='failed']) { opacity: 1; }
 .ib-prpop-rm:hover { background: var(--muted); color: var(--foreground); }
-@media (pointer: coarse) { .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; margin: 0 4px 0 0; } }
+@media (pointer: coarse) { .ib-prpop-acts { margin: 0 4px 0 0; } .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; } }
 .ib-prpop-empty { padding: 14px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 /* The card's foot: its row of actions, or the Add field in its place; Undo after a removal. On the card's 14 px edges,
    as its header and rows: the first control's box starts there and the last one's ends there. */

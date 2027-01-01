@@ -52,6 +52,8 @@ export interface SearchFilters {
    * tag (searchTags.ts), so the server finds its own threads in the tag whatever id the window lists it by.
    */
   tags: readonly string[];
+  /** Every Inbox, not only the one shown. A wider search, so no filter (`filtersSet`). */
+  inbox?: 'all';
 }
 
 export const NO_FILTERS: SearchFilters = { project: null, status: null, from: null, tags: [] };
@@ -160,14 +162,17 @@ export function projectNames(projects: readonly { id: string; name: string; root
   return out;
 }
 
-/** "Searched only plannotator, Archived", or with a picked type "Searched only files in plannotator": the scope a "No matches" names. */
-export function scopeWords(filters: SearchFilters, projectName: (id: string) => string, type: InboxSearchGroupId | null = null, tagWords: string | null = null): string[] {
+/** With several Inboxes (`shown`: the name of the one searched) that one too, unless every one was. "Searched only plannotator, Archived", or with a picked type "Searched only files in plannotator": the scope a "No matches" names. */
+export function scopeWords(filters: SearchFilters, projectName: (id: string) => string, type: InboxSearchGroupId | null = null, tagWords: string | null = null, shown: string | null = null): string[] {
   const out: string[] = [];
-  if (type) out.push(filters.project ? `${GROUP_LABELS[type].noun} in ${projectName(filters.project)}` : GROUP_LABELS[type].noun);
+  const inbox = filters.inbox ? null : shown;
+  const place = filters.project ? projectName(filters.project) : inbox;
+  if (type) out.push(place ? `${GROUP_LABELS[type].noun} in ${place}` : GROUP_LABELS[type].noun);
   else if (filters.project) out.push(projectName(filters.project));
   if (filters.status) out.push(STATUS_OPTIONS.find((o) => o.value === filters.status)!.label);
   if (filters.from) out.push(filters.from === 'me' ? 'From me' : 'From agents');
   if (tagWords) out.push(tagWords);
+  if (inbox && (filters.project || !type)) out.push(inbox);
   return out;
 }
 

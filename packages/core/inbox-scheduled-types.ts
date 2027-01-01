@@ -175,6 +175,10 @@ export type InboxScheduledState = "on" | "off" | "running" | "done";
 
 /** A row of `GET /api/inbox/scheduled`, and `GET /api/inbox/scheduled/:id`'s `scheduled`. */
 export interface InboxScheduledRow extends InboxScheduledThread {
+  /** The Inbox it is in (`box_…`), once there are several. Additive. */
+  inbox?: string;
+  /** Its last move between Inboxes: what the next one names as `after`. Additive. */
+  moved?: string;
   state: InboxScheduledState;
   /** "Every weekday at 9:00 AM", "Once on Fri, Nov 20 at 5:00 PM", "Every 2 hours, at minute 0", "Runs when you run it." */
   schedule_words: string;

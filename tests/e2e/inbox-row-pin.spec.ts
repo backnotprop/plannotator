@@ -252,7 +252,7 @@ function expectPinsRight(rows: PinGeometry[], shape: Shape, label: string) {
       expect(Math.abs(r.beforeRight + r.gap + r.logosBefore - r.pinLeft), `${name}: one gap after ${r.before}`).toBeLessThanOrEqual(0.5);
     }
     expect(r.after, `${name}: nothing after the pin`).toEqual([]);
-    if (r.logosBefore || r.logosAfter) expect(r.logosBefore > 0, `${name}: the logos before the star on a wide row alone`).toBe(shape === 'wide');
+    expect(r.logosBefore, `${name}: the logos after the star`).toBe(0);
     expect(Math.abs(r.pinRight + r.logosAfter - r.lineRight), `${name}: on the line's right edge, but for the logos`).toBeLessThanOrEqual(0.5);
   }
   // A short and a long last line: the pin at one x, with and without an open question.
@@ -278,7 +278,7 @@ async function expectWideGrid(page: Page, label: string) {
       const style = getComputedStyle(r);
       const cells = [...r.children].filter((c) => getComputedStyle(c).position !== 'absolute');
       const rb = r.getBoundingClientRect();
-      const mids = cells.map((c) => c.getBoundingClientRect()).map((b) => Math.abs((b.top + b.bottom) / 2 - (rb.top + rb.bottom) / 2));
+      const mids = cells.map((c) => c.getBoundingClientRect()).filter((b) => b.width > 0).map((b) => Math.abs((b.top + b.bottom) / 2 - (rb.top + rb.bottom) / 2));
       return {
         id: r.dataset.threadId!,
         cells: cells.length,
@@ -403,7 +403,7 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
   }
 });
 
-test('a wide row without a pin keeps the pin\'s place free, big counts or not', async ({ browser }) => {
+test('a wide row without a pin ends in its logos, or keeps the pin\'s place free, big counts or not', async ({ browser }) => {
   const context = await desktop(browser);
   try {
     const page = await context.newPage();
@@ -422,8 +422,9 @@ test('a wide row without a pin keeps the pin\'s place free, big counts or not', 
           after: box(r.querySelector(':scope > .ib-t')!).left - box(marks).right,
           gap: parseFloat(getComputedStyle(r).columnGap),
           first: box(marks.firstElementChild!).left - box(marks).left,
-          whole: marks.scrollWidth <= marks.clientWidth + 0.5,
+          whole: [...marks.children].every((c) => box(c).left >= box(marks).left - 0.5 && box(c).right <= box(marks).right + 0.5),
           room: box(marks).right - box([...marks.querySelectorAll(':scope > :is([data-action-count], .ib-qn)')].at(-1)!).right,
+          logos: marks.querySelector(':scope > .ib-row-logos')?.getBoundingClientRect().width ?? null,
           counts: [...marks.querySelectorAll(':scope > :is([data-action-count], .ib-qn)')].map((c) => c.querySelector('.ib-bn')?.textContent),
         };
       });
@@ -431,7 +432,7 @@ test('a wide row without a pin keeps the pin\'s place free, big counts or not', 
       expect(cells.whole, `${cookies}: the counts whole`).toBe(true);
       expect(Math.abs(cells.before - cells.gap), `${cookies}: one gap after the title cell`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(cells.after - cells.gap), `${cookies}: one gap before the time`).toBeLessThanOrEqual(0.5);
-      expect(cells.room, `${cookies}: a star and its gap`).toBeCloseTo(20, 0);
+      expect(cells.room, `${cookies}: the logos, or a star's place, and a gap`).toBeCloseTo((cells.logos ?? 13) + 7, 0);
       expect(cells.first, `${cookies}: nothing before the counts`).toBeLessThanOrEqual(0.5);
     }
   } finally {

@@ -195,7 +195,7 @@ export async function trimInboxImageCopies(inboxDirPath: string, max = COPIES_MA
 export function recentInboxPictures(store: InboxStore, now = Date.now()): StoredImageBlob[] {
   const since = now - BACKFILL_DAYS * 86_400_000;
   const threads: { id: string; at: number }[] = [];
-  for (const id of store.threadIds()) {
+  for (const id of store.threadIds("all")) {
     if (!store.threadHasImages(id)) continue;
     const at = store.threadLastAt(id);
     if (at >= since) threads.push({ id, at });

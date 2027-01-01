@@ -16,6 +16,7 @@ import type { TagOption } from '../tags';
 import type { MachineView } from '../api';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { newAgents, startsToSend } from '../thread/newAgents';
+import type { ThreadNames } from '../thread/useThreadSessions';
 
 /** Where Add an agent starts a new one: the thread's project, on the thread's computer (null: this one). */
 export interface SwarmStarts {
@@ -38,6 +39,8 @@ const ROW_MARKS = 4;
  */
 export function SwarmSummary({
   threadId,
+  names,
+  had,
   swarm,
   phone,
   host,
@@ -45,6 +48,10 @@ export function SwarmSummary({
   onGhost,
 }: {
   threadId: string;
+  /** The thread's name for each of its agents. */
+  names?: ThreadNames;
+  /** Every name one has or had there. */
+  had?: ReadonlySet<string>;
   starts?: SwarmStarts;
   swarm: InboxThreadSwarm;
   phone: boolean;
@@ -105,6 +112,8 @@ export function SwarmSummary({
       {open && (
         <SwarmStatus
           threadId={threadId}
+          names={names}
+          had={had}
           swarm={swarm}
           phone={phone}
           host={host}
@@ -120,7 +129,7 @@ export function SwarmSummary({
 }
 
 /** The status view: who does what, and the foot. */
-function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts?: SwarmStarts; threadId: string; swarm: InboxThreadSwarm; phone: boolean; host: Omit<SwarmRemoveHost, 'threadId'>; onGhost: () => void }) {
+function SwarmStatus({ threadId, names, had, swarm, phone, host, starts, onGhost }: { starts?: SwarmStarts; names?: ThreadNames; had?: ReadonlySet<string>; threadId: string; swarm: InboxThreadSwarm; phone: boolean; host: Omit<SwarmRemoveHost, 'threadId'>; onGhost: () => void }) {
   const agents = inboxAgentsFlat(useInboxAgents());
   const now = useRelativeClock(true);
   const [ghostCount, setGhostCount] = useState<number | null>(null);
@@ -129,7 +138,8 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
   const [adding, setAdding] = useState(false);
   const block = useReplyLaunchBlock(adding && !!starts, starts?.machine ?? null);
   const asleep = !!starts?.machine && starts.machine.state !== 'online';
-  const news = useMemo(() => (starts ? newAgents(block, starts.project, null, [], asleep) : []), [block, starts?.project.id, asleep]);
+  const nameOf = (m: InboxSwarmMemberWire) => names?.get(m.session)?.name ?? m.name;
+  const news = useMemo(() => (starts ? newAgents(block, starts.project, null, [], asleep, had) : []), [block, starts?.project.id, asleep, had]);
   const members = useMemo(() => new Set(swarm.members.map((m) => m.session)), [swarm.members]);
   /** One pick for each time the list opens: a quick second press is the same press. */
   const picked = useRef(false);
@@ -145,7 +155,7 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
       (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
     );
   };
-  const remove = (m: InboxSwarmMemberWire) => void removeSwarmAgent({ threadId, ...host }, m.session, m.name);
+  const remove = (m: InboxSwarmMemberWire) => void removeSwarmAgent({ threadId, ...host }, m.session, nameOf(m));
   // The ghost thread's count: its whole length, read when the view opens and again each time the thread is read again
   // (the stream's swarm event, a ghost message included, reads it: a new `swarm`).
   useEffect(() => {
@@ -190,7 +200,7 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
                 <HostMark host={m.host} agent={m.session} />
               </span>
               <span className="ib-swarm-nm">
-                <bdi>{m.name}</bdi>
+                <bdi>{nameOf(m)}</bdi>
                 {where && <span className="ib-swarm-wh">{where}</span>}
               </span>
               <span className="ib-swarm-se">
@@ -198,7 +208,7 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
                   {state}
                 </span>
                 {!phone && (
-                  <button type="button" className="ib-rpick-rm ib-swarm-rm" data-swarm-remove={m.session} aria-label={`Remove ${m.name} from this thread`} onClick={() => remove(m)}>
+                  <button type="button" className="ib-rpick-rm ib-swarm-rm" data-swarm-remove={m.session} aria-label={`Remove ${nameOf(m)} from this thread`} onClick={() => remove(m)}>
                     Remove
                   </button>
                 )}
@@ -235,7 +245,7 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
             <Icon name="plus" size={15} />
             <span>Add an agent</span>
           </button>
-          {adding && <SwarmAddList threadId={threadId} members={members} news={news} onPick={add} onClose={closeAdd} />}
+          {adding && <SwarmAddList threadId={threadId} names={names} members={members} news={news} onPick={add} onClose={closeAdd} />}
         </span>
         <button type="button" className="ib-swarm-fb" onClick={onGhost} data-swarm-ghost="">
           <GhostGlyph size={16} />

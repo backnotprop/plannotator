@@ -714,14 +714,14 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);
   });
 
-  test("several PRs with decisions to post: each row keeps its own line (Tab as drawn: title, the × at its end, line), Post decisions is the card's one row under the list", async () => {
+  test("several PRs with decisions to post: each row keeps its own line (Tab as drawn: title, Copy link and the × at its end, line), Post decisions is the card's one row under the list", async () => {
     answer = answerOf([withThread, merged]);
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={() => undefined} review={{ linkOf: reviewsList().linkOf, onOpen: () => undefined }} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     const row = popover()!.querySelector<HTMLElement>(`[data-pr-row="${withThread.ref}"]`)!;
     const focusable = [...row.querySelectorAll<HTMLElement>('a[href], button')];
-    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-remove') ? 'remove' : '?'))).toEqual(['title', 'remove', 'line']);
+    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-remove') ? 'remove' : el.hasAttribute('data-copy-link') ? 'copy' : '?'))).toEqual(['title', 'copy', 'remove', 'line']);
     expect(popover()!.querySelector(`[data-pr-row="${merged.ref}"] [data-pr-review]`)).toBeNull();
     // The bottom row, in Tab order after the list: Post decisions ›, then Add a PR.
     const actions = [...popover()!.querySelectorAll<HTMLElement>('[data-pr-actions="several"] button')];

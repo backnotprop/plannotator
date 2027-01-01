@@ -18,7 +18,7 @@
 
 import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -27,6 +27,7 @@ import { markTourDecided } from '../helpers/tour-decided';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-plan-card');
 
 const plan = (version: string, steps: string[]) =>
   [
@@ -49,6 +50,8 @@ const V2 = plan('Version 2: the month-end import is checked first.', [
   '1. Check the import window, month-end included',
   '2. Move the cron entry in `deploy/backup.cron` to 04:00',
   '3. Push the retention sweep to 05:30',
+  '   - [ ] Weeknights only',
+  '   - [x] Every night',
 ]);
 
 /** Drag across `phrase` inside `scope` the way a person does, from its first letter to its last. */
@@ -160,6 +163,13 @@ test('a plan card: comment on a step, Send back, version 2, Start, and the check
     await openMessage(page, v1.message_id);
     await expect(page.locator('[data-plan-fold]')).toContainText('version 1 · sent back with 1 comment');
     await expect(one).toHaveCount(0);
+
+    // The choice the agent picked in a step is ticked, not crossed out like finished work.
+    const picked = two.locator('[data-rich-list-checked="true"] > :last-child');
+    await expect(picked).toHaveText('Every night');
+    await expect(picked).toHaveCSS('text-decoration-line', 'none');
+    mkdirSync(proofDir, { recursive: true });
+    await two.screenshot({ path: join(proofDir, `picked-${testInfo.project.name}.png`) });
 
     // Start: the agent reads go-ahead and the checklist; the checklist holds the steps; the row says what was done.
     await two.locator('[data-plan-start]').click();

@@ -1,0 +1,107 @@
+/* The introduction to several Inboxes (Intro.tsx), in the list dialog's frame (listDefaultIntro.css), and its tip. */
+.ib-in-pic { --s: 0.72; --in-ease: cubic-bezier(0.77, 0, 0.175, 1); --in-out: cubic-bezier(0.23, 1, 0.32, 1); position: relative; height: 312px; margin: 24px 24px 0; overflow: hidden; border-radius: 10px; background: var(--background); box-shadow: 0 0 0 1px color-mix(in var(--pn-mix, oklab), var(--border) 85%, transparent); }
+.ib-in-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; text-align: left; pointer-events: none; }
+.ib-in-frame::after { content: ""; position: absolute; z-index: 1; inset: auto 0 0 306px; height: 18%; background: linear-gradient(to bottom, transparent, var(--card)); }
+
+.ib-in-swap { opacity: 0; }
+.ib-in-swap[data-in] { opacity: 1; }
+
+.ib-in-side { position: relative; flex: none; width: 306px; padding: 14px 10px 0; background: var(--ib-ground); }
+.ib-in-side .ib-brand { position: relative; height: 44px; padding: 0 6px; margin-bottom: 10px; }
+.ib-in-name { position: absolute; left: 40px; display: flex; align-items: center; gap: 9px; }
+.ib-in-name > .ib-ic { width: 14px; height: 14px; margin-left: -4px; color: var(--muted-foreground); }
+.ib-in-tail { position: relative; }
+.ib-in-side .ib-in-tail > span { margin-left: 0; }
+.ib-in-plus { position: absolute; left: 2px; top: 50%; display: grid; place-items: center; width: 28px; height: 28px; margin-top: -14px; border-radius: 7px; background: var(--muted); color: var(--foreground); opacity: 0; }
+.ib-in-tail[data-plus] > span { opacity: 0; }
+.ib-in-tail[data-plus] > .ib-in-plus { opacity: 1; }
+.ib-in-navs { position: relative; }
+.ib-in-nav { position: absolute; inset: 0 0 auto; }
+.ib-in-nav > .ib-nav[data-under] { opacity: 0; }
+.ib-in-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+dialog.ib-in .ib-in-frame .ib-listcol.ib-in-col { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; min-width: 0; height: 100%; overflow: visible; border-right: 0; background: var(--card); }
+.ib-in-list { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.ib-in-list > .ib-lbody { overflow: visible; }
+.ib-in-lhead { flex: none; display: flex; align-items: center; height: 58px; padding: 0 22px; }
+.ib-in-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; }
+.ib-in-row { position: relative; background: var(--card); transform-origin: 0 0; }
+.ib-in-pic:is([data-intro-step="moved"], [data-intro-step="finances"]) .ib-in-row[data-intro-row="goes"] { z-index: 3; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.4); }
+.ib-in-row .ib-ract { display: none; }
+
+.pn-inbox .ib-in-card.ib-ibx-card { position: absolute; z-index: 2; left: 10px; top: 64px; width: 288px; overflow: hidden; opacity: 0; }
+.pn-inbox .ib-in-card.ib-ibx-card[data-in] { opacity: 1; }
+.pn-inbox .ib-in-card .ib-ibx-row { border-radius: 6px; }
+.pn-inbox .ib-in-card .ib-ibx-row .ib-pmi-check { opacity: 0; }
+.pn-inbox .ib-in-card .ib-ibx-row[data-intro-on] .ib-pmi-check { opacity: 1; }
+/* The switcher grows by a line at a time: its lower part slides down from behind its top, so only transforms move. Each
+   is seen through a window whose edge fades, or their shadows would meet in a step; the face is behind that fade. */
+.pn-inbox .ib-in-card.ib-in-several.ib-ibx-card { z-index: 2; overflow: visible; background: none; box-shadow: none; }
+.ib-in-face, .ib-in-top, .ib-in-grow { position: absolute; z-index: -1; }
+.ib-in-face { inset: 0 0 auto; height: 100px; }
+.ib-in-top { inset: -40px -40px auto; height: 100px; overflow: hidden; mask-image: linear-gradient(#000 52px, transparent 72px); }
+.ib-in-top > i { position: absolute; inset: 40px 40px auto; height: 100px; }
+.ib-in-grow { inset: 12px -40px -40px; overflow: hidden; mask-image: linear-gradient(transparent, #000 20px); }
+.ib-in-grow > i { position: absolute; inset: -12px 40px 40px; transform: translateY(calc(var(--to-come) * -46px)); }
+.ib-in-face, .ib-in-top > i, .ib-in-grow > i { border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); }
+.ib-in-top > i, .ib-in-grow > i { box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); }
+.ib-in-more { opacity: 0; }
+.ib-in-more[data-in] { opacity: 1; }
+.ib-in-counts { position: relative; display: block; height: 17px; }
+.ib-in-count { position: absolute; inset: 0; white-space: nowrap; }
+.ib-in-typed { font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-in-typed span { opacity: 0; }
+.ib-in-card[data-in] .ib-in-typed span { opacity: 1; }
+
+.ib-in-lines { display: grid; gap: 5px; margin: 14px 24px 0; padding: 0; list-style: none; font-size: var(--ib-fs-13-5, 13.5px); line-height: 20px; }
+.ib-in-lines li { display: flex; align-items: center; gap: 8px; }
+.ib-in-lines .ib-ic { flex: none; width: 14px; height: 14px; color: var(--primary); }
+.ib-in .ib-ld-foot { align-items: center; }
+.ib-in-video { margin-right: auto; border-radius: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); text-decoration: none; }
+.ib-in-video:hover { color: var(--foreground); }
+.ib-in-video:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ib-in-swap { transition: opacity 220ms var(--in-out); }
+  .ib-in-nav > .ib-nav { transition: opacity 180ms var(--in-out); }
+  .ib-in-card { transform: translateY(-4px) scale(0.98); transform-origin: 40px 0; transition: opacity 180ms var(--in-out), transform 180ms var(--in-out); }
+  .ib-in-card[data-in] { transform: none; }
+  .ib-in-card .ib-pmi-check { transition: opacity 160ms ease; }
+  .ib-in-grow > i { transition: transform 260ms var(--in-out); }
+  .ib-in-more { transform: translateY(-6px); transition: opacity 200ms var(--in-out) 60ms, transform 260ms var(--in-out) 60ms; }
+  .ib-in-more[data-in] { transform: none; }
+  .ib-in-typed span { transition: opacity 60ms linear; }
+  .ib-in-card:not([data-in]) .ib-in-typed span { transition-delay: 0ms !important; }
+  .ib-in-tail > * { transition: opacity 120ms ease-out; }
+  .ib-in-row { transition: transform 560ms var(--in-ease) 160ms, opacity 180ms var(--in-out); }
+  .ib-in-row[data-intro-row="goes"] { transition: transform 720ms var(--in-ease) calc(var(--at, 0) * 70ms), opacity 200ms ease-out calc(620ms + var(--at, 0) * 70ms); }
+  .ib-in-count { transition-delay: 760ms; }
+}
+
+/* The tip. The + shows while it is up (inboxes.css). */
+.pn-inbox .ib-tour-coach.ib-in-tip { --ib-ctip-ring: var(--border); width: auto; max-width: calc(100vw - 20px); }
+.pn-inbox .ib-in-tip h2 { margin: 0; font-weight: 550; white-space: nowrap; }
+.pn-inbox .ib-in-tip .ib-tc-acts { justify-content: flex-end; gap: 4px; margin: 6px -4px -4px; }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-in-pic { --s: 0.66; height: clamp(270px, 100dvh - 372px, 430px); margin: 16px 16px 0; }
+  .ib-in-frame::after { display: none; }
+  .ib-in-lhead { height: 52px; }
+  .ib-in-title .ib-ic { width: 14px; height: 14px; color: var(--muted-foreground); }
+  .pn-inbox .ib-in-card.ib-ibx-card:not([data-sheet]) { left: 0; right: 0; top: auto; bottom: 0; width: auto; border-radius: 14px 14px 0 0; }
+  .pn-inbox .ib-in-card .ib-btn.ib-sm { flex: none; height: 28px; min-height: 0; }
+  .pn-inbox .ib-in-card.ib-in-several.ib-ibx-card { background: var(--popover); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); }
+  .pn-inbox .ib-in-card.ib-in-several.ib-ibx-card[data-in] { transform: translateY(calc(var(--to-come) * 46px)); }
+  .ib-in-face, .ib-in-top, .ib-in-grow { display: none; }
+  dialog.ib-in > .ib-dlg-in { padding: 0; }
+  .ib-in-lines { margin: 12px 18px 0; }
+  .ib-in .ib-ld-foot { position: sticky; bottom: 0; z-index: 3; flex-wrap: wrap; border-radius: 0 0 12px 12px; background: var(--popover); }
+  .ib-in-video { flex-basis: 100%; padding: 4px 2px 8px; }
+}
+
+/* A phone on its side has no height for the picture above the words. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  dialog.ib-in > .ib-dlg-in { display: grid; grid-template: auto auto 1fr / minmax(0, 2fr) minmax(0, 3fr); }
+  .ib-in-pic { grid-row: 1 / -1; height: clamp(230px, 100dvh - 82px, 340px); margin: 16px 0 16px 16px; }
+  .ib-in .ib-ld-foot { align-self: end; margin-left: 2px; padding: 10px 16px 16px 14px; border-radius: 0 0 12px 0; }
+}

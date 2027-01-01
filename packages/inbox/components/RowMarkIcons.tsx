@@ -23,7 +23,7 @@ export function GuideMark({ row }: { row: InboxListRow }) {
   );
 }
 
-/** A row's marks, always in this order. The logos end a narrow row, under its time; a wide row has them by its project (rowWriters.tsx). */
+/** A row's marks, always in this order. The logos are last. */
 export function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, logos, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; logos?: ReactNode; starRoom?: boolean }) {
   if (!logos && !tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row) && !rowStepsLeft(row)) return null;
   return (

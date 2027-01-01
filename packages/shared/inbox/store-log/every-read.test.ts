@@ -155,8 +155,8 @@ test("Decide's queue, the set-aside check, approvals and Tidy read only the thre
     measure("decisions", () => store.openDecisions().map((d) => d.id));
     measure("decisionsBare", () => store.openDecisions({ bare: true, projectId: project.id }).map((d) => d.id));
     measure("setAside", () => store.setAsideDue(0));
-    measure("approvals", () => ownApprovals(store).map((a) => a.id));
-    measure("tidy", () => inboxTidyPlan(store, { projectId: null, surface: "list", now: late, reachOf, boardOn: false }).agents.map((a) => a.items.map((i) => i.thread_id)));
+    measure("approvals", () => ownApprovals(store, "all").map((a) => a.id));
+    measure("tidy", () => inboxTidyPlan(store, { inbox: "all", projectId: null, surface: "list", now: late, reachOf, boardOn: false }).agents.map((a) => a.items.map((i) => i.thread_id)));
     return { out, count };
   };
   let store = InboxStore.open(dataDir, { now: () => new Date(clock) });

@@ -5,6 +5,7 @@
  * - Words in a ghost thread (another member's `swarm say`, or the person's from the ghost pane): a notice
  *   (`moved` with its own first line, `notice`), so it never reads as the person's reply and asks for no answer in
  *   the thread (`SWARM_WORDS.wake`: answer in the ghost thread only when asked or needed, never only to acknowledge).
+ *   The person's files are named after the words, as a reply's are.
  * - The person's message that started a swarm (its skills block names `/swarm`), or a later one of theirs that names it
  *   in a swarm's thread (Add an agent): the words, then the join line with the thread's id (`swarmJoinLine`), so each
  *   agent can run it as it is.
@@ -15,6 +16,7 @@ import { swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
+import { inboxBodyForAgent } from "@plannotator/shared/inbox/uploads";
 import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 
 /** A notice is one line of at most this many characters. */
@@ -50,7 +52,7 @@ export function swarmWakeOf(store: InboxStore, reply: InboxMessage, command: Inb
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject: `Ghost thread${subject ? ` · ${subject}` : ""}`,
-      body: reply.body,
+      body: inboxBodyForAgent(reply),
       url: command.url,
       moved: true,
       notice,

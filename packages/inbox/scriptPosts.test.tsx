@@ -17,6 +17,7 @@ import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxListSection, InboxMessageWire, InboxProject, InboxReplyDraftRow, InboxRowDelivery, InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_SCRIPT_SAVED_TEXT } from '@plannotator/core/inbox-delivery-line';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { authorName, isScriptAuthor, messageAuthorName, rowIsScript, rowRecipientName, threadAskerName } from './scriptAuthor';
 import { rowScriptOf, scriptTip } from './components/RowAgents';
@@ -229,7 +230,7 @@ describe('drawn', () => {
     }
     const reply = el.querySelector('[data-message-article="msg_3"]')!;
     expect(reply.querySelector('.ib-to')!.textContent).toStartWith('to Script');
-    expect(el.textContent).toContain('Saved for Script. It sees it when it next reads this thread.');
+    expect(el.textContent).toContain(INBOX_SCRIPT_SAVED_TEXT);
     // One screen, one name: the reply box names the script too.
     const open = [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Reply')!;
     act(() => open.click());

@@ -206,8 +206,6 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(dialog()!.querySelector('[data-compose-note="none"]')?.textContent).toContain('Nothing can be sent until one is.');
   // To is a line of text here, not a button: focus that started on To lands in the message.
   await until(() => document.activeElement === dialog()!.querySelector('textarea'), 'focus in the message');
-  // Nothing written: no Save draft (an empty compose is never kept).
-  expect(dialog()!.querySelector('[data-compose-save]')).toBeNull();
   // An empty compose closes at once, asking nothing.
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
@@ -219,7 +217,7 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
   key('Enter', { metaKey: true });
   await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
-  expect(dialog()!.querySelector('[data-compose-error]')?.textContent).toBe('Nothing sent: no live agent is chosen. Save it as a draft.');
+  expect(dialog()!.querySelector('[data-compose-error]')?.textContent).toBe('Nothing sent: no live agent is chosen. It is kept as a draft.');
   expect(posted.some((p) => p.path === '/api/inbox/messages')).toBe(false);
 
   // One Escape leaves and keeps the words: nothing asks first.
@@ -345,10 +343,7 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   // Pinned on purpose: the user-facing refusal while To is empty.
   expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose an agent to send it.');
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
-  // Nothing written yet: Save draft is not offered (an empty compose is never kept).
-  expect(dialog()!.querySelector('[data-compose-save]')).toBeNull();
   type('Look at the relay budget.');
-  await until(() => dialog()!.querySelector('[data-compose-save]') !== null, 'Save draft once something is written');
   key('Enter', { metaKey: true });
   await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
   // Pinned on purpose: the user-facing refusal ⌘↵ gives while To is empty.

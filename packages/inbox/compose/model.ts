@@ -12,6 +12,7 @@ import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/
 import { whenTime } from '../format';
 import { startInKeptKey } from './startPlaces';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
+import { noAgentRunning } from '../inboxes/current';
 
 /** One live session with the project it works in: what To names. */
 export interface ComposeTarget extends InboxComposeSession {
@@ -338,11 +339,11 @@ export function statusLine(input: {
   if (input.target) return '';
   if (input.ended) return 'That session has ended.';
   if (input.anyLive) return 'Choose an agent to send it.';
-  return input.projectName ? `No agent is running in ${input.projectName}.` : 'No agent is running.';
+  return `${noAgentRunning(input.projectName ? ` in ${input.projectName}` : '')}.`;
 }
 
 /** What ⌘↵ says when nothing can be sent. */
-export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. Save it as a draft.';
+export const NOTHING_SENT_NO_AGENT = 'Nothing sent: no live agent is chosen. It is kept as a draft.';
 
 /** A draft over the Inbox's limit, said plainly (the server's own words name a field). */
 export const DRAFT_TOO_LONG = `Too long to save as a draft: a draft holds at most ${INBOX_DRAFT_BODY_MAX.toLocaleString('en-US')} characters.`;

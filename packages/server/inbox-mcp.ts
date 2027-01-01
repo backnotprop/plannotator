@@ -63,6 +63,7 @@ import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start"
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire, InboxPriorityItemInput } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
+import { movedThread, movedThreadText } from "./inbox-moved-line";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadAuthor, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
@@ -93,11 +94,15 @@ import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
 import { INBOX_PRIORITY_LIST_DESCRIPTION, inboxNotRankedText } from "@plannotator/shared/inbox/priority";
 import { applyPriorityItem, holdsUpUnranked, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
+import { INBOX_FIELD_DESCRIPTION } from "@plannotator/shared/inbox/agent-inbox-words";
+import type { InboxBoxId } from "@plannotator/shared/inbox/inbox-set";
+import { inboxField, sendInbox } from "./inbox-agent-inboxes";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
 
 import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+import { agentDone, agentNotDone } from "./inbox-agent-done";
 export { INBOX_MCP_TOOLS };
 
 /**
@@ -240,7 +245,11 @@ export const SEND_BODY_DESCRIPTION = INBOX_BODY_GUIDE;
 
 const AGENT_SESSION_DESCRIPTION =
   "Your session id. The `plannotator inbox mcp` shim fills it. read_thread's asked_by \"me\" matches on it.";
-/** resolve_message's `agent_session`: it is there for `moved_to` only (the thread it names must hold a question your session asked). */
+/** The words tested on agents (2026-12-28): their work over, never what the person has read, which no agent knows. The plugins know an Inbox that has Done by them (connection.ts `agentLeadOf`). */
+export const RESOLVE_MESSAGE_DESCRIPTION =
+  "Put the thread a message belongs to in the person's Done list: its work is over, with or without a pull request, and nothing in it is left to do, to wait for or to ask. Do it right after your last message there. What they have not read yet stays new for them. A question you ask there later brings it back; resolved: false does too. Also when you moved its questions to another thread (moved_to).";
+
+/** resolve_message's `agent_session`: whose Done it is, and for `moved_to` (the thread it names must hold a question your session asked). */
 const RESOLVE_AGENT_SESSION_DESCRIPTION =
   "Your session id. The `plannotator inbox mcp` shim fills it. moved_to needs it: the thread it names must hold a question your session asked.";
 
@@ -382,6 +391,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * a `steps` call answers `steps_off` with nothing written. Absent: off.
    */
   stepsOn?: () => boolean;
+  /** The person keeps several Inboxes: `inbox` on a new thread and a new card (inbox-agent-inboxes.ts). */
+  severalInboxes?: () => boolean;
   /** A coordinator follows threads here, from this computer or a linked one: send_message takes `look` (inbox-looks.ts). */
   looksOn?: () => boolean;
   /**
@@ -691,6 +702,8 @@ export type AgentSendInput = {
   project_path?: string;
   subject?: string;
   thread?: string;
+  /** The Inbox a new thread starts in (`sendInbox`). */
+  inbox?: InboxBoxId;
   reply_to?: string;
   idempotency_key?: string;
   /** Files to attach (send_message only): absolute, or relative to working_folder, else project_path. */
@@ -786,7 +799,7 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
     const group = context.store.canonicalProjectId(candidate.id);
     if (counted.has(group)) continue;
     counted.add(group);
-    const rows = context.store.listRows({ projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+    const rows = context.store.listRows({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
     if (rows.length > 0) found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
   }
   return found.sort((a, b) => b.threads - a.threads || a.root.localeCompare(b.root)).slice(0, PROJECTS_INSIDE_MAX);
@@ -794,9 +807,9 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
 
 /** The list rows of `projectIds` (every project when null), of one session's threads when given. */
 export function listScopedRows(store: InboxStore, projectIds: ReadonlySet<string> | null, session: string | null) {
-  if (projectIds === null) return store.listRows({ session });
-  if (projectIds.size === 1) return store.listRows({ projectId: [...projectIds][0]!, session });
-  return store.listRows({ session }).filter((row) => projectIds.has(row.project.id));
+  if (projectIds === null) return store.listRows({ inbox: "all", session });
+  if (projectIds.size === 1) return store.listRows({ inbox: "all", projectId: [...projectIds][0]!, session });
+  return store.listRows({ inbox: "all", session }).filter((row) => projectIds.has(row.project.id));
 }
 
 /**
@@ -1125,6 +1138,7 @@ export async function sendAgentMessage(
       reply_to: ownMessageId(context.store, input.reply_to) ?? null,
       idempotency_key: input.idempotency_key ?? null,
       thread: input.thread ?? null,
+      ...(input.inbox ? { inbox: input.inbox } : {}),
       attachments,
       ...(attachmentQuestions.length > 0 ? { attachment_questions: attachmentQuestions } : {}),
       inline_images: captured?.images,
@@ -1551,12 +1565,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
           ...(context.branches?.on() ? { branch: BRANCH_FIELD.optional() } : {}),
+          ...inboxField(context.severalInboxes?.(), INBOX_FIELD_DESCRIPTION),
         })
         .strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (input, ctx) =>
       guarded(async () => {
+        if (input.reply_to) sendInbox(store, input.inbox, input.reply_to);
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farReply = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) ? context.farReply : undefined;
         const wakesHere = farReply ? senderWakes(context, ctx, input) : null;
@@ -1564,7 +1580,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
-          return farLong ? ok(`${farSent.text}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farSent.text, farSent.structured);
+          const farText = `${farSent.text}${movedThreadText(store, farSent.structured, input.agent_session)}`;
+          return farLong ? ok(`${farText}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farText, farSent.structured);
         }
         // The person's assistant into a thread another session owns: passed on to that owner as their reply is (inbox-assistant-relay.ts).
         const relay = assistantRelayTarget(store, context, input, (id) => ownMessageId(store, id));
@@ -1610,12 +1627,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
         // Asked already, or a merge of a look the person approved: not posted; the agent gets the answer (inbox-asked-before.ts).
         const target = { ...message, ...placed, ...own };
-        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
-          const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+        const sentBefore = !!target.idempotency_key && !!context.store.agentMessageByKey(project.id, target.idempotency_key);
+        const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+        const inbox = sentBefore ? undefined : sendInbox(store, input.inbox, into);
+        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !sentBefore) {
           const before = await context.askedBefore(into, target.body, callerWorkingFolder(ctx) ?? (target.project_path && isAbsolute(target.project_path) ? target.project_path : project.root));
           if (before) return ok(before.text, { thread_id: into, posted: false, asked_before: before.questions, kind: before.kind });
         }
-        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
+        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, inbox, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {
@@ -1691,6 +1710,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
+          movedThreadText(store, sent.structured, input.agent_session),
           // A newer version of a file the person approved before: this one waits for their yes.
           sent.replayed ? "" : approvalSendLine(store, String(sent.structured.message_id)),
         ];
@@ -1804,7 +1824,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const far = await farThreadRead(context, input, wholeTo, (machine, ids) => {
           const session = readerThere();
           if (session) context.noteReadOnMachine?.(session, machine, ids);
-        });
+        }, (threadId) => movedThread(store, threadId, readerThere()));
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1819,6 +1839,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const subagent = subagentCaller(context, ctx, input.agent_session);
           const quiet = subagent !== null || (reader !== null && context.quietReaders?.().has(reader) === true);
           const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          const moved = movedThread(store, threadId, quiet ? null : reader);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1839,8 +1860,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
             const replies = thread.messages.filter((m) => isPersonAuthor(m.author)).length;
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
-              { thread, url, ...(naming?.structured ?? {}) },
+              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${moved.text}${naming?.line ?? ""}`,
+              { thread, url, ...(naming?.structured ?? {}), ...moved.fields },
             );
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
@@ -1867,7 +1888,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
-          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs }));
+          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...(moved.text ? [moved.text.trim()] : []), ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs, ...moved.fields }));
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");
@@ -1942,9 +1963,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   server.registerTool(
     "resolve_message",
     {
-      title: "Resolve a thread",
+      title: "Move a thread to Done",
       description:
-        "Archive the thread a message belongs to for the person; use it only when nothing in it is left for them to read or answer, or when you moved its questions to another thread (moved_to). resolved: false reopens it. Its questions read as closed; the person sees the thread as Archived.",
+        RESOLVE_MESSAGE_DESCRIPTION,
       inputSchema: z
         .object({
           message_id: z.string().describe("Any message id in the thread, or the thread id."),
@@ -1957,13 +1978,20 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input) =>
       guarded(async () => {
-        // A thread only a linked machine holds: archived there, as this agent's archive (`rename_thread` goes the same way).
+        // A thread only a linked machine holds: Done there, as this agent's (`rename_thread` goes the same way).
         if (!store.message(ownMessageId(store, input.message_id)) && input.moved_to === undefined && context.resolveOnMachine) {
           const resolved = input.resolved ?? true;
           const far = await context.resolveOnMachine(input.message_id, resolved, { session: input.agent_session ?? null, host: null });
           if (!far) throw new InboxError("message_not_found", `No message ${input.message_id}.`);
           if (far.held) return ok(far.held, { thread_id: input.message_id, machine: far.machine, held: far.held });
+          if (far.done) return ok(far.done.text, { thread_id: input.message_id, machine: far.machine, done: far.done.moved });
           return ok(`Thread ${input.message_id} on ${far.name} is ${far.resolved_at ? "resolved" : "open"}.`, { thread_id: input.message_id, machine: far.machine, resolved_at: far.resolved_at });
+        }
+        const threadId = input.moved_to === undefined ? store.message(ownMessageId(store, input.message_id))?.thread_id : undefined;
+        if (threadId) {
+          const session = input.agent_session ?? null;
+          const done = input.resolved === false ? agentNotDone(store, threadId) : agentDone(store, threadId, { session, host: null }, context.agentLive ?? (() => false));
+          return ok(done.text, { thread: store.threadSummary(threadId), done: done.moved });
         }
         const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.

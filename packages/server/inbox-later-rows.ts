@@ -18,6 +18,8 @@ export interface InboxLaterRowsDeps {
   project: (id: string) => { id: string; name: string } | null;
   /** The project a running session's threads are in. */
   projectOfSession: (session: string) => { id: string; name: string } | null;
+  /** The Inbox it will start in; null while there is one. */
+  inboxOf?: (record: InboxLater) => string | null;
 }
 
 /** The agent it goes to and the project it starts in, from the Send's own `to`. */
@@ -43,7 +45,9 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
       const subject = first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first;
       const named = typeof record.request.thread_name === "string" && record.request.thread_name.trim() ? record.request.thread_name.trim() : null;
       const { author, project } = inboxLaterTarget(record.request, deps);
+      const inbox = deps.inboxOf?.(record);
       return {
+        ...(inbox ? { inbox } : {}),
         thread_id: record.id,
         project_id: project.id,
         project,

@@ -97,6 +97,9 @@ interface RevealMoment extends RevealVisit {
 
 export type RevealStage = 'none' | 'claimed' | 'open' | 'shown';
 
+/** One of them shows, or is about to. */
+export const busy = (...stages: RevealStage[]): boolean => stages.some((stage) => stage === 'open' || stage === 'claimed');
+
 export interface RevealMomentInput {
   /** This load may still show it (armed, nothing blocking). False ends the watch. */
   wanted: boolean;

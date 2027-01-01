@@ -78,7 +78,7 @@ import type {
 import { takenAfterRefusal } from './sessionAdopt'; import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
-import { listTaken } from './data/listTaken';
+import { listTaken } from './data/listTaken'; import { readHere, writeHere } from './inboxes/current';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
@@ -130,7 +130,7 @@ import { threadHeader, threadOfMessage } from './forwardThread';
  * A dialog of the line of one-time dialogs, as the Inbox names it (the queue: packages/shared/inbox/reveals.ts, server
  * side): the update-day dialogs, then the offers. A registered dialog (Bro mode, List view) adds its id here.
  */
-export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'simple_intro' | 'smart_suggest' | 'deep_inbox' | 'personal_agents' | 'priority' | 'routines' | 'grid_notice' | 'thread_pane';
+export type InboxRevealId = 'review_welcome' | 'list_default' | 'inboxes' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'simple_intro' | 'smart_suggest' | 'deep_inbox' | 'personal_agents' | 'priority' | 'routines' | 'grid_notice' | 'thread_pane';
 /** What the line claims (`POST /api/inbox/reveal`): every offer, and the tab icon, the one update-day dialog claimed through the line. */
 export type InboxRevealOfferId = Exclude<InboxRevealId, 'sound' | 'list_intro' | 'voice'>;
 /** What a page claims through `POST /api/inbox/reveal`: Snooze, an offer, the agent note, the Launch tip or the Sidebar tip (both outside the line). */
@@ -695,7 +695,7 @@ async function localInstead(response: Response): Promise<boolean> {
 }
 
 export async function get<T>(path: string, signal?: AbortSignal, arriving?: (response: Response) => Promise<Response>): Promise<T> {
-  refuseContested(path);
+  path = readHere(path); refuseContested(path);
   const machine = forwardedTo(path);
   resumeDebugLog();
   const response = await readResponse(path, pageLoad, signal);
@@ -853,7 +853,7 @@ export { get as apiGet, post as apiPost, waitPageSessionOn };
  * the page stays. The fetch starts before this function first waits, so a caller in a `pagehide` handler gets it out.
  */
 export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string; resend?: boolean } = {}): Promise<T> {
-  refuseContested(path); if (pageSession === null && !init.keepalive && pageSessionRead()) await pageSessionRead(); // a press before the first list read waits for the page session (a keepalive save goes at once)
+  body = writeHere(path, body); refuseContested(path); if (pageSession === null && !init.keepalive && pageSessionRead()) await pageSessionRead(); // a press before the first list read waits for the page session (a keepalive save goes at once)
   const machine = forwardedTo(path);
   // A write to another machine is keyed end to end (rule 1): the window's own key, or one made for it here.
   const sent = machine && typeof body.idempotency_key !== 'string' ? { ...body, idempotency_key: newUuid() } : body;
@@ -960,7 +960,7 @@ export interface SearchRequest {
   q: string;
   project?: string | null;
   status?: InboxSearchStatus | null;
-  from?: InboxSearchFrom | null;
+  from?: InboxSearchFrom | null; inbox?: 'all';
   group?: InboxSearchGroupId | null;
   offset?: number;
   limit?: number;
@@ -1065,7 +1065,7 @@ export async function searchInbox(request: SearchRequest, signal?: AbortSignal):
   if (request.limit) query.set('limit', String(request.limit));
   if (request.current) query.set('current', request.current);
   if (request.sort === 'newest') query.set('sort', 'newest');
-  return rememberSearchMachines(await readJson<SearchModel>(await fetch(inboxUrl(`/search?${query}`), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })));
+  return rememberSearchMachines(await readJson<SearchModel>(await fetch((request.inbox ? String : readHere)(inboxUrl(`/search?${query}`)), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })));
 }
 
 /** Remember a search the person opened a result from (the last 6), or forget them all. */
@@ -1955,14 +1955,14 @@ export type InboxEvent =
   /** A thread's PRs changed (approval "inbox-pr-binding"): silent; the window reads that thread's PRs and the list again. Absent from an older Inbox. */
   | { seq: number; kind: 'thread_pull'; id: string; thread_id: string }
   /** A routine changed (scheduled/store.ts reads the list again): its id only. Absent from an older Inbox. */
-  | { seq: number; kind: 'scheduled'; id: string } /** A thread's swarm or its ghost thread's words changed (swarm/): silent; that thread is read again. */ | { seq: number; kind: 'swarm'; id: string; thread_id: string };
+  | { seq: number; kind: 'scheduled'; id: string } /** A thread's swarm or its ghost thread's words changed (swarm/): silent; that thread is read again, but for a `quiet` one, which changes nothing it shows. */ | { seq: number; kind: 'swarm'; id: string; thread_id: string; quiet?: true };
 
 /** A thread's attachments as they are now, and the person's annotations waiting for a Send. */
 export interface AttachmentsModel {
   serverSession: string;
   attachments: InboxAttachmentState[];
   /** The images the messages show, captured as files (additive; absent from an older Inbox). */
-  inline_images?: InboxAttachmentState[];
+  inline_images?: InboxAttachmentState[]; /** The person's files in the swarm's ghost thread (additive): opened from its pane, in none of the thread's lists. */ ghost_files?: InboxAttachmentState[];
   annotations: InboxAnnotationRecord[];
   /** The person's comments on files that a Send already carried (additive; absent from an older Inbox or peer). */
   earlier_annotations?: InboxAnnotationRecord[];

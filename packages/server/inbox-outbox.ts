@@ -343,8 +343,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pin": "set",
   "POST pins": "set",
   "POST threads/:id/priority": "set",
+  // Threads moved to another Inbox, or that undone: a move names itself, so a copy changes nothing. A linked Inbox's own word of one.
+  "POST threads/inbox": "set",
+  "POST inbox-follow": "set",
+  // The person's tick says in or out, never "the other one", so a copy changes nothing.
+  "POST agents/inboxes": "set",
   // Done, Not done and their Undo, each named by its press.
   "POST threads/:id/done": "set",
+  "POST threads/:id/agent-done": "set",
   // An agent's face or given name lives on the agent's own machine (approval "inbox-linked-marks"), keyed by its id.
   "POST agent-faces": "set",
   // A thread's tag lives on the thread's own machine, named by the tag's name, and a tag's rename, delete and

@@ -31,7 +31,7 @@ try {
   cpSync(join(root, "data"), dataDir, { recursive: true });
   const store = InboxStore.open(dataDir);
   const dir = store.dir;
-  const threads = store.threadIds().slice(0, 500);
+  const threads = store.threadIds("all").slice(0, 500);
   for (const name of ["blobs", "blob-copies", "drafts", "comment-drafts", "uploads/pending"]) mkdirSync(join(dir, name), { recursive: true });
   const sha = (i: number) => (i + 1).toString(16).padStart(64, "0");
   const old = new Date(Date.now() - 3 * 86_400_000).toISOString();

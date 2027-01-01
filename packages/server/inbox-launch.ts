@@ -1336,10 +1336,13 @@ export function createInboxLaunch(options: {
    * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
    * notice to an agent a thread or a coordinator's chat was taken from, nor a reply that may have gone: no start sends it again.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !m.tags?.some((t) => t.session === session && t.handed_away) && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && m.ship_note?.kind !== "done" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
+  const personWaits = (m: InboxMessage, session: string): boolean => !m.moved_note && !m.tags?.some((t) => t.session === session && t.handed_away) && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && m.ship_note?.kind !== "done" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session);
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => personWaits(m, session));
 
   /** Those that start an agent whose process ended. Words from a linked computer older than a day do not: they go in with its next start. */
-  const startsFor = (session: string): InboxMessage[] => personPending(session).filter((m) => store.message(m.id) || now() - Date.parse(m.created_at) < FAR_STARTS_MS);
+  const starts = (m: InboxMessage, session: string): boolean => personWaits(m, session) && (!!store.message(m.id) || now() - Date.parse(m.created_at) < FAR_STARTS_MS);
+  /** The newest of those that `also` takes. Looked for from the end: `unsure` asks every wake, and an agent that takes nothing leaves many. */
+  const newestStart = (session: string, also: (m: InboxMessage) => boolean): InboxMessage | undefined => pendingOf(session).findLast((m) => also(m) && starts(m, session));
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it
@@ -1348,7 +1351,7 @@ export function createInboxLaunch(options: {
    */
   const turnWaitingOf = (root: InboxMessage, memo: Memo): boolean => {
     if (!root.delivery) return true;
-    if (root.to && startsFor(root.to.session).length > 0) return true;
+    if (root.to && newestStart(root.to.session, () => true)) return true;
     // A resumed session (the saved line's Resume) that took the answer: it was delivered, never "Starting" until a busy poll.
     if (memo.busySeen || root.launch?.adopted_session) return false;
     // The note that the session's questions moved is not the person's: the latest is the message before it.
@@ -2562,9 +2565,7 @@ ${result.text}`);
       const ended = launch.clone.ended_at ?? null;
       // A clone the person cancelled is cloned again by their own reply or Clone again, never by their assistant's note.
       const cancelled = launch.clone.state === "cancelled";
-      const newest = startsFor(root.to.session)
-        .filter((reply) => reply.id !== root.id && ended !== null && reply.created_at > ended && !(cancelled && isInboxAssistantRelay(reply)))
-        .at(-1);
+      const newest = newestStart(root.to.session, (reply) => reply.id !== root.id && ended !== null && reply.created_at > ended && !(cancelled && isInboxAssistantRelay(reply)));
       if (newest && memo.cloneFor !== newest.id) {
         memo.cloneFor = newest.id;
         try {
@@ -2599,9 +2600,7 @@ ${result.text}`);
     // The person's reply starts it again: from this computer or over the tailnet. Their assistant's note (inbox-assistant-relay.ts)
     // does too, unless the person stopped the session: then it waits for their own reply or Resume.
     const stoppedByPerson = memo.stoppedAt !== null && !memo.stoppedByCoordinator;
-    const newest = startsFor(root.to.session)
-      .filter((reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)))
-      .at(-1);
+    const newest = newestStart(root.to.session, (reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)));
     if (!newest && launch.boat) startRetries.clear(launch.id);
     const early = now() - startedFor(launch, memo) < INBOX_RUN_START_GRACE_MS;
     if (live || (early && !memo.paneClosed)) {
@@ -3978,12 +3977,12 @@ ${result.text}`);
       // Create a folder: the folder this Send made goes again while it is the same one and still empty.
       if (launch.made_folder && launch.made_inode) {
         removeMadeFolder(launch.folder, launch.made_inode);
-        if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+        if (project.root === launch.folder && store.project(project.id) && store.listRows({ inbox: "all", projectId: project.id }).length === 0) store.deleteProject(project.id);
         return;
       }
       if (!launch.scratch) return;
       if (scratchIntact(launch.folder, launch.scratch_inode)) rmSync(launch.folder, { recursive: true, force: true });
-      if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+      if (project.root === launch.folder && store.project(project.id) && store.listRows({ inbox: "all", projectId: project.id }).length === 0) store.deleteProject(project.id);
     },
 
     /**
@@ -4022,7 +4021,7 @@ ${result.text}`);
       warmLogin();
       const root = scratchRoot();
       const recency = new Map<string, string>();
-      for (const row of store.listRows()) if ((recency.get(row.project.id) ?? "") < row.last_at) recency.set(row.project.id, row.last_at);
+      for (const row of store.listRows({ inbox: "all" })) if ((recency.get(row.project.id) ?? "") < row.last_at) recency.set(row.project.id, row.last_at);
       // A scratch folder Delete removed is not offered again (it would only be listed struck through).
       const removed = new Set(roots().filter((root) => root.launch!.scratch && root.launch!.deleted_at).map((root) => root.launch!.folder));
       // The drives mounted now: the folder menu's drive rows, and how a project on a network drive is looked at.

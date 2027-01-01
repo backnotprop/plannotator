@@ -17,7 +17,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deliveryText } from "@plannotator/core/inbox-delivery-line";
+import { deliveryText, INBOX_SCRIPT_SAVED_TEXT } from "@plannotator/core/inbox-delivery-line";
 import { INBOX_HOST_NAMES, inboxAgentName, type InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { sendTargetsOf } from "../inbox/sendTargets";
@@ -198,7 +198,7 @@ describe("a script's post reads \"Script\" in the window, and only there", () =>
     w.reply(root.thread_id, "Thanks.");
     const delivery = w.row(root.thread_id).delivery!;
     expect(delivery.script).toBe(true);
-    expect(rowDeliveryLine(delivery, () => "7:00 AM")).toBe("Saved for Script. It sees it when it next reads this thread.");
+    expect(rowDeliveryLine(delivery, () => "7:00 AM")).toBe(INBOX_SCRIPT_SAVED_TEXT);
     // What an agent reads is unchanged.
     expect(agentAuthor(root.author)).toEqual({ kind: "agent", name: "An agent" });
   });

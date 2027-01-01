@@ -49,6 +49,7 @@ export const LAZY_IMPORTS: readonly LazyImport[] = [
   { importer: APP, target: 'packages/ui/components/plan-diff/PlanDiffViewer.tsx', twin: EDITOR_LAZY, chunk: 'PlanDiffViewer' },
   { importer: APP, target: 'packages/ui/components/CodeFilePopout.tsx', twin: EDITOR_LAZY, chunk: 'CodeFilePopout' },
   { importer: APP, target: 'packages/ui/components/goal-setup/GoalSetupSurface.tsx', twin: EDITOR_LAZY, chunk: 'GoalSetupSurface' },
+  { importer: APP, target: 'packages/ui/utils/linearLinkCards.ts', twin: EDITOR_LAZY, chunk: 'LinearRefCardView' },
   { importer: APP_HEADER, target: 'packages/ui/components/Settings.tsx', twin: EDITOR_LAZY, chunk: 'Settings' },
   { importer: VIEWER, target: 'packages/ui/components/ImageLightbox.tsx', twin: VIEWER_LAZY, chunk: 'ImageLightbox' },
   { importer: VIEWER, target: 'packages/ui/components/CommentPopover.tsx', twin: VIEWER_LAZY, chunk: 'CommentPopover' },

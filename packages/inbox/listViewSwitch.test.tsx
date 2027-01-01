@@ -10,7 +10,7 @@
  * showing with the funnel's tooltip, or again after the phone layout with no new rest; Escape or "More filters…" not
  * doing their part; the chips missing from the first draw, Last sent's chip shown while it is off or missing while it
  * is on; "Filter row" not hiding or showing the chips, or not remembered; Not seen not remembered across a reload, or
- * Recent activity and Last sent remembered; Priority missing with nothing ranked, or without what waits on the person; the full names kept beside a thread; nothing said to a screen reader as
+ * Recent activity and Last sent remembered; Priority missing with nothing ranked, or with what only waits on the person; the full names kept beside a thread; nothing said to a screen reader as
  * Not seen turns on, or something said for a Not seen read back on load; Not seen with nothing unseen not selectable,
  * or showing no words.
  *
@@ -534,16 +534,17 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test('the chips are in the first draw: Priority with nothing ranked too, All last and lit, no Last sent', () => {
+  test('the chips are in the first draw: All first and lit, a hairline, Priority with nothing ranked too, no Last sent', () => {
     draw();
     const row = $('[data-view-bar]')!;
     expect([...row.querySelectorAll('.ib-vsw-set button')].map((n) => [n.textContent, n.getAttribute('aria-pressed')])).toEqual([
+      ['All', 'true'],
       ['Priority', 'false'],
       ['Recent', 'false'],
       ['Not seen', 'false'],
       ['Done', 'false'],
-      ['All', 'true'],
     ]);
+    expect(row.querySelector('.ib-vsw-i')!.nextElementSibling!.className).toBe('ib-vsw-div');
     expect(bar()).toBeNull();
   });
 
@@ -560,7 +561,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
 
   const places = () => $$('[data-priority-place]').map((n) => n.getAttribute('data-priority-place'));
 
-  test('a filter saved as "Needs you" or Priority opens the plain list; Priority picked, the threads agents ranked, then what only waits', async () => {
+  test('a filter saved as "Needs you" or Priority opens the plain list; Priority picked, the threads agents ranked, none that only waits', async () => {
     const saved = { projects: [], updated: null, agents: [], pulls: [], notSeen: false, tags: [], routines: [] };
     latest = { ...LIST, ranking: [ranked('t-ledger', { blocks: ['Docs release'] }), ranked('t-harbor', { why: null })] } as unknown as ListModel;
     for (const old of [{ needsYou: true }, { priority: true }]) {
@@ -574,7 +575,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await click(barButton('priority'));
     expect(pressed()).toEqual(['priority']);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
-    expect(rowIds()).toEqual(['t-ledger', 't-harbor', 't-fern']);
+    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(places()).toEqual(['1', '2']);
     // The second's agent gave no reason, and it asks nothing: nothing made up.
     expect($$('[data-priority-reason]').map((n) => n.textContent)).toEqual(['The release waits on it.']);
@@ -583,29 +584,29 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     latest = { ...latest, ranking: [ranked('t-ledger')] } as unknown as ListModel;
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-ledger', 't-harbor', 't-fern']);
+    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     latest = { ...latest, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-ledger', 't-fern']);
+    expect(rowIds()).toEqual(['t-ledger']);
   });
 
   const offered = () => [...$('[data-view-bar]')!.querySelectorAll('[data-view-switch-to]')].map((n) => n.getAttribute('data-view-switch-to'));
 
   const VIEWS = ['priority', 'recent', 'notSeen', 'done'];
 
-  test('Priority stays offered with nothing ranked: what waits on the person is in it', async () => {
+  test('Priority stays offered with nothing in it, and holds none that only waits', async () => {
     latest = withRanking('t-ledger');
     draw();
     expect(offered()).toEqual(VIEWS);
     await press(funnel());
     await press($('[data-list-filter-menu] [data-list-filter-priority]')!);
     expect(pressed()).toEqual(['priority']);
-    expect(rowIds()).toEqual(['t-ledger', 't-fern', 't-harbor']);
+    expect(rowIds()).toEqual(['t-ledger']);
     latest = withRanking();
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(rowIds()).toEqual([]);
     expect(pressed()).toEqual(['priority']);
     await click($('[data-view-switch-new]')!);
     expect(offered()).toEqual(VIEWS);
@@ -616,7 +617,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     latest = withRanking('t-ledger');
     draw({ ...INBOX, project: 'prj_harbor' } as Route);
     await click(barButton('priority'));
-    expect(rowIds()).toEqual(['t-harbor']);
+    expect(rowIds()).toEqual([]);
     draw({ ...INBOX, project: 'prj_ledger' } as Route);
     await click(barButton('priority'));
     expect(rowIds()).toEqual(['t-ledger']);
@@ -641,7 +642,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(details[1]).toContain('Blocked byA thread');
   });
 
-  test('Last sent picked from the menu joins the chips before All while on, All unlit; All takes it away', async () => {
+  test('Last sent picked from the menu joins the chips at the end while on, All unlit; All takes it away', async () => {
     draw();
     await press(funnel());
     await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
@@ -685,13 +686,13 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await click(peekRow('recent'));
     const shown = () =>
       [...$('[data-view-bar]')!.querySelectorAll('.ib-vsw-t')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent);
-    expect(shown()).toEqual(['Priority', 'Recent', 'Not seen', 'Done', 'All']);
+    expect(shown()).toEqual(['All', 'Priority', 'Recent', 'Not seen', 'Done']);
     // A thread opened beside it (drawn anew: happy-dom keeps an element's computed style when only an ancestor changes).
     act(() => root!.unmount());
     root = null;
     host?.remove();
     draw({ ...INBOX, thread: 't-fern' });
-    expect(shown()).toEqual(['Priority', 'Recent', 'Not seen', 'Done', 'All']);
+    expect(shown()).toEqual(['All', 'Priority', 'Recent', 'Not seen', 'Done']);
   });
 
   test('the whole menu switches the same way: its view rows ticked while on, a pick closes it', async () => {
@@ -766,7 +767,7 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     const many = Array.from({ length: 120 }, (_, i) => row(`t-many-${i}`, 'harbor', 'waiting', { unread: true }));
     latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: many }] } as unknown as ListModel;
     draw();
-    expect([...$('[data-view-bar]')!.querySelectorAll('.ib-vsw-set button')].map((b) => b.textContent)).toEqual(['Priority', 'Recent', 'Not seen', 'Done', 'All']);
+    expect([...$('[data-view-bar]')!.querySelectorAll('.ib-vsw-set button')].map((b) => b.textContent)).toEqual(['All', 'Priority', 'Recent', 'Not seen', 'Done']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
     expect(viewTip('notSeen', 120)).toBe('120 threads with news you haven’t opened');
     expect(viewTip('recent', null)).toBe('Threads you acted in, last 8 hours');

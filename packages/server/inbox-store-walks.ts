@@ -18,7 +18,7 @@ export function inboxHeavyUse(store: InboxStore, now: Date): boolean {
   const from = now.getTime() - REVEAL_HEAVY_USE.windowMs;
   return revealHeavyUse(
     (function* () {
-      for (const threadId of store.threadIds()) {
+      for (const threadId of store.threadIds("all")) {
         const seen = store.rootSeenSeq(threadId);
         if (seen === null || !((store.agentLatestAt(threadId) ?? Number.NEGATIVE_INFINITY) >= from)) continue;
         for (const id of store.threadMessageIds(threadId)) {

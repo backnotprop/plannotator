@@ -149,6 +149,10 @@ export interface InboxAgentsEvidence {
   cardSessions?: readonly { session: string; ended: boolean }[];
   /** Now (epoch ms), for `kept`. Default Date.now. */
   now?: () => number;
+  /** The Inboxes an agent is in, once there are several: then the cap is each one's. */
+  inboxesOf?: ((session: string, projectId: string | null, threadId: string | null) => readonly string[]) | null;
+  /** The same as they are kept, when a deleted one is among them (`inboxes_kept`). */
+  keptOf?: (session: string) => readonly string[] | null;
   /** This machine's records, before the cap so badges also reach agents with no listed row. */
   movedOf?: (session: string) => InboxAgentMoved | undefined;
   runsIn?: (session: string, host: string | null, full: boolean) => InboxAgent["runs_in"];
@@ -353,6 +357,20 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   }
   const order = (a: InboxAgent, b: InboxAgent) => firstSeen.get(b)! - firstSeen.get(a)! || a.session.localeCompare(b.session) || a.id.localeCompare(b.id);
   const all = [...bySession.values()].sort(order);
+  if (evidence.inboxesOf) for (const agent of all) {
+    agent.inboxes = [...evidence.inboxesOf(agent.session, agent.project?.id ?? null, agent.launch?.thread_id ?? null)];
+    const kept = evidence.keptOf?.(agent.session);
+    if (kept) agent.inboxes_kept = [...kept];
+  }
+  const capped = (list: readonly InboxAgent[]) => {
+    if (!evidence.inboxesOf) return list.slice(0, cap);
+    const taken = new Map<string, number>();
+    return list.filter((agent) => {
+      const open = agent.inboxes!.filter((inbox) => (taken.get(inbox) ?? 0) < cap);
+      for (const inbox of open) taken.set(inbox, (taken.get(inbox) ?? 0) + 1);
+      return open.length > 0;
+    });
+  };
   // Below the cap keep the full group as before (the window also uses it for filters).
   const apart = new Set<InboxAgent>();
   const kept = all.length <= cap ? all : (() => {
@@ -361,11 +379,11 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       for (const agent of all) if (scope.apart(agent, listed)) apart.add(agent);
     }
     const ranked = [...all].sort((a, b) => keepRank(a) - keepRank(b) || order(a, b));
-    const ordinary = (apart.size ? ranked.filter((agent) => !apart.has(agent)) : ranked).slice(0, cap);
+    const ordinary = capped(apart.size ? ranked.filter((agent) => !apart.has(agent)) : ranked);
     // A linked reader may have Projects off. Keep its original forty and send any displaced ordinary
     // agents alongside the workers. A Projects window considers both sets before applying its own cap.
     if (scope?.machineRead) for (const agent of ordinary) apart.add(agent);
-    const stay = new Set(scope?.machineRead ? ranked.slice(0, cap) : ordinary);
+    const stay = new Set(scope?.machineRead ? capped(ranked) : ordinary);
     return all.filter((agent) => stay.has(agent));
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.

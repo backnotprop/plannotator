@@ -24,14 +24,15 @@ export const INBOX_BOARD_COLUMNS_PATH = "/api/inbox/board/columns";
 export const INBOX_BOARD_COLUMNS_PLACE_PATH = "/api/inbox/board/columns/place";
 
 export function createInboxBoardColumnsRoute(options: {
-  columns: InboxBoardColumns;
+  /** Of the Inbox a request names (`inbox`; none: the first). */
+  columns: (inbox: unknown) => InboxBoardColumns;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   /** A write went through: every open window re-reads the Board (its stream's `cards` frame). */
   onChanged?: () => void;
 }) {
-  const { columns, serverSession, json } = options;
+  const { serverSession, json } = options;
   const changed = <T>(value: T): T => (options.onChanged?.(), value);
   return async (req: Request, url: URL): Promise<Response | null> => {
     const path = url.pathname;
@@ -39,6 +40,7 @@ export function createInboxBoardColumnsRoute(options: {
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+    const columns = options.columns(body.inbox);
     if (path === INBOX_BOARD_COLUMNS_PLACE_PATH) {
       const now = columns.read();
       // A column deleted in another window: nothing is placed, and the columns now come back (`gone`), so the window

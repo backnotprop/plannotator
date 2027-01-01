@@ -34,6 +34,8 @@ test.beforeAll(async ({ browser }) => {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
   for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n >> 2}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  // Each in Priority, for the tests that stand in it.
+  for (const { thread_id } of store.listRows()) store.setPriority(thread_id, true);
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -96,7 +98,7 @@ const moved = (ids: string[]) => page.evaluate(async (ids) => {
 const inPriority = async () => {
   await load();
   await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
-  await expect(page.locator('[data-list-part="waiting"], [data-list-part="waiting-old"]').first()).toBeVisible();
+  await expect(body().locator('[data-priority-list]')).toBeVisible();
   await middle();
 };
 /** The rows above `gone` are where they were, and the next one that stays is where the first of them was. */
@@ -119,11 +121,12 @@ test('Done clicked again and again in one spot of Priority takes the next thread
   await row.hover();
   const spot = (await row.locator('[data-row-done]').boundingBox())!;
   const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
-  for (let n = 0; n < 3; n++) {
+  const taken = before.slice(5, 8).map((r) => r.id);
+  for (const id of taken) {
     await page.mouse.click(x, y);
+    await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(250);
   }
-  const taken = before.slice(5, 8).map((r) => r.id);
   await expect.poll(async () => (await moved(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
   await closedUp(before, taken, 'three clicks');
   await page.locator('[data-toast-undo]').click();
@@ -190,7 +193,7 @@ const ways: Way[] = [
 ];
 ways.push(
   { at: 'archived in another window', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
-  { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived by an agent\'s command', places: [3], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true, by: { host: 't3-code' } }) },
   ...[false, true].map((edge): Way => ({ at: `picked from far above the view to its first row${edge ? ', on its edge' : ''}`, places: [0], picking: true, from: async () => {
     await plain();
     await pick([(await seen())[0]!.id]);
@@ -205,7 +208,7 @@ ways.push(
     await archivePicked();
     await expect.poll(() => page.evaluate(async () => (await (await fetch('/api/inbox/threads/archived?limit=100')).json()).threads.length), { timeout: 15_000 }).toBeGreaterThan(50);
   } })),
-  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => post(`/messages/${id}/resolve`, { resolved: true }) },
 );
 for (const { at, places, act, picking, from = plain } of ways)
   test(`${at}: the rows above stay and the next one comes up`, async () => {
@@ -218,7 +221,7 @@ for (const { at, places, act, picking, from = plain } of ways)
   });
 
 test('Shift+E in a thread open from Priority: the list comes back with the next thread in its place', async () => {
-  for (const place of [3, 9, 15]) {
+  for (const place of [3, 9, 12]) {
     await inPriority();
     const before = await seen();
     const { id } = before[place]!;
@@ -244,8 +247,9 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   const before = await seen();
   const agentOf = (id: string) => rowOf(id).evaluate((el) => Number(/Waiting (\d+)/.exec(el.textContent!)![1]) >> 2);
   const agents = await Promise.all(before.map((row) => agentOf(row.id)));
-  const third = [...new Set(agents)][2]!;
-  const gone = before.filter((_, i) => agents[i] === third).map((row) => row.id);
+  // The tests before took threads out of some groups: one still whole, with rows of others in view above and below.
+  const whole = [...new Set(agents)].slice(1, -1).find((one) => agents.filter((agent) => agent === one).length === 4);
+  const gone = before.filter((_, i) => agents[i] === whole).map((row) => row.id);
   expect(gone).toHaveLength(4);
   await pick(gone);
   await archivePicked();

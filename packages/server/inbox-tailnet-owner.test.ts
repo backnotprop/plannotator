@@ -29,7 +29,7 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { savedBytes, savedConfig } from "../../tests/helpers/saved-config";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { doorRouteNames } from "./inbox-devices";
+import { doorRouteNames, doorRouteOf } from "./inbox-devices";
 import { DOOR_WRITES, doorWriteKind } from "./inbox-outbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -978,7 +978,10 @@ describe("a linked machine gains none of it", () => {
   test("no opened route is a door route or a forwardable write; this computer's gh runs for a linked machine on the PR board's routes only", () => {
     const all = doorRouteNames();
     const names = all.join("\n");
-    for (const word of ["agents", "settings", "voice"]) expect(names).not.toContain(` ${word}`);
+    for (const word of ["settings", "voice"]) expect(names).not.toContain(` ${word}`);
+    // Only which Inboxes an agent is in, for a linked machine's token and never a phone's.
+    expect(all.filter((name) => name.includes(" agents"))).toEqual(["POST agents/inboxes"]);
+    expect(doorRouteOf("POST", "agents/inboxes", false)).toBeNull();
     // The Board's cards are door routes (mark `cards`, its own machine's store); their marks run this computer's gh and are not.
     expect(names).not.toContain("cards/marks");
     // A linked machine may run PR actions with this computer's GitHub sign-in (mark `pulls`, inbox-machines.md "The PR

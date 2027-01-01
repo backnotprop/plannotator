@@ -16,8 +16,12 @@
 
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_FIRST_ID, type InboxBoxId } from "./inbox-set";
 
 export const INBOX_BOARD_FILE = "board.json";
+
+/** A Board's own file: the first Inbox's has the plain name, another's its id (`board-box_….json`). */
+export const boardFileOf = (file: string, inbox: InboxBoxId): string => (inbox === INBOX_FIRST_ID ? file : file.replace(".json", `-${inbox}.json`));
 
 /** Whether a value is a store seq a look can name: a whole number, 0 or more. */
 export function isInboxBoardSeq(value: unknown): value is number {
@@ -25,9 +29,9 @@ export function isInboxBoardSeq(value: unknown): value is number {
 }
 
 /** The person's last look at the Board, or null (never opened, or a file that does not read). */
-export function readInboxBoardSeen(inboxDirPath: string): number | null {
+export function readInboxBoardSeen(inboxDirPath: string, inbox: InboxBoxId = INBOX_FIRST_ID): number | null {
   try {
-    const value = JSON.parse(readFileSync(join(inboxDirPath, INBOX_BOARD_FILE), "utf8")) as { v?: unknown; seen_seq?: unknown } | null;
+    const value = JSON.parse(readFileSync(join(inboxDirPath, boardFileOf(INBOX_BOARD_FILE, inbox)), "utf8")) as { v?: unknown; seen_seq?: unknown } | null;
     if (!value || typeof value !== "object" || value.v !== 2 || !isInboxBoardSeq(value.seen_seq)) return null;
     return value.seen_seq;
   } catch {
@@ -41,11 +45,11 @@ export function readInboxBoardSeen(inboxDirPath: string): number | null {
  * older seq (a second tab that read the Board earlier) leaves the newer one.
  * Answers the look now on disk.
  */
-export function writeInboxBoardSeen(inboxDirPath: string, through: number, cursor: number): number {
+export function writeInboxBoardSeen(inboxDirPath: string, through: number, cursor: number, inbox: InboxBoxId = INBOX_FIRST_ID): number {
   const next = Math.min(through, cursor);
-  const current = readInboxBoardSeen(inboxDirPath);
+  const current = readInboxBoardSeen(inboxDirPath, inbox);
   if (current !== null && current >= next) return current;
-  const file = join(inboxDirPath, INBOX_BOARD_FILE);
+  const file = join(inboxDirPath, boardFileOf(INBOX_BOARD_FILE, inbox));
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify({ v: 2, seen_seq: next })}\n`, { mode: 0o600 });
   try {

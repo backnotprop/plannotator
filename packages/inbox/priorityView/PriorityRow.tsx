@@ -7,13 +7,12 @@ import { createContext, useContext, useId, useState, type MouseEvent as ReactMou
 import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
-import { useRowLogos } from '../components/rowLogos';
+import { RowPlace, useRowLogos } from '../components/rowLogos';
 import { PickBox, PickMark } from '../components/PickBar';
 import { rowHasBadge } from '../components/RowBadge';
 import { useRowDragA11y } from '../components/RowMenu';
 import { BadgeWords, cardOf, OpenCounts, rowHasCard, RowTime, RowTitle, RowWithAction, titleOf } from '../components/rowParts';
 import { RowTip } from '../components/RowTip';
-import { RowPlace } from '../components/rowWriters';
 import { useKeyboardFocus } from '../components/useKeyboardFocus';
 import { HostMark } from '../icons';
 import { tintProps } from '../parts/RowTint';
@@ -173,7 +172,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
   );
   // One open thing: the words at the end say it, and its mark beside them would say it twice.
   const told = end && row.questions.open < 2;
-  const logos = useRowLogos({ row, project: props.project, on: !props.filtered, tip: phone ? undefined : props.wide ? 'start' : 'end' });
+  const logos = useRowLogos({ row, project: props.project, on: !!props.wide || !props.filtered, tip: phone ? undefined : 'end' });
   const button = (
     <button
       type="button"
@@ -210,14 +209,14 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
         </div>
       )}
       <div className="ib-l2 ib-l2-lead">
-        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} picture />
-        {!props.filtered && <RowPlace row={row} project={props.project} place={props.place} pictured={!!props.wide} logos={props.wide && logos} tip={!phone} />}
+        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} picture wide={props.wide} />
+        {!props.filtered && <RowPlace place={props.place} />}
         <span className="ib-l2-gap" />
         {end && (card && told ? <RowTip content={card} open={kbd}>{end}</RowTip> : end)}
-        {(!told || (logos && !props.wide)) && (
+        {(!told || logos) && (
           <span className="ib-marks">
             {!told && <OpenCounts row={row} tip={!phone} card={card} open={kbd} />}
-            {!props.wide && logos}
+            {logos}
           </span>
         )}
       </div>

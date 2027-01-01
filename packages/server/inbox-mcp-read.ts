@@ -741,7 +741,7 @@ export function windowedThread(
   // list op hides done and dropped cards by default, so the agent's list agrees with this line.
   const linkedCards = () =>
     store
-      .listCards({ projectIds: new Set([thread.project.id]) })
+      .listCards({ inbox: "all", projectIds: new Set([thread.project.id]) })
       .filter((card) => card.column !== "dropped" && card.column !== "done" && card.threads.includes(threadId))
       .map((card) => ({ id: card.id, title: card.title }));
   const messages = all

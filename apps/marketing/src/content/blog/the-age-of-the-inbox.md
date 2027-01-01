@@ -5,7 +5,7 @@ date: 2026-10-07
 author: "backnotprop"
 tags: ["inbox", "agents", "guided-review", "mcp", "claude-code", "pi", "opencode"]
 draft: false
-ogImage: "https://plannotator.ai/assets/inbox/inbox-og.jpg"
+ogImage: "https://plannotator.ai/assets/inbox/inbox-og-v2.jpg"
 ---
 
 **Plannotator Inbox is an async surface for your long-running coding agents.** Over a run they have questions. They hit blockers. They produce plans and prototypes and diffs you need to review. The Inbox is where all of that arrives while they keep working. You read it like mail and answer or annotate with Plannotator when you get to it. It runs with `plannotator inbox`.

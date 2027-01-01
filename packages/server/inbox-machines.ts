@@ -34,6 +34,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
 import { refuseInboxSnoozeUntil } from "@plannotator/shared/inbox/snoozes";
+import { AGENT_DONE_MARK, type AgentDoneAnswer } from "./inbox-agent-done";
 import { checkAgentRename } from "@plannotator/shared/inbox/agent-rename-check";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
@@ -67,7 +68,7 @@ import { createMachineBranches } from "./inbox-machine-branches";
 import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUTE, type LostDraft } from "./inbox-machine-drafts";
 import { createMachineShips } from "./inbox-machine-ships";
 import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead } from "./inbox-machine-thread-reads";
-import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
+import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, isDrawnWrite, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
 import { installCommandFor, isNewerStableVersion, isUpdatableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
 import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
@@ -77,6 +78,10 @@ import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import type { SharedRules } from "./inbox-rules-shared";
+import { createHash } from "node:crypto";
+import { inboxRowSnoozed } from "@plannotator/core/inbox-snooze";
+import { farInbox, INBOX_FOLLOW_ROUTE, INBOXES_MARK, isInboxPlaceRoute, type InboxesLinked } from "./inbox-several-linked";
+import { INBOX_FIRST_ID, type InboxBoxId, type InboxScope } from "@plannotator/shared/inbox/inbox-set";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarSupers } from "./inbox-super-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
@@ -91,7 +96,7 @@ import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
-const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "coordinator-linked", "swarm"]);
+const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "coordinator-linked", "swarm", INBOX_FOLLOW_ROUTE]);
 
 /** How long a write to a machine that is online waits for its answer before the window is told "Sending…" (rule 12). */
 export const MACHINE_WRITE_WAIT_MS = 4_000;
@@ -203,6 +208,10 @@ export interface InboxMachinesContext {
   showArchivedSaid?: (value: InboxShowArchived) => void;
   /** A linked machine's list was read: this Inbox takes the person's rules there when newer, or merges them (inbox-rules-shared.ts). */
   rulesSaid?: (machine: string, value: SharedRules) => void;
+  /** Several Inboxes across linked computers. */
+  inboxes?: InboxesLinked;
+  /** The marks this Inbox takes now. */
+  marks?: () => readonly InboxLinkedMark[];
   /** A linked machine's list was read: this Inbox takes its saved reaction emoji when that set is newer. */
   reactionsSaid?: (value: SharedReactions) => void;
   /** Whether a settled write is still asked about past its keep, by its key. */
@@ -442,6 +451,8 @@ export interface MachineResolveAnswer {
   name: string;
   resolved_at: string | null;
   held: string | null;
+  /** That machine's answer to the agent's Done (inbox-agent-done.ts). */
+  done?: AgentDoneAnswer;
 }
 
 /** What a held write says, by its machine's state: the same words as the window's `heldWords` (packages/inbox/api.ts). A revoked machine is forgotten as it is revoked, so it never holds one here. */
@@ -798,7 +809,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       drafts_held: 0,
       list_cursor: null,
       snoozes: true,
-      marks: [...INBOX_LINKED_MARKS],
+      marks: [...(context.marks?.() ?? INBOX_LINKED_MARKS)],
       launch: null,
       message_deletions: true,
       link_through: linkThrough.view(),
@@ -871,7 +882,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const shownMarks = new Set(links.list().flatMap((link) => outbox.list(link.id, "pending").map((entry) => entry.key)));
   const markMoved = (entry: OutboxEntry) => {
     const peer = peers.get(entry.machine);
-    if (entry.auto || !peer || !isMarkRoute(entry.route)) return;
+    if (!peer || !isDrawnWrite(entry)) return;
     peer.markMoved(entry);
     if (entry.state === "queued" || entry.state === "sending" || !shownMarks.delete(entry.key)) return;
     const tell = () => emit({ event: "pins", data: {} });
@@ -928,6 +939,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRecord: (record) => emit({ event: "machine", data: record }),
       onChange: () => {
         if (peer.list?.show_archived) context.showArchivedSaid?.(peer.list.show_archived);
+        if (peer.list?.marks.includes(INBOXES_MARK)) {
+          context.inboxes?.take(link.id, peer.list.inbox_set);
+          context.inboxes?.introduced(peer.list.inboxes_intro);
+        }
         if (peer.list?.rules) context.rulesSaid?.(link.id, peer.list.rules);
         if (peer.list?.reactions) context.reactionsSaid?.(peer.list.reactions);
         // An older Plannotator there says no mark: its switches stay its own, and none of its are taken here.
@@ -965,6 +980,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onAsk: (threadId) => emit({ event: "ask", data: { thread_id: threadId, machine: link.id } }),
       // The subagents of one of its threads moved: a window here showing that thread reads them again (inbox-subagents.md).
       onSubagents: (threadId) => emit({ event: "subagents", data: { thread_id: threadId, machine: link.id } }),
+      placed: context.inboxes?.list,
+      several: context.inboxes,
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed, row) => {
@@ -972,6 +989,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         emit({ event: "drafts", data: { thread_id: threadId, row: row && drafts.eventRow({ ...row, machine: link.id }, row.reply_preview) } });
       },
       onDeliveries: (change) => context.onDeliveries?.(change),
+      // As a record of that thread with no number of its own: the copy a window holds is not older, its thread is read again.
+      onMoved: (threadIds, cursor) => {
+        for (const id of threadIds) emit({ event: "machine", data: { machine: link.id, seq: cursor, live: true, record: { kind: "swarm", id, thread_id: id } } });
+      },
       onRevoked: () => forget(link.id),
       onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
@@ -1459,6 +1480,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const answer = await drafts.write(peer, draftWrite[1]!, !!draftWrite[2], body, req.signal);
       return "far" in answer ? passAnswer(answer.far) : json(answer.body, answer.status);
     }
+    // One asked again gives its first answer, whatever changed there since.
+    const askedBefore = outbox.get(String(body.idempotency_key ?? "").trim()) !== null;
+    if (!askedBefore && !peer.list && peer.state === "online" && context.inboxes?.names({ route, body })) await peer.refreshList();
+    if (!askedBefore) context.inboxes?.outgoing(peer.list, links.get(machine)?.name ?? "That machine", route, body);
     // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the
     // person comments on it (the window needs the attachment now); a Combine, or a Tidy with the person's words, which
     // held for days would act on threads nobody is looking at. A Tidy without words stays held like any append.
@@ -1503,6 +1528,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return json({ error: `${name} did not answer in time. It may have run there: check the pull request.`, code: "pull_unconfirmed" }, 504);
       }
     }
+    if (isInboxPlaceRoute(route) && !window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     // A write that names this Inbox's thread, message, file or project in its body (a comment, a new message) is refused the same way.
     for (const [key, held] of BODY_IDS) {
       const id = body[key];
@@ -1565,7 +1591,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (peer.state === "online") peer.flush();
     else peer.poke();
     const settled = (await outbox.waitSettled(entry.key, peer.state === "online" ? MACHINE_WRITE_WAIT_MS : 0)) ?? entry;
-    if (isMarkRoute(route) && (settled.state === "queued" || settled.state === "sending")) {
+    if (isDrawnWrite({ route }) && (settled.state === "queued" || settled.state === "sending")) {
       shownMarks.add(settled.key);
       emit({ event: "pins", data: {} });
     }
@@ -1690,12 +1716,19 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
    * (`by`), so that machine writes it as the agent's archive. `agent` null: the person's own press (Stop coordinator),
-   * so no `by`. Null: no linked machine lists the thread.
+   * so no `by`, and an archive. Null: no linked machine lists the thread. An agent's is its Done, with the newest message known here;
+   * a machine too old to keep one would archive what the person has not read, so it is refused here, nothing sent.
    */
   const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null } | null): Promise<MachineResolveAnswer | null> => {
     const owner = linkedThreadOwner(threadId);
     if (!owner) return null;
-    const { machine, name } = owner;
+    const { peer, row, machine, name } = owner;
+    if (agent && peer.list!.marks.includes(AGENT_DONE_MARK)) {
+      const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/agent-done`, { done: resolved, agent, newest_at: row.last_at });
+      const done = body.done as Partial<AgentDoneAnswer> | undefined;
+      return { machine, name, resolved_at: null, held, ...(!held && typeof done?.text === "string" ? { done: { moved: done.moved === true, text: done.text } } : {}) };
+    }
+    if (agent && resolved) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: agents cannot move its threads to Done yet. Nothing changed.`);
     const by = !agent ? undefined : agent.session || agent.host ? { ...(agent.host ? { host: agent.host } : {}), ...(agent.session ? { session: agent.session } : {}) } : { name: "agent" };
     const { body, held } = await agentWriteThere(machine, name, threadId, `messages/${encodeURIComponent(threadId)}/resolve`, { resolved, ...(by ? { by } : {}) });
     const thread = body.thread as { resolved_at?: unknown } | undefined;
@@ -1798,6 +1831,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
     const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
+    if (body.inbox !== undefined && !peer.list?.marks.includes(INBOXES_MARK)) {
+      const { inbox: _inbox, inbox_set: _set, ...rest } = body;
+      sent = rest;
+    }
     let going: CommandGoing | null = null;
     if (body.op === "run" || (body.op === "command" && body.acts === true)) {
       going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
@@ -2206,11 +2243,33 @@ export function createInboxMachines(context: InboxMachinesContext) {
 
   // A draft waiting to land on its machine draws the row's Draft mark here (inbox-machine-drafts.ts).
   /** One linked computer's rows as last read, kept while it is away; null when none were read since the Inbox started. */
+  /** Kept with the list it was read from. */
+  const bySession = new WeakMap<InboxAgentsGroup, Map<string, readonly InboxBoxId[]>>();
+  const inboxesBySession = (group: InboxAgentsGroup) => {
+    const kept = bySession.get(group);
+    if (kept) return kept;
+    const found = new Map<string, readonly InboxBoxId[]>();
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) if (agent.inboxes) for (const session of [...(agent.continues ?? []), agent.session]) found.set(session, (agent.inboxes_kept ?? agent.inboxes) as InboxBoxId[]);
+    bySession.set(group, found);
+    return found;
+  };
+  let drawnAs: unknown = null;
+  /** The Inboxes changed here (or the switch): every linked computer's list is read by them again. */
+  const redraw = () => {
+    const now = context.inboxes?.reading() ?? null;
+    if (now === drawnAs) return;
+    drawnAs = now;
+    for (const peer of peers.values()) peer.draw();
+  };
+  /** Whether a linked computer's thread is in this Inbox. */
+  const inInbox = (inbox: InboxScope, machine: string, threadId: string): boolean => inbox === "all" || ((peers.get(machine)?.row(threadId)?.inbox as InboxBoxId | undefined) ?? INBOX_FIRST_ID) === inbox;
+  /** What a linked computer's read is asked with; null: it holds nothing of that Inbox. */
+  const inboxAsk = (machine: string, inbox: InboxScope): InboxScope | null => farInbox(peers.get(machine)?.list, inbox);
   const rowsOf = (machine: string) => peers.get(machine)?.list?.rows ?? null;
-  const rows = (): (InboxListRow & { machine: string })[] => drafts.overlay([...peers.values()].flatMap((peer) => peer.list?.rows ?? []));
+  const rows = (): (InboxListRow & { machine: string })[] => (redraw(), drafts.overlay([...peers.values()].flatMap((peer) => peer.list?.rows ?? [])));
   const projects = (): Record<string, unknown>[] => [...peers.values()].flatMap((peer) => peer.list?.projects ?? []);
   /** Each linked machine's agents, as its list last said (kept in memory while it is away, like its rows); none from an older Inbox. */
-  const agents = (): InboxAgentsGroup[] => [...peers.values()].flatMap((peer) => (peer.list?.agents ? [{ ...peer.list.agents, sessions_rev: peer.sessionsRev }] : []));
+  const agents = (): InboxAgentsGroup[] => (redraw(), [...peers.values()].flatMap((peer) => (peer.list?.agents ? [{ ...peer.list.agents, sessions_rev: peer.sessionsRev }] : [])));
   const sessionNames = (): { labels: Record<string, string>; titles: Record<string, string> } => {
     const labels = Object.create(null) as Record<string, string>;
     const titles = Object.create(null) as Record<string, string>;
@@ -2227,7 +2286,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const ranking = () => [...peers.values()].flatMap((peer) => peer.list?.ranking ?? []);
   /** Each linked machine's live tags, from a machine that takes tags from this one (an older one's stay its own). */
   const tagLists = (): { machine: string; tags: InboxInitiative[] }[] =>
-    [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("tags") ? [{ machine: peer.id, tags: peer.list.tags }] : []));
+    (redraw(), [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("tags") ? [{ machine: peer.id, tags: peer.list.tags }] : [])));
   /** Each linked machine's "Show tag colors" and own colours, from a machine that takes `tag-colours`. */
   const tagColourLists = (): InboxTagColours[] =>
     [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("tag-colours") && peer.list.tag_colours ? [peer.list.tag_colours] : []));
@@ -2250,9 +2309,13 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * Each linked machine's archived page for the list's Archived group and Settings (inbox-archived-merged.ts): its first `count`
    * rows, of `project` only from `owner`, the machine that project lives on. Read when a window asks, never before.
    */
-  const archivedPages = (count: number, project: string | null, owner: string | null): Promise<FarArchived[]> => {
+  const archivedPages = (count: number, project: string | null, owner: string | null, inbox: InboxScope = "all"): Promise<FarArchived[]> => {
     const search = `?limit=${count}${project ? `&project=${encodeURIComponent(project)}` : ""}`;
-    return Promise.all([...peers.values()].filter((peer) => !owner || peer.id === owner).map((peer) => peer.archivedPage(search)));
+    const asked = [...peers.values()].flatMap((peer) => {
+      const of = !owner || peer.id === owner ? inboxAsk(peer.id, inbox) : null;
+      return of ? [{ peer, of }] : [];
+    });
+    return Promise.all(asked.map(({ peer, of }) => peer.archivedPage(of === "all" ? search : `${search}&inbox=${of}`)));
   };
   /** The linked machines whose list takes artifact pins (inbox-artifacts-merged.ts): an older one is never asked. */
   const artifactPeers = () => [...peers.values()].filter((peer) => peer.list?.marks.includes(ARTIFACT_PINS_MARK));
@@ -2260,7 +2323,15 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Each one's pins as its list last said (an asleep machine's from memory). */
     pinLists: () => artifactPeers().map((peer) => ({ machine: peer.id, pins: peer.list!.artifact_pins })),
     /** Each one's Wall page for its own part of the ask, read now while it is online. */
-    walls: (searchOf: (machine: string) => string, mark?: string) => Promise.all(artifactPeers().filter((peer) => !mark || peer.list!.marks.includes(mark)).map((peer) => readFarWall(peer, searchOf(peer.id)))),
+    walls: (searchOf: (machine: string) => string | null, mark?: string) =>
+      Promise.all(
+        artifactPeers()
+          .filter((peer) => !mark || peer.list!.marks.includes(mark))
+          .flatMap((peer) => {
+            const search = searchOf(peer.id);
+            return search === null ? [] : [readFarWall(peer, search)];
+          }),
+      ),
   };
   /** Each linked machine's "Show archived" switch as its list last said: a save here goes past the newest. */
   const showArchivedCopies = (): InboxShowArchived[] => [...peers.values()].flatMap((peer) => (peer.list?.show_archived ? [peer.list.show_archived] : []));
@@ -2387,6 +2458,39 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (peer.state === "online") peer.flush();
       else peer.poke();
       return outbox.waitSettled(entry.key, peer.state === "online" ? waitMs : 0);
+    },
+    inInbox,
+    inboxAsk,
+    /** A linked computer's agent's Inboxes as that computer keeps them, a deleted one as itself. */
+    inboxesOf: (session: string): readonly InboxBoxId[] | null => {
+      redraw();
+      for (const peer of peers.values()) {
+        const found = peer.list?.agents && inboxesBySession(peer.list.agents).get(session);
+        if (found) return found;
+      }
+      return null;
+    },
+    /** Every linked computer's projects, counted over the one Inbox's threads. */
+    projectsIn: (inbox: InboxScope): Record<string, unknown>[] => {
+      if (inbox === "all") return projects();
+      const count = new Map<unknown, { unread: number; archived: number; listed: number }>();
+      for (const row of rows()) {
+        if ((row.inbox ?? INBOX_FIRST_ID) !== inbox) continue;
+        const of = count.get(row.project.id) ?? { unread: 0, archived: 0, listed: 0 };
+        if (inboxRowArchived(row)) of.archived += 1;
+        else of.listed += 1;
+        if (row.unread && !inboxRowSnoozed(row)) of.unread += 1;
+        count.set(row.project.id, of);
+      }
+      return projects().map((project) => ({ ...project, ...(count.get(project.id) ?? { unread: 0, archived: 0, listed: 0 }) }));
+    },
+    /** This Inbox's own word to a linked computer about a move or a message (`InboxFollow`). */
+    follow: (machine: string, key: string, ask: Parameters<InboxesLinked["follow"]>[0]): void => {
+      const peer = peers.get(machine);
+      if (!peer || !context.inboxes || (peer.list && !peer.list.marks.includes(INBOXES_MARK))) return;
+      outbox.submit(machine, INBOX_FOLLOW_ROUTE, { idempotency_key: `inbox-follow-${createHash("sha256").update(`${machine}\n${key}`).digest("hex").slice(0, 40)}`, ...context.inboxes.follow(ask) }, null, false, null, true);
+      if (peer.state === "online") peer.flush();
+      else peer.poke();
     },
     /** Every linked machine's line (a far tag's `@` list, inbox-far-tags.ts). */
     peerLinks: (): PeerLink[] => [...peers.values()],

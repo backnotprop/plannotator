@@ -66,6 +66,9 @@ import { hasRows, keepingRow, optionKey, searchPasses, unansweredWords } from '.
 import { useSearchTip } from './searchTip';
 import { SearchTipCard } from './SearchTipCard';
 import { onSpacesPath } from '../spaces/spacesPath';
+import { shownInbox } from '../inboxes/current';
+import { ALL_INBOXES, goToResult, inboxElsewhere } from '../inboxes/searchScope';
+import { useShownInbox } from '../inboxes/useInboxes';
 
 /** How long typing settles before a query goes out. */
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -106,8 +109,8 @@ export interface SearchPaletteProps {
 }
 
 type FilterKind = 'project' | 'status' | 'from';
-/** A chip and its menu: the three filters, the Type chip that leads them, and the Tag chip (several picks) after them. */
-type ChipKind = FilterKind | 'type' | 'tag';
+/** A chip and its menu: the three filters, the Type chip that leads them, and the Tag chip (several picks) after them. With several Inboxes, the one searched goes first. */
+type ChipKind = FilterKind | 'type' | 'tag' | 'inbox';
 const NO_TAGS: readonly never[] = [];
 
 interface Answered {
@@ -203,7 +206,7 @@ function ThreadChip({ chip, terms }: { chip: RowThreadChip; terms: readonly stri
  * The chip and the project carry marks only on a thread row (`chipTerms`,
  * `projectMarks`): a message, file or guide row was not found by them.
  */
-function MetaLine({ chip, chipTerms, lead, project, projectMarks, section, at }: { chip: RowThreadChip | null; chipTerms: readonly string[]; lead?: ReactNode; project: string; projectMarks: readonly [number, number][]; section?: string | null; at?: string | null }) {
+function MetaLine({ chip, chipTerms, lead, project, projectMarks, inbox, section, at }: { chip: RowThreadChip | null; chipTerms: readonly string[]; lead?: ReactNode; project: string; projectMarks: readonly [number, number][]; inbox?: string; section?: string | null; at?: string | null }) {
   const parts: { node: ReactNode; className: string }[] = [];
   if (lead) parts.push({ node: lead, className: 'ib-sp-lead' });
   parts.push({
@@ -214,6 +217,7 @@ function MetaLine({ chip, chipTerms, lead, project, projectMarks, section, at }:
     ),
     className: 'ib-sp-pj',
   });
+  if (inbox) parts.push({ node: <bdi dir="auto">{inbox}</bdi>, className: 'ib-sp-pj' });
   if (section) parts.push({ node: section, className: 'ib-sp-sec' });
   if (at) parts.push({ node: at, className: 'ib-sp-at' });
   return (
@@ -305,11 +309,11 @@ function KeyFooter() {
 
 /** A result's mark and lines. Memoized: moving the highlight re-renders the option elements, not what they hold
  *  (the row is the answer's own object, so it stays the same until a new answer lands). */
-const ResultContent = memo(function ResultContent({ row, phone, projectName, terms, tag }: { row: InboxSearchRow; phone: boolean; projectName: string; terms: readonly string[]; tag?: string }) {
+const ResultContent = memo(function ResultContent({ row, phone, projectName, inbox, terms, tag }: { row: InboxSearchRow; phone: boolean; projectName: string; inbox?: string; terms: readonly string[]; tag?: string }) {
   return (
     <>
       <RowMark row={row} />
-      <RowBody row={row} phone={phone} projectName={projectName} terms={terms} tag={tag} />
+      <RowBody row={row} phone={phone} projectName={projectName} inbox={inbox} terms={terms} tag={tag} />
     </>
   );
 });
@@ -325,7 +329,7 @@ function ResultTag({ json }: { json: string }) {
   );
 }
 
-function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow; phone: boolean; projectName: string; terms: readonly string[]; tag?: string }) {
+function RowBody({ row, phone, projectName, inbox, terms, tag }: { row: InboxSearchRow; phone: boolean; projectName: string; inbox?: string; terms: readonly string[]; tag?: string }) {
   const chip = rowThreadChip(row);
   // The time: in its own column on a desktop, at the end of the meta line on a phone (a column would take the title's width).
   const time = row.type === 'project' ? null : searchTime(row.at);
@@ -340,7 +344,7 @@ function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow;
               <Marked text={row.title} marks={row.title_marks} />
             </span>
             {/* The thread's document indexes its subject, its name and its project's name: the chip and the project are marked. */}
-            <MetaLine chip={chip} chipTerms={terms} project={projectName} projectMarks={projectMarks(projectName, row.project.name, terms)} section={label} at={metaAt} />
+            <MetaLine chip={chip} chipTerms={terms} project={projectName} projectMarks={projectMarks(projectName, row.project.name, terms)} inbox={inbox} section={label} at={metaAt} />
           </span>
           {row.archived ? <span className="ib-sp-chip">Archived</span> : row.section === 'stopped' ? <span className="ib-sp-chip ib-sp-warn">Stopped</span> : null}
           {tag && <ResultTag json={tag} />}
@@ -370,6 +374,7 @@ function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow;
               }
               project={projectName}
               projectMarks={NO_MARKS}
+              inbox={inbox}
               at={metaAt}
             />
           </span>
@@ -401,6 +406,7 @@ function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow;
               lead={<bdi dir="auto">{row.type === 'guide' ? 'Guided review' : row.folder ? <Words text={`${row.folder}/`} terms={terms} /> : 'File'}</bdi>}
               project={projectName}
               projectMarks={NO_MARKS}
+              inbox={inbox}
             />
           </span>
           <span className="ib-sp-chip ib-sp-kind">{row.kind}</span>
@@ -424,6 +430,7 @@ function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow;
               <bdi>
                 <Words text={row.root} terms={terms} />
               </bdi>,
+              inbox && <bdi dir="auto">{inbox}</bdi>,
             ]}
           />
         </span>
@@ -437,7 +444,7 @@ function RowBody({ row, phone, projectName, terms, tag }: { row: InboxSearchRow;
  * start). Under "No matches", and under the results while a filter is set, so
  * a search that started inside a project never misses a thread without saying so.
  */
-function SearchedOnly({ scope, onEverywhere }: { scope: readonly string[]; onEverywhere: () => void }) {
+function SearchedOnly({ scope, inboxOnly, onEverywhere }: { scope: readonly string[]; inboxOnly: boolean; onEverywhere: () => void }) {
   return (
     <>
       Searched only{' '}
@@ -449,7 +456,7 @@ function SearchedOnly({ scope, onEverywhere }: { scope: readonly string[]; onEve
       ))}
       .{' '}
       <button type="button" data-clear-filters="" onClick={onEverywhere}>
-        Search everywhere
+        {inboxOnly ? 'Search all Inboxes' : 'Search everywhere'}
       </button>
     </>
   );
@@ -505,6 +512,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
   const names = useMemo(() => projectLabels ?? projectNames(projects), [projectLabels, projects]);
   const projectName = useCallback((id: string) => names.get(id) ?? id, [names]);
   const projectNameRef = useRef(projectName);
+  const inboxHere = useShownInbox()?.name ?? null;
   const linkedRef = useRef(linkedMachines);
   linkedRef.current = linkedMachines;
   projectNameRef.current = projectName;
@@ -622,7 +630,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
             setAnswered({ key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort });
             const said = nextType ? typeCountWords(model, query, nextType) : countWords(model, query, filtersSet(nextFilters));
             // Found inside a filter: the count says so, as the line under the list does ("2 results in 2 groups. Searched only plannotator").
-            const only = said && query.trim() && filtersSet(nextFilters) && !said.startsWith('No ') ? scopeWords(nextFilters, projectNameRef.current, nextType, tagWords(nextFilters.tags, tagListRef.current)).join(', ') : '';
+            const inbox = nextFilters.inbox ? null : (shownInbox()?.name ?? null);
+            const only = said && query.trim() && (filtersSet(nextFilters) || inbox) && !said.startsWith('No ') ? scopeWords(nextFilters, projectNameRef.current, nextType, tagWords(nextFilters.tags, tagListRef.current), inbox).join(', ') : '';
             setLive(model.unanswered?.length && passes === 'merged' ? unansweredWords(model.unanswered, linkedRef.current) : only ? `${said}. Searched only ${only}` : said);
           };
           // A press on a row finishes on the row it began on.
@@ -675,10 +684,15 @@ export default function SearchPalette(props: SearchPaletteProps) {
     setSearchSort(next);
     run(q, filters);
   };
-  /** "Clear filters" and "Search everywhere": every chip back to its start (All types too), focus back in the input. */
+  /** "Clear filters": every chip back to its start (All types too), focus back in the input. */
   const clearFilters = () => {
     setType(null);
     changeFilters(NO_FILTERS);
+    inputRef.current?.focus();
+  };
+  const searchEverywhere = () => {
+    setType(null);
+    changeFilters(inboxHere ? { ...NO_FILTERS, inbox: 'all' } : NO_FILTERS);
     inputRef.current?.focus();
   };
 
@@ -831,6 +845,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
     }
     if (!answered) return;
     const target = resultTarget(option.row, answered.model.terms ?? []);
+    goToResult(option.row, newTab);
     if (newTab) {
       // A new tab opens the same place; this palette stays open (as Workspaces').
       // From the Spaces page (`/spaces/<id>`) a result is a hash route on `/`.
@@ -923,9 +938,11 @@ export default function SearchPalette(props: SearchPaletteProps) {
           ? STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))
           : kind === 'tag'
             ? [{ value: null, label: 'Any tag' }, ...tagList.map((tag) => ({ value: tag.id, label: tag.name }))]
-            : FROM_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+            : kind === 'inbox'
+              ? [{ value: null, label: inboxHere ?? '' }, { value: 'all', label: ALL_INBOXES }]
+              : FROM_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
 
-  const chipValue = (kind: ChipKind): string | null => (kind === 'type' ? type : kind === 'tag' ? (tagList.find((tag) => tagPicked(tag, filters.tags))?.id ?? null) : filters[kind]);
+  const chipValue = (kind: ChipKind): string | null => (kind === 'type' ? type : kind === 'tag' ? (tagList.find((tag) => tagPicked(tag, filters.tags))?.id ?? null) : (filters[kind] ?? null));
   /** Whether a menu row is ticked: the Tag menu ticks every picked tag, and "Any tag" when none is. */
   const itemChecked = (kind: ChipKind, value: string | null): boolean => {
     if (kind !== 'tag') return chipValue(kind) === value;
@@ -941,7 +958,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
     } else if (kind === 'tag') {
       const tag = value === null ? null : tagList.find((t) => t.id === value);
       changeFilters({ ...filters, tags: tag ? toggledTag(filters.tags, tag) : [] });
-    } else changeFilters({ ...filters, [kind]: value } as SearchFilters);
+    } else if (kind === 'inbox') changeFilters({ ...filters, inbox: value === 'all' ? value : undefined });
+    else changeFilters({ ...filters, [kind]: value } as SearchFilters);
   };
   const openMenu = (kind: ChipKind) => {
     if (menu?.kind === kind) {
@@ -994,7 +1012,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
 
   const chip = (kind: ChipKind) => {
     const set = chipValue(kind) !== null;
-    const label = kind === 'type' ? (type ? GROUP_LABELS[type].heading : 'All types') : kind === 'tag' ? tagChipText(tagList, filters.tags) : chipText(kind, filters, projectName);
+    const label = kind === 'type' ? (type ? GROUP_LABELS[type].heading : 'All types') : kind === 'tag' ? tagChipText(tagList, filters.tags) : kind === 'inbox' ? (set ? ALL_INBOXES : (inboxHere ?? '')) : chipText(kind, filters, projectName);
     const button = (
       <Tip content={label} when={(trigger) => isTextCut(trigger.querySelector('.ib-sp-fl'))}>
         <button
@@ -1018,7 +1036,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
     return (
       <span key={kind} className="ib-sp-fcell ib-sp-fwrap" data-cell={kind}>
         {button}
-        <button type="button" className="ib-sp-fx" data-unset={kind} aria-label={`Clear the ${kind} filter`} onClick={() => {
+        <button type="button" className="ib-sp-fx" data-unset={kind} aria-label={kind === 'inbox' ? `Search only ${inboxHere}` : `Clear the ${kind} filter`} onClick={() => {
           setChip(kind, null);
           requestAnimationFrame(() => filtersRef.current?.querySelector<HTMLElement>(`[data-chip="${kind}"]`)?.focus());
         }}>
@@ -1036,7 +1054,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
     const cell = chipEl?.closest<HTMLElement>('.ib-sp-fcell');
     const left = cell?.offsetLeft ?? 10;
     const top = cell ? cell.offsetTop + cell.offsetHeight + 6 : undefined;
-    const label = menu.kind === 'type' ? 'Type' : menu.kind === 'project' ? 'Project' : menu.kind === 'status' ? 'Status' : menu.kind === 'tag' ? 'Tag' : 'From';
+    const label = menu.kind === 'type' ? 'Type' : menu.kind === 'project' ? 'Project' : menu.kind === 'status' ? 'Status' : menu.kind === 'tag' ? 'Tag' : menu.kind === 'inbox' ? 'Inbox' : 'From';
     return (
       <div ref={menuRef} className="ib-sp-menu" role="menu" aria-label={label} style={phone ? undefined : { left, top }} onKeyDown={onMenuKey}>
         {items.map((item, i) => {
@@ -1068,6 +1086,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
 
   // ── body ──
   const filtered = filtersSet(filters);
+  /** Only the Inbox shown was searched, and nothing else narrowed it. */
+  const inboxOnly = Boolean(inboxHere && answered && !answered.filters.inbox && !answered.type && !filtersSet(answered.filters));
   const indexing = answered?.model.indexing === true;
   const unanswered = answered && !indexing && !error ? (answered.model.unanswered ?? []) : [];
   const unansweredEmpty = unanswered.length > 0 && !options.some((option) => option.kind === 'row') && Boolean(answered?.filters.project);
@@ -1109,7 +1129,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
     if (options.length === 0) {
       if (answered.type && !answered.q) return <div className="ib-sp-empty ib-sp-quiet" data-search-type-empty="">Type to search {GROUP_LABELS[answered.type].noun}.</div>;
       if (!answered.q && !filtered) return <div className="ib-sp-empty ib-sp-quiet">Type to search threads, messages and files.</div>;
-      const scope = scopeWords(answered.filters, projectName, answered.type, tagWords(answered.filters.tags, tagList));
+      const scope = scopeWords(answered.filters, projectName, answered.type, tagWords(answered.filters.tags, tagList), inboxHere);
       return (
         <div className="ib-sp-empty" data-search-none="" data-search-unanswered={unansweredEmpty ? '' : undefined}>
           <span>
@@ -1125,7 +1145,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
           </span>
           {scope.length > 0 && (
             <span className="ib-sp-e2">
-              <SearchedOnly scope={scope} onEverywhere={clearFilters} />
+              <SearchedOnly scope={scope} inboxOnly={inboxOnly} onEverywhere={searchEverywhere} />
             </span>
           )}
         </div>
@@ -1223,7 +1243,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
             return (
               <div key={`${row.type}-${row.id}`} className="ib-sp-row" {...common} data-result={row.type} data-result-id={row.id} data-tint={tinted?.['data-tint']}>
                 {/* The tag as a string, so the memo holds while the answer and the colour stay. */}
-                <ResultContent row={row} phone={phone} projectName={names.get(row.project.id) ?? row.project.name} terms={answered?.model.terms ?? NO_TERMS} tag={tint ? JSON.stringify(tint) : undefined} />
+                <ResultContent row={row} phone={phone} projectName={names.get(row.project.id) ?? row.project.name} inbox={inboxElsewhere(row)?.name} terms={answered?.model.terms ?? NO_TERMS} tag={tint ? JSON.stringify(tint) : undefined} />
               </div>
             );
           })}
@@ -1236,8 +1256,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
   const anyFilter = filtered;
   // Results found inside a filter (a project the person picked, say): say what was left out, under the list.
   // The filters the shown answer was asked with: a chip changed since keeps the line true until its own answer lands.
-  const scopeShown = Boolean(answered && answered.q && !indexing && !error && filtersSet(answered.filters) && options.length > 0);
-  const resultScope = scopeShown ? scopeWords(answered!.filters, projectName, answered!.type, tagWords(answered!.filters.tags, tagList)) : [];
+  const scopeShown = Boolean(answered && answered.q && !indexing && !error && (filtersSet(answered.filters) || (inboxHere && !answered.filters.inbox)) && options.length > 0);
+  const resultScope = scopeShown ? scopeWords(answered!.filters, projectName, answered!.type, tagWords(answered!.filters.tags, tagList), inboxHere) : [];
   // The order only means something for words: the recent view and filters alone keep their own order.
   const sortSwitch = q.trim() ? <SortSwitch sort={sort} onChange={changeSort} name={`ib-sp-sort-${uid}`} /> : null;
   return (
@@ -1326,6 +1346,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
       {/* The filters and Clear filters on one line. A phone's filters scroll sideways, the order pinned at the line's end. */}
       <div className="ib-sp-fbar" data-search-filter-bar="">
         <div className="ib-sp-filters" ref={filtersRef}>
+          {inboxHere && chip('inbox')}
           {chip('type')}
           {chip('project')}
           {chip('status')}
@@ -1366,7 +1387,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
       </div>
       {resultScope.length > 0 && (
         <div className="ib-sp-scope" data-search-scope="" onMouseDown={keepInputFocus}>
-          <SearchedOnly scope={resultScope} onEverywhere={clearFilters} />
+          <SearchedOnly scope={resultScope} inboxOnly={inboxOnly} onEverywhere={searchEverywhere} />
         </div>
       )}
       {unanswered.length > 0 && !unansweredEmpty && (

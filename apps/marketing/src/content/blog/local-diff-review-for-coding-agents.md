@@ -1,6 +1,7 @@
 ---
 title: "Local Diff Review for Coding Agents"
 description: "How Plannotator's /plannotator-review command gives you a browser-based diff viewer to annotate agent-generated code changes and send structured feedback back to the session."
+ogImage: "https://plannotator.ai/assets/code-review-og-v2.jpg"
 date: 2026-02-19
 author: "backnotprop"
 tags: ["code-review", "diff", "hooks"]

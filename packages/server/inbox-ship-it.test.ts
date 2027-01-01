@@ -2,7 +2,7 @@
  * Ship it on a thread, with a real Inbox store (no server) and a fake clock. What regresses here:
  *  - a press that sends the instruction twice, or sets nothing;
  *  - reminders that never come, pile up while one waits, or go on after shipped, stuck or Stop, or stop at a restart;
- *  - a shipped thread left open, or a stuck one left in Quiet;
+ *  - a shipped thread archived, out of the person's sight, instead of in Done, or gone with no word on what shipped; a stuck one left in Quiet;
  *  - New message's `/ship` starting a thread that does not ship; `/ship`'s words lost; a reaction that ships.
  */
 import { describe, expect, test } from "bun:test";
@@ -28,7 +28,7 @@ function world() {
   const store = InboxStore.open(dir, { now: () => new Date(now) });
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
   const live = new Set(["ses_harbor"]);
-  const control = createInboxShipIt({ store, agents: { message: (id) => store.message(id), threadMessageIds: (id) => store.threadMessageIds(id), sessionLive: (s) => live.has(s) }, now: () => now });
+  const control = createInboxShipIt({ store, agents: { message: (id) => store.message(id), threadMessageIds: (id) => store.threadMessageIds(id), sessionLive: (s) => live.has(s) }, live: (s) => live.has(s), now: () => now });
   const thread = store.sendMessage({ project_id: project.id, author: AGENT, body: "The retry fix is ready.", subject: "Retry fix", wakes: true }).message.id;
   const all = () => store.threadMessageIds(thread).map((id) => store.message(id)!);
   const reminders = () => all().filter((m) => m.ship_note?.kind === "remind");
@@ -47,7 +47,7 @@ function world() {
 /** A restart at `at`: a new store and control on the same folder, the clock picked up from what the store holds. */
 function restartAt(dir: string, at: number) {
   const store = InboxStore.open(dir, { now: () => new Date(at) });
-  const control = createInboxShipIt({ store, agents: { message: (id) => store.message(id), threadMessageIds: (id) => store.threadMessageIds(id), sessionLive: () => true }, now: () => at });
+  const control = createInboxShipIt({ store, agents: { message: (id) => store.message(id), threadMessageIds: (id) => store.threadMessageIds(id), sessionLive: () => true }, live: () => true, now: () => at });
   control.resume();
   control.tick();
   control.close();
@@ -88,7 +88,7 @@ describe("Ship it on a thread", () => {
     expect(restartAt(w.dir, w.now() + SHIP_IT_REMIND_MS + MIN).reminders(w.thread)).toHaveLength(3);
   });
 
-  test("through thread_pulls, stuck comes back to the person as the agent's question (bold, Waiting on you); answered, it ships again; merged archives it", async () => {
+  test("through thread_pulls, stuck comes back to the person as the agent's question (bold, Waiting on you); answered, it ships again; merged moves it to Done with its words, unread", async () => {
     const w = world();
     w.control.press(w.thread, "press-1");
     w.deliver(w.all().at(-1)!.id);
@@ -107,11 +107,35 @@ describe("Ship it on a thread", () => {
     expect(w.row().section).toBe("quiet");
     expect(w.row().ship_it?.stuck).toBeNull();
 
-    expect(await w.ship("merged", "Merged harbor#12")).toContain(shipItAnswers.shipped);
-    expect(w.store.message(w.thread)!.resolved_at).not.toBeNull();
+    w.deliver(w.all().at(-1)!.id);
+    expect(await w.ship("merged", "Merged harbor#12")).toContain("Shipped.");
+    expect(w.store.message(w.thread)!.resolved_at).toBeNull();
+    expect(w.store.agentDone(w.thread)?.session).toBe("ses_harbor");
+    // It wrote only its question since the instruction: its words land as its message, for the person to read.
+    expect(w.all().at(-1)).toMatchObject({ body: "Merged harbor#12", author: { session: "ses_harbor" } });
+    expect(w.row().unread).toBe(true);
     expect(w.row().ship_it?.shipped?.text).toBe("Merged harbor#12");
     w.later(3 * SHIP_IT_REMIND_MS);
     expect(w.reminders()).toHaveLength(0);
+  });
+
+  test("merged after the agent said what shipped adds no second message; with a question of its own still open the thread stays with the person", async () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    w.deliver(w.all().at(-1)!.id);
+    w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "The retry fix is merged.", reply_to: w.thread });
+    const before = w.all().length;
+    await w.ship("merged", "Merged harbor#12");
+    expect(w.all()).toHaveLength(before);
+    expect(w.store.agentDone(w.thread)).not.toBeNull();
+
+    const asking = world();
+    asking.control.press(asking.thread, "press-1");
+    asking.deliver(asking.all().at(-1)!.id);
+    asking.store.sendMessage({ project_id: asking.project.id, author: AGENT, body: ":::question\nRelease it too?\n:::", reply_to: asking.thread });
+    expect(await asking.ship("merged", "Merged harbor#12")).toContain("Not moved");
+    expect(asking.store.agentDone(asking.thread)).toBeNull();
+    expect(asking.row().section).toBe("waiting");
   });
 
   test("a question from the shipping agent brings the thread back to the person, bold, in its own group", () => {
@@ -153,7 +177,7 @@ describe("Ship it on a thread", () => {
     expect(other).not.toBe(w.thread);
     w.store.resolveThread(w.thread, true, "person");
     expect(w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "CI is green on harbor#15." }).message.thread_id).toBe(w.thread);
-    expect(await w.ship("merged", "Merged harbor#15", "ses_harbor", other)).toContain(shipItAnswers.shipped);
+    expect(await w.ship("merged", "Merged harbor#15", "ses_harbor", other)).toContain(shipItAnswers.archived);
     expect(w.store.message(w.thread)!.ship_it?.shipped?.text).toBe("Merged harbor#15");
     w.later(3 * SHIP_IT_REMIND_MS);
     expect(w.reminders()).toHaveLength(0);
@@ -187,7 +211,9 @@ describe("Ship it on a thread", () => {
     w.deliver(w.reminders()[0]!.id);
     w.control.close();
     expect(restartAt(w.dir, w.now() + SHIP_IT_REMIND_MS + MIN).reminders(w.thread)).toHaveLength(2);
-    expect(await w.ship("merged", "Merged harbor#14")).toContain(shipItAnswers.shipped);
+    const before = w.all().length;
+    expect(await w.ship("merged", "Merged harbor#14")).toContain(shipItAnswers.archived);
+    expect(w.all()).toHaveLength(before);
     expect(w.row().ship_it?.shipped?.text).toBe("Merged harbor#14");
   });
 

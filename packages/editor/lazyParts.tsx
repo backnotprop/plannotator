@@ -21,6 +21,7 @@
 import React, { lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { floatingNotice, inlineNotice, lazyPart, type Misfits, type StandsIn } from '@plannotator/ui/components/lazyPart';
+import type { RefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 
 type MarkdownEditorModule = typeof import('@plannotator/ui/components/MarkdownEditor');
 type MarkdownEditorProps = React.ComponentProps<MarkdownEditorModule['MarkdownEditor']>;
@@ -105,6 +106,16 @@ export function ExportModal(props: ExportModalProps & { isOpen: boolean }) {
 }
 
 /**
+ * Linear's hover card. The plan page registers its provider only while a Plannotator server serves it (App.tsx), never
+ * for a share link: here it claims no link.
+ */
+export const linearLinkCardProvider: RefCardProvider = {
+  parse: () => null,
+  owns: () => false,
+  View: lazyPart(lazy(async () => ({ default: (await import('@plannotator/ui/components/LinearRefCardView')).LinearRefCardView }))),
+};
+
+/**
  * Type-only (erased from the bundle): each part the plan page and its header
  * take from the real modules, checked against this module. It fails to
  * compile when a real component takes props a part here does not accept, or
@@ -121,7 +132,8 @@ export type EditorPartsFit = StandsIn<
       typeof import('@plannotator/ui/components/ai/DocumentAIChatPanel') &
       typeof import('@plannotator/ui/components/CodeFilePopout') &
       typeof import('@plannotator/ui/components/Settings') &
-      typeof import('@plannotator/ui/components/ExportModal'),
+      typeof import('@plannotator/ui/components/ExportModal') &
+      typeof import('@plannotator/ui/utils/linearLinkCards'),
     | 'MarkdownEditor'
     | 'HtmlViewer'
     | 'GoalSetupSurface'
@@ -130,5 +142,6 @@ export type EditorPartsFit = StandsIn<
     | 'CodeFilePopout'
     | 'Settings'
     | 'ExportModal'
+    | 'linearLinkCardProvider'
   >
 >;

@@ -46,7 +46,7 @@ function archivedThreads(store: InboxStore, sizes: InboxDiskUsage): Candidate[] 
     }
   }
   const out: Candidate[] = [];
-  for (const row of store.listRows()) {
+  for (const row of store.listRows({ inbox: "all" })) {
     if (!inboxRowArchived(row) || inboxHasUnsent(row.unsent)) continue;
     let last = Date.parse(row.last_at);
     let bytes = bytesOf.get(row.thread_id) ?? 0;

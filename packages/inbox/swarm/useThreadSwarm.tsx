@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { InboxAttachmentState } from '@plannotator/core/inbox-attachments';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { FILE_MIN_WIDTH, THREAD_BESIDE_FILE_WIDTH, mainWidthOf, paneGutters } from '../stack';
 import { useSwarmSwitch } from './swarmOn';
 import { shareThreadSwarm } from './swarmThreadShare';
 import { GhostButton } from './GhostButton';
-import { GhostPane } from './GhostPane';
+import { GhostPane, type GhostFilesHost } from './GhostPane';
 import { SwarmSummary, type SwarmStarts } from './SwarmSummary';
 import type { SwarmRemoveHost } from './swarmRemove';
 import type { ReplyBoxRecipients } from '../components/reply/replyBoxSeams';
@@ -12,6 +13,7 @@ import type { MachineView, TaggableModel } from '../api';
 import { RECIPIENTS_MAX, toggleRecipient, type RecipientPerson } from '../replyRecipients';
 import { SwarmSelectAll } from './SwarmSelectAll';
 import { swarmReplyPicks } from './swarmReplyPicks';
+import type { ThreadNames } from '../thread/useThreadSessions';
 import { MakeSwarmFoot } from './MakeSwarm';
 
 export { useSwarmAddLink } from './MakeSwarm';
@@ -50,6 +52,9 @@ function useGhostCovers(active: boolean): boolean {
  */
 export function useThreadSwarm(input: {
   thread: { thread_id: string; swarm?: InboxThreadSwarm; project?: SwarmStarts['project'] };
+  /** The thread's name for each of its agents, and every name one has or had there. */
+  names?: ThreadNames;
+  had?: ReadonlySet<string>;
   /** The thread's linked computer; null: this one. */
   machine?: MachineView | null;
   /** The thread's title, as its bar shows it. */
@@ -58,6 +63,8 @@ export function useThreadSwarm(input: {
   /** A file is open beside the thread: the ghost pane gives way to it, and opening the ghost pane closes it. */
   fileOpen: boolean;
   closeFile: () => void;
+  /** How a file sent in the ghost thread opens: as the thread's own do. */
+  files?: GhostFilesHost;
   /** The thread's toast (Remove's, with Undo). */
   onToast?: SwarmRemoveHost['onToast'];
   /** Read the thread again (after Add an agent or Remove). */
@@ -67,10 +74,18 @@ export function useThreadSwarm(input: {
   const swarm = switchOn ? (input.thread.swarm ?? null) : null;
   const threadId = input.thread.thread_id;
   const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [threadId]);
+  /** The file open now was opened from the ghost pane: closing it goes back there. */
+  const fromGhost = useRef(false);
   useEffect(() => {
-    if (input.fileOpen) setOpen(false);
+    fromGhost.current = false;
+    setOpen(false);
+  }, [threadId]);
+  useEffect(() => {
+    if (input.fileOpen) return setOpen(false);
+    if (fromGhost.current) setOpen(true);
+    fromGhost.current = false;
   }, [input.fileOpen]);
+  const files = input.files && { ...input.files, open: (file: InboxAttachmentState) => ((fromGhost.current = true), input.files!.open(file)) };
   const shown = !!swarm && open;
   const covers = useGhostCovers(shown && !input.phone);
   const close = useCallback(() => setOpen(false), []);
@@ -83,8 +98,8 @@ export function useThreadSwarm(input: {
   showRef.current = show;
   const openGhost = useCallback(() => showRef.current(), []);
   useLayoutEffect(() => {
-    shareThreadSwarm(threadId, swarm ? { swarm, openGhost, phone: input.phone } : null);
-  }, [threadId, swarm, openGhost, input.phone]);
+    shareThreadSwarm(threadId, swarm ? { swarm, names: input.names, openGhost, phone: input.phone } : null);
+  }, [threadId, swarm, input.names, openGhost, input.phone]);
   useLayoutEffect(() => () => shareThreadSwarm(threadId, null), [threadId]);
   // Not a swarm: with Swarm on, the "N sessions" list's foot offers Make this a swarm (MakeSwarm.tsx).
   const make = switchOn && !input.thread.swarm ? <MakeSwarmFoot threadId={threadId} changed={input.changed} /> : null;
@@ -95,8 +110,8 @@ export function useThreadSwarm(input: {
     open: shown,
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,
-    row: <SwarmSummary threadId={threadId} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
-    pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} onClose={close} /> : null,
+    row: <SwarmSummary threadId={threadId} names={input.names} had={input.had} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
+    pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} files={files} onClose={close} /> : null,
   };
 }
 

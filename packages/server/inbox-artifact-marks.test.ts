@@ -28,7 +28,7 @@ function world() {
   const root = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: "Claude Code" }, body: "Plan", attachments: [file] }).message;
   const book = new InboxArtifactMarkBook(store);
   const linked = new WeakSet<Request>();
-  const marks = createInboxArtifactMarks({ book, serverSession: "s", readBody: async (req) => (await req.json()) as Record<string, unknown>, json: (body, status = 200) => Response.json(body, { status }), fromLinkedWindow: (req) => linked.has(req) });
+  const marks = createInboxArtifactMarks({ book, inboxes: store.inboxes, serverSession: "s", readBody: async (req) => (await req.json()) as Record<string, unknown>, json: (body, status = 200) => Response.json(body, { status }), fromLinkedWindow: (req) => linked.has(req) });
   // `window`: the Inbox page's own press; `bare`: a script's or an agent's call with no page; `linked`: a linked computer's window.
   const post = async (path: string, body: Record<string, unknown>, from: "window" | "bare" | "linked" = "window") => {
     try {
