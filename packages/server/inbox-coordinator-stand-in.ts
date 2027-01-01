@@ -355,7 +355,11 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       store.settleStandIn(id, { state: "closed", at: new Date(now()).toISOString() }, null, INBOX_PERSON);
       return;
     }
-    if (move.do === "unskip") return unskip(id, standIn, worker);
+    if (move.do === "unskip") {
+      // Answered there since, or before the Skip: its agent has that answer, and this card takes it next.
+      if (!worker.q.answer?.skipped || worker.q.sent_reply_id !== null) return store.setStandIn(id, { ...standIn, passed: null });
+      return unskip(id, standIn, worker);
+    }
     if (move.do === "pass") return void pass(id, q, standIn, worker, move.late);
     const by = isInboxCoordinatorPick(worker.q.picked_by) ? "coordinator" : "person";
     const answer = worker.q.answer ? answerForChat(q, { ...worker.q.answer, images: undefined }, worker.q) : null;

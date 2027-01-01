@@ -172,6 +172,34 @@ describe("both sides in step", () => {
     expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: "replaced" } } });
   });
 
+  for (const first of ["the Skip", "the answer there"])
+    test(`${first} first: undoing the card's Skip never opens an answer its agent already has`, async () => {
+      const w = setup();
+      const mine = w.ask(w.plain());
+      const pick = (message: string, answer: object | null, skipNow = false) => {
+        const x = w.q(message);
+        w.store.savePicks(message, [{ key: x.key, revision: x.revision, answer: answer && ({ v: 1, key: x.key, kind: x.kind, prompt: x.prompt, ...answer } as never) }], { skipNow });
+      };
+      const there = { selected: ["Half up"] };
+      if (first === "the Skip") {
+        pick(mine.id, { selected: [], skipped: true }, true);
+        await settled();
+        expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { skipped: true } });
+        pick(w.asked.id, null);
+        await w.answer(w.asked.id, there);
+      } else {
+        const answered = w.answer(w.asked.id, there);
+        pick(mine.id, { selected: [], skipped: true }, true);
+        await answered;
+      }
+      pick(mine.id, null);
+      await settled();
+      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: there });
+      expect(w.repliesTo(w.asked.id)).toHaveLength(1);
+      expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
+      expect(w.lines).toEqual([]);
+    });
+
   test("taken back in the coordinator's chat, both are open again and the agent is told nothing; sent again, it goes again", async () => {
     const w = setup();
     const mine = w.ask(w.plain());
