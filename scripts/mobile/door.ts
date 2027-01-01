@@ -37,6 +37,7 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   uploads: { word: 'upload', param: 'upload' },
   'html-assets': { word: 'htmlAsset', param: 'token' },
   initiatives: { word: 'initiative', param: 'initiative' },
+  inboxes: { word: 'inbox', param: 'inbox' },
   launch: { word: 'launch', param: 'launch' },
   cards: { word: 'card', param: 'card' },
   combine: { word: 'combine', param: 'combine' },

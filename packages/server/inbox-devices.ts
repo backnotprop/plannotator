@@ -86,6 +86,7 @@ import {
   type PairingTailscaleRunner,
 } from "./inbox-pairing-checks";
 import { syncSection } from "./inbox-perf";
+import { INBOXES_DOOR_ROUTES } from "./inbox-inboxes";
 import { SUPER_DOOR_ROUTES } from "./inbox-super-door";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { enableTailscaleServe, runTailscaleStepsAsync, TailscaleServeError, takeDownOwnServeMapping, takeDownOwnServeSteps, type TakeDownAnswer } from "./tailscale-serve";
@@ -426,8 +427,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // the draft is one on every window of both machines. A phone writes none (7.62): the unknown-route 404, as before.
   // Draft text: never in the command log. A save replayed under its key is answered by the store (`last_key`); a
   // Discard always names the version it throws away (`base`), so a replay never deletes words typed after it.
-  // Threads and cards of this Inbox moved to another of the person's Inboxes, or that undone (mark `inboxes`), from a linked machine's window.
-  { method: "POST", route: /^threads\/inbox$/, window: () => "/api/inbox/threads/inbox", machineOnly: true },
+  ...INBOXES_DOOR_ROUTES,
   // An agent of this Inbox put in one of the person's Inboxes, or taken out (mark `inboxes`), from a linked machine's window.
   { method: "POST", route: /^agents\/inboxes$/, window: () => "/api/inbox/agents/inboxes", machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/draft$/, window: (m) => `/api/inbox/threads/${m[1]}/draft`, machineOnly: true, carries: "draft" },
@@ -659,9 +659,9 @@ const DOOR_OWN_ROUTES = [
 
 /**
  * What a route needs from this Inbox to be answered: linked machines, Update from another machine, or a switch that is
- * on here (`spaces`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
+ * on here (`spaces`, `inboxes`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
  */
-type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts" | "super";
+type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts" | "super" | "inboxes";
 type DoorOwnRoute = (typeof DOOR_OWN_ROUTES)[number];
 /** A linked machine's own routes by name (`POST link-back`). */
 type OwnName<R> = R extends { method: infer M extends string; route: infer P extends string } ? `${M} ${P}` : never;
@@ -938,7 +938,7 @@ export interface InboxDevicesContext {
     swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
   /** Several Inboxes across linked computers (inbox-several-linked.ts). */
-  inboxes?: { take: (machine: string, set: unknown) => void; followed: (body: Record<string, unknown>) => unknown };
+  inboxes?: { on: () => boolean; take: (machine: string, set: unknown) => void; followed: (body: Record<string, unknown>) => unknown };
   /** A linked machine's Update (inbox-updates.ts). */
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
   /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
@@ -1493,7 +1493,6 @@ export function createInboxDevices(context: InboxDevicesContext) {
   };
 
   /** A POST through the door: answered once per device and key, then replayed. */
-  /** A POST through the door: answered once per device and key, then replayed. */
   const command = async (req: Request, device: InboxDevice, url: URL, windowPath: string, entry: DoorRoute): Promise<Response> => {
     const doorPath = url.pathname;
     const raw = entry.raw ?? null;
@@ -1644,6 +1643,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   const hasOwn = (needs: DoorOwnNeeds): boolean =>
     needs === "machines"
       ? (context.machines?.() ?? null) !== null
+      : needs === "inboxes" ? context.inboxes?.on() === true
       : needs === "spaces"
         ? context.spacesOn?.() === true
         : needs === "super"

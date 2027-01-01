@@ -1434,6 +1434,23 @@ An Inbox from before the plan card ignores `plan`. It writes an ordinary reply w
 2. The pick rides the same reply as `to: { host?, session }`: ONE session, an object, not a list (`host`, when given, must match). Tags (7.60) may add other recipients, but the plan belongs to `to`. A tag with `mode: "handoff"` also names it (the store reads the handoff's session first, then `to`).
 3. A `to` that is not live now: `409 session_not_live`, nothing written. A Start or Start anyway whose `to` is not the plan's author: the agent's lead line says it was picked ("The person approved the plan in message … and picked you to carry it out: start now."), and the checklist is written for that session (when it has no other checklist in the thread, else `checklist: false`). The plan's author gets nothing. A Send back with `to` keeps its own lead line ("The person sent your plan … back").
 
+### 7.69 Several Inboxes: move threads, make and change an Inbox
+
+Added 2027-01-01. The window's own routes (`docs/agent-guides/inbox-several.md`), there only while the computer has several Inboxes on: offer one only when `health.door.routes` lists it. Read the Inboxes from `GET threads`: `inboxes`, in order; each row has `inbox` and `moved` (its last move) once there is a second one.
+
+| Route | Body, with `idempotency_key` | Answer |
+|---|---|---|
+| `POST threads/inbox` | `{ items: [{ id, after }], inbox, move }`: `after` is the row's `moved`, or null; `move` a new id of 8 to 100 letters, digits, `-` or `_`. Undo: `{ undo: <that move>, move: <a new id> }` | `{ serverSession, move, moved: [{ id, from }], skipped: [{ id, why }], threads? }` |
+| `POST inboxes` | `{ name, colour }` | `{ id, inboxes }` |
+| `POST inboxes/order` | `{ order: [ids] }` | `{ inboxes }` |
+| `POST inboxes/:id` | `{ name?, colour?, deleted? }`, at least one; `deleted: false` brings it back with its threads | `{ inboxes }` |
+
+A retry keeps its `idempotency_key` (and its `move`): nothing is made or moved twice. `skipped` is part of a `200`: `moved_again` (read the list again) or `not_here` (deleted, or a linked computer's thread, which a phone cannot move through this one).
+
+Refusals, nothing written: `409 inbox_name_taken` (also for a retry whose first try was made just before the Inbox stopped: read the list), `404 inbox_not_found`, `422 validation_error` with `field` (deleting the first Inbox too), `404 device_route_not_found` (an older Inbox, or several Inboxes off).
+
+These writes make no store line. A phone's event stream hears of them only when it asks: `GET events?tags=1&snoozes=1` sends `event: tags` (the Inboxes changed) and `event: snoozes` (threads moved); read `GET threads` again on either.
+
 ## 8. What this contract leaves out
 
 The Workspaces app's side (it has its own contract, and decides how to draw a message's images), the iPad, pairing through the relay, deleting a mailbox, a retention sweep at the relay, rates beyond the reused creation brake, raw attachment bytes on the door, device attestation, request signing, re-authentication, and any Settings, restart or storage route on the phone.

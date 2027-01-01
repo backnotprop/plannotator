@@ -76,6 +76,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-live.ts',
   'packages/server/inbox-machines.ts',
   'packages/server/inbox-message-images.ts',
+  'packages/server/inbox-move.ts',
   'packages/server/inbox-open-in.ts',
   'packages/server/inbox-pages.ts',
   'packages/server/inbox-pins.ts',

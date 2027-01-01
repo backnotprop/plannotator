@@ -89,6 +89,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/text-cut.ts',
   'packages/core/ulid.ts',
   'packages/shared/inbox/devices.ts',
+  'packages/shared/inbox/inbox-set.ts',
   'packages/shared/inbox/schema.ts',
   'scripts/mobile/door-shapes.ts',
 ] as const;

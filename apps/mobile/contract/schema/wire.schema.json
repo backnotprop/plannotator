@@ -13,9 +13,15 @@
     "DoorComposeBody": "scripts/mobile/door-shapes.ts",
     "DoorError": "scripts/mobile/door-shapes.ts",
     "DoorHelloFrame": "scripts/mobile/door-shapes.ts",
+    "DoorInboxChangeBody": "scripts/mobile/door-shapes.ts",
+    "DoorInboxMakeBody": "scripts/mobile/door-shapes.ts",
+    "DoorInboxOrderBody": "scripts/mobile/door-shapes.ts",
+    "DoorInboxesAnswer": "scripts/mobile/door-shapes.ts",
     "DoorKeyBody": "scripts/mobile/door-shapes.ts",
     "DoorMarkUnreadAnswer": "scripts/mobile/door-shapes.ts",
     "DoorMarkupAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorMoveAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorMoveBody": "scripts/mobile/door-shapes.ts",
     "DoorPairAnswer": "scripts/mobile/door-shapes.ts",
     "DoorPairRequest": "scripts/mobile/door-shapes.ts",
     "DoorPicksAnswer": "scripts/mobile/door-shapes.ts",
@@ -425,6 +431,110 @@
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
     },
+    "DoorInboxChangeBody": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "colour": {
+          "type": "string",
+          "enum": [
+            "amber",
+            "blue",
+            "green",
+            "olive",
+            "pink",
+            "red",
+            "teal",
+            "violet"
+          ],
+          "x-open": true
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "idempotency_key"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorInboxMakeBody": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "colour": {
+          "type": "string",
+          "enum": [
+            "amber",
+            "blue",
+            "green",
+            "olive",
+            "pink",
+            "red",
+            "teal",
+            "violet"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "idempotency_key",
+        "name",
+        "colour"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorInboxOrderBody": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "idempotency_key",
+        "order"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorInboxesAnswer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "inboxes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxDef"
+          }
+        }
+      },
+      "required": [
+        "inboxes"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
     "DoorKeyBody": {
       "type": "object",
       "properties": {
@@ -475,6 +585,122 @@
       "required": [
         "path",
         "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorMoveAnswer": {
+      "type": "object",
+      "properties": {
+        "serverSession": {
+          "type": "string"
+        },
+        "move": {
+          "type": "string"
+        },
+        "moved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "from"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "why"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxListRow"
+          }
+        }
+      },
+      "required": [
+        "serverSession",
+        "move",
+        "moved",
+        "skipped"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorMoveBody": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": {
+          "type": "string"
+        },
+        "move": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoorMoveItem"
+          }
+        },
+        "inbox": {
+          "type": "string"
+        },
+        "undo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "idempotency_key",
+        "move"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorMoveItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "after"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
@@ -3646,6 +3872,42 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxDef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "colour": {
+          "type": "string",
+          "enum": [
+            "amber",
+            "blue",
+            "green",
+            "olive",
+            "pink",
+            "red",
+            "teal",
+            "violet"
+          ],
+          "x-open": true
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "colour",
+        "created_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/shared/inbox/inbox-set.ts"
     },
     "InboxDelivery": {
       "type": "object",

@@ -3292,7 +3292,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const inboxes = createInboxInboxes({
     store,
     on: () => loadConfig().inboxMultipleInboxes !== false,
-    serverSession,
+    fromWindow: personsWindow,
     json,
     readBody: (req) => readBody(req),
     changed: () => threadTagListeners.forEach((listener) => listener()),
@@ -10455,7 +10455,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const listener of [...snoozeListeners, ...boardColumnListeners]) listener();
   };
   const pressedInWindow = (req: Request, body: Record<string, unknown>): boolean => ((door) => (door ? door.platform === MACHINE_PLATFORM && door.window : isWindowRequest(req, body, serverSession)))(fromDeviceDoor.get(req));
-  const moveThreads = createInboxMove({ store, serverSession, readBody, json, fromWindow: pressedInWindow, changed: placesChanged });
+  const moveThreads = createInboxMove({ store, serverSession, readBody, json, fromWindow: personsWindow, changed: placesChanged });
   const agentHere = (session: string) => coordinatorAgents().find((agent) => agent.session === session);
   const agentTicks = createAgentInboxes({
     store,

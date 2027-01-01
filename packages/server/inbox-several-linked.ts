@@ -86,6 +86,8 @@ export function createInboxesLinked(deps: {
   const known = () => ({ inbox_set: inboxes.places.shared() });
 
   return {
+    on: (): boolean => inboxes.on(),
+
     /** What this Inbox's list tells a linked computer. */
     wire: (): { inbox_set?: InboxSet; inboxes_intro?: string } => {
       if (!inboxes.on()) return {};
