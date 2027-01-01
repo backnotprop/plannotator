@@ -172,6 +172,34 @@ describe("both sides in step", () => {
     expect(w.q(mine.id)).toMatchObject({ state: "closed", stand_in: { settled: { state: "replaced" } } });
   });
 
+  for (const first of ["the Skip", "the answer there"])
+    test(`${first} first: undoing the card's Skip never opens an answer its agent already has`, async () => {
+      const w = setup();
+      const mine = w.ask(w.plain());
+      const pick = (message: string, answer: object | null, skipNow = false) => {
+        const x = w.q(message);
+        w.store.savePicks(message, [{ key: x.key, revision: x.revision, answer: answer && ({ v: 1, key: x.key, kind: x.kind, prompt: x.prompt, ...answer } as never) }], { skipNow });
+      };
+      const there = { selected: ["Half up"] };
+      if (first === "the Skip") {
+        pick(mine.id, { selected: [], skipped: true }, true);
+        await settled();
+        expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { skipped: true } });
+        pick(w.asked.id, null);
+        await w.answer(w.asked.id, there);
+      } else {
+        const answered = w.answer(w.asked.id, there);
+        pick(mine.id, { selected: [], skipped: true }, true);
+        await answered;
+      }
+      pick(mine.id, null);
+      await settled();
+      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: there });
+      expect(w.repliesTo(w.asked.id)).toHaveLength(1);
+      expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
+      expect(w.lines).toEqual([]);
+    });
+
   test("taken back in the coordinator's chat, both are open again and the agent is told nothing; sent again, it goes again", async () => {
     const w = setup();
     const mine = w.ask(w.plain());
@@ -261,6 +289,67 @@ test("taken back on a linked computer that answers too late: both are open once 
   expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half even"] } });
   expect(w.lines).toEqual([]);
 });
+
+for (const seen of ["read before the undo", "read only after it", "sent straight from the skip, read only after it", "given before the Skip, read only after it", "given before the Skip, its choice read and its Send not"])
+  test(`an agent on a linked computer, its answer ${seen}: undoing the card's Skip never opens it`, async () => {
+    const held = new Map<string, OutboxEntry>();
+    let reading: InboxThread | null = null;
+    const w = setup({
+      machine: "ibx_mini",
+      linked: () => reading,
+      held: (key) => held.get(key) ?? null,
+      hold: async (_machine, route, body) => {
+        const key = body.idempotency_key as string;
+        const entry = { key, state: "delivered", left: true, answer: {} };
+        try {
+          w.store.savePicks(route.split("/")[1]!, body.questions as never, { skipNow: body.skip_now === true, unsentOnly: body.unsent_only === true });
+        } catch {
+          entry.state = "refused";
+        }
+        held.set(key, entry as unknown as OutboxEntry);
+        return held.get(key)!;
+      },
+    });
+    const read = async () => {
+      reading = structuredClone(w.store.windowThread(w.asked.thread_id)!);
+      w.standIn.changed();
+      await settled();
+    };
+    const pick = async (message: string, answer: object | null, skipNow = false) => {
+      const x = w.q(message);
+      w.store.savePicks(message, [{ key: x.key, revision: x.revision, answer: answer && ({ v: 1, key: x.key, kind: x.kind, prompt: x.prompt, ...answer } as never) }], { skipNow });
+      await settled();
+    };
+    await read();
+    const mine = w.ask(w.plain());
+    if (seen.startsWith("given before")) {
+      if (seen.endsWith("its Send not")) {
+        await pick(w.asked.id, { selected: ["Half up"] });
+        await read();
+        w.store.sendReply(w.asked.id, { idempotency_key: "there", words: "", questions: [{ key: w.q(w.asked.id).key, revision: w.q(w.asked.id).revision }] });
+        await settled();
+      } else await w.answer(w.asked.id, { selected: ["Half up"] });
+      await pick(mine.id, { selected: [], skipped: true }, true);
+      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half up"] } });
+      await read();
+      await pick(mine.id, null);
+      await read();
+      expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half up"] } });
+      expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
+      return;
+    }
+    await pick(mine.id, { selected: [], skipped: true }, true);
+    expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { skipped: true } });
+    await read();
+    if (!seen.startsWith("sent")) await pick(w.asked.id, null);
+    await w.answer(w.asked.id, { selected: ["Half up"] });
+    if (seen === "read before the undo") await read();
+    await pick(mine.id, null);
+    await read();
+    expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half up"] } });
+    expect(w.q(mine.id)).toMatchObject({ state: "sent", answer: { selected: ["Always up"] }, stand_in: { settled: { state: "answered" } } });
+    expect([...held.values()].map((one) => one.state)).toEqual(seen === "read before the undo" ? ["delivered"] : ["delivered", "refused"]);
+  });
 
 test("asked again in better words, the new question stands for the worker's and the old one lets go", async () => {
   const w = setup();

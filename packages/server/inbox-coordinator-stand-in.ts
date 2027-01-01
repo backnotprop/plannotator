@@ -284,7 +284,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       if (standIn.machine) {
         // Its files go up beside the words: the answer itself cannot name an upload of that computer.
         const route = `messages/${worker.message.id}/${skip ? "picks" : "reply"}`;
-        void deps.hold(standIn.machine, route, { idempotency_key: key, ...(skip ? { skip_now: true } : { words, ...(files.length ? { uploads: files.map((file) => file.upload) } : {}) }), questions: questions(rest) }, standIn.thread_id, files);
+        void deps.hold(standIn.machine, route, { idempotency_key: key, ...(skip ? { skip_now: true, unsent_only: true } : { words, ...(files.length ? { uploads: files.map((file) => file.upload) } : {}) }), questions: questions(rest) }, standIn.thread_id, files);
         store.setStandIn(id, { ...standIn, passed: { ...passed, held: key, ...(skip ? { skip: true } : {}) } });
         return;
       }
@@ -342,6 +342,8 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       givenUp.set(standIn.passed!.held!, gaveUp);
       return store.reopenStandIn(id);
     }
+    // Settled as skipped from a reading a linked computer has since answered past: opened, and it settles with that answer.
+    if (standIn.settled?.state === "answered" && q.answer?.skipped && worker !== null && worker !== "gone" && worker.q.sent_reply_id !== null && worker.q.answer && !worker.q.answer.skipped) return store.reopenStandIn(id);
     const move = standInMove({ state: q.state, revision: q.revision, stand_in: standIn }, worker === null || worker === "gone" ? worker : worker.q);
     if (!move) return;
     if (move.do === "reopen") return store.reopenStandIn(id);
@@ -355,7 +357,11 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       store.settleStandIn(id, { state: "closed", at: new Date(now()).toISOString() }, null, INBOX_PERSON);
       return;
     }
-    if (move.do === "unskip") return unskip(id, standIn, worker);
+    if (move.do === "unskip") {
+      // Answered there since, or before the Skip: its agent has that answer, and this card takes it next.
+      if (!worker.q.answer?.skipped || worker.q.sent_reply_id !== null) return store.setStandIn(id, { ...standIn, passed: null });
+      return unskip(id, standIn, worker);
+    }
     if (move.do === "pass") return void pass(id, q, standIn, worker, move.late);
     const by = isInboxCoordinatorPick(worker.q.picked_by) ? "coordinator" : "person";
     const answer = worker.q.answer ? answerForChat(q, { ...worker.q.answer, images: undefined }, worker.q) : null;
