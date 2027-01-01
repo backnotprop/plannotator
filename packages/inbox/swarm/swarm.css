@@ -175,6 +175,7 @@
 .ib-ghost-of { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-ghost-head .ib-sp { flex: 1; }
 .ib-ghost-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px; padding: 16px 20px; }
+.ib-ghost-body[data-follow-end] { overflow-anchor: none; }
 .ib-ghost-msg { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
 .ib-ghost-mk { display: inline-flex; padding-top: 1px; }
 .ib-ghost-mk .ib-mk { width: var(--ib-mark-24); height: var(--ib-mark-24); border-radius: var(--ib-mark-24-r); background: var(--muted); }
