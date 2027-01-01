@@ -41,17 +41,20 @@ export function InboxOneName({ phone }: { phone: boolean }) {
   );
 }
 
-/** Two or more: the character, the Inbox's name and the arrow, one button. Null with one: the header is as it was. */
-export function InboxHeadSwitch(): ReactNode {
+/** Without the logo, keep a standalone button even with one Inbox, where the card creates a second. */
+export function InboxHeadSwitch({ compact = false }: { compact?: boolean }) {
   const inboxes = useInboxes();
-  if (!inboxes || inboxes.list.length < 2) return null;
+  if (!inboxes) return null;
+  const single = inboxes.list.length === 1;
+  if (single && !compact) return null;
   const inbox = inboxes.current;
   return (
-    <div className="ib-ibx-at">
-      <InboxCardButton className="ib-ibx-head" label={`${inbox.name}, switch Inbox`} under=".ib-brand">
-        <TaterMark />
-        <b dir="auto">{inbox.name}</b>
-        <Arrow />
+    <div className={compact ? 'ib-ibx-compact' : 'ib-ibx-at'}>
+      <InboxCardButton className="ib-ibx-head" label={single ? 'New Inbox' : `${inbox.name}, switch Inbox`} under=".ib-brand">
+        {!compact && <TaterMark />}
+        {single && <Icon name="plus" size={16} />}
+        <b dir="auto">{single ? 'New Inbox' : inbox.name}</b>
+        {!single && <Arrow />}
       </InboxCardButton>
     </div>
   );
