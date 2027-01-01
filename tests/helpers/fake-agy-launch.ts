@@ -42,6 +42,8 @@ export interface FakeAgyLaunchState {
   refuseMcp?: boolean;
   /** `session/new` fails with this error (e.g. one of the person's own MCP servers would not start). */
   failNew?: { code: number; message: string };
+  /** `session/new` waits, unlogged and unanswered, until the state no longer says so. */
+  holdNew?: boolean;
   /** An agy with no `acp` subcommand: it says so on stderr and exits 2. */
   noAcp?: boolean;
   /** An agy older than `acp --dangerously-skip-permissions`: given it, a usage error on stderr and exit 2. */
@@ -242,6 +244,7 @@ function handle(msg) {
     else log({ event: "answer", method: null, id: msg.id, result: msg.result ?? { error: msg.error } });
     return;
   }
+  if (msg.method === "session/new" && state().holdNew) return void setTimeout(handle, 20, msg);
   if (msg.method !== "initialize") logStart();
   log({ event: "call", method: msg.method, params: msg.params ?? {} });
   const now = state();

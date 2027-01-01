@@ -354,15 +354,19 @@ test("Remove on a new swarm agent that has not started yet calls its start off: 
   for (const place of PLACES) {
     const { server, at } = from(lead, place);
     const words = `Pilot the ferry, ${place}.`;
+    agy.set({ title: null, holdNew: true });
     const sent = await post(b, "/api/inbox/messages", { to: { host: lead.host, session: lead.session }, starts: [startOf("antigravity", harborOf(b))], body: `${words}\n\n${SWARM_BLOCK}`, idempotency_key: words });
     const { thread_id: id } = (await sent.json()) as Json;
     const own = (await startedIn(b, id))[0]!;
     const placeholder = `launch:${own.launch!.id}`;
     const remove = () => post(server, `${at}/threads/${id}/remove-agent`, { session: placeholder, idempotency_key: crypto.randomUUID() });
-    const removed = await remove();
+    const removing = remove();
+    await waitFor(`${place}: Remove has arrived`, () => !!b.store.message(own.id)!.launch!.ending_at, 30_000).finally(() => agy.set({ title: null }));
+    const removed = await removing;
     expect([place, removed.status, await removed.json()]).toMatchObject([place, 200, { called_off: true }]);
     expect((await remove()).status).toBe(200);
     await Bun.sleep(4_000);
+    expect(agy.alive(agy.rpc("session/new").at(-1)!.pid)).toBe(false);
     expect((await startedIn(b, id))[0]!.delivery ?? null).toBeNull();
     expect(agy.rpc("session/prompt").filter((call) => JSON.stringify(call.params).includes(words) && call.params.sessionId !== lead.ref)).toEqual([]);
     expect(((await thread(b, id)).swarm.members as Json[]).map((m) => m.session)).toEqual([lead.session]);
