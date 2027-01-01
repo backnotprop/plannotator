@@ -1459,18 +1459,20 @@ Reading. Add `machines=1` to `GET threads`, `threads/archived`, `projects`, `sea
 
 One thread, its files and everything a person does. The routes, bodies and answers are the ones of a thread here, with no machine in them: this computer knows whose the thread, message, file, comment or project is and passes the request on. A write that names threads of several computers (`pins` order, `grid/seen`, `threads/inbox`) is split and answered as one.
 
-`?machine=<id>` names the computer for what names nothing itself: `sessions`, `messages` (a new one), `skills`, `skills/content`, `later`, `uploads`, `markups`, `annotations`, `tag-colours`, `super` (never `super/sources/…`). It is taken too on any route with an id in it, and then no search is made. On any other route it is `422 validation_error`; an id that is no linked computer's is `400 machine_not_found`. An upload or a drawing may also go to this computer with no `machine`: it is passed on with the write that names it.
+`?machine=<id>` names the computer for what names nothing itself: `sessions`, `messages` (a new one), `skills`, `skills/content`, `later`, `uploads`, `markups`, `annotations`, `tag-colours`, `super` (never `super/sources/…`). It is taken too on any route with an id in it, and then no search is made. On any other route it is `422 validation_error`; an id that is no linked computer's is `400 machine_not_found`. An upload or a drawing may also go to this computer with no `machine`: it is passed on with the write that names it. `sessions?machine=` leaves out which folders an agent does not trust yet, as `sessions` does.
 
-Waiting. While the other computer is away a write answers `202` with `{ outbox: { key, state, … }, machine }` (`DoorWaitingAnswer`): it is saved and lands once when that computer is back. Show it as waiting, never as done. Nothing is kept under the key at a `202`: send the same request with the same key again and it answers how it stands or ended. `events?machines=1` also sends `event: outbox` `{ key, machine, state, status, thread }`. For a write split between computers the frame's key is `<your key>:<machine id>`.
+Waiting. While the other computer is away a write answers `202` with `{ outbox: { key, state, … }, machine }` (`DoorWaitingAnswer`): it is saved and lands once when that computer is back. Show it as waiting, never as done. Nothing is kept under the key at a `202`: send the same request with the same key again and it answers how it stands or ended. `events?machines=1` also sends `event: outbox` `{ key, machine, state, status, thread }`. For a write split between computers the frame's key is `<your key>:<machine id>`; sent again, it never does this computer's part a second time. An Undo of a move (`threads/inbox` with `undo`) goes to every computer the move went to, for 30 days.
 
 | Answer | Means |
 |---|---|
 | `202` | It waits. |
-| `503 machine_offline` | That computer is away and this cannot wait: a read, a picture or drawing in an answer or a comment, Run, Ship it, Start, a write sent with a `not_after`. Nothing was sent. |
+| `503 machine_offline` | That computer is away and this cannot wait: a read, a picture or drawing in an answer or a comment, Run, Ship it, Start, a write sent with a `not_after`. Or it names a thread nobody here knows while a computer not heard from is away. Nothing was sent; the same key may be sent again. |
+| `504 machine_unanswered` | It went there and no answer came back (Run, or any write with a `not_after`): it may have been done. Send the same request with the same key again, also after its `not_after`: that computer answers what became of it, and does nothing new past the time. |
+| `410 command_expired` | Its `not_after` had passed when it reached that computer, and it was not done. `now` is the paired computer's time, as for a write here. |
 | `409 machine_conflict` | Two linked computers claim the id: it went to neither. |
 | `409 thread_moved_on` | An agent wrote there after what was seen. For a write that sent no `newest_at`, this is said instead of `200` with `skipped`. |
-| `409 partly_done` | A split write: `done` is what was done, `refused` what was not and where. |
-| `409 may_have_been_delivered`, `not_delivered`, `cancelled` | It waited and ended without an answer: read the thread. |
+| `409 partly_done` | A split write: `done` is what was done, `refused` what was not and where. As `503` or `504` when the rest can still be done: send it again with its key, and what was done is not done twice. |
+| `409 may_have_been_delivered`, `not_delivered`, `cancelled` | It ended without an answer: it may have landed there (read the thread), it did not, or the person took it back before it left. |
 | `404 device_route_not_found`, `422` | An older Inbox there does not take it. |
 
 `seen_through_seq` on a reply: the thread's own, as `GET threads/:id` gave it. Each computer counts its own; never use one computer's `cursor` for another's thread. Left out, this computer fills in what it knew.

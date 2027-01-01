@@ -52,37 +52,48 @@ const relay = Bun.serve({
 const ENV = { PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_RELAY_URL: `http://127.0.0.1:${relay.port}`, PLANNOTATOR_DATA_DIR: dirs.a };
 const envWas = Object.fromEntries(Object.keys(ENV).map((name) => [name, process.env[name]]));
 
-/** The way to one computer, which can fall asleep. */
+/** The way to one computer, which can fall asleep. `way.on`: what one request meets; "cut" before it lands there, "lost" after. */
 function gate(to: () => World) {
+  const way: { on: ((path: string) => unknown) | null } = { on: null };
   const serve = (port: number) =>
     Bun.serve({
       hostname: "127.0.0.1",
       port,
       idleTimeout: 0,
-      fetch: (req) => {
+      fetch: async (req) => {
         const url = new URL(req.url);
+        const meets = await way.on?.(url.pathname);
+        if (meets === "cut") return void server.stop(true) as never;
         const headers = new Headers(req.headers);
         headers.delete("host");
-        return fetch(`${at(to())}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body, signal: req.signal, redirect: "manual", decompress: false });
+        const response = await fetch(`${at(to())}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body, signal: req.signal, redirect: "manual", decompress: false }).catch(() => new Response(null, { status: 502 }));
+        if (meets === "lost") await server.stop(true);
+        return response;
       },
     });
   let server = serve(0);
   const port = server.port!;
-  return { url: `http://127.0.0.1:${port}`, sleep: () => server.stop(true), wake: () => void (server = serve(port)), stop: () => server.stop(true) };
+  return { way, url: `http://127.0.0.1:${port}`, sleep: () => server.stop(true), wake: () => void (server = serve(port)), stop: () => server.stop(true) };
 }
 
 const at = (one: World) => `http://127.0.0.1:${one.port}`;
+/** Everything a phone was answered, for the walk at the end. */
+const answered: { path: string; text: string }[] = [];
 const post = async (one: World, path: string, body: Json, headers: Record<string, string> = {}) => {
   const response = await fetch(`${at(one)}/api/inbox/${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
-  return { status: response.status, json: (await response.json()) as Json };
+  const text = await response.text();
+  if (path.startsWith("device/")) answered.push({ path, text });
+  return { status: response.status, json: JSON.parse(text) as Json };
 };
 const window = (one: World, path: string, body: Json) => post(one, path, { serverSession: one.serverSession, ...body }, { Origin: at(one) });
 let keys = 0;
-const phone = (side: Side, path: string, body: Json = {}, key = `key-${++keys}`) => post(side.one, `device/${path}`, { idempotency_key: key, ...body }, { Authorization: `Bearer ${side.token}` });
+const phone = (side: Side, path: string, body: Json = {}, key = `key-${++keys}`, until?: number) =>
+  post(side.one, `device/${path}`, { idempotency_key: key, ...body }, { Authorization: `Bearer ${side.token}`, ...(until === undefined ? {} : { "X-Plannotator-Not-After": new Date(until).toISOString() }) });
 const get = (side: Side, path: string) => fetch(`${at(side.one)}/api/inbox/device/${path}`, { headers: { Authorization: `Bearer ${side.token}` } });
 const read = async (side: Side, path: string) => {
   const response = await get(side, path);
   const text = await response.text();
+  answered.push({ path, text });
   return { status: response.status, size: text.length, json: JSON.parse(text) as Json };
 };
 const rows = (list: Json) => (list.sections as { threads: Json[] }[]).flatMap((section) => section.threads);
@@ -107,23 +118,38 @@ const thread = async (side: Side, name: string) => {
 const replies = (one: World, id: string) => one.store.thread(id)!.messages.filter((message) => message.author.kind === "person").map((message) => message.body.trim().split("\n")[0]);
 
 let sides: Side[] = [];
+const worlds: World[] = [];
+const start = (dataDir: string) => {
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true }));
+  return startInboxServer({ dataDir, binaryPath: null, phones: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }), machineLinkTimings: { backoffMinMs: 50, backoffMaxMs: 200 } });
+};
+const own = (side: Side, subject: string) =>
+  side.one.store.sendMessage({ project_id: side.one.store.ensureProject({ name: "work", root }).id, author: { kind: "agent", host: "claude-code", session: "ses_own", name: null }, subject, body: subject }).message.thread_id;
+const seenThere = async (side: Side, state: "online" | "away") =>
+  void (await waitFor(state, async () => {
+    const list = (await read(side, "threads?machines=1")).json;
+    return (list.machines.find((machine: Json) => !machine.self).state === "online") === (state === "online");
+  }, 15_000));
+/** The first side's own computer starts again. */
+const restart = async () => {
+  await worlds[0]!.stop();
+  worlds[0] = await start(dirs.a);
+};
 beforeAll(async () => {
   Object.assign(process.env, ENV);
-  const start = (dataDir: string) => {
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxMultipleInboxes: true }));
-    return startInboxServer({ dataDir, binaryPath: null, phones: true, tailscale: () => ({ status: 1, stdout: "", stderr: "no tailscale" }), machineLinkTimings: { backoffMinMs: 50, backoffMaxMs: 200 } });
-  };
   const [a, b] = [await start(dirs.a), await start(dirs.b)];
-  const [toA, toB] = [gate(() => a), gate(() => b)];
+  worlds.push(a, b);
+  const [toA, toB] = [gate(() => worlds[0]!), gate(() => worlds[1]!)];
   const { link } = (await window(b, "machines/offer", {})).json;
   expect((await window(a, "machines/link", { link, address: toB.url, back: toA.url })).status).toBe(201);
-  const pair = async (one: World, far: World, way: ReturnType<typeof gate>): Promise<Side> => {
+  const pair = async (mine: number, way: ReturnType<typeof gate>): Promise<Side> => {
+    const one = worlds[mine]!;
     const { code } = (await window(one, "pairing", {})).json.offer;
     const { token, device } = (await post(one, "device/pair", { code, name: "Phone", platform: "ios" })).json;
-    return { one, token, far, gate: way, device: device.id };
+    return { get one() { return worlds[mine]!; }, get far() { return worlds[1 - mine]!; }, token, gate: way, device: device.id };
   };
-  sides = [await pair(a, b, toB), await pair(b, a, toA)];
+  sides = [await pair(0, toB), await pair(1, toA)];
 });
 afterAll(async () => {
   for (const side of sides) {
@@ -333,6 +359,123 @@ test("a question on the linked computer pushes to a phone whose app reads its th
   expect(side.far.store.pins().some((pin) => pin.thread_id === id)).toBe(true);
 });
 
+test("a write with a time never lands after it, and one whose answer was lost is asked about, not denied", async () => {
+  const [side] = sides as [Side];
+  const id = await thread(side, "timed");
+  const pinned = () => side.far.store.pins().some((pin) => pin.thread_id === id);
+  const pin = (key: string, until: number) => phone(side, `threads/${id}/pin`, { pinned: true }, key, until);
+  const gone = Date.now() - 3_600_000;
+  // In time when this computer took it, too late once it reached the other.
+  side.gate.way.on = (path) => (path.endsWith("/pin") ? Bun.sleep(2_500) : null);
+  expect(await pin("slow", Date.now() - 4_000)).toMatchObject({ status: 410, json: { code: "command_expired" } });
+  expect(pinned()).toBe(false);
+
+  for (const meets of ["cut", "lost"]) {
+    side.gate.way.on = (path) => (path.endsWith("/pin") ? meets : null);
+    const first = await pin(meets, Date.now() + 60_000);
+    expect([meets, first.status, first.json.code, JSON.stringify(first.json).includes("Nothing was sent")]).toEqual([meets, 504, "machine_unanswered", false]);
+    expect([meets, pinned()]).toEqual([meets, meets === "lost"]);
+    side.gate.way.on = null;
+    await seenThere(side, "away");
+    expect([meets, (await pin(meets, gone)).status]).toEqual([meets, 504]);
+    side.gate.wake();
+    await seenThere(side, "online");
+    if (meets === "lost") {
+      await restart();
+      await seenThere(side, "online");
+    }
+    expect([meets, (await pin(meets, gone)).status]).toEqual([meets, meets === "lost" ? 200 : 410]);
+  }
+  expect((await pin("never-sent", gone)).status).toBe(410);
+
+  // Files go with a write that has a time too, though no outbox entry carries them.
+  const reply = await phone(side, `messages/${id}/reply`, { words: "With a log.", uploads: [await upload(side, "timed.txt")] }, "timed-reply", Date.now() + 60_000);
+  expect([reply.status, side.far.store.thread(id)!.messages.at(-1)!.attachments.map((file) => file.name)]).toEqual([200, ["timed.txt"]]);
+});
+
+test("a write of several threads after a restart: refused while one is unknown, done once, and its Undo finds both", async () => {
+  const [side] = sides as [Side];
+  const id = await thread(side, "several");
+  const [x, y] = [own(side, "X"), own(side, "Y")];
+  for (const one of [x, y, id]) expect((await phone(side, `threads/${one}/pin`, { pinned: true })).status).toBe(200);
+  const order = () => side.one.store.pins().map((pin) => pin.thread_id).filter((one) => one === x || one === y);
+  const made = (await phone(side, "inboxes", { name: "several", colour: "blue" })).json.id as InboxBoxId;
+  await waitFor("the new Inbox there", () => side.far.store.inboxes.places.named("several") !== undefined, 15_000);
+  const inboxes = () => [side.one.store.inboxes.inboxOf(x), side.far.store.inboxes.inboxOf(id)];
+
+  await side.gate.sleep();
+  await seenThere(side, "away");
+  const arrange = () => phone(side, "pins", { order: [y, x, id] }, "arrange");
+  expect([(await arrange()).status, order()]).toEqual([202, [y, x]]);
+  expect((await window(side.one, "pins", { order: [x, y] })).status).toBe(200);
+  await restart();
+  // This computer has no list of the other one now: what it held for it is still known, a new write's thread is not.
+  expect([(await arrange()).status, order()]).toEqual([202, [x, y]]);
+  const move = () => phone(side, "threads/inbox", { items: [{ id: x, after: null }, { id, after: null }], inbox: made, move: "move-several" }, "move", Date.now() + 60_000);
+  for (const [path, body] of [["grid/seen", { seen: [{ thread: id, through: 1, at: 1 }] }], ["pins", { order: [id, x] }]] as const) expect([path, await phone(side, path, body)]).toMatchObject([path, { status: 503, json: { code: "machine_offline" } }]);
+  expect([(await move()).status, inboxes()]).toEqual([503, [FIRST, FIRST]]);
+
+  side.gate.wake();
+  await seenThere(side, "online");
+  await waitFor("the order landed", async () => (await arrange()).status === 200, 15_000);
+  expect(order()).toEqual([x, y]);
+  expect([(await move()).status, inboxes()]).toEqual([200, [made, made]]);
+  await restart();
+  await seenThere(side, "online");
+  const undone = await phone(side, "threads/inbox", { undo: "move-several", move: "undo-several" });
+  expect([undone.status, undone.json.moved.length, inboxes()]).toEqual([200, 2, [FIRST, FIRST]]);
+});
+
+test("no answer a phone gets says how a linked computer is reached", async () => {
+  const [side] = sides as [Side];
+  const id = await thread(side, "walked");
+  const there = side.far.store.inboxes.self;
+  const file = side.far.store.message(id)!.attachments[0]!.id;
+  const from = answered.length;
+  const raw = async (path: string) => {
+    const response = await fetch(`${at(side.one)}/api/inbox/device/${path}`, { method: "POST", headers: { Authorization: `Bearer ${side.token}`, "Content-Type": "image/png" }, body: PNG });
+    answered.push({ path, text: await response.text() });
+    return response.status;
+  };
+  const sweep = async () => {
+    for (const row of doorRouteTable()) {
+      if (row.grant === "machine" || row.route === "events" || row.route === "revoke") continue;
+      const path = row.route.replace(/^(attachments)\/:\w+/, `$1/${file}`).replace(/:\w+/g, id);
+      for (const query of ["", `?machine=${there}`, "?machines=1"]) {
+        if (row.method !== "GET") await (/^(uploads|markups)$/.test(path) ? raw(`${path}?name=a.png&idempotency_key=w-${++keys}${query.replace("?", "&")}`) : phone(side, `${path}${query}`));
+        else answered.push({ path: `${path}${query}`, text: await (await get(side, `${path}${query}`)).text() });
+      }
+    }
+  };
+  await sweep();
+  expect(await raw(`uploads?name=a.png&idempotency_key=w-up&machine=${there}`)).toBe(200);
+  const kept = await thread(side, "walked-asleep");
+  await side.gate.sleep();
+  await seenThere(side, "away");
+  expect(await raw(`uploads?name=a.png&idempotency_key=w-down&machine=${there}`)).toBe(503);
+  expect((await phone(side, `threads/${kept}/pin`, { pinned: true })).status).toBe(202);
+  await sweep();
+  side.gate.wake();
+  await seenThere(side, "online");
+
+  const told = new Set(["id", "name", "self", "state", "since", "version", "waiting", "snoozes", "marks", "launch", "message_deletions"]);
+  const machines = new Set(worlds.map((world) => world.store.inboxes.self));
+  const wrong: string[] = [];
+  const walk = (path: string, value: unknown): void => {
+    if (!value || typeof value !== "object") return;
+    if (!Array.isArray(value)) {
+      const more = Object.keys(value).filter((name) => name === "both_ways" || name === "address" || (machines.has((value as Json).id) && !told.has(name)));
+      if (more.length > 0) wrong.push(`${path}: ${more}`);
+    }
+    for (const one of Object.values(value)) walk(path, one);
+  };
+  for (const { path, text } of answered) {
+    if (/^[[{]/.test(text)) walk(path, JSON.parse(text));
+    if (text.includes(side.gate.url.slice(7))) wrong.push(`${path}: its address`);
+  }
+  expect([answered.length - from > 200, wrong]).toEqual([true, []]);
+}, 120_000);
+
 test("what two computers claim goes to neither, and what an older one left alone is never told as done", async () => {
   const peer = (id: string) => ({ id, state: "online", list: { cursor: 7, rows: [], projects: [], agents: null }, row: () => ({}) }) as unknown as PeerLink;
   const peers = [peer("ibx_B"), peer("ibx_C")];
@@ -351,4 +494,30 @@ test("what two computers claim goes to neither, and what an older one left alone
   expect(linked.read("super/sources/github/status", new URL("http://x/?machine=ibx_B"), true, async () => Response.json({}), ask(Response.json({})))).rejects.toThrow("not taken here");
   expect(await write(Response.json({ error: "No such route.", code: "device_route_not_found" }, { status: 404 }))).toEqual([404, "device_route_not_found"]);
   expect(await write(Response.json({ thread: {}, skipped: "thread_moved_on" }))).toEqual([409, "thread_moved_on"]);
+});
+
+test("two that claim one id stay two, a lost write says it may have landed, and a folder's trust is not a phone's", async () => {
+  const row = (id: string) => ({ id, state: "online", list: { cursor: 7, rows: [], projects: [], agents: null }, row: () => undefined }) as unknown as PeerLink;
+  const peers = [row("ibx_B"), row("ibx_C")];
+  const sent: string[] = [];
+  let held: unknown = null;
+  const linked = createInboxPhoneLinked({ storeDir: join(root, "a", "inbox"), selfId: () => "ibx_A", peers: () => peers, nameOf: () => "Mini", holds: () => false, liveHere: () => false, held: () => held as never, heldWrites: () => [], dismiss: () => {}, find: async () => null });
+  let said = () => Response.json({});
+  const ask: PhoneAsk = async (path) => (sent.push(path), said());
+  const write = async () => {
+    const { response } = await linked.write("messages/msg_X/ack", new URL("http://x/"), { idempotency_key: "k", ack: true }, true, async () => Response.json({}, { status: 404 }), ask);
+    return [response.status, ((await response.json()) as Json).code];
+  };
+  for (const machine of ["ibx_B", "ibx_C", "ibx_B"]) linked.pushed(machine, { thread_id: "msg_X", message_id: "msg_X" });
+  expect([await write(), sent]).toEqual([[409, "machine_conflict"], []]);
+  peers.pop();
+  expect([await write(), sent]).toEqual([[200, undefined], ["/api/inbox/m/ibx_B/messages/msg_X/ack"]]);
+
+  said = () => Response.json({ outbox: {} }, { status: 202, headers: { "X-Plannotator-Outbox": "dropped" } });
+  for (const left of [true, false]) {
+    held = { state: "dropped", left, body: {}, answer: null };
+    expect([left, await write()]).toEqual([left, [409, left ? "may_have_been_delivered" : "not_delivered"]]);
+  }
+  said = () => Response.json({ launch: { agents: [{ agent: "claude-code", scratch_trusted: true, untrusted: { prj_1: { folder: "/work" } } }] } });
+  expect(await (await linked.read("sessions", new URL("http://x/?machine=ibx_B"), true, async () => Response.json({}), ask)).json()).toEqual({ launch: { agents: [{ agent: "claude-code", scratch_trusted: true }] } });
 });

@@ -61,7 +61,8 @@ import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
 import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
 import { isMarkRoute, markSeenAt, type FarArchived } from "@plannotator/core/inbox-held-marks";
 import type { InboxPushPlaintext } from "@plannotator/core/inbox-push";
-import { NOT_AFTER_HEADER } from "./inbox-not-after";
+import { neverConnected } from "./inbox-cloud-post";
+import { machineUnanswered, NOT_AFTER_HEADER, notAfterThere } from "./inbox-not-after";
 import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -1487,20 +1488,19 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const askedBefore = outbox.get(String(body.idempotency_key ?? "").trim()) !== null;
     if (!askedBefore && !peer.list && peer.state === "online" && context.inboxes?.names({ route, body })) await peer.refreshList();
     if (!askedBefore) context.inboxes?.outgoing(peer.list, links.get(machine)?.name ?? "That machine", route, body);
-    // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the person comments on it (the window needs the
-    // attachment now); a Combine, or a Tidy with the person's words, which held for days would act on threads nobody is looking at. A Tidy without words stays held
-    // like any append. A command's delete (`commandSendsNow`) goes now too; the window's own Delete of a thread is held as before. So does a phone's write that must
-    // not happen after a time it names: never held past it.
+    // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the person comments on it (the window needs it now);
+    // a Combine, or a Tidy with the person's words, which held for days would act on threads nobody is looking at. A Tidy without words stays held like any append. A command's
+    // delete (`commandSendsNow`) goes now too; the window's own Delete of a thread is held as before. So does a phone's write with a time it must not happen after, which goes on with it.
     if (forwardsNow(route, body) || commandSendsNow(req, route, body) || (window && req.headers.has(NOT_AFTER_HEADER))) {
       if (!window && !commandSendsNow(req, route, body)) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
+        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}), ...notAfterThere(req, peer.list?.clock_ahead_ms) }, body: JSON.stringify(body), signal: req.signal }));
         if (answer.ok && route === "cards") await peer.refreshCards();
         return answer;
-      } catch {
-        return offline();
+      } catch (error) {
+        return context.fromPhone?.(req) && !neverConnected(error) ? json(machineUnanswered(peer.name), 504) : offline();
       }
     }
     if (kind === "forge") {

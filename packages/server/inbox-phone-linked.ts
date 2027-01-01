@@ -15,10 +15,12 @@ import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { inboxPressesTrust } from "./inbox-compose";
 import { INBOX_WINDOW_ONLY_BODY } from "./inbox-cross-site";
+import { commandTimeRefusal } from "./inbox-not-after";
 import { MACHINE_ASSET_ROUTE, MACHINE_VIEW_ROUTE } from "./inbox-machine-page";
 import type { HeldKind, MachineFrame, MachineView } from "./inbox-machines";
-import type { OutboxEntry } from "./inbox-outbox";
+import { forwardsNow, outboxMayHaveApplied, type OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
+import { openPhoneSent, type PhoneSent } from "./inbox-phone-sent";
 
 type Json = Record<string, unknown>;
 type Kind = "threads" | "messages" | "attachments" | "annotations" | "projects" | "sessions" | "later" | "uploads" | "markups" | "assets";
@@ -26,6 +28,10 @@ type Named = { kind: Kind; id: string };
 
 /** One request to this Inbox's own window handler, as the phone. `headers`: besides the ones the door sends. */
 export type PhoneAsk = (windowPath: string, search: string, body?: string | null, headers?: Record<string, string>) => Promise<Response>;
+
+/** How one write goes on: the way, and the time after which it must not happen (`X-Plannotator-Not-After`). */
+type Press = { ask: PhoneAsk; until: string | null };
+type Parts = { owners: Map<string, unknown[]>; part: (items: unknown[]) => Json; move: string | null };
 
 export interface PhoneLinkedDeps {
   storeDir: string;
@@ -63,6 +69,7 @@ const IN_ROUTE: readonly (readonly [RegExp, Kind])[] = [
 ];
 /** The routes that name nothing and take `?machine=`. Any other one's answer to a linked computer says more than a phone's. */
 const TAKES_MACHINE = /^(?:sessions|messages|skills(?:\/content)?|later|uploads|markups|annotations|tag-colours|super(?:\/(?!sources\/).+)?)$/;
+const REPLY = /^messages\/[^/]+\/reply$/;
 const READ_NAMES = /^(?:threads\/[^/]+(?:\/attachments)?|later(?:\/[^/]+)?)$/;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -107,7 +114,8 @@ function withBody(response: Response, body: string | Uint8Array<ArrayBuffer>, st
 const conflict = () => answer(409, { error: "Two linked computers both claim this, so it goes to neither.", code: "machine_conflict" });
 
 export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
-  const known = new Map<string, { machine: string; thread: string | null }>();
+  const known = new Map<string, { machines: Set<string>; thread: string | null }>();
+  const sent = openPhoneSent(deps.storeDir);
   const peerOf = (machine: string) => deps.peers().find((peer) => peer.id === machine);
 
   /** `?machine=`: this computer or one linked to it, by its exact id; it goes into the address the request is sent on to. */
@@ -122,7 +130,8 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     const key = `${kind}:${id}`;
     const was = known.get(key);
     known.delete(key);
-    known.set(key, { machine: was && was.machine !== machine && peerOf(was.machine) ? CONFLICT : machine, thread: thread ?? was?.thread ?? null });
+    // Two that both said so stay two while both are linked.
+    known.set(key, { machines: new Set([...[...(was?.machines ?? [])].filter(peerOf), machine]), thread: thread ?? was?.thread ?? null });
     if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!);
   };
   const learnMessage = (machine: string, message: Json) => {
@@ -148,8 +157,7 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     if (HELD_KINDS.has(kind) && deps.holds(kind as HeldKind, id)) return "here";
     if (kind === "sessions" && deps.liveHere(id)) return "here";
     const claims = new Set<string>();
-    const was = known.get(`${kind}:${id}`);
-    if (was && (was.machine === CONFLICT || peerOf(was.machine))) claims.add(was.machine);
+    for (const machine of known.get(`${kind}:${id}`)?.machines ?? []) if (peerOf(machine)) claims.add(machine);
     for (const peer of deps.peers()) {
       const list = peer.list;
       if (!list) continue;
@@ -173,6 +181,12 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
   const unheard = () => deps.peers().find((peer) => !peer.list && peer.state !== "online" && peer.state !== "needs_update" && peer.state !== "revoked");
   const away = (machine: string) => answer(503, { error: `${deps.nameOf(machine) ?? "That computer"} cannot be reached now. Nothing was sent.`, code: "machine_offline", machine: { id: machine, name: deps.nameOf(machine) } });
 
+  /** Asked before, or cut off on its way: only that computer knows whether it was done. 504: the same key again asks it. */
+  const lost = (machine: string) => {
+    const linked = peerOf(machine) !== undefined;
+    return answer(linked ? 504 : 409, { error: `${deps.nameOf(machine) ?? "That computer"} did not answer. This may have been done there.`, code: linked ? "machine_unanswered" : "may_have_been_delivered", machine: { id: machine, name: deps.nameOf(machine) } });
+  };
+
   const trimmed = (said: Json): Json => (said.machine && typeof said.machine === "object" ? { ...said, machine: phoneMachine(said.machine as MachineView) } : said);
 
   // ── Reads ──
@@ -190,12 +204,19 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
       for (const [, token] of bytes.matchAll(new RegExp(`/api/inbox/m/${machine}/html-assets/([^/"'\\\\]+)/`, "g"))) learn(machine, "assets", token);
       return withBody(response, Buffer.from(bytes.replaceAll(`/api/inbox/m/${machine}/html-assets/`, "/api/html-assets/"), "latin1"));
     }
-    if (!type.includes("json") || (response.ok && !READ_NAMES.test(route))) return response;
+    if (!type.includes("json") || (response.ok && route !== "sessions" && !READ_NAMES.test(route))) return response;
     const body = await response.text();
     const said = object(parse(body));
     if (!response.ok) return withBody(response, JSON.stringify(trimmed(said)));
     learnFrom(machine, said);
-    return withBody(response, body);
+    return withBody(response, untrusting(said) ? JSON.stringify(said) : body);
+  };
+
+  /** What that computer offers its owner about folders an agent does not trust yet: a phone's own reads have none of it. */
+  const untrusting = (said: Json): boolean => {
+    const from = [...objects(object(said.launch).agents).map((agent) => [agent, "untrusted"] as const), [object(said.run), "trust"] as const].filter(([one, name]) => name in one);
+    for (const [one, name] of from) delete one[name];
+    return from.length > 0;
   };
 
   const read = async (route: string, url: URL, reads: boolean, own: () => Promise<Response>, ask: PhoneAsk): Promise<Response> => {
@@ -225,11 +246,9 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     const answers = await Promise.all(deps.peers().filter((peer) => peer.state === "online").map(async (peer) => ({ peer, response: await readThere(peer.id, route, search, ask) })));
     const found = answers.filter(({ response }) => response.status < 400 || response.status === 416);
     for (const one of answers) if (found.length !== 1 || one !== found[0]) void one.response.body?.cancel().catch(() => {});
+    for (const one of found) learn(one.peer.id, named.kind, named.id);
     if (found.length > 1) return conflict();
-    if (found.length === 1) {
-      learn(found[0]!.peer.id, named.kind, named.id);
-      return found[0]!.response;
-    }
+    if (found.length === 1) return found[0]!.response;
     const maybe = reads ? unheard() : undefined;
     return maybe ? away(maybe.id) : local;
   };
@@ -253,12 +272,12 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
   const find = async (named: Named, ask: PhoneAsk): Promise<string | null> => {
     const online = deps.peers().filter((peer) => peer.state === "online");
     if (online.length === 0) return null;
-    if (named.kind === "messages") {
+    if (named.kind === "messages" || named.kind === "threads") {
       const found = await deps.find({ message_id: named.id, limit: 1 }).catch((error: unknown) => {
-        if (error instanceof InboxError && error.code === "machine_conflict") known.set(`messages:${named.id}`, { machine: CONFLICT, thread: null });
+        if (error instanceof InboxError && error.code === "machine_conflict") for (const peer of online) learn(peer.id, named.kind, named.id);
         return null;
       });
-      if (found) learn(found.machine, "messages", named.id, text(found.answer.thread_id));
+      if (found) learnMessage(found.machine, { id: named.id, thread_id: found.answer.thread_id });
     } else if (named.kind === "attachments" || named.kind === "later") {
       const route = named.kind === "later" ? `later/${named.id}` : `attachments/${named.id}/view`;
       for (const peer of online) {
@@ -272,18 +291,19 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
 
   /**
    * The pictures and drawings a write names that the phone sent to this computer (it says no machine with a file), sent
-   * on first and named as they are there; null while that computer is away. The files of a reply or a new message (`uploads`) go with the outbox's entry.
+   * on first and named as they are there; null while that computer is away. The files of a reply or a new message (`uploads`)
+   * go with the outbox's entry, when there is one (`direct`: there is none).
    */
-  const carry = async (peer: PeerLink, route: string, body: Json, key: string): Promise<Json | null> => {
+  const carry = async (peer: PeerLink, route: string, body: Json, key: string, direct: boolean): Promise<Json | null> => {
     const drawings = inboxMarkupsDir(deps.storeDir);
-    const sent = new Map<string, string>();
+    const there = new Map<string, string>();
     const files = new Map<string, () => Promise<string>>();
     const post = async (to: string, query: Record<string, string>, type: string, path: string, pick: (said: Json) => unknown): Promise<string> => {
       const response = await peer.request(to, `?${new URLSearchParams(query)}`, { method: "POST", headers: { "Content-Type": type }, body: Bun.file(path), timeoutMs: 10 * 60_000 });
       const said = object(await response.json().catch(() => null));
-      const there = text(pick(said));
-      if (!response.ok || !there) throw new InboxError(text(said.code) ?? "file_not_sent", text(said.error) ?? `A picture could not be sent to ${deps.nameOf(peer.id) ?? "that computer"}. Nothing was sent.`);
-      return there;
+      const name = text(pick(said));
+      if (!response.ok || !name) throw new InboxError(text(said.code) ?? "file_not_sent", text(said.error) ?? `A picture could not be sent to ${deps.nameOf(peer.id) ?? "that computer"}. Nothing was sent.`);
+      return name;
     };
     const look = (value: unknown): void => {
       if (Array.isArray(value)) value.forEach(look);
@@ -301,44 +321,65 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
       }
     };
     const { uploads, ...rest } = body;
-    const withEntry = route === "messages" || /^messages\/[^/]+\/reply$/.test(route);
+    const withEntry = !direct && (route === "messages" || REPLY.test(route));
     look(withEntry ? rest : body);
     if (files.size === 0) return body;
     if (peer.state !== "online") return null;
-    for (const [value, send] of files) sent.set(value, await send());
+    try {
+      for (const [value, send] of files) there.set(value, await send());
+    } catch (error) {
+      if (error instanceof InboxError) throw error;
+      return null;
+    }
     const put = (value: unknown): unknown =>
-      Array.isArray(value) ? value.map(put) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, put(one)])) : typeof value === "string" ? (sent.get(value) ?? value) : value;
+      Array.isArray(value) ? value.map(put) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, put(one)])) : typeof value === "string" ? (there.get(value) ?? value) : value;
     return withEntry && uploads !== undefined ? { ...(put(rest) as Json), uploads } : (put(body) as Json);
   };
 
-  const writeThere = async (machine: string, route: string, body: Json, named: Named | null, ask: PhoneAsk): Promise<Response> => {
+  const writeThere = async (machine: string, route: string, body: Json, named: Named | null, { ask, until }: Press, part: Pick<PhoneSent, "ids" | "move"> | null = null): Promise<Response> => {
     if (inboxPressesTrust(body.to) || inboxPressesTrust(object(body.request).to)) return answer(403, INBOX_WINDOW_ONLY_BODY);
     const peer = peerOf(machine);
     const key = text(body.idempotency_key) ?? "";
-    let sends = body;
-    const reply = /^messages\/[^/]+\/reply$/.test(route);
     const held = deps.held(key);
-    // A retry of one already held is answered by that one, whatever this copy says.
-    if (held && reply) sends = { ...body, seen_through_seq: body.seen_through_seq ?? held.body.seen_through_seq };
-    if (peer && !held) {
-      if (reply && body.seen_through_seq === undefined) {
+    const was = sent.get(key, route);
+    if (!peer && was?.direct) return lost(machine);
+    const direct = !held && (until !== null || forwardsNow(route, body));
+    const reply = REPLY.test(route);
+    let sends = body;
+    // A retry says what the person saw at the press, whatever this copy says.
+    if (reply && (held || was?.direct)) sends = { ...body, seen_through_seq: body.seen_through_seq ?? held?.body.seen_through_seq ?? was?.seen };
+    // Past its time nothing new is done there: its key alone asks what became of it.
+    const only = was?.direct && commandTimeRefusal(until, Date.now()) !== null;
+    if (peer && !held && !only) {
+      if (reply && sends.seen_through_seq === undefined) {
         // An app that says nothing of what the person saw: what this computer knew of that one at the press.
         if (!peer.list) return away(machine);
         sends = { ...sends, seen_through_seq: peer.list.cursor };
       }
       // A file's bytes are never held: with that computer away the write waits with the phone.
-      const carried = await carry(peer, route, sends, key);
-      if (!carried) return away(machine);
+      const carried = await carry(peer, route, sends, key, direct);
+      if (!carried) return was?.direct ? lost(machine) : away(machine);
       sends = carried;
     }
+    if (!was && (direct || part)) sent.put({ key, route, machine, ...(direct ? { direct: true as const } : {}), ...part, ...(direct && reply ? { seen: sends.seen_through_seq } : {}) });
     const thread = named && threadOf(named);
     const response = await ask(`/api/inbox/m/${machine}/${route}`, "", JSON.stringify(sends), thread ? { "X-Plannotator-Thread": thread } : {});
     const raw = await response.text();
     const said = object(parse(raw));
+    if (direct && said.code === "machine_offline") {
+      if (was) return lost(machine);
+      sent.drop(key);
+      return away(machine);
+    }
+    // The phone sets its clock by `now`: this computer's, never the other one's.
+    if (said.code === "command_expired") return withBody(response, JSON.stringify({ ...said, now: new Date().toISOString() }));
     const state = response.headers.get("X-Plannotator-Outbox");
     if (response.status === 202 && state !== null && state !== "queued" && state !== "sending") {
-      const code = state === "cancelled" ? "cancelled" : state === "parked" ? "may_have_been_delivered" : "not_delivered";
-      return answer(409, { ...trimmed(said), error: state === "cancelled" ? "This was cancelled on the computer." : `This may not have reached ${deps.nameOf(machine) ?? "that computer"}.`, code });
+      const entry = deps.held(key);
+      const maybe = state === "parked" || (entry !== null && outboxMayHaveApplied(entry));
+      const code = maybe ? "may_have_been_delivered" : state === "cancelled" ? "cancelled" : "not_delivered";
+      const name = deps.nameOf(machine) ?? "that computer";
+      return answer(409, { ...trimmed(said), error: maybe ? `This may have reached ${name}.` : state === "cancelled" ? "This was cancelled on the computer." : `This did not reach ${name}.`, code });
     }
     if (!response.ok) {
       if (state === "refused") deps.dismiss(key);
@@ -355,44 +396,61 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
   };
 
   /** A write that names several threads, each computer's own part. Null: this write names one thing or none. */
-  const partsOf = (route: string, body: Json): { owners: Map<string, unknown[]>; part: (items: unknown[]) => Json } | null => {
+  const partsOf = async (route: string, body: Json, reads: boolean, ask: PhoneAsk): Promise<Parts | Response | null> => {
     const field = route === "pins" ? "order" : route === "grid/seen" ? "seen" : route === "threads/inbox" ? "items" : null;
     const items = field && body[field];
+    const key = text(body.idempotency_key) ?? "";
     const owners = new Map<string, unknown[]>();
     if (route === "threads/inbox" && typeof body.undo === "string") {
       // That computer's own part of the move: the write that took it there says so.
+      for (const machine of sent.movedTo(body.undo)) owners.set(machine, []);
       for (const peer of deps.peers()) if (deps.heldWrites(peer.id).some((entry) => entry.route === route && entry.body.move === body.undo)) owners.set(peer.id, []);
-      return owners.size === 0 ? null : { owners: owners.set("here", []), part: () => body };
+      return owners.size === 0 ? null : { owners: owners.set("here", []), part: () => body, move: null };
     }
     if (!Array.isArray(items)) return null;
-    for (const item of items) {
-      const id = field === "order" ? item : field === "seen" ? object(item).thread : object(item).id;
-      const owner = (typeof id === "string" && ownerOf({ kind: "threads", id })) || "here";
-      owners.set(owner, [...(owners.get(owner) ?? []), item]);
+    const idOf = (item: unknown) => text(field === "order" ? item : field === "seen" ? object(item).thread : object(item).id);
+    /** Its list, or the same write sent before. */
+    const owner = (id: string) => ownerOf({ kind: "threads", id }) ?? deps.peers().find((peer) => sent.get(`${key}:${peer.id}`, route)?.ids?.includes(id))?.id ?? null;
+    const unknown = () => items.flatMap((item) => (idOf(item) !== null && owner(idOf(item)!) === null ? [idOf(item)!] : []));
+    if (reads && unknown().length > 0 && !sent.get(`${key}:here`, route)) {
+      await Promise.all(deps.peers().map((peer) => (!peer.list && peer.state === "online" ? peer.refreshList() : null)));
+      await Promise.all(unknown().map((id) => find({ kind: "threads", id }, ask)));
+      const maybe = unknown().length > 0 ? unheard() : undefined;
+      if (maybe) return away(maybe.id);
     }
-    return { owners, part: (some) => ({ ...body, [field!]: some }) };
+    for (const item of items) {
+      const id = idOf(item);
+      const whose = (id !== null && owner(id)) || "here";
+      owners.set(whose, [...(owners.get(whose) ?? []), item]);
+    }
+    return { owners, part: (some) => ({ ...body, [field!]: some }), move: route === "threads/inbox" ? text(body.move) : null };
   };
 
-  const write = async (route: string, url: URL, body: Json, reads: boolean, here: (body?: Json) => Promise<Response>, ask: PhoneAsk): Promise<{ response: Response; record: boolean }> => {
-    const settled = (response: Response) => ({ response, record: !waits(response) });
+  const write = async (route: string, url: URL, body: Json, reads: boolean, here: (body?: Json) => Promise<Response>, ask: PhoneAsk, until: string | null = null): Promise<{ response: Response; record: boolean }> => {
+    const press = { ask, until };
+    // A refusal for its time is not kept, as this computer's own is not.
+    const settled = (response: Response) => ({ response, record: !waits(response) && response.status !== 410 });
     const asked = askedMachine(url);
     const named = writeNames(route, body);
     if (asked !== null && asked !== deps.selfId()) {
       if (!named && !TAKES_MACHINE.test(route)) throw new InboxError("validation_error", "machine: not taken here.", { field: "machine" });
-      return settled(await writeThere(asked, route, body, named, ask));
+      return settled(await writeThere(asked, route, body, named, press));
     }
+    const before = sent.get(text(body.idempotency_key) ?? "", route);
+    if (asked === null && before?.direct) return settled(await writeThere(before.machine!, route, body, named, press));
     if (asked !== null || deps.peers().length === 0) return settled(await here());
-    const parts = partsOf(route, body);
+    const parts = await partsOf(route, body, reads, ask);
+    if (parts instanceof Response) return { response: parts, record: false };
     if (parts && (parts.owners.size > 1 || !parts.owners.has("here"))) {
       if (parts.owners.has(CONFLICT)) return settled(conflict());
-      return settled(await writeParts(route, body, parts, here, ask));
+      return settled(await writeParts(route, body, parts, here, press));
     }
     if (parts || !named) return settled(await here());
-    const before = deps.held(text(body.idempotency_key) ?? "");
-    let owner = ownerOf(named) ?? (before?.route === route && peerOf(before.machine) ? before.machine : null);
+    const held = deps.held(text(body.idempotency_key) ?? "");
+    let owner = ownerOf(named) ?? (held?.route === route && peerOf(held.machine) ? held.machine : null);
     if (owner === null) owner = await find(named, ask);
     if (owner === CONFLICT) return settled(conflict());
-    if (owner && owner !== "here") return settled(await writeThere(owner, route, body, named, ask));
+    if (owner && owner !== "here") return settled(await writeThere(owner, route, body, named, press));
     const response = await here();
     if (owner === "here" || response.status !== 404) return settled(response);
     // Nobody here knows it, and a linked computer may: nothing is kept under the key, so the same Send lands once it is known.
@@ -400,11 +458,21 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     return { response: maybe ? away(maybe.id) : response, record: false };
   };
 
-  const writeParts = async (route: string, body: Json, { owners, part }: NonNullable<ReturnType<typeof partsOf>>, here: (body?: Json) => Promise<Response>, ask: PhoneAsk): Promise<Response> => {
+  const writeParts = async (route: string, body: Json, { owners, part, move }: Parts, here: (body?: Json) => Promise<Response>, press: Press): Promise<Response> => {
     const key = text(body.idempotency_key) ?? "";
+    // This computer's own part runs once under the key: run again it would undo what the person did since.
+    const ours = async (items: unknown[]): Promise<Response> => {
+      const was = sent.get(`${key}:here`, route);
+      if (was) return answer(was.status!, was.body);
+      const late = commandTimeRefusal(press.until, Date.now());
+      if (late) return answer(late.status, late.body);
+      const response = await here(part(items));
+      if (response.status < 500 && response.status !== 429) sent.put({ key: `${key}:here`, route, status: response.status, body: parse(await response.clone().text()) });
+      return response;
+    };
     const answers = await Promise.all(
       [...owners].map(async ([owner, items]) => {
-        const response = owner === "here" ? await here(part(items)) : await writeThere(owner, route, { ...part(items), idempotency_key: `${key}:${owner}` }, null, ask);
+        const response = owner === "here" ? await ours(items) : await writeThere(owner, route, { ...part(items), idempotency_key: `${key}:${owner}` }, null, press, { ids: items.map((item) => text(item) ?? text(object(item).thread) ?? text(object(item).id) ?? ""), ...(move ? { move } : {}) });
         return { owner, response, said: object(parse(await response.text())) };
       }),
     );
@@ -418,10 +486,9 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
     }
     const refused = answers.filter(({ response }) => !response.ok);
     if (refused.length > 0) {
-      const first = refused[0]!;
-      const status = refused.some(({ response }) => response.status >= 500) ? 503 : refused.length === answers.length ? first.response.status : 409;
-      if (refused.length === answers.length) return answer(status, first.said);
-      return answer(status, { error: text(first.said.error) ?? "Some of it was not done.", code: "partly_done", done, refused: refused.map(({ owner, response, said }) => ({ machine: owner === "here" ? deps.selfId() : owner, status: response.status, code: said.code, error: said.error })) });
+      const first = refused.find(({ response }) => response.status >= 500) ?? refused[0]!;
+      if (refused.length === answers.length) return answer(first.response.status, first.said);
+      return answer(first.response.status >= 500 ? first.response.status : 409, { error: "Some of it was not done.", code: "partly_done", done, refused: refused.map(({ owner, response, said }) => ({ machine: owner === "here" ? deps.selfId() : owner, status: response.status, code: said.code, error: said.error })) });
     }
     const held = answers.find(({ response }) => response.status === 202);
     if (held) return Response.json({ ...done, outbox: held.said.outbox, machine: held.said.machine }, { status: 202, headers: { "Cache-Control": "no-store", "X-Plannotator-Outbox": held.response.headers.get("X-Plannotator-Outbox") ?? "queued" } });
@@ -429,18 +496,21 @@ export function createInboxPhoneLinked(deps: PhoneLinkedDeps) {
   };
 
   /** Where a file goes (`uploads`, `markups`): this computer, or the one the phone names. Any other raw route is this one's. */
-  const fileRoute = (route: string, url: URL): { path: string; search: string } | null => {
+  const fileRoute = (route: string, url: URL): { path: string; search: string; told: (said: string) => string } | null => {
     const asked = askedMachine(url);
     if (asked === null || asked === deps.selfId()) return null;
     const query = new URLSearchParams(url.search);
     query.delete("machine");
-    return { path: `/api/inbox/m/${asked}/${route}`, search: `?${query}` };
+    return { path: `/api/inbox/m/${asked}/${route}`, search: `?${query}`, told: (said) => JSON.stringify(trimmed(object(parse(said)))) };
   };
 
   /** A message of a linked computer's that notified the phone: an answer from its lock screen finds its way. */
   const pushed = (machine: string, summary: { thread_id: string; message_id: string }) => learnMessage(machine, { id: summary.message_id, thread_id: summary.thread_id });
 
-  return { read, write, fileRoute, pushed };
+  /** Whether the write under this key went on before its time passed: past it, the same key still asks what became of it. */
+  const went = (route: string, key: string) => !!sent.get(key, route)?.direct || sent.get(`${key}:here`, route) !== null || deps.peers().some((peer) => sent.get(`${key}:${peer.id}`, route)?.direct);
+
+  return { read, write, fileRoute, pushed, went };
 }
 
 export type InboxPhoneLinked = ReturnType<typeof createInboxPhoneLinked>;

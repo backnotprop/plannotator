@@ -1525,7 +1525,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       return claim(req, device, doorPath, key, entry, finish, async () => {
         const there = linked?.fileRoute(route, url);
         const response = await toWindow(req, device, there?.path ?? windowPath, there?.search ?? url.search, metered?.stream ?? null, req.signal, true);
-        const answer = await response.text();
+        const answer = there ? there.told(await response.text()) : await response.text();
         // Past the bound: the door's own refusal (nothing kept, nothing recorded), whatever the window made of the cut stream.
         if (metered?.over()) return { response: withClose(tooLarge()), record: false };
         return { response: await finish(new Response(answer, { status: response.status, headers: response.headers })), answer, status: response.status, record: true };
@@ -1561,7 +1561,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     }
     return claim(req, device, doorPath, key, entry, async (response) => response, async (replay) => {
       const here = (part?: Record<string, unknown>) => toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", part ? JSON.stringify(part) : text, req.signal, false, replay);
-      const { response, record } = linked ? await linked.write(route, url, fields, device.reads_linked === true, here, asPhone(req, device)) : { response: await here(), record: true };
+      const { response, record } = linked ? await linked.write(route, url, fields, device.reads_linked === true, here, asPhone(req, device), req.headers.get(NOT_AFTER_HEADER)) : { response: await here(), record: true };
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
       const answer = entry.only && response.ok ? JSON.stringify(onlyFields(await response.json().catch(() => ({})), entry.only)) : await response.text();
@@ -1607,9 +1607,10 @@ export function createInboxDevices(context: InboxDevicesContext) {
       return finish(json(seen.body, seen.status, { "Idempotent-Replayed": "true" }));
     }
     // A "now" write the app queued (section 4, "not_after"), by the door or the relay: a key already answered replays
-    // its answer above, whatever the time; a first arrival past its time is refused, never applied, and not kept.
+    // its answer above, whatever the time; a first arrival past its time is refused, never applied, and not kept. One
+    // that already went to a linked computer asks it under the same key (`went`), and that one says which it was.
     const late = commandTimeRefusal(req.headers.get(NOT_AFTER_HEADER) ?? undefined, now().getTime());
-    if (late) return finish(json(late.body, late.status));
+    if (late && !phoneLinked(device)?.went(doorPath.slice(DOOR_PREFIX.length), key)) return finish(json(late.body, late.status));
     const run = (async () => {
       const result = await apply(false);
       if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500 && result.status !== 429) {

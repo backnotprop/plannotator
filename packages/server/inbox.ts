@@ -14370,7 +14370,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       sentFrom: sentFromOf,
       fromPhone: phonesDoor,
       onPush: (machine, summary) => {
-        if (store.hasMessage(summary.thread_id)) return;
+        if (store.hasMessage(summary.thread_id) || store.hasMessage(summary.message_id)) return;
         phoneLinked?.pushed(machine, summary);
         void relay?.pushFar(summary);
       },

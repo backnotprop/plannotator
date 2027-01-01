@@ -27,3 +27,12 @@ export function commandTimeRefusal(notAfter: unknown, now: number): { status: nu
   if (now > at + NOT_AFTER_GRACE_MS) return { status: 410, body: { error: "This command reached the computer too late and was not applied.", code: "command_expired", now: said } };
   return null;
 }
+
+/** The deadline a write came with, on the clock of the linked computer it goes on to (`aheadMs` ahead of this one's). */
+export function notAfterThere(req: Request, aheadMs = 0): Record<string, string> {
+  const at = req.headers.get(NOT_AFTER_HEADER);
+  return at === null ? {} : { [NOT_AFTER_HEADER]: Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at) + aheadMs).toISOString() : at };
+}
+
+/** A write that left and whose answer never came: it may have been done there, and the same key asks. */
+export const machineUnanswered = (name: string) => ({ error: `${name} did not answer. This may have been done there.`, code: "machine_unanswered" });

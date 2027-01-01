@@ -25,7 +25,7 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxMovedBoth, inboxMovedOf, type InboxMoved } from "@plannotator/core/inbox-types";
+import { INBOX_SENT_FROM_HEADER, inboxMovedBoth, inboxMovedOf, type InboxMoved } from "@plannotator/core/inbox-types";
 import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { inboxRowAfterDraft, newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
@@ -37,7 +37,6 @@ import { neverConnected } from "./inbox-cloud-post";
 import { MACHINE_WINDOW_HEADER, OutboxNotSent, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
-import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
@@ -144,10 +143,11 @@ export interface PeerList {
   /** The computers it is linked to and the links it is making between them (its list's `link_through`, mark `link-through`); null from an older Inbox. */
   link_through: LinkThroughWire | null;
   /**
-   * How far its clock runs ahead of this one's (ms, whole minutes; 0 within two minutes), from its list's `now` as it
-   * arrived: Grid measures that machine's quiet time against its own clock. 0 from an Inbox before `now`.
+   * How far its clock runs ahead of this one's (ms), from its list's `now` as it arrived; 0 from an Inbox before `now`.
+   * `clock_ms`: in whole minutes, 0 within two, for Grid's quiet times. `clock_ahead_ms`: as it is, for a write's deadline.
    */
   clock_ms: number;
+  clock_ahead_ms: number;
 }
 
 /** A linked machine's clock against this one's, from its list's `now` when that list arrived: whole minutes, 0 within two. */
@@ -347,9 +347,8 @@ export class PeerLink {
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
   private readonly files: OutboxFileLane;
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
-  /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
+  /** When the event stream now open said hello (null: none open), and when it last carried a byte; `listedSince`: the `upSince` its list was last read over. */
   private upSince: number | null = null;
-  /** The `upSince` of the line its list was last read over: whether what the list says of that computer holds now. */
   private listedSince: number | null = null;
   private heardAt = 0;
 
@@ -936,6 +935,7 @@ export class PeerLink {
       artifact_pins: readFarArtifactPins(list.artifact_pins),
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
+      clock_ahead_ms: (Date.parse(String(list.now)) || Date.now()) - Date.now(),
     };
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
