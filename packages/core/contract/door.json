@@ -51,6 +51,22 @@
       "relay": true
     },
     {
+      "name": "GET reactions",
+      "method": "GET",
+      "path": "reactions",
+      "params": [],
+      "call": "getReactions",
+      "window": "/api/inbox/reactions",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET whats-new",
       "method": "GET",
       "path": "whats-new",
@@ -543,7 +559,7 @@
       ],
       "call": "postThreadTags",
       "window": "/api/inbox/threads/{thread}/tags",
-      "grant": "machine",
+      "grant": "phone",
       "auth": "token",
       "kind": "hold",
       "write": "set",

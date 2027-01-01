@@ -266,6 +266,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^health$/, window: () => "/api/inbox/health" },
   { method: "GET", route: /^threads$/, window: () => "/api/inbox/threads" },
   { method: "GET", route: /^projects$/, window: () => "/api/inbox/projects" },
+  { method: "GET", route: /^reactions$/, window: () => "/api/inbox/reactions" },
   // What's new (public release notes, read only): the release list, a release's notes and their saved images, so a
   // phone reads them as the window does (owner ruling 2026-11-11: one person, the same app on every device).
   { method: "GET", route: /^whats-new$/, window: () => "/api/inbox/whats-new" },
@@ -313,9 +314,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/agent-done$/, window: (m) => `/api/inbox/threads/${m[1]}/agent-done` },
   // An agent's face or given name (approval "inbox-linked-marks"): a linked machine's window sets them for this Inbox's agents.
   { method: "POST", route: /^agent-faces$/, window: () => "/api/inbox/agent-faces", machineOnly: true },
-  // A thread's tags, and a tag's rename, delete and Undo (approval "inbox-thread-tags"): a linked machine's window
-  // tags this Inbox's threads by a tag's name and changes the tag of that name here. Phones do not take tags.
-  { method: "POST", route: /^threads\/([^/]+)\/tags$/, window: (m) => `/api/inbox/threads/${m[1]}/tags`, machineOnly: true },
+  // A thread's tags (approval "inbox-thread-tags"; a phone's since contract 7.71), put on and taken off by tag or name. A
+  // tag's rename, delete and Undo: a linked machine's window only, for the tag of that name here.
+  { method: "POST", route: /^threads\/([^/]+)\/tags$/, window: (m) => `/api/inbox/threads/${m[1]}/tags` },
   { method: "POST", route: /^initiatives\/([^/]+)$/, window: (m) => `/api/inbox/initiatives/${m[1]}`, machineOnly: true },
   // A project's tags (project-tags.ts, mark `project-tags`): a linked machine's window tags this Inbox's projects by a
   // tag's name, as it tags its threads. Phones do not take them.

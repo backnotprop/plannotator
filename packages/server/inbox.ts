@@ -12178,6 +12178,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json(path.endsWith("sources") ? inboxSettingsSources(loadConfig()) : { removed: ruleChanges.removed(rulesOfConfig(loadConfig())) });
       }
+      if (path === "/api/inbox/reactions") return req.method === "GET" ? json(reactionsWire(reactionsState())) : json({ error: "Use GET." }, 405);
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {
           // The page's load id (api.ts): kept with a claim's stamp as a record (`inboxReveals.shownLoad`).
@@ -14383,6 +14384,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       heldWrites: machines.heldWrites,
       dismiss: machines.dismissHeld,
       find: machines.readThread,
+      tags: () => inboxMachineTags(machines.selfId, store.shownTags(), machines.tagLists()),
     });
     store.inboxes.self = machines.selfId;
     store.inboxes.start();

@@ -14,8 +14,8 @@
  * The person's marks live in `inbox/tags.json`, outside the event log (shared/inbox/thread-tags.ts): agents,
  * the MCP, search and the phone's event stream never see them. The list model carries the live tags (`tags`) and
  * each row's (`row.tags`), and a change tells every window (`event: tags`, as `event: pins`) and a linked machine
- * that asks (`tags=1`). The device door takes this route and the initiative's from a linked machine only: one tag
- * across machines is the tags of one name, each kept on the machine whose thread it marks.
+ * that asks (`tags=1`). The device door takes this route from a phone and a linked machine, the initiative's from a
+ * linked machine only: one tag across machines is the tags of one name, each kept on the machine whose thread it marks.
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";

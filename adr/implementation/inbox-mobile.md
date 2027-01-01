@@ -1481,6 +1481,23 @@ Push. Once an app has sent `machines=1`, the phone also gets pushes for linked c
 
 What a phone may not do here it may not do there: Trust and start is `403 window_only`, and that computer's settings, pairing and devices are not reachable.
 
+### 7.71 A thread's tags, and the saved reactions
+
+Added 2027-01-01. Additive: offer each only when `health.door.routes` lists it.
+
+`POST threads/:id/tags` puts a thread in a tag or takes it out:
+
+- `{ idempotency_key, tag: "ini_…", on: boolean }`: a tag by its `id` in the list's `tags` (with `machines=1`, the merged tag's `id`, or its id on any computer in `machines`).
+- `{ idempotency_key, name, on: boolean }`: a tag by name, trimmed and case ignored. With `on: true` a name no tag has makes the tag, in the same write; with `on: false` it changes nothing.
+
+It answers `{ "tags": ["ini_…"] }`, the thread's tags after, by the ids of the list's `tags`. Refusals: `404 thread_not_found` (a reply's id too), `404 initiative_not_found` (no such tag, or a deleted one), `422 validation_error` (`field`: `on`, `name`, `tag`), `409 tags_newer` (a newer Plannotator wrote that computer's tags).
+
+A linked computer's thread is tagged there, by name, so that computer makes the tag when it has none; while it is away the answer is `202` (7.70). A computer whose `marks` have no `tags` is too old: do not offer it there. A tag write makes no store line: read `GET threads` again, or hear `event: tags` from `GET events?tags=1`.
+
+To offer tags, use the list's `tags` and each row's `tags`. Renaming and deleting a tag, and a project's tags, are not a phone's (`404 device_route_not_found`).
+
+`GET reactions` answers `{ "reactions": [{ "emoji", "label"?, "skill"? }], "reactions_rev" }`, exactly those: the person's saved emoji in their order (`[]` until one is saved) and a number that rises with each save. Linked computers keep one list, so it takes no `machine`. There is no write.
+
 ## 8. What this contract leaves out
 
 The Workspaces app's side (it has its own contract, and decides how to draw a message's images), the iPad, pairing through the relay, deleting a mailbox, a retention sweep at the relay, rates beyond the reused creation brake, raw attachment bytes on the door, device attestation, request signing, re-authentication, and any Settings, restart or storage route on the phone.

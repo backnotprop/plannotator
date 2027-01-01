@@ -35,7 +35,7 @@ export interface ListTagsFields {
   tag_colours?: InboxTagColours;
   /**
    * The person has used tags, once and for good (server inbox-tags-used.ts): the window offers Add tag everywhere.
-   * Absent from an older Inbox (and the phone's): the window then reads it from the tags it sees.
+   * Absent from an older Inbox (and from a paired phone's list): the window then reads it from the tags it sees.
    */
   tags_used?: boolean;
 }

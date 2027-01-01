@@ -12,7 +12,7 @@ import type { InboxDevicePublic } from '../../packages/shared/inbox/devices';
 import type { InboxBoxId, InboxColour, InboxDef } from '../../packages/shared/inbox/inbox-set';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '../../packages/core/inbox-attachments';
 import type { InboxRowSnooze } from '../../packages/core/inbox-snooze';
-import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
+import type { InboxReaction, InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
 import type { QuestionAnswer } from '../../packages/core/question-block';
 import type { inboxPickBody } from '../../packages/core/inbox-answers';
 
@@ -208,6 +208,25 @@ export interface DoorPriorityBody {
 export interface DoorPriorityBefore {
   at: string | null;
   off_at: string | null;
+}
+
+/** `POST threads/:id/tags`: one of `tag` (a tag's id in the list's `tags`) or `name` (made when no tag has it and `on`). */
+export interface DoorThreadTagsBody {
+  idempotency_key: string;
+  tag?: string;
+  name?: string;
+  on: boolean;
+}
+
+/** The thread's tags after, by the ids of the list's `tags`. */
+export interface DoorThreadTagsAnswer {
+  tags: string[];
+}
+
+/** `GET reactions`: the person's saved reaction emoji in order, and how many times they were saved (packages/server/inbox.ts `reactionsWire`). */
+export interface DoorReactionsAnswer {
+  reactions: InboxReaction[];
+  reactions_rev: number;
 }
 
 export interface DoorPriorityAnswer {

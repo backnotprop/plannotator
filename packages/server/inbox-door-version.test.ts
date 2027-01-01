@@ -124,7 +124,8 @@ describe("the route table: one source for health.door.routes", () => {
     expect(phone).toEqual(doorRouteTable().filter((row) => row.grant === "phone").map((row) => row.name));
     expect(phone).toContain("GET health");
     expect(phone).toContain("POST revoke");
-    for (const only of ["GET cards", "POST threads/:id/tags", "POST link-back", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads"]) {
+    for (const both of ["GET reactions", "POST threads/:id/tags"]) expect([both, phone.includes(both), machine.includes(both)]).toEqual([both, true, true]);
+    for (const only of ["GET cards", "POST initiatives/:id", "POST projects/:id/tags", "POST link-back", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads"]) {
       expect(phone).not.toContain(only);
       expect(machine).toContain(only);
     }

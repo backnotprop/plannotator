@@ -129,6 +129,7 @@ One Inbox across machines, Phase 1: the server engine, then the window (see "The
   - The files it names that are this computer's (a picture in an answer, a drawing in a comment) are sent first and named as they are there; a reply's `uploads` ride the outbox's entry, or go first too when there is none (a `not_after`).
   - A write held when its phone is removed still lands: it was accepted while the phone was paired. The removed phone itself is refused at once.
   - Push: a linked computer that asks (`events?push=1`) hears each message that notifies, summed up (`inbox-push-alerts.ts`), and seals it to the phones paired with it whose app reads linked lists (`reads_linked` in the device record). Not for an older Inbox there, nor for a message written while the line was down.
+  - Tags (`threads/:id/tags`): the phone names a tag by the id its list has, or by name; the thread's computer gets its name (`tagOn`), as from the window, and the answer's ids are put back as the list's.
   - What it never hears: how a linked computer is reached or paired (`phoneMachine`), and which folders an agent there does not trust.
   - Left out: `spaces` (a computer's own), Reuse a file (as the window), files and drawings while that computer is away.
   - Tests: `packages/server/inbox-phone-linked.test.ts` (two real Inboxes linked both ways, a phone on each, a gate that sleeps).
