@@ -95,7 +95,7 @@ import {
 	type PlannotatorSessionAction,
 	type SessionEventHandle,
 } from "./session-events.ts";
-import { checklistWindow } from "./checklist-window.ts";
+import { checklistLines, checklistWidget, checklistWindow } from "./checklist-window.ts";
 import { isBrowserSessionStoppedError } from "./browser-session-error.ts";
 import { classifyAnnotateOutcome } from "./annotate-outcome.ts";
 import { classifyReviewOutcome } from "./review-outcome.ts";
@@ -626,19 +626,13 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 	function updateWidget(ctx: ExtensionContext): void {
 		if (phase === "executing" && checklistItems.length > 0) {
-			// Pi draws at most 10 lines of a widget (#1412): show the 10 items
-			// around the next open one, so what the agent works on stays in view.
-			// UI only: setWidget never reaches the conversation or the prompt.
-			const lines = checklistWindow(checklistItems).map((item) => {
-				if (item.completed) {
-					return (
-						ctx.ui.theme.fg("success", "☑ ") +
-						ctx.ui.theme.fg("muted", ctx.ui.theme.strikethrough(item.text))
-					);
-				}
-				return `${ctx.ui.theme.fg("muted", "☐ ")}${item.text}`;
-			});
-			ctx.ui.setWidget("plannotator-progress", lines);
+			const items = checklistWindow(checklistItems);
+			const theme = ctx.ui.theme;
+			if (ctx.mode === "tui") {
+				ctx.ui.setWidget("plannotator-progress", () => checklistWidget(items, theme));
+			} else {
+				ctx.ui.setWidget("plannotator-progress", checklistLines(items, theme));
+			}
 		} else {
 			ctx.ui.setWidget("plannotator-progress", undefined);
 		}
