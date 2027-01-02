@@ -4,12 +4,14 @@
  * its way (the reply goes without it); a write that ended before the Send
  * was pressed counted as the Send's; a failed save that the person saved
  * again still stopping the Send; a comment removed or sent during the wait
- * still named by the reply.
+ * still named by the reply; a comment on a spreadsheet's cells that a linked
+ * computer too old for spreadsheets refuses, said as the refusal of a
+ * download instead of in plain words.
  */
 import { expect, test } from 'bun:test';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxApiError } from './apiError';
-import { annotationBody, failedCommentWrite, trackCommentWrite, watchCommentWrites, withCommentWrites } from './commentSaves';
+import { annotationBody, failedCommentWrite, SHEET_COMMENT_TOO_OLD, trackCommentWrite, watchCommentWrites, withCommentWrites } from './commentSaves';
 
 const record = (id: string, change: Partial<InboxAnnotationRecord> = {}): InboxAnnotationRecord => ({
   id,
@@ -131,4 +133,16 @@ test('only native pins use the fail-closed envelope and report a download-only o
   }
   const invalid = new InboxApiError(422, 'validation_error', 'The pin is invalid', 'diagram_annotation');
   await expect(trackCommentWrite(Promise.reject(invalid), { on: 'file', annotation: pin })).rejects.toBe(invalid);
+});
+
+test('a computer too old for spreadsheets refuses a cell comment in plain words; other refusals stay as they are', async () => {
+  const sheet = { text: 'Exclude Acme', sheetAnchor: { v: 1, sheet: 'Revenue', range: 'C7', fingerprint: '1,350,000' } };
+  // What an older store answers: the workbook is a download there.
+  const old = new InboxApiError(422, 'annotation_not_allowed', 'annotation: revenue.xlsx is offered as a download; it takes no annotations.', 'attachment_id');
+  await expect(trackCommentWrite(Promise.reject(old), { on: 'att_1', annotation: sheet })).rejects.toMatchObject({ code: 'annotation_not_allowed', message: SHEET_COMMENT_TOO_OLD });
+  expect(SHEET_COMMENT_TOO_OLD).toBe("That computer's Inbox is too old to take comments on spreadsheets. Update Plannotator there.");
+  // The same refusal of a comment that is not on cells, and any other refusal of a cell comment, pass through.
+  await expect(trackCommentWrite(Promise.reject(old), { on: 'att_1', annotation: { text: 'x' } })).rejects.toBe(old);
+  const invalid = new InboxApiError(422, 'validation_error', 'annotation.sheetAnchor: not a sheet anchor.', 'annotation');
+  await expect(trackCommentWrite(Promise.reject(invalid), { on: 'att_1', annotation: sheet })).rejects.toBe(invalid);
 });

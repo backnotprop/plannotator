@@ -70,7 +70,7 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
       {drawn ? (
         <img key={media.key} alt="" src={src} decoding="async" draggable={false} onError={media.onError} />
       ) : (
-        <i data-mini-file=""><Icon name={kind ? typedIcon(kind) : 'doc'} size={22} /></i>
+        <i data-mini-file=""><Icon name={kind ? typedIcon(kind, name) : 'doc'} size={22} /></i>
       )}
       <span dir="auto" data-wall-name={wall ? name : undefined}>{name}</span>
     </>

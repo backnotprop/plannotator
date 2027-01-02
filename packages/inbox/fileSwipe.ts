@@ -90,6 +90,7 @@ export function fileSwipeMode(kind: InboxViewKind, tooLarge: boolean): FileSwipe
     case 'plannotator-diagram':
     case 'graphviz':
     case 'excalidraw':
+    case 'spreadsheet':
     case 'video':
     case 'audio':
       return 'none';

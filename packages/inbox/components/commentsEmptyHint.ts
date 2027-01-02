@@ -11,5 +11,6 @@ export function commentsEmptyHint(kind: InboxViewKind, name: string, linkedPageO
   if (kind === 'video' || kind === 'audio') return `Pause at a moment and comment below the ${kind === 'audio' ? 'player' : 'film'}`;
   if (kind === 'code') return 'Click a line to comment';
   if (kind === 'plannotator-diagram' || kind === 'excalidraw') return 'Click a part of the drawing to comment';
+  if (kind === 'spreadsheet') return 'Select cells to comment';
   return undefined;
 }
