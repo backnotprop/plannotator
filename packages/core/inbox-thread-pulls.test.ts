@@ -100,8 +100,8 @@ describe("refs", () => {
       return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
     };
     const onGithub = ["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"];
-    // Self-hosted Forgejo or Gitea: refused like any ref the Inbox cannot read, so github.com is never asked about it.
-    for (const host of ["forgejo.example.com", "Forgejo.Example.com:2222", "git.acme.internal", "gitea.corp.example"]) {
+    // Self-hosted Forgejo or Gitea, or a dotless SSH alias: refused like any ref the Inbox cannot read, so github.com is never asked about it.
+    for (const host of ["forgejo.example.com", "Forgejo.Example.com:2222", "git.acme.internal", "gitea.corp.example", "forgejo-host", "gitea", "work-gh"]) {
       expect(parseForgePullRef("alice/private-repo#123", host)).toBeNull();
       expect(keyOf("alice/private-repo#123", host)).toEqual(inboxThreadPullRefError("alice/private-repo#123"));
       // A full github.com URL is still github.com's.
@@ -110,8 +110,8 @@ describe("refs", () => {
     // GitHub Enterprise: the project's own host.
     expect(keyOf("alice/private-repo#123", "github.acme.dev")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
     expect(parseForgePullRef("alice/private-repo#123", "github.acme.dev")).toMatchObject({ platform: "github", host: "github.acme.dev" });
-    // github.com and its SSH aliases, GitLab (whose `#` is an issue), Bitbucket, no usable host: github.com, as before.
-    for (const host of [undefined, null, "", "work-gh", "github.com", "github.com-work", "ssh.github.com", "gitlab.com", "gitlab.acme.dev", "bitbucket.org"]) {
+    // github.com and its SSH aliases, GitLab (whose `#` is an issue), Bitbucket, no remote host: github.com, as before.
+    for (const host of [undefined, null, "", "github.com", "github.com-work", "ssh.github.com", "gitlab.com", "gitlab.acme.dev", "bitbucket.org"]) {
       expect(keyOf("alice/private-repo#123", host)).toEqual(onGithub);
     }
     // The GitLab short form is unchanged in a Forgejo project.
@@ -147,9 +147,9 @@ describe("refs", () => {
     // A GitHub project's own path is on its own host, github.com or GitHub Enterprise, as before.
     expect(keyOf("alice/private-repo#123", "github.com", "alice/private-repo")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
     expect(keyOf("alice/private-repo#123", "github.acme.dev", "alice/private-repo")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
-    // A stored github.com row: the project's own path on another forge is never read there; any other row is.
+    // A stored github.com row: the project's own path on another forge (or a dotless SSH alias) is never read there; any other row is.
     const row = (url: string) => ({ project_id: "p1", url });
-    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+    for (const host of ["forgejo.example.com", "forgejo-host", "gitlab.acme.dev", "bitbucket.org"]) {
       const remote = () => ({ host, path: "alice/private-repo" });
       expect(ownGithubRowOffGithub(row("https://github.com/Alice/Private-Repo/pull/123"), remote)).toBe(true);
       expect(ownGithubRowOffGithub(row("https://github.com/northwind/billing-svc/pull/412"), remote)).toBe(false);

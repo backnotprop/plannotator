@@ -108,6 +108,13 @@ describe("a short owner/repo#123 reads the project's own remote host (#4700)", (
     const github = await world({ remotes: ["github.com"] });
     expect(await github.add("acme/app#7")).toEqual(["https://github.com/acme/app/pull/7"]);
   });
+
+  test("on a bare SSH nickname (e.g. forgejo-host) owner/repo#123 is refused even when a GitLab guess exists; !45 still uses the GitLab guess", async () => {
+    const w = await world({ remotes: ["forgejo-host", "gitlab.example.com"], glab: ["gitlab.com", "gitlab.example.com"] });
+    expect((await w.tryAdd("alice/private-repo#123")).isError).toBe(true);
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+    expect(await w.add("group/project!45")).toEqual(["https://gitlab.example.com/group/project/-/merge_requests/45"]);
+  });
 });
 
 describe("a short group/project!45 in a project with no usable remote host (#4270)", () => {
