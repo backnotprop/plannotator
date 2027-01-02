@@ -36,17 +36,19 @@ const ROWS: RecipientRow[] = [
 /** A host's uploader: what it was asked to upload, each upload held until the test lets it end. */
 function hostUploader(previewUrl?: (id: string) => string | null) {
   const asked: string[] = [];
+  const received: File[] = [];
   const finish: ((upload: InboxUpload) => void)[] = [];
   const uploader: DraftFileUploader = {
     upload: (file) =>
       new Promise<InboxUpload>((resolve) => {
         asked.push(file.name);
+        received.push(file);
         finish.push(resolve);
       }),
     readText: async () => '',
     ...(previewUrl ? { previewUrl } : {}),
   };
-  return { uploader, asked, finish };
+  return { uploader, asked, received, finish };
 }
 
 interface Hosted {
@@ -328,4 +330,89 @@ test.skipIf(!hasDom)('Send while a file uploads does not send; once it is in, Se
   send();
   expect(a.current.sent).toBe(1);
   expect(a.current.held).toBe(1);
+});
+
+
+test.skipIf(!hasDom)('markup on a reply draft adds a PNG copy to that same uploader, retaining the original', async () => {
+  const a = holder(), b = holder();
+  const upA = hostUploader(() => '/spaces/files/upl_img/preview'), upB = hostUploader(() => '/spaces/files/upl_img/preview');
+  const image: InboxDraftFile = { upload_id: 'upl_img', name: 'chart.jpg', size: 2048, kind: 'image', sha256: 'b'.repeat(64), created_at: STAMP };
+  const el = mount(<><Host threadId="thr_harbor" uploader={upA.uploader} out={a} /><Host threadId="thr_ledger" uploader={upB.uploader} out={b} /></>);
+  await settle();
+  act(() => { a.current.files.restoreDraft([image], ''); b.current.files.restoreDraft([image], ''); });
+  await settle();
+  const [boxA, boxB] = [...el.querySelectorAll<HTMLElement>('[data-host]')];
+  const edit = boxB!.querySelector<HTMLButtonElement>('[data-compose-markup]');
+  expect(edit?.getAttribute('aria-label') ?? null).toBe('Mark up chart.jpg');
+  const restores: (() => void)[] = [];
+  const stub = (object: object, key: string, value: unknown) => {
+    const before = Object.getOwnPropertyDescriptor(object, key);
+    Object.defineProperty(object, key, { configurable: true, writable: true, value });
+    restores.push(() => before ? Object.defineProperty(object, key, before) : Reflect.deleteProperty(object, key));
+  };
+  try {
+    // Only the raster encoding is stood in. Use the real markup screen, pointer events and file hook.
+    stub(HTMLCanvasElement.prototype, 'getContext', () => new Proxy({}, { get: () => () => {} }));
+    let defer = false;
+    const encodes: ((blob: Blob) => void)[] = [];
+    const png = () => new Blob([new Uint8Array([137,80,78,71])], { type: 'image/png' });
+    stub(HTMLCanvasElement.prototype, 'toBlob', (callback: (blob: Blob) => void) => { if (defer) encodes.push(callback); else callback(png()); });
+    stub(Element.prototype, 'setPointerCapture', () => {});
+    stub(globalThis, 'Path2D', class {});
+    const open = async () => {
+      await act(async () => edit!.click());
+      await settle();
+      const stage = boxB!.querySelector('[data-pn-image-annotator-stage]')!;
+      expect(!!stage).toBe(true);
+      expect(boxA!.querySelector('[data-pn-image-annotator-stage]') === null).toBe(true);
+      await act(async () => stage.querySelector('img')!.dispatchEvent(new Event('load')));
+      const canvas = stage.querySelector('canvas')!;
+      const at = (type: string, x: number, y: number) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+      await act(async () => at('pointerdown', 10, 10));
+      await act(async () => at('pointermove', 30, 20));
+      await act(async () => at('pointermove', 50, 30));
+      await act(async () => at('pointerup', 50, 30));
+    };
+    const press = (key: string, ctrlKey = false) => act(async () => boxB!.querySelector('dialog.ib-cp-markup-dialog button')!.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true })));
+    await open();
+    expect(boxB!.querySelector<HTMLDialogElement>('dialog.ib-cp-markup-dialog')?.open).toBe(true);
+    await press('Enter', true);
+    expect(b.current.sent).toBe(0);
+    expect(upB.asked).toEqual([]);
+    await press('Escape');
+    await settle();
+    expect(upB.asked).toEqual([]);
+    expect(b.current.files.files.map(f => f.name)).toEqual(['chart.jpg']);
+    await open();
+    await press('Enter');
+    await settle();
+    expect(upA.asked).toEqual([]);
+    expect(upB.asked).toEqual(['chart - marked up.png']);
+    expect(upB.received[0]?.type).toBe('image/png');
+    expect(upB.received[0]?.size).toBe(4);
+    expect(b.current.files.files.map(f => f.name)).toEqual(['chart.jpg', 'chart - marked up.png']);
+    expect(b.current.files.files[0]?.upload?.upload_id).toBe('upl_img');
+    act(() => boxB!.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
+    expect(b.current.sent).toBe(0);
+    expect(b.current.held).toBe(1);
+    upB.finish[0]!({ upload_id: 'upl_markup', name: 'chart - marked up.png', size: 4, kind: 'image', sha256: 'd'.repeat(64), created_at: STAMP });
+    await settle();
+    expect(b.current.files.files.map(f => f.upload?.upload_id)).toEqual(['upl_img', 'upl_markup']);
+    act(() => boxB!.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
+    expect(b.current.sent).toBe(1);
+    // A delayed encode is not allowed to attach after the source leaves its draft (e.g. another window changed it).
+    await open();
+    defer = true;
+    await press('Enter');
+    expect(encodes.length).toBe(1);
+    act(() => b.current.files.remove('upl_img'));
+    await settle();
+    await act(async () => encodes[0]!(png()));
+    await settle();
+    expect(upB.asked).toEqual(['chart - marked up.png']);
+    expect(b.current.files.files.map(f => f.upload?.upload_id)).toEqual(['upl_markup']);
+    expect(boxB!.querySelector('dialog.ib-cp-markup-dialog') === null).toBe(true);
+  } finally {
+    restores.reverse().forEach(restore => restore());
+  }
 });

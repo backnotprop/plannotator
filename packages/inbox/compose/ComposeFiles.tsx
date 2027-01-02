@@ -14,6 +14,7 @@ import { chosenFiles, clipboardHasText, pastedFiles, pastedImageOwnLink } from '
 import { PASTED_UNDO_MS, boxText, isLongPaste, mapAnchor, pastedPreview, pastedTextName, putTextBack } from './pastedText';
 import { newUuid } from '../uuid';
 import { FILE_NOT_ADDED, dismissLostDraftFile } from '../lostDraftFiles';
+import { DraftImageTile } from './DraftImageTile';
 
 /**
  * Compose's files, and the reply box's: each one the person picked, dropped
@@ -994,7 +995,7 @@ function PastedTextTile({ file, pasted, onRemove, onPutBack }: { file: ComposeFi
   );
 }
 
-export function ComposeFileTiles({ files, onRemove, onPutBack }: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }) {
+export function ComposeFileTiles({ files, onRemove, onPutBack, onAttachFiles }: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void; onAttachFiles?: (files: FileList) => void }) {
   if (files.length === 0) return null;
   return (
     <div className="ib-cp-files" data-compose-files="">
@@ -1011,9 +1012,13 @@ export function ComposeFileTiles({ files, onRemove, onPutBack }: { files: readon
           data-compose-file-picture={file.preview && file.state !== 'refused' ? '' : undefined}
         >
           {file.preview ? (
-            <span className="ib-fi ib-thumb">
-              <img src={file.preview} alt="" draggable={false} />
-            </span>
+            onAttachFiles && file.state === 'done' ? (
+              <DraftImageTile file={file} onAttachFiles={onAttachFiles} />
+            ) : (
+              <span className="ib-fi ib-thumb">
+                <img src={file.preview} alt="" draggable={false} />
+              </span>
+            )
           ) : (
             <span className="ib-fi">
               <Icon name={file.state === 'refused' ? 'doc' : iconFor(file.upload)} size={16} />
