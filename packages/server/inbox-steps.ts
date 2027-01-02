@@ -46,7 +46,7 @@ export function inboxStepsWakeOf(record: InboxSteps, now: number): InboxStepsWak
 
 /** What the steps read needs from the live sessions (packages/server/inbox-sessions.ts). */
 export interface InboxStepsLive {
-  /** How the session is connected now (polling, or woken by the Inbox), or null when it is not. */
+  /** How the session itself is connected now (polling, or woken by the Inbox), or null when it is not: never a session continuing it. */
   deliveryConnectionOf: (session: string) => { busy: boolean | null } | null;
   /** When the session was last heard (a poll or an MCP call), or null. */
   lastHeardOf: (session: string) => number | null;

@@ -1644,9 +1644,8 @@ export function createInboxLiveSessions(options: {
     return out;
   };
 
-  /** The fields a list row's delivery reads (`InboxStore.setDeliveryPresence`): `connectionOf` without its plugin checks. */
-  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true; link_command?: string } | null => {
-    const entry = standInOf(session)?.entry;
+  /** `session`'s connection as `entry`, the live session that answers for it, says; with none, as its host does. */
+  const connectionBy = (session: string, entry: SeenSession | undefined): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true; link_command?: string } | null => {
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
     if (!entry) {
       if (options.wakeOnlyStatus?.(session) === "alive") {
@@ -1660,6 +1659,13 @@ export function createInboxLiveSessions(options: {
       return options.farConnection?.(session) ?? null;
     }
     return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...(entry.inboxOff === true ? { inbox_off: true as const } : {}), ...polls };
+  };
+  /** The fields a list row's delivery reads (`InboxStore.setDeliveryPresence`): `connectionOf` without its plugin checks. */
+  const deliveryConnectionOf = (session: string) => connectionBy(session, standInOf(session)?.entry);
+  /** `session`'s own connection, never that of a session standing in for it: a checklist is the session's that wrote it. */
+  const ownConnectionOf = (session: string) => {
+    const own = sessions.get(session);
+    return connectionBy(session, own && isLive(own) ? own : undefined);
   };
 
   /**
@@ -2111,6 +2117,7 @@ export function createInboxLiveSessions(options: {
     connectionOf,
     askerOf,
     deliveryConnectionOf,
+    ownConnectionOf,
     lastIdleOf,
     steerableSessions,
     autoSendAfterMs,

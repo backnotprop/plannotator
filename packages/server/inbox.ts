@@ -3080,7 +3080,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * good (`store.personAnsweredSince`, which reads the stored messages, 👍 included).
    */
   const inboxStepsWaitOnPerson = (list: Parameters<typeof stepsListWaitsOnPerson>[0], now: number): boolean =>
-    stepsListWaitsOnPerson(list, live, now, (threadId, since) => store.personAnsweredSince(threadId, since));
+    stepsListWaitsOnPerson(list, stepsLive, now, (threadId, since) => store.personAnsweredSince(threadId, since));
 
   // Both fields describe the same sessions. The old Claude-only field reads
   // from this response's snapshot so it never rechecks the plugin folders.
@@ -7201,6 +7201,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ]),
     onLabel: (session, label, title) => sessionLabelStore.note(session, label, title),
   });
+  /** What a checklist's presence reads: a session that another continues has ended, though its replies go on to that one. */
+  const stepsLive = { ...live, deliveryConnectionOf: live.ownConnectionOf };
 
   // The Codex wake: the person's items for a Codex thread go in as a new turn through `codex queue`,
   // once each (inbox-codex-wake.ts). Worded like any bridge command.
@@ -7940,7 +7942,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       });
     }, false, true);
   };
-  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
+  const stepsRoute = createInboxStepsRoute({ store, serverSession, live: stepsLive, stepsOn, json });
   const subagents = createInboxSubagents({
     fileEdits,
     on: subagentsOn,
@@ -10404,7 +10406,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stepsStale: () => {
       if (!stepsOn()) return null;
       const t = Date.now();
-      return (record) => inboxStepsStale(record, live, t);
+      // A continued session's list is not asked about: the ask would reach the session continuing it, which cannot change it.
+      return (record) => live.continuedBy(record.agent.session ?? "") === null && inboxStepsStale(record, stepsLive, t);
     },
     readBody,
     json,
