@@ -57,6 +57,10 @@ On Windows any user can create files under `C:\ProgramData`, so a file there may
 
 Code: the file's path, parser, loader and every resolver are the "Managed settings" block in `packages/shared/config.ts`, shared by both server runtimes; the words a locked setting shows are `MANAGED_SETTING_WORDS` in `packages/core/managed-settings.ts`. Tests never read the real path: the test preload points the loader at a missing file, and a test that needs a file uses `__setManagedSettingsPathForTest` and puts the previous path back.
 
+### Inbox hooks (`hooks.json`)
+
+A config-only file in the data folder, `~/.plannotator/hooks.json`: commands and URLs run on Inbox events. No setting, route or agent tool writes it. A command gets `PLANNOTATOR_EVENT` (the event name) in its environment; a URL hook's `secret_env` names a variable of the Inbox's own environment that holds its signing secret. The format and the events: [Inbox hooks](inbox-hooks.md).
+
 ### All variables
 
 | Variable | Description |

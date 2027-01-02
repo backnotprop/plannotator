@@ -1667,10 +1667,12 @@ export function createInboxLiveSessions(options: {
    * however it is known: a change means one of them ended or came back, so a row's "Session ended" may have moved
    * (`sessions` on `event: deliveries`). A turn starting, an MCP call or its window running out does not change it.
    */
-  const presenceSignature = (): string => {
+  const presenceSignature = (): string => [now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS ? "g" : "", ...presentSessions()].join("|");
+
+  /** Those sessions, sorted: one that leaves this list has ended, as a row reads it (the Inbox hooks' `session.ended`). */
+  const presentSessions = (): string[] => {
     const known = new Set([...sessions.keys(), ...mcpSeen.keys(), ...steering.keys(), ...continuations.claimed()]);
-    const there = [...known].filter((session) => options.store.hasWakingMessage(session) && askerLive(session)).sort();
-    return [now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS ? "g" : "", ...there].join("|");
+    return [...known].filter((session) => options.store.hasWakingMessage(session) && askerLive(session)).sort();
   };
 
   /**
@@ -2121,6 +2123,7 @@ export function createInboxLiveSessions(options: {
     deliveredIntoTurn,
     deliverySignature,
     presenceSignature,
+    presentSessions,
     steerHanded,
     steerDone,
     hostOf: (session: string): string | null => sessions.get(session)?.host ?? mcpSeen.get(session)?.host ?? null,
