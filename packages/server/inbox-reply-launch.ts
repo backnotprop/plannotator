@@ -5,6 +5,10 @@
  * reply then carries the launch and its placeholder `to` (`{ agent, launch:<id> }`) and takes the thread over, and the
  * agent starts only once the reply is written (`settle`). A replayed key answers the reply it wrote and starts nothing.
  * No Trust and start here: an untrusted folder's start fails, and its run line offers Trust folder.
+ *
+ * A reply to a super thread's event starts one too: a feed has no session to get it, so the new one takes the thread.
+ * It may start in a new scratch folder (`{ launch: { agent, scratch: true } }`), when no project here holds the
+ * event's repository.
  */
 
 import type { InboxLaunchFrom, InboxMessage, InboxProject } from "@plannotator/core/inbox-types";
@@ -16,6 +20,11 @@ import { replacesEndedAsker, thereInThread } from "./inbox-sessions";
 /** Whether a reply's `to` asks for a new session. */
 export function replyStartsSession(to: unknown): boolean {
   return !!to && typeof to === "object" && "launch" in to;
+}
+
+/** Under the person's words, to the session they start on a super thread's event: what they answer is in the thread. */
+export function inboxEventLine(id: string): string {
+  return `This answers an event posted in this thread, which you have not seen. Read it first with read_thread (message_id ${id}), then answer in the thread with reply_to ${id}.`;
 }
 
 type Prepared = Awaited<ReturnType<InboxLaunch["prepare"]>>;
@@ -42,7 +51,11 @@ export function replyLaunchRefusal(input: { door: ReplyLaunchDoor | null; switch
 }
 
 export function createInboxReplyLaunch(options: {
-  store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
+  store: {
+    replyByKey(messageId: string, key: string): InboxMessage | null;
+    message(id: string): InboxMessage | null | undefined;
+    threadOwner(threadId: string): { session: string } | null;
+  };
   /** The folders a live coordinator's chat opens; none for any other thread. */
   opens?: (threadId: string) => Promise<readonly string[]>;
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone"> & Partial<Pick<InboxLaunch, "launchOfThread" | "startsIn">>;
@@ -62,21 +75,29 @@ export function createInboxReplyLaunch(options: {
       if (key && options.store.replyByKey(messageId, key)) return null;
       const answered = options.store.message(messageId);
       if (!answered) throw new InboxError("message_not_found", `No message ${messageId}.`);
+      // A super thread's event: no session wrote it, so only an agent that took the thread since can still get this.
+      const toFeed = !!answered.super_event;
+      const there = thereInThread(options.live, options.launch, answered.thread_id);
+      const nobodyThere = () => {
+        const owner = options.store.threadOwner(answered.thread_id);
+        return !owner || !there.askerLive(owner.session);
+      };
       // Only in place of a session that ended, as the window offers it: a session still there gets the reply itself.
       const refused = replyLaunchRefusal({
         door,
         switchOn: options.launch.enabled(),
-        askerEnded: () => replacesEndedAsker(answered, thereInThread(options.live, options.launch, answered.thread_id)),
+        askerEnded: () => (toFeed ? nobodyThere() : replacesEndedAsker(answered, there)),
       });
       if (refused) throw refused;
       const from = door?.from ?? null;
       const asked = (body.to as { launch: unknown }).launch;
       const value = asked && typeof asked === "object" ? (asked as Record<string, unknown>) : {};
-      // Only the agent, the project and the machine's model, effort and OpenCode agent: a reply never trusts a folder or makes one.
+      // Only the agent, the project and the machine's model, effort and OpenCode agent: a reply never trusts a folder,
+      // and makes one (a scratch folder) only for a super thread's event.
       const to = {
         launch: {
           agent: value.agent,
-          project_id: value.project_id,
+          ...(toFeed && value.scratch === true ? { scratch: true } : { project_id: value.project_id }),
           ...(value.model !== undefined ? { model: value.model } : {}),
           ...(value.effort !== undefined ? { effort: value.effort } : {}),
           ...(value.primary_agent !== undefined ? { primary_agent: value.primary_agent } : {}),

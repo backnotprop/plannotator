@@ -331,14 +331,16 @@ export function inboxTagsOnly(
 export const INBOX_SCRIPT_AUTHOR_NAME = "Script";
 
 /** The author fields the words rule reads. */
-type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown; coordinator_guest?: boolean };
+type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown; super_event?: unknown; coordinator_guest?: boolean };
 
 /**
  * The agent message a plain reply's words answer by default, one rule for the window's `wordsMessage`, the
  * phone's mirror and `inboxAskingMessage`: the latest agent message that is not a permission prompt's (`perm:…`)
  * and not a routine's change line. When that is a sessionless send (`inboxSessionlessSend`), the latest such
  * message that has a session instead (a script's post does not steal the thread), unless `answersItself` (the
- * person answered its own questions or action items in the draft) or no session wrote. Another agent's message in a
+ * person answered its own questions or action items in the draft) or no session wrote. A super thread's event
+ * (`super_event`) is passed over the same way, so the next one never takes the words from the agent that answers there.
+ * Another agent's message in a
  * coordinator's chat (`coordinator_guest`) is passed over the same way. Null when none is left.
  */
 export function inboxWordsDefault<M extends WordsAuthorMessage>(messages: readonly M[], answersItself: (message: M) => boolean): M | null {
@@ -350,7 +352,7 @@ export function inboxWordsDefault<M extends WordsAuthorMessage>(messages: readon
   const agents = all.filter((m) => !m.coordinator_guest);
   const latest = agents.at(-1);
   if (!latest) return null;
-  if (!inboxSessionlessSend(latest) || answersItself(latest)) return latest;
+  if ((!inboxSessionlessSend(latest) && !latest.super_event) || answersItself(latest)) return latest;
   return agents.filter((m) => !!m.author.session).at(-1) ?? latest;
 }
 
@@ -412,6 +414,8 @@ export interface InboxRowDelivery {
    * line does. Absent otherwise and from an older Inbox. Additive.
    */
   script?: true;
+  /** It answers a super thread's event with no agent to get it: the line says so, as the thread's does. Additive. */
+  feed?: true;
   /**
    * `reason: "ended"`: the agent of the session that asked and has ended
    * (`inboxAskingMessage`), which the line names ("Saved for <it>. The

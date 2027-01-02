@@ -194,8 +194,8 @@ import { recipientRowActions } from '../thread/recipientRowActions';
 import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
-import { isStartRow, replyStartsOf } from '../thread/replyStart';
-import { START_NOT_HERE, startsNamed } from '../thread/newAgents'; import { useAgentsAndStarts, useThreadLaunches } from '../thread/useNewAgents';
+import { isStartRow, pickedOnEvent } from '../thread/replyStart';
+import { START_NOT_HERE, startsNamed } from '../thread/newAgents'; import { useAgentsAndStarts } from '../thread/useNewAgents'; import { useReplyStarts } from '../thread/useReplyStarts';
 import { threadWithStarts } from '../thread/startedWith'; import { ReplyTagNote, StartedLines } from './StartedLines'; import { swarmAddOffer } from '../swarm/MakeSwarm';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
 import { GoneWords } from '../thread/ThreadGone'; import { useGoneUntilLive } from '../thread/goneUntilLive'; import { heldEnded, sendChecksLive } from '../thread/sendChecksLive';
@@ -1099,8 +1099,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The session the ended note and the choice are about: the words', else another this Send answers that ended. */
   const asking = endedOther ?? wordsAsking;
   const askerEnded = wordsEnded || endedOther !== null;
-  const launches = useThreadLaunches(thread, machine ?? null, { resolved, ended: askerEnded, open: box.open, off: !!tagSeam, draft: replyDraft.draft?.tags });
-  const { start: replyStart, resume: replyResume } = replyStartsOf(launches.block, thread, asking, launches.asleep);
+  const { launches, toEvent, start: replyStart, resume: replyResume } = useReplyStarts(thread, machine ?? null, asking, { resolved, ended: askerEnded, open: box.open, off: !!tagSeam, draft: replyDraft.draft?.tags });
   /** Each session whose replies the choice sends on: every one of this Send's sessions that ended. */
   const endedSends = new Set([...(wordsEnded && wordsAsking ? [wordsAsking.session] : []), ...otherSessions.filter((s) => !resolved && endedOthers.has(s.session)).map((s) => s.session)]);
   // Tags (approval "inbox-tag-agents"): who the person can tag with `@`, read while the reply box is open. In a
@@ -1175,8 +1174,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** Another session can take an ended session's reply: a live one, or a new one (the start row). */
   const anotherTakes = anyOtherLive || replyStart !== null;
   // Who gets the reply (approval "inbox-reply-recipient"): in a thread with more than one agent, or one whose only
-  // agent ended while another can take it (it does the old route choice's job).
-  const pillActive = !resolved && (multiAgent || (askerEnded && anotherTakes) || swarmAlso.of(taggable).length > 0);
+  // agent ended while another can take it (it does the old route choice's job), or a super thread's event, which has none.
+  const pillActive = !resolved && (multiAgent || ((askerEnded || !!toEvent) && anotherTakes) || swarmAlso.of(taggable).length > 0);
   /** Whom the words go to unless the person aims them: the session of the message they answer (wordsMessage). */
   const rcptDefault = wordsSession(wordsMessage(thread));
   /** Send already stopped once to show that the recipient has ended: pressed again, the reply waits for it. */
@@ -3245,10 +3244,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}), ...(last && shipping !== null ? { ship_it: true as const } : {}),
-          // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone.
+          // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone. No session wrote a super thread's event: whoever the person picked gets the words.
           ...(part.wordsTo
             ? { to: part.wordsTo }
-            : to && target.message.author.kind === 'agent' && !!target.message.author.session && sendEnded.has(target.message.author.session) && ('session' in to || target.message.author.session === asking?.session)
+            : to && (target.message.super_event ? last : target.message.author.kind === 'agent' && !!target.message.author.session && sendEnded.has(target.message.author.session) && ('session' in to || target.message.author.session === asking?.session))
               ? { to }
               : {}),
         } });
@@ -3518,6 +3517,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
             wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id, last),
+            feed: !!repliedTo?.super_event,
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
             ...lineInputs,
           });
@@ -3980,9 +3980,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     chosen: rcptChosen,
     open: rcptOpen,
     onOpen: setRcptOpen,
-    onChange: (to) => {
-      handPick.set(null); aimReply(to);
-      announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
+    onChange: (picked) => {
+      const to = toEvent ? pickedOnEvent(picked, rcptIds) : picked; handPick.set(null); aimReply(to);
+      announce(`This reply goes to ${to.length > 0 ? namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id)) : 'no agent'}.`);
     },
     // The agents typed with `@` count toward the most one reply goes to.
     toggle: (row) => toggleRecipient(rcptPicked ?? rcptLead, row.session, RECIPIENTS_MAX - taggedIds.filter((id) => !(rcptPicked ?? rcptLead).includes(id)).length, rcptAlone),

@@ -208,7 +208,8 @@ export function sentWordsOf(row: InboxListRow): string | null {
   if (copies) return copies;
   // A Re-ask note waits on the agent to ask again (approval "inbox-reask"): its own words, beside the delivery tick.
   if (row.reask_pending) return reaskRowLine(rowRecipient(row), row.sent?.checked_at ?? null, row.sent?.wakes);
-  if (!row.addressee && !row.delivery) return sentRowLine(rowRecipient(row), row.sent?.wakes);
+  // No delivery: an older Inbox's row, or (`run`) one whose agent is starting, which says so itself.
+  if (!row.addressee && !row.delivery && !row.run) return sentRowLine(rowRecipient(row), row.sent?.wakes);
   return null;
 }
 

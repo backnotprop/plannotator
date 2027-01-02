@@ -203,7 +203,7 @@ import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDi
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
-import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
+import { createInboxReplyLaunch, inboxEventLine, replyStartsSession } from "./inbox-reply-launch";
 import { createInboxReplyStarts } from "./inbox-reply-starts";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions } from "./inbox-combine-suggestions";
@@ -6639,9 +6639,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.
     const asked = store.redirectedFrom(reply);
+    // Or to a new session on a super thread's event: no session asked and none ended, so its line names the event.
+    const toEvent = asked && !reply.started_with && reply.reply_to && store.message(reply.reply_to)?.super_event ? inboxEventLine(reply.id) : null;
     // Named from the host (`Claude Code`), never from the name the agent gave
     // itself: this line goes into another session's prompt.
-    const redirected = asked && !reply.started_with ? hostAgentName(asked.host, "agent") : null;
+    const redirected = asked && !toEvent && !reply.started_with ? hostAgentName(asked.host, "agent") : null;
     // More words in a thread the person started, handed to a session that has
     // seen nothing of it (the person moved them there): read the thread first.
     const continues = store.continuesThread(reply);
@@ -6673,7 +6675,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: [fromCoordinator?.body ?? forAgent, startedOver && (fromCoordinator || (!continues && !redirected)) ? inboxHandoffLine(hostAgentName(startedOver.to?.host), reply.id) : null, recap, only].filter(Boolean).join("\n\n"),
+      body: [fromCoordinator?.body ?? forAgent, startedOver && (fromCoordinator || (!continues && !redirected)) ? inboxHandoffLine(hostAgentName(startedOver.to?.host), reply.id) : null, toEvent, recap, only].filter(Boolean).join("\n\n"),
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
@@ -8189,6 +8191,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machineName: () => phones?.machineDoor.computerName() ?? null,
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
+    // `get` starts the read of one not read yet; a folder that does not answer (a drive away) holds nothing up.
+    repoOf: (root) => {
+      const repo = repos.get(root);
+      if (repo?.host) return inboxPullRepoKey(repo.host, repo.display);
+      return repos.known(root) || repos.held().includes(root) ? null : undefined;
+    },
     // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
     subagentEndedAt: (session, subagent) => subagents.endedAt(session, subagent),
     rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },

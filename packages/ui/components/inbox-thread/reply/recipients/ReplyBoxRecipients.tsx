@@ -6,7 +6,8 @@
  * to pick), a tap on a row ticks it in or out by the host's rules and the list stays open (`RecipientPicks`).
  *
  * One row, chosen, and nothing else to pick (no "Tag another agent", no Remove, no Rename…): the chip is only words, with no
- * chevron and no list. The Inbox never passes such a list (its threads with one agent have no control).
+ * chevron and no list. A row that starts an agent is never such a one: picked again, it is taken off. The Inbox never
+ * passes such a list (its threads with one agent have no control).
  */
 import type { RecipientRow, ReplyBoxRecipients, SessionLabels } from '../types';
 import { RECIPIENTS_MAX, toggleRecipient } from './recipientRules';
@@ -21,7 +22,7 @@ const NO_FOLDER = () => '';
 function onlyRecipient({ rows, chosen, onTagAnother, onRemove, rename }: Pick<ReplyBoxRecipients, 'rows' | 'chosen' | 'onTagAnother' | 'onRemove' | 'rename'>): RecipientRow | null {
   const row = rows.length === 1 ? rows[0]! : null;
   if (!row || chosen.length !== 1 || chosen[0]!.session !== row.session) return null;
-  if (onTagAnother || (onRemove && row.removable) || renameOffers(rename, row)) return null;
+  if (row.start || onTagAnother || (onRemove && row.removable) || renameOffers(rename, row)) return null;
   return row;
 }
 

@@ -37,6 +37,7 @@ export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => stri
     at: d.at,
     readBy: d.read_by ? inboxAgentName({ kind: 'agent', host: d.read_by, name: null }) : null,
     time,
+    feed: d.feed,
     undeliveredHost: name,
     endedName,
     wait: rowWait(d) ?? undefined,
@@ -89,7 +90,7 @@ export function rowDeliverySpoken(d: InboxRowDelivery): string {
     {
       delivered: `delivered to ${name}`,
       undelivered: 'not delivered',
-      saved: `saved for ${name}`,
+      saved: d.feed ? 'saved in this thread' : `saved for ${name}`,
       sending: `sending to ${name}`,
       queued: `queued for ${name}`,
     }[d.state];

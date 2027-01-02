@@ -312,3 +312,18 @@ describe("a script's post does not take the words from the session that wrote (n
     expect(wordsMessage(thread([message('msg_a', 'ses_a', []), named])).id).toBe('msg_h');
   });
 });
+
+describe("a super thread's event does not take the words from the agent that answers it", () => {
+  const event = (id: string) =>
+    ({ ...message(id, null, []), author: { kind: 'agent', host: 'github', session: null, name: 'GitHub' }, super_event: { super_id: 'sch_1', source: 'github', key: 'gh:acme/widgets#42', grouping: 'per_item' } }) as unknown as InboxMessageWire;
+
+  test('no agent wrote: the event; one did, and another event came after it: that agent', () => {
+    expect(wordsMessage(thread([event('msg_e1'), event('msg_e2')])).id).toBe('msg_e2');
+    expect(wordsMessage(thread([event('msg_e1'), message('msg_a', 'ses_a', []), event('msg_e2')])).id).toBe('msg_a');
+  });
+
+  test('the reply that started an agent keeps the thread while events come in before the agent writes', () => {
+    const started = { ...message('msg_r', null, []), author: { kind: 'person' }, reply_to: 'msg_e1', to: { host: 'claude-code', session: 'ses_new' }, took_over: true } as unknown as InboxMessageWire;
+    expect(wordsMessage(thread([event('msg_e1'), started, event('msg_e2')])).id).toBe('msg_r');
+  });
+});

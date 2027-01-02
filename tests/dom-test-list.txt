@@ -315,6 +315,7 @@ packages/ui/components/space/space.dom.test.tsx
 packages/ui/components/space/space.people.dom.test.tsx
 packages/inbox/focusLanding.test.tsx
 packages/inbox/endedSession.test.tsx
+packages/inbox/eventReply.test.tsx
 packages/inbox/savedLineResume.test.tsx
 packages/inbox/listRowEnded.test.tsx
 packages/inbox/multiAgentNames.test.tsx
