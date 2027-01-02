@@ -50,11 +50,33 @@ export const Canvas: React.FC<CanvasProps> = ({
     render();
   }, [render]);
 
+  const renderRef = useRef(render);
+  renderRef.current = render;
+  const loaded = useRef(false);
+
+  // A picture still arriving (a slow line) shows, at its full size, before it loads: the canvas covers it from then,
+  // so a stroke anywhere on it is kept where it was drawn (it was the canvas's default 300 × 150 until the load).
+  useEffect(() => {
+    const img = imageRef.current;
+    if (!img || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const canvas = canvasRef.current;
+      if (loaded.current || !canvas || img.clientWidth === 0) return;
+      if (canvas.width === img.clientWidth && canvas.height === img.clientHeight) return;
+      canvas.width = img.clientWidth;
+      canvas.height = img.clientHeight;
+      renderRef.current();
+    });
+    observer.observe(img);
+    return () => observer.disconnect();
+  }, []);
+
   // Handle image load and canvas sizing
   const handleImageLoad = () => {
     const img = imageRef.current;
     const canvas = canvasRef.current;
     if (!img || !canvas) return;
+    loaded.current = true;
 
     // Match canvas to displayed image size
     canvas.width = img.clientWidth;
@@ -78,6 +100,8 @@ export const Canvas: React.FC<CanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    // None of the picture has come yet: nothing to draw on (the phone's ZoomableCanvas waits too, there for the load).
+    if (!loaded.current && !imageRef.current?.naturalWidth) return;
     e.preventDefault();
     isDrawing.current = true;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);

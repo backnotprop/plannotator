@@ -117,9 +117,48 @@ test.skipIf(!hasDom)('with escapeCancels, a click outside keeps a drawing open a
 
 test.skipIf(!hasDom)('a drawing accepted before the picture has loaded is kept, and goes once it has', async () => {
   const events = await open({ escapeCancels: true }, false);
+  // Its size has come and it shows (a slow line), its load has not.
+  stub(host!.querySelector('[data-pn-image-annotator-stage] img')!, 'naturalWidth', { value: 1600 });
   await draw();
   await press('Enter');
   expect(events).toEqual([]);
   await loadPicture();
   expect(events).toEqual(['accept:drawn', 'close']);
+});
+
+test.skipIf(!hasDom)('opened again (Redraw), a drawing made while the picture arrives waits for that picture, not the last open\'s', async () => {
+  const events: string[] = [];
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (isOpen: boolean) =>
+    act(async () => {
+      root!.render(
+        <ImageAnnotator
+          imageSrc="blob:shot"
+          isOpen={isOpen}
+          escapeCancels
+          onAccept={async (_blob, hasDrawings) => void events.push(hasDrawings ? 'accept:drawn' : 'accept:empty')}
+          onClose={() => events.push('close')}
+        />,
+      );
+    });
+  await show(true);
+  await loadPicture();
+  await show(false);
+  await show(true);
+  stub(host.querySelector('[data-pn-image-annotator-stage] img')!, 'naturalWidth', { value: 1600 });
+  await draw();
+  await press('Enter');
+  expect(events).toEqual([]);
+  await loadPicture();
+  expect(events).toEqual(['accept:drawn', 'close']);
+});
+
+test.skipIf(!hasDom)('before any of the picture has come there is nothing to draw on: a press draws nothing', async () => {
+  const events = await open({ escapeCancels: true }, false);
+  await draw();
+  await press('Enter');
+  // Nothing was drawn, so nothing waits for the picture: the screen just closes.
+  expect(events).toEqual(['close']);
 });

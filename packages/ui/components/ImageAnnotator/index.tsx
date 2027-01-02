@@ -68,6 +68,9 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
     if (isOpen) {
       setState(DEFAULT_STROKE_HISTORY_STATE);
       setName(initialName);
+    } else {
+      // The picture goes with the screen: a later open waits for its own, never the last open's (detached, 0 wide).
+      imageRef.current = null;
     }
   }, [isOpen, initialName]);
 
