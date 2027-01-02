@@ -160,6 +160,7 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, c
         prompt: row.questions.prompt,
         open: row.questions.open,
         actions: row.questions.actions ?? 0,
+        plan: row.plan_waiting === true,
         sent: row.sent ? { at: local(row.sent.at), checked_at: local(row.sent.checked_at) } : null,
         session_ended: row.session_ended === true,
         pulls,

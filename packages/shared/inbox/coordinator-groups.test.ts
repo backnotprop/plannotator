@@ -52,6 +52,9 @@ describe("one group per thread", () => {
     expect(place({ open: 2, actions: 1, prompt: "Retry on 429?" }).mark).toBe("question");
     expect(place({ terminal: "question" }).mark).toBe("question");
     expect(place({ section: "holding" }).group).toBe("needs_you");
+    // A plan waiting for Start, its question words still said first.
+    expect(place({ plan: true, section: "waiting" })).toMatchObject({ group: "needs_you", mark: "question", why: "Approval needed" });
+    expect(place({ plan: true, open: 1, prompt: "Retry on 429?" }).why).toBe("Retry on 429?");
     expect(place({ terminal: "permission" })).toMatchObject({ group: "needs_you", why: "Asks for permission in its terminal" });
     // Its terminal asks only while it is this thread's agent now.
     expect(place({ terminal: "permission", agentHere: false }).group).not.toBe("needs_you");

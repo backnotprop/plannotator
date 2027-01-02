@@ -66,6 +66,13 @@ test('a draft answer keeps even a finished worker in Needs you until it is sent'
   expect(groupOfA(row('msg_a', { answered_not_sent: false }))).toBe('done');
 });
 
+test('a worker whose plan waits for Start is in Needs you', () => {
+  const open = { ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: null }] } as InboxCoordinator;
+  const place = (over: Record<string, unknown>) => coordinatorLinesOf(open, { sections: [{ id: 'waiting', threads: [row('msg_a', { section: 'waiting', ...over })] }] as unknown as InboxListSection[], groups: null, machines: machinesModel(undefined), labels: {} }, NOW)[0]!.place;
+  expect(place({ plan_waiting: true })).toMatchObject({ group: 'needs_you', why: 'Approval needed' });
+  expect(place({}).group).toBe('working');
+});
+
 test('a worker whose agent moved to boat is on boat, also on its way back, not before the move lands; a cloud agent is in the cloud', () => {
   const cloud = (state: string, host = 'codex') => {
     const agent = { id: 'ses_1', session: 'ses_1', host, project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null, moved: { to: 'boat', state, thread_id: 'msg_a', home: 'Laptop', branch: null, uncommitted: null, error: null } };
