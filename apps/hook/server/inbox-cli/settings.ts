@@ -75,6 +75,7 @@ export const SETTINGS: readonly Setting[] = [
   person("notifications", "Settings → General → Notifications", "What reaches the person: desktop and phone notifications.", (s) => onOff(at(s, "notifications.enabled")), "inboxNotifications.enabled"),
   person("tailnet", "Settings → Remote devices → Over your tailnet", "Who can reach the Inbox over the person's tailnet.", (s) => onOff(at(s, "tailscale.on") ?? at(s, "tailscale.enabled")), "inboxTailscale"),
   person("plannotator-localhost", "Settings → General → Open Plannotator at plannotator.localhost", "The address the window opens at.", (s) => onOff(at(s, "cookie_host.on")), "inboxCookieHost"),
+  person("start-at-login", "Settings → General → Start at login", "Whether the Inbox starts by itself when the person logs in to this computer.", (s) => onOff(at(s, "start_at_login.on"))),
   person("public-url", "Settings → Remote devices", "The address links handed to agents use.", (s) => s.public_url ?? null, "inboxPublicUrl"),
   person("display-name", "Settings → General → Your name", "The name on the person's comments, shared with plan and code review.", (s) => s.display_name ?? null, "displayName"),
   person("voice", "Settings → Voice", "Voice input and its key.", (s) => onOff(at(s, "voice.on")) ?? null, "inboxVoice.on"),

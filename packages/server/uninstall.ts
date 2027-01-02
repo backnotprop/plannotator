@@ -43,6 +43,7 @@ import { takeDownInboxTailnet } from "./inbox-devices";
 import { hasTailnetDoorRecord, readTailnetDoorRecord } from "./inbox-tailnet-door";
 import { takeDownInboxTailscale } from "./inbox-tailscale";
 import { inboxLoginItemPath, removeInboxLoginItem } from "./inbox-scheduled-login";
+import { removeStartAtLogin, startAtLoginFiles } from "./inbox-start-at-login";
 import { OMP_EXTENSION_PACKAGE, agentHomeAllowed, forgetInboxAgents, ompExtension, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
 import { antigravityHooksPath, antigravityHooksPresent, setAntigravityHooks } from "./inbox-antigravity-hooks";
 import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
@@ -511,6 +512,15 @@ export async function runPlannotatorUninstall(
       };
       if ((await removeInboxLoginItem({ platform: environment.platform, home: environment.homeDir, run })) === "removed") state.removed.push(`Removed the Inbox's start at login (${loginPath})`);
     }
+  }
+
+  // Settings → General → Start at login (inbox-start-at-login.ts), whichever data dir it names.
+  if (request.dryRun) {
+    const [item] = startAtLoginFiles(environment.platform, environment.homeDir);
+    if (item && existsSync(item)) state.planned.push(`Remove the Inbox's start at login (${item})`);
+  } else {
+    const [item] = removeStartAtLogin(environment.platform, environment.homeDir);
+    if (item) state.removed.push(`Removed the Inbox's start at login (${item})`);
   }
 
   const paths = resolveOwnedPaths(environment);

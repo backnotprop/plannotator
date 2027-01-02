@@ -209,19 +209,23 @@ export const LOGIN_ENV_FALLBACKS = new WeakSet<object>();
 
 export function createLoginEnv(options: {
   run: LoginEnvRunner;
-  env: () => Readonly<Record<string, string | undefined>>;
+  env: () => Readonly<Record<string, string | undefined>> | Promise<Readonly<Record<string, string | undefined>>>;
   /** The account's own login shell, for an Inbox started without SHELL in its env. */
   accountShell?: () => string | null;
   timeoutMs?: number;
+  /** Bash: also what only .bashrc sets, which a login bash reads only when its profile says so and a Linux terminal always does. */
+  bashrc?: boolean;
   log?: (line: string) => void;
 }) {
   return async (): Promise<LaunchEnv> => {
-    const own = options.env();
+    const own = await options.env();
     const seed = loginSeedEnv(own);
     const shell = seed.SHELL || (options.accountShell ?? accountShell)() || "/bin/sh";
+    const print = `printf '${MARK}'; env -0; printf '${MARK}'`;
+    const command = options.bashrc && /(?:^|\/)bash$/.test(shell) ? `exec "$BASH" -ic "${print}"` : print;
     let env: LaunchEnv | null = null;
     try {
-      const result = await options.run([shell, "-ilc", `printf '${MARK}'; env -0; printf '${MARK}'`], { timeoutMs: options.timeoutMs ?? 5000, env: seed });
+      const result = await options.run([shell, "-ilc", command], { timeoutMs: options.timeoutMs ?? 5000, env: seed });
       env = result.exitCode === 0 ? parseMarkedEnv(result.stdout) : null;
     } catch {
       env = null;

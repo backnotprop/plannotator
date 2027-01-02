@@ -111,6 +111,8 @@ export interface SettingsPageProps {
   onToggleDecisionMode?: (next: boolean) => void;
   /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). Absent: no row. */
   onToggleCookieHost?: (next: boolean) => void;
+  /** Settings → General: Start at login, on the computer this Inbox runs on. Absent: no row. */
+  onToggleStartAtLogin?: (next: boolean) => void;
   /** `#settings/experimental` (an old link): Capabilities scrolls to its Experimental group and focuses its heading. */
   landOnExperimental?: boolean;
   /** Settings → Capabilities → Board: the Board's switch. Absent (or an Inbox without the switch): no Board group. */
@@ -239,6 +241,28 @@ function CookieHostGroup({ cookieHost, remote, onToggle }: { cookieHost: InboxCo
   );
 }
 
+/** Start at login: this computer's own (a linked computer's is in its own Inbox's Settings). */
+function StartAtLoginGroup({ on, remote, onToggle }: { on: boolean; remote: boolean; onToggle: (next: boolean) => void }) {
+  return (
+    <section className="ib-sgroup" data-settings-start-at-login="" aria-labelledby="ib-g-computer">
+      <h2 id="ib-g-computer">{remote ? 'The computer' : 'This computer'}</h2>
+      <div className="ib-card">
+        <div className="ib-prow">
+          <span className="ib-txt">
+            <span className="ib-l" id="ib-start-at-login-label">
+              Start at login
+            </span>
+            <span className="ib-desc">The Inbox starts in the background. No window opens.</span>
+          </span>
+          <span className="ib-ctl">
+            <Switch on={on} labelledBy="ib-start-at-login-label" onClick={() => onToggle(!on)} />
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /**
  * General (design of record `.product/approved/inbox-settings-tabs/`): the
  * version, the tour, the keyboard, and how the Inbox gets your attention when
@@ -253,11 +277,13 @@ function GeneralSection({
   onTestNotification,
   sound,
   onToggleCookieHost,
+  onToggleStartAtLogin,
   onTakeTour,
   updateRow,
   onToggleMarkReadWarning,
 }: {
   onToggleCookieHost?: (next: boolean) => void;
+  onToggleStartAtLogin?: (next: boolean) => void;
   /** The Mark read warning's switch (absent from an Inbox without it: no row). */
   onToggleMarkReadWarning?: (next: boolean) => void;
   onTakeTour?: () => void;
@@ -420,6 +446,7 @@ function GeneralSection({
           Notifications are allowed per address, so a browser on another device asks once there.
         </div>
       </section>
+      {settings.start_at_login && onToggleStartAtLogin && <StartAtLoginGroup on={settings.start_at_login.on} remote={settings.via === 'tailnet'} onToggle={onToggleStartAtLogin} />}
       {settings.cookie_host && onToggleCookieHost && <CookieHostGroup cookieHost={settings.cookie_host} remote={settings.via === 'tailnet'} onToggle={onToggleCookieHost} />}
     </>
   );
@@ -1121,6 +1148,7 @@ export function SettingsPage(props: SettingsPageProps) {
             onTestNotification={onTestNotification}
             sound={sound}
             onToggleCookieHost={props.onToggleCookieHost}
+            onToggleStartAtLogin={props.onToggleStartAtLogin}
             onTakeTour={props.onTakeTour}
             updateRow={props.updateRow}
             onToggleMarkReadWarning={props.onToggleMarkReadWarning}
