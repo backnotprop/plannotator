@@ -70,7 +70,7 @@ export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'putLat
       const before = host.shownRef.current;
       host.armSlide();
       const next = rows.map((row) => (done ? inboxRowMovedToDone(row, at) : inboxRowOutOfDone(row)));
-      for (const row of next) host.leave.moved.set(row.thread_id, row);
+      for (const { thread_id, last_at } of rows) host.leave.moved.set(thread_id, { done, at, last_at });
       host.setShown((current) => (current ? next.reduce(settleRow, current) : current));
       return before;
     },
