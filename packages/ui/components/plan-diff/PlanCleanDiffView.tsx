@@ -1086,7 +1086,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
 const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
-  const codeStyle = useMemo(() => codeBlockStyle(block.content), [block.content]);
+  const codeStyle = useMemo(() => codeBlockStyle(block.content, block.language), [block.content, block.language]);
 
   useEffect(() => {
     if (codeRef.current) {

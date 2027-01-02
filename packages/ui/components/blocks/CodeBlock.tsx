@@ -18,7 +18,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
   const containerRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
-  const codeStyle = useMemo(() => codeBlockStyle(block.content), [block.content]);
+  const codeStyle = useMemo(() => codeBlockStyle(block.content, block.language), [block.content, block.language]);
 
   // Highlight on mount, on content/language change, and whenever the palette
   // changes. Language-less fences stay plain text (#1212) — nothing is guessed.

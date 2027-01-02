@@ -73,7 +73,7 @@ function columnsOf(row: string, tabSize: number): number {
 }
 
 /** The width in characters of the widest grid row in `content`, 0 when it has none. `tabSize`: the view's CSS `tab-size`. */
-export function alignedColumns(content: string, tabSize = 8): number {
+export function alignedColumns(content: string, tabSize = 8, diff = false): number {
   let widest = 0;
   let start = 0;
   while (start < content.length) {
@@ -81,7 +81,10 @@ export function alignedColumns(content: string, tabSize = 8): number {
     if (end === -1) end = content.length;
     if (end - start <= ALIGNED_ROW_MAX_CHARS) {
       const row = content.slice(start, end).trimEnd();
-      if (ALIGNED_ROW.test(row)) widest = Math.max(widest, columnsOf(row, tabSize));
+      // Indentation after a diff marker is still leading whitespace. Count the marker
+      // when measuring a real grid, so tabs and wide characters keep their positions.
+      const text = diff && (row[0] === '+' || row[0] === '-') ? row.slice(1) : row;
+      if (ALIGNED_ROW.test(text)) widest = Math.max(widest, columnsOf(row, tabSize));
     }
     start = end + 1;
   }
@@ -89,8 +92,8 @@ export function alignedColumns(content: string, tabSize = 8): number {
 }
 
 /** A fence's style: its text is at least as wide as its widest grid row. */
-export function codeBlockStyle(content: string): { boxSizing: 'content-box'; minWidth: string; '--code-columns': number } | undefined {
-  const columns = alignedColumns(content);
+export function codeBlockStyle(content: string, language?: string): { boxSizing: 'content-box'; minWidth: string; '--code-columns': number } | undefined {
+  const columns = alignedColumns(content, 8, fenceGrammar(language?.toLowerCase() ?? '') === 'diff');
   return columns > 0 ? { boxSizing: 'content-box', minWidth: `${columns}ch`, '--code-columns': columns } : undefined;
 }
 
