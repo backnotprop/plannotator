@@ -13163,6 +13163,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .pn-inbox .ib-lflt-range-days input { width: 100%; height: 32px; padding: 0 8px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 7px; background: var(--background); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); color-scheme: light dark; }
 .pn-inbox .ib-lflt-range-days input:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
 .ib-lflt-range-act { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.ib-lflt-range-clear { margin-right: auto; }
 .ib-lflt-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .ib-lflt-empty b { margin-bottom: 0; }
 /* Filter by typing (TitleFilter.tsx): a thin field under the list's header, the filter menu's own find field, its line
