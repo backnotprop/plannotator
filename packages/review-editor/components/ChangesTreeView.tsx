@@ -286,6 +286,8 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     const open = layout.dirs.filter((dir) => !collapsed.has(dir) && !ancestorsOf(dir).some((a) => collapsed.has(a) && !seen.has(a)));
     model.resetPaths(layout.paths, { initialExpandedPaths: open });
     expandAll(model, open);
+    // Opening a subfolder opens every folder above it, so what the person closed is closed again.
+    for (const dir of collapsed) (model.getItem(dir) as { collapse?: () => void } | null)?.collapse?.();
     model.setGitStatus(gitStatus);
     syncSelection();
   }, [layout, gitStatus, model, syncSelection, initiallyFoldedGroups]);
