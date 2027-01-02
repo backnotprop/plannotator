@@ -2640,6 +2640,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 ref={viewerRef}
                 blocks={blocks}
                 markdown={view.text}
+                imageLightboxStepping={kind === 'markdown' ? 'markdown' : false}
                 imageBaseDir={imageBaseDir} draftScope={boxDraftScope(view)}
                 resolveLocalLink={kind === 'markdown' ? resolveFileLink : undefined}
                 onOpenDiagramFile={props.onOpenDiagramFile} renderExpandedDiagramFile={diagramFileReader(diagramThreadId, attachment.message_id)}

@@ -43,6 +43,7 @@ export function LinkedMarkdown({ page, attachmentId, onOpenLink }: {
             ref={viewer}
             blocks={blocks}
             markdown={page.text}
+            imageLightboxStepping="markdown"
             imageBaseDir={imageBaseDir}
             annotations={NO_ANNOTATIONS}
             onAddAnnotation={noop}

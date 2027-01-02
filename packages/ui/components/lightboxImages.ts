@@ -87,7 +87,7 @@ export interface LightboxImage {
  * (`.cursor-zoom-in`, or `[data-zoomable]`: a question card's picture
  * choices, whose picture picks and whose separate zoom button opens it).
  */
-export function collectDocumentImages(container: ParentNode | null): LightboxImage[] {
+export function collectDocumentImages(container: ParentNode | null, markdownOnly = false): LightboxImage[] {
   if (!container) return [];
   const out: LightboxImage[] = [];
   let section: string | null = null;
@@ -98,8 +98,10 @@ export function collectDocumentImages(container: ParentNode | null): LightboxIma
     }
     const img = el as HTMLImageElement;
     if (!img.classList.contains('cursor-zoom-in') && !img.hasAttribute('data-zoomable')) continue;
+    // Inbox document stepping excludes the question card's separate picture viewer.
+    if (markdownOnly && (!img.hasAttribute('data-image-src') || img.closest('[data-question-key], [data-question-picture]'))) continue;
     const src = img.getAttribute('src');
-    if (!src || out.some((i) => i.src === src)) continue;
+    if (!src || (!markdownOnly && out.some((i) => i.src === src))) continue;
     const image: LightboxImage = { src, alt: img.getAttribute('alt') ?? '', section, from: () => (img.isConnected ? img : null) };
     // A markdown image says how it was written (InlineMarkdown's
     // `data-image-src`) and sits in a block: what region comments need.

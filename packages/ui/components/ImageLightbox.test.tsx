@@ -685,3 +685,16 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     expect(second.stage.getAttribute('data-lightbox-stage')).toBe('fit');
   });
 });
+
+// Inbox's Markdown-only mode never mixes a question picture into the document's stepping sequence.
+test.skipIf(!hasDom)('document-only collection excludes question card pictures but preserves the existing collector', () => {
+  const article = document.createElement('article');
+  article.innerHTML = `<img class="cursor-zoom-in" data-image-src="one.png" src="one.png"><div data-question-key="q1"><img data-question-picture data-zoomable data-image-src="choice.png" src="choice.png"><img class="cursor-zoom-in" data-image-src="inside.png" src="inside.png"></div><img class="cursor-zoom-in" data-image-src="two.png" src="two.png">`;
+  article.insertAdjacentHTML('beforeend', '<h2>Again</h2><img class="cursor-zoom-in" data-image-src="one.png" src="one.png">');
+  const occurrences = lightboxModule!.collectDocumentImages(article, true);
+  expect(occurrences.map(i => i.src)).toEqual(['one.png', 'two.png', 'one.png']);
+  expect(occurrences[2]?.section).toBe('Again');
+  document.body.append(article);
+  try { expect(occurrences[2]?.from?.()).toBe(article.lastElementChild); } finally { article.remove(); }
+  expect(lightboxModule!.collectDocumentImages(article).map(i => i.src)).toEqual(['one.png', 'choice.png', 'inside.png', 'two.png']);
+});
