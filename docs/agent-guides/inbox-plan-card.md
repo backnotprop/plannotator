@@ -74,7 +74,7 @@ Start writes the plan's steps as the agent session's checklist in the thread, al
 
 ### Where the person finds it
 
-- The thread's foot shows a "Plan waiting on you" chip (on a phone, "Plan") that scrolls to the card and focuses it; 👍 Looks good is hidden while a plan waits.
+- The thread's foot shows a "Plan waiting on you" chip (on a phone, "Plan") that scrolls to the card and focuses it; 👍 Looks good is hidden while a plan waits. A coordinator's Threads panel and Grid list the thread under Needs you (`GridThreadIn.plan`), and no Nudge is offered.
 - Only questions lists the waiting plan as a row, "Plan waiting on you" and its summary, with Open; the thread counts as having questions.
 - Decision mode is unchanged: it draws question cards only, so a plan is reached through the chip or the Only questions row.
 

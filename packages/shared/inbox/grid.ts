@@ -168,6 +168,8 @@ export interface GridThreadIn {
   prompt: string | null;
   open: number;
   actions: number;
+  /** A plan waits for the person's Start (the row's `plan_waiting`). */
+  plan?: boolean;
   /** The person's reply is the last message: when, and when the agent read it. */
   sent: { at: string; checked_at: string | null } | null;
   session_ended: boolean;
@@ -260,6 +262,7 @@ function askWords(t: GridThreadIn): string | null {
     if (t.actions > 0) return t.actions === 1 ? "1 action item" : `${t.actions} action items`;
     return t.open > 1 ? `${t.open} questions` : "A question";
   }
+  if (t.plan) return "Approval needed";
   if (t.terminal && t.agentHere) return t.terminal === "permission" ? "Asks for permission in its terminal" : "Asks a question in its terminal";
   return null;
 }

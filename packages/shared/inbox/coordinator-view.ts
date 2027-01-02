@@ -113,6 +113,7 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
     prompt: row.questions.prompt,
     open: row.questions.open,
     actions: row.questions.actions ?? 0,
+    plan: row.plan_waiting === true,
     sent: row.sent ? { at: row.sent.at, checked_at: row.sent.checked_at } : null,
     session_ended: row.session_ended === true,
     pulls: items.map((item) => ({ key: item.key, label: labelOf(item.key), state: item.state, added_at: item.added_at, read_at: item.read_at, checks: item.checks, ...("checks_at" in item && item.checks_at ? { checks_at: item.checks_at } : {}), review: item.review })),

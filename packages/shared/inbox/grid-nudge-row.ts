@@ -17,8 +17,8 @@ import { GRID_MIN, GRID_STALE_MS, type GridAction } from "./grid";
 export type GridNudgePress = Extract<GridAction, { kind: "nudge" }>;
 
 /** A row that can never be stale: something of it waits on the person (Grid's Needs you). */
-export function gridNudgeNeverStale(row: Pick<InboxListRow, "waiting_since" | "section" | "questions">): boolean {
-  return !!row.waiting_since || (row.questions?.open ?? 0) > 0 || row.section === "stopped" || row.section === "holding";
+export function gridNudgeNeverStale(row: Pick<InboxListRow, "waiting_since" | "section" | "questions" | "plan_waiting">): boolean {
+  return !!row.waiting_since || (row.questions?.open ?? 0) > 0 || row.plan_waiting === true || row.section === "stopped" || row.section === "holding";
 }
 
 export interface RowNudgeFacts {

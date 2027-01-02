@@ -52,6 +52,7 @@ describe("a list row's nudge", () => {
       ["the agent at work", row(), facts({ agent: { name: "tide-ios", live: true, working: true } })],
       ["the thread's run working", row({ run: "working" }), facts()],
       ["a question open", row({ questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: null } }), facts()],
+      ["a plan waiting for Start", row({ plan_waiting: true }), facts()],
       ["waiting on the person", row({ waiting_since: ago(10) }), facts()],
       ["stopped on the person", row({ section: "stopped" }), facts()],
       ["holding up work", row({ section: "holding" }), facts()],
