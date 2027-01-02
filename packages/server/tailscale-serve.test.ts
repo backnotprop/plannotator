@@ -201,6 +201,38 @@ describe("teardown hardening", () => {
     disableTailscaleServe(4321, runner);
     expect(calls.filter((args) => args.includes("off"))).toHaveLength(2);
   });
+
+  test("an off refused by the serve config lock retries until it lands, then forgets the port", () => {
+    const etag = "sending serve config: Preconditions failed: etag mismatch";
+    const { runner, calls } = makeRunner({
+      off: (index) => (index < 2 ? { status: 1, stdout: "", stderr: etag } : { status: 0, stdout: "", stderr: "" }),
+    });
+    enableTailscaleServe(4321, runner);
+    const stderr = captureStderr();
+    try {
+      disableTailscaleServe(4321, runner);
+    } finally {
+      stderr.restore();
+    }
+    expect(stderr.output()).toBe("");
+    expect(calls.filter((args) => args.includes("off"))).toHaveLength(3);
+    disableTailscaleServe(4321, runner);
+    expect(calls.filter((args) => args.includes("off"))).toHaveLength(3);
+  });
+
+  test("an off blocked by the lock stops after five attempts, warns and keeps the port", () => {
+    const conflict = { status: 1, stdout: "", stderr: "Another client is changing the serve config; please try again." };
+    const { runner, calls } = makeRunner({ off: conflict });
+    enableTailscaleServe(4321, runner);
+    const stderr = captureStderr();
+    try {
+      disableTailscaleServe(4321, runner);
+    } finally {
+      stderr.restore();
+    }
+    expect(calls.filter((args) => args.includes("off"))).toHaveLength(5);
+    expect(stderr.output()).toContain(`tailscale serve --https=4321 off`);
+  });
 });
 
 describe("SIGHUP routing", () => {

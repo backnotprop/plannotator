@@ -19,7 +19,8 @@
  *     module, installed only once a mapping exists — an unconditional SIGHUP
  *     listener would override the ignored disposition `nohup` depends on and
  *     kill plain nohup'd sessions on terminal close). Teardown failures retry
- *     once, then warn with the exact manual command; a port is only
+ *     once, or through a serve-config lock conflict up to five times with a
+ *     random delay, then warn with the exact manual command; a port is only
  *     forgotten after a successful off. `--bg` mappings survive a hard kill
  *     (SIGKILL) or reboot — that is Tailscale's persistence model, and the
  *     warning names the cleanup command for that case too.
@@ -97,15 +98,59 @@ export async function runTailscaleStepsAsync<T>(steps: TailscaleSteps<T>, run: T
 
 const step = (args: string[], timeoutMs: number): TailscaleStep => ({ args, timeoutMs });
 
-/** One off attempt plus one retry; true only when the CLI reported success. */
+/** One off attempt; undefined when the runner threw. */
+function* serveOffAttempt(port: number): TailscaleSteps<TailscaleRunResult | undefined> {
+  try {
+    return yield step(buildServeOffArgs(port), TAILSCALE_SERVE_TIMEOUT_MS);
+  } catch {
+    return undefined;
+  }
+}
+
+function serveOffSucceeded(result: TailscaleRunResult | undefined): boolean {
+  return result !== undefined && !result.error && result.status === 0;
+}
+
+/**
+ * `tailscale serve` writes its config under an optimistic lock. Sessions
+ * exiting together each take the mapping off, so a writer can be refused with
+ * an etag mismatch while another session's write is landing.
+ */
+function isServeConfigConflict(result: TailscaleRunResult | undefined): boolean {
+  if (!result) return false;
+  const output = `${result.stdout}\n${result.stderr}\n${result.error?.message ?? ""}`;
+  return /etag mismatch|Another client is changing the serve config/i.test(output);
+}
+
+const SERVE_OFF_CONFLICT_ATTEMPTS = 5;
+
+/** Jittered wait before retrying a conflict, so the sessions do not collide again. */
+function serveOffConflictDelayMs(): number {
+  return 50 + Math.floor(Math.random() * 101);
+}
+
+/** Block the synchronous exit-time teardown between optimistic-lock retries. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Take the mapping off; true only when the CLI reported success. A plain
+ * failure keeps one immediate retry. A refusal by the serve config's
+ * optimistic lock retries up to five attempts with a random delay between
+ * them, so simultaneous exits serialize instead of leaving mappings behind.
+ */
 export function* serveOffSteps(port: number): TailscaleSteps<boolean> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const result = yield step(buildServeOffArgs(port), TAILSCALE_SERVE_TIMEOUT_MS);
-      if (!result.error && result.status === 0) return true;
-    } catch {
-      // Fall through to the retry / warning.
-    }
+  const first = yield* serveOffAttempt(port);
+  if (serveOffSucceeded(first)) return true;
+  if (!isServeConfigConflict(first)) {
+    return serveOffSucceeded(yield* serveOffAttempt(port));
+  }
+  for (let attempt = 2; attempt <= SERVE_OFF_CONFLICT_ATTEMPTS; attempt++) {
+    sleepSync(serveOffConflictDelayMs());
+    const result = yield* serveOffAttempt(port);
+    if (serveOffSucceeded(result)) return true;
+    if (!isServeConfigConflict(result)) return false;
   }
   return false;
 }
