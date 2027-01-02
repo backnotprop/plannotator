@@ -233,6 +233,13 @@ argv in `packages/server/marker-review.test.ts` (both simulate win32);
 through each server's real spawn path, on Windows only: the Windows workflow's
 `pi-extension-ai-runtime-windows` job.
 
+### The Pi engine runs on Oh My Pi when `pi` is not installed
+
+The Pi marker engine (`PI_ENGINE` in `marker-review.ts`) is `pi`, else `omp` (`altBinaries`, accepted only when `omp --version` prints `omp/<version>`: `OMP_CLI_SIGNATURE` in `agent-program.ts`; `pi` wins when both exist). The engine's argv is Pi's, so `variants.omp` (`MarkerProgramVariant`) says how `omp` differs, and `withMarkerBinary` applies it when `omp` is the program it starts:
+
+- **Flags** (`ompAdaptPiArgs`): omp has no `--no-approve` or `--exclude-tools` (it exits "unknown flag"). `--no-approve` becomes `--auto-approve`, and `--exclude-tools edit,write` becomes `--no-tools --tools read,grep,glob,bash`: an allowlist without edit or write (bash stays, as for Pi, because the prompt has the agent run git itself), and with no MCP server, extension or memory loaded in the job's child. The prompt after `-p` is never touched. `--mode json --no-session --model --thinking` are the same in both, and omp's event stream has the same `message_end` and `tool_execution_start` shapes the Pi parsers read.
+- **Models** (`discoverMarkerModels` in both `agent-jobs.ts`, from `variants.omp.modelsArgv`): `omp models --json --no-extensions`, since omp has no `--list-models`. `piParseModels` reads the JSON (`ompParseModelsJson`): chat models only, each by its `selector`, which `--model` takes as is, so every provider omp has is offered, Cursor's included (`cursor/<id>`). This is the same list the Inbox's launcher reads (`parseOmpChoices`).
+
 ### Antigravity as a review agent (#4695)
 
 A marker engine (`ANTIGRAVITY_ENGINE` in `marker-review.ts`, `acp: { args: ANTIGRAVITY_REVIEW_ARGS }`), review only: it never turns on or appears in Guided Review (`REVIEW_ONLY_ENGINES` in `useLaunchConfig.ts`; the capability loop skips `guide` for an ACP engine in both `agent-jobs.ts`).

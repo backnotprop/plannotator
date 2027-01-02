@@ -72,6 +72,15 @@ export const CURSOR_CLI_SIGNATURE: ProgramSignature = {
   versionLine: /^\d{4}\.\d{1,2}\.\d{1,2}-[0-9a-f]{6,40}$/,
 };
 
+/**
+ * Oh My Pi's CLI, which stands in for `pi` when only it is installed. Verified on
+ * omp 19.9.0: `omp --version` prints `omp/19.9.0`.
+ */
+export const OMP_CLI_SIGNATURE: ProgramSignature = {
+  realName: "omp",
+  versionLine: /^omp\/\d+\.\d+\.\d+/,
+};
+
 export const VERSION_PROBE_TIMEOUT_MS = 2_000;
 const MAX_VERSION_OUTPUT = 64 * 1024;
 const WINDOWS_SCRIPT = /\.(cmd|bat)$/i;

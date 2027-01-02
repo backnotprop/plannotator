@@ -193,7 +193,7 @@ export interface AgentJobHandlerOptions {
 async function discoverMarkerModels(engine: MarkerEngine, program: string): Promise<MarkerModel[]> {
 	try {
 		// A Windows .cmd shim starts through cmd.exe, as a job does (#2372).
-		const launch = planAgentJobSpawn([program, ...engine.modelsArgv], { which: whichPath });
+		const launch = planAgentJobSpawn([program, ...(engine.variants?.[program]?.modelsArgv ?? engine.modelsArgv)], { which: whichPath });
 		if (launch.unsafeScript) return [];
 		const pending = execFileAsync(launch.command[0]!, launch.command.slice(1), {
 			encoding: "utf8",

@@ -4,6 +4,7 @@ import {
 } from "@plannotator/shared/review-profiles";
 import {
   CURSOR_CLI_SIGNATURE,
+  OMP_CLI_SIGNATURE,
   isSameProgram,
   resolveProgram,
   type ProgramSignature,
@@ -222,6 +223,17 @@ export interface MarkerBuildOptions {
  *  should use, so adding an engine is one edit here plus a descriptor below. */
 export type MarkerEngineId = "cursor" | "opencode" | "pi" | "copilot" | "antigravity";
 
+/**
+ * How an engine runs under one of its `altBinaries` programs, whose flags and model
+ * listing differ from the engine's own CLI (Pi's flags, run by Oh My Pi's `omp`).
+ */
+export interface MarkerProgramVariant {
+  /** The argv after the program name, rewritten for this program's own flags. */
+  adaptArgv: (args: string[]) => string[];
+  /** Argv (after the program) for model discovery. */
+  modelsArgv: string[];
+}
+
 export interface MarkerEngine {
   /** Stable engine id — also the provider id used by the server. */
   id: MarkerEngineId;
@@ -236,6 +248,8 @@ export interface MarkerEngine {
    */
   altBinaries?: readonly string[];
   binarySignature?: ProgramSignature;
+  /** How the engine runs under an `altBinaries` program, by program name. */
+  variants?: Readonly<Record<string, MarkerProgramVariant>>;
   /** Author string stamped on every annotation this engine produces. */
   author: string;
   /** Build the full argv (binary + flags + trailing prompt) for a review run. */
@@ -682,6 +696,8 @@ function piExtractError(event: MarkerStreamEvent): string | null | undefined {
 function piParseModels(stdout: string): MarkerModel[] {
   try {
     if (!stdout) return [];
+    // `omp models --json` (Oh My Pi standing in for `pi`) prints JSON, not the table.
+    if (stdout.trimStart().startsWith("{")) return ompParseModelsJson(stdout);
     const lines = stripAnsi(stdout)
       .split("\n")
       .map((l) => l.trim())
@@ -710,6 +726,63 @@ function piParseModels(stdout: string): MarkerModel[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Parse `omp models --json`: `{ models: [{ kind, selector: "provider/id", ... }] }`.
+ * Only chat models are offered, by their `selector` (what `--model` takes), so
+ * Cursor's models appear as `cursor/<id>`. Never throws; anything else returns [].
+ */
+function ompParseModelsJson(stdout: string): MarkerModel[] {
+  try {
+    const rows = (JSON.parse(stdout) as { models?: unknown }).models;
+    if (!Array.isArray(rows)) return [];
+    const models: MarkerModel[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const { kind, selector, provider, id } = row as Record<string, unknown>;
+      if (kind !== undefined && kind !== "chat") continue;
+      const selected =
+        typeof selector === "string" && selector
+          ? selector
+          : typeof provider === "string" && typeof id === "string" && provider && id
+            ? `${provider}/${id}`
+            : "";
+      if (!selected || seen.has(selected)) continue;
+      seen.add(selected);
+      models.push({ id: selected, label: selected });
+    }
+    return models;
+  } catch {
+    return [];
+  }
+}
+
+/** omp's read-only tool allowlist for a review: bash stays, because the review prompt has the agent run git/gh itself. */
+const OMP_REVIEW_TOOLS = "read,grep,glob,bash";
+
+/**
+ * Rewrite `pi`'s review argv for `omp`, which has no `--no-approve` or
+ * `--exclude-tools`: approvals are skipped with `--auto-approve`, and `--no-tools
+ * --tools <allowlist>` (no edit/write, and no MCP, extensions or memory loaded in
+ * the review's child) replaces excluding the mutation tools. Everything else
+ * (`--mode json --no-session --model --thinking -p`) is the same flag in both.
+ * The prompt follows `-p` and is never touched.
+ */
+export function ompAdaptPiArgs(args: string[]): string[] {
+  const promptFlag = args.lastIndexOf("-p");
+  const flags = promptFlag === -1 ? args : args.slice(0, promptFlag);
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const arg = flags[i]!;
+    if (arg === "--no-approve") out.push("--auto-approve");
+    else if (arg === "--exclude-tools") {
+      out.push("--no-tools", "--tools", OMP_REVIEW_TOOLS);
+      i++; // its value: pi's `edit,write`
+    } else out.push(arg);
+  }
+  return promptFlag === -1 ? out : [...out, ...args.slice(promptFlag)];
 }
 
 /**
@@ -1049,6 +1122,13 @@ const PI_ENGINE: MarkerEngine = {
   extractText: piExtractText,
   extractError: piExtractError,
   modelsArgv: ["--list-models"],
+  // When `pi` is not installed, Oh My Pi's `omp` runs the same review (and offers its
+  // providers' models, Cursor's among them).
+  altBinaries: ["omp"],
+  binarySignature: OMP_CLI_SIGNATURE,
+  variants: {
+    omp: { adaptArgv: ompAdaptPiArgs, modelsArgv: ["models", "--json", "--no-extensions"] },
+  },
   parseModels: piParseModels,
   formatLogEvent: piFormatLogEvent,
   promptOnStdin: piPromptOnStdin,
@@ -1493,7 +1573,9 @@ export function withMarkerBinary(command: string[], engine: MarkerEngine, resolv
   if (command.length === 0 || !names.includes(command[0]!)) return command;
   // By name: the spawn looks it up on the same PATH and finds the file that
   // was checked (on Windows with the same .exe/.cmd extension).
-  return [resolved?.name ?? engine.binary, ...command.slice(1)];
+  const name = resolved?.name ?? engine.binary;
+  const args = command.slice(1);
+  return [name, ...(engine.variants?.[name]?.adaptArgv(args) ?? args)];
 }
 
 /** Build the full argv (and optional stdinPrompt) for a review run with the given engine. */
