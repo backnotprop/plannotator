@@ -420,6 +420,11 @@
   overflow-x: auto;
 }
 
+:is(.suggested-code-input, .suggestion-modal-original)[data-wrap-lines] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .suggested-code-input::placeholder {
   color: var(--muted-foreground);
   opacity: 0.5;

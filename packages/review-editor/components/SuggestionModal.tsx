@@ -4,6 +4,7 @@ import { ToolbarState } from '../hooks/useAnnotationToolbar';
 import { useTabIndent } from '../hooks/useTabIndent';
 import { detectLanguage } from '../utils/detectLanguage';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
+import { useConfigValue } from '@plannotator/ui/config';
 import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 interface SuggestionModalProps {
@@ -29,6 +30,7 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
   onClose,
 }) => {
   const language = detectLanguage(filePath);
+  const wrapLines = useConfigValue('diffOverflow') === 'wrap';
   const handleTabIndent = useTabIndent(setSuggestedCode);
   // Emptied over selected lines: a removal (#4797), so the original lines show struck out.
   const removingLines = !!selectedOriginalCode && !suggestedCode.trim() && suggestedCode !== selectedOriginalCode;
@@ -89,7 +91,10 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
             <div className="px-3 py-1.5 border-b border-border/50 bg-muted/30">
               <span className="text-xs font-medium text-muted-foreground">Original</span>
             </div>
-            <pre className={`flex-1 overflow-auto p-3 m-0 text-xs leading-relaxed suggestion-modal-original${removingLines ? ' removal' : ''}`}>
+            <pre
+              className={`flex-1 overflow-auto p-3 m-0 text-xs leading-relaxed suggestion-modal-original${removingLines ? ' removal' : ''}`}
+              data-wrap-lines={wrapLines || undefined}
+            >
               <HighlightedCode code={selectedOriginalCode || '(no lines selected)'} language={fileHighlightLanguage(filePath)} />
             </pre>
           </div>
@@ -104,6 +109,7 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
               onChange={(e) => setSuggestedCode(e.target.value)}
               placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
               className="suggested-code-input flex-1 rounded-none border-0 min-h-[300px]"
+              data-wrap-lines={wrapLines || undefined}
               autoFocus
               spellCheck={false}
               onKeyDown={(e) => {
