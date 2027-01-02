@@ -220,7 +220,7 @@ import { snoozeWrites } from './snoozeWrites';
 import { bringsBack } from './broughtBack';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
 import { archiveWrites } from './archiveWrites'; import { doneWrites } from './doneWrites';
-import { archiveLeave, keepLeft, keepMoved, leftOnBack } from './archiveLeave';
+import { archiveLeave, keepLeft, keepMoved, leftOnBack, type RowMove } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad, useFirstRows } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
@@ -396,7 +396,7 @@ function Inbox() {
   /** The list on screen: held until the person acts (the "N new" notice). */
   const [shown, setShownState] = useState<InboxListSection[] | null>(null);
   // Rows archived here stay out of it until the list read after the write lands (archiveLeave.ts).
-  const [leaving] = useState(() => new Set<string>()), [moved] = useState(() => new Map<string, InboxListRow>());
+  const [leaving] = useState(() => new Set<string>()), [moved] = useState(() => new Map<string, RowMove>());
   const setShown = useCallback<Dispatch<SetStateAction<InboxListSection[] | null>>>((next) => setShownState((current) => keepMoved(keepLeft(typeof next === 'function' ? next(current) : next, leaving), moved)), [leaving, moved]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
