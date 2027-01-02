@@ -520,6 +520,14 @@ describe("Inbox over your tailnet", () => {
     expect(answer.tailscale).toMatchObject({ on: true, source: "flag", url: `https://${MAGIC}:${inbox.port}/` });
     expect(ts.serve.has(inbox.port)).toBe(true);
     expect(inbox.tailscale.runOnly()).toBe(true);
+    // Asked again while published (a service manager restarting `--tailscale` against this Inbox): no tailscale command
+    // runs, so `tailscale serve` and the connections through it are left alone.
+    const callsBefore = ts.calls.length;
+    for (let i = 0; i < 3; i++) {
+      const again = (await (await fetch(route, { method: "POST", headers: { Authorization: `Bearer ${inbox.token}` } })).json()) as Json;
+      expect(again.tailscale).toMatchObject({ on: true, url: `https://${MAGIC}:${inbox.port}/` });
+    }
+    expect(ts.calls.length).toBe(callsBefore);
     // Settings' "Keep it on at every start": the saved switch decides from now on.
     const kept = (await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/settings`, { method: "POST", body: JSON.stringify({ tailscale: { on: true } }) })).json()) as Json;
     expect(kept.tailscale).toMatchObject({ on: true, source: "config" });
