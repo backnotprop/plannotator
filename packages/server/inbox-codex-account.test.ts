@@ -1,7 +1,7 @@
 /**
  * Codex's account line (inbox-codex-account.ts) against a fake `codex` app-server (tests/helpers/fake-codex-launch.ts),
  * never the real one: the plan and the limits used from Codex's own answers, an API key without limits, a signed-out
- * Codex as signed out, no email or id passed on, a limits read that fails leaving the plan, one run per 30 s.
+ * Codex as signed out, its address but no id passed on, a limits read that fails leaving the plan, one run per 30 s.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -46,7 +46,7 @@ function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Prom
 }
 
 describe("Codex's account, read from Codex", () => {
-  test("a ChatGPT login: the plan from the limits read, and the 5h and weekly limits used; no email", async () => {
+  test("a ChatGPT login: its address, the plan from the limits read, and the 5h and weekly limits used", async () => {
     const { reader, fake } = setup({ login: "chatgpt", plan: "pro" });
     const account = await reader.read();
     expect(account).toEqual({
@@ -57,8 +57,8 @@ describe("Codex's account, read from Codex", () => {
         { used_percent: 21, window_mins: 300, resets_at: new Date(1900000000 * 1000).toISOString() },
         { used_percent: 40, window_mins: 10080, resets_at: new Date(1900500000 * 1000).toISOString() },
       ],
+      email: "someone@example.com",
     });
-    expect(JSON.stringify(account)).not.toContain("example.com");
     expect(fake.rpc().map((call) => call.method)).toEqual(["initialize", "initialized", "account/read", "account/rateLimits/read"]);
     // Never signs in or out.
     expect(fake.rpc().some((call) => call.method.startsWith("account/login") || call.method === "account/logout")).toBe(false);
@@ -72,12 +72,12 @@ describe("Codex's account, read from Codex", () => {
 
   test("a limits read that fails keeps the plan; one run serves 30 s", async () => {
     const { reader, fake, clock } = setup({ login: "chatgpt", plan: "plus", rateLimits: "fail" });
-    expect(await reader.read()).toEqual({ state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null });
+    expect(await reader.read()).toEqual({ state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null, email: "someone@example.com" });
     await reader.read();
     expect(fake.starts()).toHaveLength(1);
     clock.now += 30_001;
     // `last` keeps what was read and when, past the 30 s too, and starts no Codex.
-    expect(reader.last()).toEqual({ at: 1_000_000, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null } });
+    expect(reader.last()).toEqual({ at: 1_000_000, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Plus", limits: null, email: "someone@example.com" } });
     expect(fake.starts()).toHaveLength(1);
     await reader.read();
     expect(fake.starts()).toHaveLength(2);

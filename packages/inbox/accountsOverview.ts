@@ -27,6 +27,10 @@ export interface OverviewRow {
   name: string;
   plan: string | null;
   note: string | null;
+  /** The linked computer the row's account is on; null or absent: this computer. */
+  computer?: string | null;
+  /** The address the agent's own CLI says it is signed in as. */
+  email?: string | null;
   cells: OverviewCell[];
   extra: string | null;
   scoped?: { name: string; meter: OverviewMeter }[];
@@ -114,7 +118,7 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const agents = account.active ? (running.get(machine?.id ?? 'self')?.['claude-code'] ?? 0) : 0;
   const plan = account.plan ? account.plan.charAt(0).toUpperCase() + account.plan.slice(1) : null;
   const removable = account.id ? { id: account.id, machine: machine?.id ?? null } : null;
-  const base = { key, name, plan, ...(account.active ? { claudeMain: { machine: machine?.id ?? null } } : {}), note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents, removable };
+  const base = { key, name, plan, ...(account.active ? { claudeMain: { machine: machine?.id ?? null } } : {}), note: machine ? `on ${machine.name}` : null, computer: machine?.name ?? null, email: account.email, extra: null, readAt, stale: stale(readAt, now), agents, removable };
   if (account.usageStatus === 'api_key') return { ...base, note: [base.note, 'API key, no plan limits'].filter(Boolean).join(' · '), cells: [], problem: null };
   // A third-party provider: no Claude plan to show.
   if (account.usageStatus === 'no_plan') return { ...base, note: [base.note, 'No plan limits'].filter(Boolean).join(' · '), cells: [], problem: null };
@@ -171,6 +175,8 @@ function codexRow({ number, name, id, account: read }: InboxCodexAccountRow, at:
     name,
     plan: null,
     note: machine ? `on ${machine.name}` : null,
+    computer: machine?.name ?? null,
+    email: read.state === 'signed_in' ? (read.email ?? null) : null,
     cells: [],
     extra: null,
     problem: null,
@@ -221,7 +227,7 @@ const ANTIGRAVITY_COLUMNS = ['5 hours', 'Week'];
 function antigravityRows({ read, at }: Timed<InboxAntigravityUsage>, now: number, machine: LinkedUsage | null): OverviewRow[] {
   // Not signed in with Google: Antigravity may run on an API key, billed per use, with no limits to show.
   if (read.state === 'missing' || read.state === 'signed_out') return [];
-  const base = { key: `antigravity:${machine?.id ?? 'self'}`, name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, agents: 0 };
+  const base = { key: `antigravity:${machine?.id ?? 'self'}`, name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, computer: machine?.name ?? null, cells: [], extra: null, agents: 0 };
   const said = (text: string): OverviewRow[] => [{ ...base, problem: { text }, readAt: null, stale: false }];
   if (read.state === 'unknown') return said('Couldn’t read usage just now');
   if (read.state === 'old') return said('Update Antigravity to see its limits.');
@@ -254,7 +260,7 @@ function openCodeRows({ read, at }: Timed<InboxOpenCodeUsage>, now: number, mach
   const on = machine?.id ?? 'self';
   // A linked machine's clock is its own: its reading is as old as its answer here.
   const readAt = read.state === 'signed_in' ? (machine ? at : Date.parse(read.read_at)) : null;
-  const base = { name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, problem: null, readAt, stale: stale(readAt, now), agents: 0 };
+  const base = { name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, computer: machine?.name ?? null, cells: [], extra: null, problem: null, readAt, stale: stale(readAt, now), agents: 0 };
   const agents = running.get(on)?.opencode ?? 0;
   const main = { ...base, key: `opencode:${on}:main`, agents };
   if (read.state === 'unknown') return [{ ...main, problem: { text: 'Couldn’t read usage just now' } }];
@@ -292,7 +298,7 @@ export interface PiRuns {
 function piGroup({ pi, machines }: OverviewInput): OverviewGroup | null {
   const rows = (pi ?? []).flatMap(({ machine, runs }) => {
     const name = machine === null ? null : (machines.find(({ id }) => id === machine)?.name ?? 'another computer');
-    return piPlansOf(runs).map((plan): OverviewRow => ({ key: `pi:${machine ?? 'self'}:${plan.name}`, name: plan.name, plan: null, note: name && `on ${name}`, cells: [], extra: null, problem: { text: `${plan.text}.` }, readAt: null, stale: false, agents: plan.agents }));
+    return piPlansOf(runs).map((plan): OverviewRow => ({ key: `pi:${machine ?? 'self'}:${plan.name}`, name: plan.name, plan: null, note: name && `on ${name}`, computer: name ?? null, cells: [], extra: null, problem: { text: `${plan.text}.` }, readAt: null, stale: false, agents: plan.agents }));
   });
   return rows.length > 0 ? { tool: 'pi', name: 'Pi', columns: [], rows, line: null } : null;
 }

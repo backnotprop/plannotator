@@ -136,7 +136,7 @@ test('on this computer: a link with nothing to type, then the account with its o
   const added = group(page).locator('[data-ov-row]', { hasText: 'side project' });
   await expect(added).toContainText('7%', { timeout: 20_000 });
   await expect(page.locator('[data-ov-add]')).toHaveCount(0);
-  await expect(page.locator('[data-accounts-page]')).not.toContainText('@');
+  await expect(added).toContainText('side@fake.test');
   await expect(page.locator('[data-ov-row="codex:self:main"] .ib-ov-rm')).toHaveCount(0);
   await shot(page, '3-added');
 

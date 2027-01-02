@@ -249,7 +249,8 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
     const read = await near.readOf(machine);
     expect(listed(read as InboxAccountsRead).map((account) => account.alias)).toEqual(["Main", "Work", "Spare"]);
     expect(JSON.stringify(read)).not.toContain("sk-ant");
-    expect(JSON.stringify(read)).not.toContain("@fake.test");
+    // The address Claude Code reports is the one thing of its account that crosses: the Usage page names the account.
+    expect(JSON.stringify(read)).toContain("a@fake.test");
     expect(fakeClaudeCalls(far.bin).sort()).toEqual(["main", "spare", "work"]);
     for (const query of ["", "?fresh=1", "?fresh=1", "?fresh=1&fresh=1"]) await near.readOf(machine, query);
     const headers = { Authorization: `Bearer ${machineToken(near)}` };
@@ -535,7 +536,7 @@ test.skipIf(process.platform === "win32")("a field Claude Code adds never leaves
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain("accessToken");
     expect(text).not.toContain("organizationUuid");
-    expect(text).not.toContain("@fake.test");
+    expect(text).toContain('"email":"a@fake.test"');
     const files = filesUnder(w.dataDir);
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter((file) => readFileSync(file, "latin1").includes(TOKEN))).toEqual([]);
@@ -655,7 +656,7 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     codex.approve({ email: "far@fake.test", userId: "user-far", used: [3, 4] });
     await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
     expect(await read()).toEqual([[1, "Main", null], [2, "Mini work", added.id]]);
-    expect(await (await fetch(base)).text()).not.toContain("fake.test");
+    expect(await (await fetch(base)).text()).not.toContain("user-far");
     expect((await send("/x/code", "POST", { code: "x" })).status).toBe(404);
     expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
     expect(await read()).toEqual([[1, "Main", null]]);
@@ -663,7 +664,7 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-codex`)).status).toBe(404);
     expect((await fetch(base, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
 
-    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", token: "kept out", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", email: "kept out", limits: [{ used_percent: 5, window_mins: 300, resets_at: null, x: "kept out" }] } }] })).toEqual({
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", token: "kept out", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", email: "kept out", userId: "kept out", limits: [{ used_percent: 5, window_mins: 300, resets_at: null, x: "kept out" }] } }] })).toEqual({
       state: "accounts",
       accounts: [{ number: 1, name: "Main", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 5, window_mins: 300, resets_at: null }] } }],
     });

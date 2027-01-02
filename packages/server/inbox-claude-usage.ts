@@ -12,13 +12,14 @@
  * never killed for being slow: only one still going at `INBOX_ACCOUNTS_HARD_LIMIT_MS` is, as truly stuck. One run per
  * account at a time; an answer serves `INBOX_ACCOUNTS_CACHE_MS`, a failure's too.
  *
- * Named fields only: an address, an organization or any field a later Claude Code adds never reaches the window.
+ * Named fields only: the signed-in address `initialize` reports is passed on; an organization or any field a later
+ * Claude Code adds never reaches the window.
  */
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { InboxAccount, InboxAccountsRead, InboxAccountUsage, InboxUsageWindow } from "@plannotator/core/inbox-types";
+import { inboxAccountEmail, type InboxAccount, type InboxAccountsRead, type InboxAccountUsage, type InboxUsageWindow } from "@plannotator/core/inbox-types";
 import { accountDir, readAccountFolders, type AccountFolder } from "./inbox-account-folders";
 import { claudeBeyondPath } from "./inbox-claude-cli";
 import { runUntilExit, type AgentEnvironment } from "./inbox-agents";
@@ -98,7 +99,7 @@ const SCOPED: [key: string, name: string][] = [
 /** Where a Claude Code run starts: the home folder, or, where that folder is not there (a sandbox's agent home), the Inbox's own. */
 export const runFolder = (environment: AgentEnvironment): string | undefined => (existsSync(environment.homeDir) ? environment.homeDir : undefined);
 
-export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan"> {
+export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "email"> {
   let account: Record<string, unknown> | null = null;
   let usage: Record<string, unknown> | null = null;
   for (const line of stdout.split("\n")) {
@@ -114,8 +115,9 @@ export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatu
     if (response.request_id === "init") account = isRecord(response.response.account) ? response.response.account : {};
     if (response.request_id === "usage") usage = response.response;
   }
-  const none = { usageError: null, usage: null, plan: null };
+  const none = { usageError: null, usage: null, plan: null, email: null };
   if (!usage) return { ...none, usageStatus: null, usageError: "no_answer" };
+  const email = inboxAccountEmail(account?.email);
   const limits = isRecord(usage.rate_limits) ? usage.rate_limits : null;
   if (usage.rate_limits_available === true && limits) {
     const scoped = SCOPED.flatMap(([key, name]) => {
@@ -124,14 +126,14 @@ export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatu
     });
     const read: InboxAccountUsage = { fiveHour: usageWindow(limits.five_hour), sevenDay: usageWindow(limits.seven_day), scoped };
     const plan = text(usage.subscription_type, 40);
-    return { usageStatus: "ok", usageError: null, usage: read.fiveHour || read.sevenDay || scoped.length > 0 ? read : null, plan };
+    return { usageStatus: "ok", usageError: null, usage: read.fiveHour || read.sevenDay || scoped.length > 0 ? read : null, plan, email };
   }
   // No limits: a third-party provider (Bedrock, Vertex, …) has no Claude plan and no Claude login; an API key is billed
   // per token; no login at all is no saved login; a login with none is a failed read.
   if (account && typeof account.apiProvider === "string" && account.apiProvider !== "firstParty") return { ...none, usageStatus: "no_plan" };
   if (account && typeof account.apiKeySource === "string") return { ...none, usageStatus: "api_key" };
   if (account && account.tokenSource === "none") return { ...none, usageStatus: "no_credentials" };
-  return { ...none, usageStatus: null, usageError: "unavailable" };
+  return { ...none, usageStatus: null, usageError: "unavailable", email };
 }
 
 export interface ClaudeUsageOptions {
@@ -147,7 +149,7 @@ export interface ClaudeUsageOptions {
   alsoIn?: () => readonly string[];
 }
 
-type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "login">;
+type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "login"> & { email?: string | null };
 
 export function createClaudeUsage({ environment: given, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS, alsoIn }: ClaudeUsageOptions) {
   const environment = alsoIn ? claudeBeyondPath(given, alsoIn) : given;

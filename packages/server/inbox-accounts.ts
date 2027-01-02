@@ -7,7 +7,7 @@
  * claude-swap's rows: the same shape, read the same way.
  */
 
-import type { InboxAccount, InboxAccountUsage, InboxMachineAccountsRead, InboxUsageWindow } from "@plannotator/core/inbox-types";
+import { inboxAccountEmail, type InboxAccount, type InboxAccountUsage, type InboxMachineAccountsRead, type InboxUsageWindow } from "@plannotator/core/inbox-types";
 /** How long a person waits for a read. The run goes on. */
 export const INBOX_ACCOUNTS_TIMEOUT_MS = 20_000;
 /** How long this Inbox waits for a linked machine: past its limit above, so a slow run comes back as its own `timed_out`. */
@@ -58,7 +58,7 @@ function accountUsage(value: unknown): InboxAccountUsage | null {
 function account(row: unknown): InboxAccount | null {
   if (!isRecord(row) || !Number.isInteger(row.number)) return null;
   const usageStatus = word(row.usageStatus);
-  const email = text(row.email);
+  const email = inboxAccountEmail(row.email);
   return {
     number: row.number as number,
     alias: text(row.alias),
