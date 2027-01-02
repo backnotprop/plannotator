@@ -14,6 +14,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { resetCoordinatorsForTest, setCoordinatorsForTest } from './coordinator/coordinatorStore';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
@@ -202,6 +203,17 @@ test.skipIf(!hasDom)('one agent: every name is the thread\'s agent, as before ("
   expect(toLine(el, R1)).toBe('to Claude Code');
   expect(deliveryText(el)).toMatch(/^Delivered to Claude Code, /);
   expect(await boxHead(el)).toEqual({ head: null, field: 'Reply to Claude Code', pill: null });
+});
+
+test.skipIf(!hasDom)("a coordinator's chat: the line under the reply names the coordinator, as its header and box do, never the agent behind it", async () => {
+  setCoordinatorsForTest(true, [{ id: 'coo_1', name: 'Release desk', thread_id: M1, managed: [], ended_at: null, chat_agent: { host: 'claude-code', session: CLAUDE.session } } as never]);
+  try {
+    const el = await render(threadOf(agentMessage(M1, CLAUDE), agentMessage(M2, CLAUDE), personReply(M2)), { at: '2026-11-01T10:52:00.000Z', checked_at: CHECKED });
+    expect(el.textContent).toContain('Delivered to Release desk');
+    expect(el.textContent).not.toContain('Delivered to Claude Code');
+  } finally {
+    resetCoordinatorsForTest();
+  }
 });
 
 test.skipIf(!hasDom)('one agent that named itself: its own name, as before, wherever it wrote', async () => {
