@@ -367,6 +367,8 @@ export function ThreadMore(
     details?: ThreadDetailsProps;
     /** Search this thread: the bar has no button for it. */
     find?: () => void;
+    /** On a phone, keep the thread bar at its existing width. */
+    expandVisible?: { run: () => void; disabled: boolean };
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
@@ -674,6 +676,12 @@ export function ThreadMore(
                 )}
                 {phone && <PaneMenuItem trigger={ref} />}
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
+                {props.expandVisible && (
+                  <Menu.Item className="ib-pmi" label="Expand visible messages" disabled={props.expandVisible.disabled} onClick={props.expandVisible.run} data-expand-visible-item="">
+                    <Icon name="eye" size={15} />
+                    Expand visible messages
+                  </Menu.Item>
+                )}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {props.find && (
