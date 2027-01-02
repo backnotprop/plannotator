@@ -6,7 +6,7 @@
  * Server: packages/server/inbox-later.ts. Guide: docs/agent-guides/inbox-later.md.
  */
 import { SCHEDULED_LATE_MS } from "./inbox-scheduled";
-import { INBOX_SNOOZE_MAX_DAYS, inboxSnoozeWhen } from "./inbox-snooze";
+import { INBOX_SNOOZE_MAX_DAYS, INBOX_WEEK_START, inboxSnoozeWhen } from "./inbox-snooze";
 import type { InboxUpload } from "./inbox-types";
 
 /** Past its time by more than this when it went (the computer slept, or the Inbox was closed): it says it was late. */
@@ -85,15 +85,15 @@ export interface InboxLaterChoice {
 const MORNING_HOUR = 8;
 const morningOf = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, MORNING_HOUR);
 
-/** Snooze's menu, for a message: In 1 hour, Tomorrow morning, In 2 days, Next week (Monday 8:00 AM). Same moments dropped. */
-export function inboxLaterChoices(now: Date = new Date()): InboxLaterChoice[] {
+/** Snooze's menu, for a message: In 1 hour, Tomorrow morning, In 2 days, Next week (`weekStart`, Monday, 8:00 AM). Same moments dropped. */
+export function inboxLaterChoices(now: Date = new Date(), weekStart: number = INBOX_WEEK_START): InboxLaterChoice[] {
   const hour = new Date(now.getTime() + 3_600_000);
   hour.setSeconds(0, 0);
   const all: { id: InboxLaterChoice["id"]; label: string; when: Date }[] = [
     { id: "hour", label: "In 1 hour", when: hour },
     { id: "tomorrow", label: "Tomorrow morning", when: morningOf(now, 1) },
     { id: "days", label: "In 2 days", when: morningOf(now, 2) },
-    { id: "week", label: "Next week", when: morningOf(now, (8 - now.getDay()) % 7 || 7) },
+    { id: "week", label: "Next week", when: morningOf(now, (weekStart - now.getDay() + 7) % 7 || 7) },
   ];
   const seen = new Set<number>();
   return all.flatMap(({ id, label, when }) => (seen.has(when.getTime()) ? [] : (seen.add(when.getTime()), [{ id, label, at: when.toISOString() }])));

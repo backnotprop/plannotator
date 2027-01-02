@@ -708,6 +708,11 @@ export interface PlannotatorConfig {
    */
   inboxStraightIn?: boolean;
   /**
+   * The weekday "Next week" lands on in Snooze and Send later: 0 (Sunday) to 6 (Saturday). Monday unless set. Set by
+   * hand in config.json, read on every request.
+   */
+  inboxWeekStart?: number;
+  /**
    * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
    * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
    * by those (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.

@@ -38,6 +38,8 @@ const LATER_TODAY_HOURS = 3;
 /** From this hour (6 PM) Later today is gone: three hours on is the night. */
 const LATER_TODAY_LAST_HOUR = 18;
 const MORNING_HOUR = 8;
+/** The weekday Next week lands on unless the person set another (config.json `inboxWeekStart`), as `getDay()` counts: Monday. */
+export const INBOX_WEEK_START = 1;
 const PICK_DAYS_OUT = 2;
 const PICK_HOUR = 15;
 
@@ -75,19 +77,19 @@ export interface InboxSnoozeChoice {
 
 /**
  * The menu's times. Later today: three hours from the start of this hour, gone
- * from 6 PM. Tomorrow and In 3 days: 8:00 AM. Next week: Monday 8:00 AM, a
- * full week on when today is Monday. A choice that lands on the time of one
+ * from 6 PM. Tomorrow and In 3 days: 8:00 AM. Next week: `weekStart`
+ * (Monday) 8:00 AM, a full week on when today is that day. A choice that lands on the time of one
  * above it is dropped (a Friday's In 3 days is Monday; a Sunday's Next week is
  * Tomorrow).
  */
-export function inboxSnoozeChoices(now: Date = new Date()): InboxSnoozeChoice[] {
+export function inboxSnoozeChoices(now: Date = new Date(), weekStart: number = INBOX_WEEK_START): InboxSnoozeChoice[] {
   const choices: { id: InboxSnoozeChoiceId; label: string; when: Date }[] = [];
   if (now.getHours() < LATER_TODAY_LAST_HOUR) {
     choices.push({ id: "later", label: "Later today", when: new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + LATER_TODAY_HOURS) });
   }
   choices.push({ id: "tomorrow", label: "Tomorrow", when: morningOf(now, 1) });
   choices.push({ id: "days", label: "In 3 days", when: morningOf(now, 3) });
-  choices.push({ id: "week", label: "Next week", when: morningOf(now, (8 - now.getDay()) % 7 || 7) });
+  choices.push({ id: "week", label: "Next week", when: morningOf(now, (weekStart - now.getDay() + 7) % 7 || 7) });
   const seen = new Set<number>();
   return choices.flatMap(({ id, label, when }) => {
     if (seen.has(when.getTime())) return [];

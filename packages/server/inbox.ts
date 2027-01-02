@@ -512,7 +512,7 @@ import { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks"
 import { inboxCapabilitySwitchesOf, isInboxNote, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
 import { artifactPinsWire } from "./inbox-artifacts-merged";
 import { createInboxSnoozes } from "./inbox-snooze";
-import { inboxRowAsOf, inboxRowSnoozed, inboxSnoozeRunning, inboxSplitSnoozed } from "@plannotator/core/inbox-snooze";
+import { INBOX_WEEK_START, inboxRowAsOf, inboxRowSnoozed, inboxSnoozeRunning, inboxSplitSnoozed } from "@plannotator/core/inbox-snooze";
 import { changedFileOf } from "./inbox-pull-diff-files";
 import { snoozeIntroDue, snoozeIntroFirstUse, type SnoozeIntroSaved } from "./inbox-snooze-intro";
 import {
@@ -4925,6 +4925,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * it was the change, so every other window follows at once.
    */
   const straightInOn = () => loadConfig().inboxStraightIn === true;
+  const weekStart = (): number => {
+    const day = loadConfig().inboxWeekStart;
+    return Number.isInteger(day) && day! >= 0 && day! <= 6 ? day! : INBOX_WEEK_START;
+  };
   const saveStraightIn = (input: unknown, validateOnly = false) => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "straight_in: { on: boolean }.", { field: "straight_in" });
@@ -5913,6 +5917,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     mark_read_warning: { on: markReadWarningOn() },
     /** "Put new messages straight into the list" (config.json `inboxStraightIn`): off unless the person turned it on. */
     straight_in: { on: straightInOn() },
+    /** The weekday Snooze's and Send later's "Next week" lands on (config.json `inboxWeekStart`): Monday (1) unless set to 0-6. */
+    week_start: weekStart(),
     /** The list's "Show archived" (config.json `inboxShowArchived`), the same on every linked machine: off unless turned on. */
     show_archived: { on: showArchived.state().on, rev: showArchived.state().rev },
     /** Code review (config.json `inboxCodeReview`): off unless the person turned it on. */

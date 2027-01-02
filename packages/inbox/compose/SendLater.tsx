@@ -6,7 +6,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { inboxLaterChoices, inboxLaterWhen } from '@plannotator/core/inbox-later';
-import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
+import { SnoozeTimes, SnoozeWeekStart, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { laterArm, laterDisarm, useLaterArmed } from '../data/later';
 import { Icon } from '../icons';
 
@@ -18,7 +18,8 @@ const HOLD_MS = 450;
 
 /** Snooze's menu and picker, with Send later's times. */
 export function LaterTimes({ view, onView, onBack, onPick, onClose }: { view: SnoozeView; onView: (view: SnoozeView) => void; onBack?: () => void; onPick: (at: string) => void; onClose: () => void }) {
-  const choices = useMemo(() => inboxLaterChoices().map((choice) => ({ id: choice.id, label: choice.label, until: choice.at })), []);
+  const weekStart = useContext(SnoozeWeekStart);
+  const choices = useMemo(() => inboxLaterChoices(new Date(), weekStart).map((choice) => ({ id: choice.id, label: choice.label, until: choice.at })), [weekStart]);
   return <SnoozeTimes view={view} onView={onView} onBack={onBack} onPick={onPick} onClose={onClose} title="Send later" choices={choices} goWord="Send then" />;
 }
 
