@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import type { CodeHighlighter } from "./code-highlighter";
 import { handleDoc, handleDocExists, handleFileBrowserFiles } from "./reference-handlers";
 import { readPlanFile } from "@plannotator/shared/doc-resolve";
 import type { VaultNode } from "@plannotator/shared/reference-common";
@@ -39,13 +40,18 @@ function flattenTree(nodes: VaultNode[]): string[] {
 	return paths;
 }
 
-async function postDocExists(body: unknown, options: { rootPath?: string; rootPaths?: string[] }) {
+const brokenHighlighter: CodeHighlighter = {
+	prepare() {},
+	highlight: async () => ({ ok: false, error: { kind: "load-failed", cause: "bad build" } }),
+};
+
+async function postDocExists(body: unknown, options: { rootPath?: string; rootPaths?: string[] }, highlighter = brokenHighlighter) {
 	const res = await handleDocExists(
 		new Request("http://localhost/api/doc/exists", {
 			method: "POST",
 			body: JSON.stringify(body),
 		}),
-		options,
+		{ ...options, highlighter },
 	);
 	return res.json() as Promise<{
 		results: Record<string, { status: "found"; resolved: string } | { status: "missing" }>;
@@ -58,6 +64,7 @@ async function getDoc(path: string, options: { base?: string; rootPaths?: string
 	if (options.base) url.searchParams.set("base", options.base);
 	if (options.doc) url.searchParams.set("doc", "1");
 	return handleDoc(new Request(url.toString()), {
+		highlighter: brokenHighlighter,
 		rootPaths: options.rootPaths,
 		sourceSaveFilePath: options.sourceSaveFilePath,
 	});
@@ -70,6 +77,20 @@ afterEach(() => {
 });
 
 describe("handleDocExists", () => {
+	test("loads the highlighter for a document that links a real code file, and only then", async () => {
+		const root = realpathSync(makeTempDir("plannotator-doc-exists-prepare-"));
+		writeTempFile(root, "src/linked.ts");
+		let prepared = 0;
+		const highlighter = { ...brokenHighlighter, prepare: () => void prepared++ };
+
+		await postDocExists({ paths: [] }, { rootPaths: [root] }, highlighter);
+		await postDocExists({ paths: ["src/gone.ts"] }, { rootPaths: [root] }, highlighter);
+		expect(prepared).toBe(0);
+
+		await postDocExists({ paths: ["src/linked.ts", "src/gone.ts"] }, { rootPaths: [root] }, highlighter);
+		expect(prepared).toBe(1);
+	});
+
 	test("does not reveal absolute files outside the allowed root", async () => {
 		const root = makeTempDir("plannotator-doc-exists-root-");
 		const outside = makeTempDir("plannotator-doc-exists-outside-");
@@ -511,7 +532,7 @@ describe("handleDoc with a plan file", () => {
 		const url = new URL("http://localhost/api/doc");
 		url.searchParams.set("path", path);
 		url.searchParams.set("base", base);
-		return handleDoc(new Request(url.toString()), { rootPaths, planFile });
+		return handleDoc(new Request(url.toString()), { highlighter: brokenHighlighter, rootPaths, planFile });
 	}
 
 	test("serves a document the plan links beside it", async () => {

@@ -10,6 +10,7 @@
  * environment and stops it with SIGTERM.
  */
 import { startAnnotateServer } from "../../server/annotate";
+import { inProcessHighlighter } from "../../server/code-highlighter-in-process";
 
 const [root, ...files] = process.argv.slice(2);
 if (!root || files.length < 2) {
@@ -18,6 +19,7 @@ if (!root || files.length < 2) {
 }
 
 const server = await startAnnotateServer({
+  highlighter: inProcessHighlighter,
   markdown: "",
   filePath: root,
   mode: "annotate-bundle",
