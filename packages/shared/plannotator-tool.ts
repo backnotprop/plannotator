@@ -52,6 +52,16 @@
  * field as unknown, exactly as before. A host whose CLI is too old answers
  * `PLANNOTATOR_TOOL_TAILSCALE_UNAVAILABLE_TEXT`.
  *
+ * Title: `title` on annotate, review and last names the page (the CLI's
+ * `--title`): its browser tab and, for annotate and last, its header. It is an
+ * opt-in of its own, not part of the tailscale one: only a host that parses
+ * with `{ title: true }` accepts it (the Claude Code mod), and it registers the
+ * schema `plannotatorToolInputSchema` builds from the same options shape it
+ * parses with. The description never
+ * changes for it (the property's own description carries the guidance).
+ * Every other host keeps the plain schema and parser: `title` is unknown
+ * there. A blank title is no title.
+ *
  * Targets: every decision heading and opened text also names the review's
  * FULL target (`plannotatorTargetLines`: the absolute path, URL, bundle files,
  * reviewed directory or PR URL) as the server that shows the review resolved
@@ -90,6 +100,11 @@ export interface PlannotatorToolInput {
    */
   tailscale?: boolean
   cloudflareAccess?: boolean
+  /**
+   * annotate, review, last: the page's title (the CLI's `--title`), whitespace
+   * collapsed, never blank. Only from a host that parses with `{ title: true }`.
+   */
+  title?: string
   /** close: a session id (`pn-` + 6 hex, as the results name it) or "all". */
   session?: string
 }
@@ -176,6 +191,35 @@ export const PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA = {
 export interface PlannotatorToolParseOptions {
   /** Accept `tailscale` (the host can publish over the tailnet). Default false: the field is unknown. */
   tailscale?: boolean
+  /** Accept `title` (the host's CLI takes `--title`). Default false: the field is unknown. */
+  title?: boolean
+}
+
+/** The schema property a host that accepts `title` adds (see `plannotatorToolInputSchema`). */
+export const PLANNOTATOR_TOOL_TITLE_PROPERTY = {
+  type: 'string',
+  description: 'annotate, review, last: the page\'s title, shown in its browser tab and, for annotate and last, the page header, in place of the default. Free text you choose, such as what the review is for.',
+} as const
+
+/**
+ * The input schema a host registers for the options it parses with: the
+ * plain schema with none, the tailscale schema with `tailscale`, and either
+ * of them plus `title` with `title`.
+ */
+export function plannotatorToolInputSchema(options: PlannotatorToolParseOptions = {}) {
+  const base = options.tailscale === true ? PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA : PLANNOTATOR_TOOL_INPUT_SCHEMA
+  if (options.title !== true) return base
+  return { ...base, properties: { ...base.properties, title: PLANNOTATOR_TOOL_TITLE_PROPERTY } }
+}
+
+/**
+ * The description a host registers for the options it parses with: the
+ * tailscale description with `tailscale`, else the plain one. `title` adds no
+ * line (the mod's description is close to Claude Code's 2,048-character cap;
+ * the property's description carries it).
+ */
+export function plannotatorToolDescription(options: PlannotatorToolParseOptions = {}): string {
+  return options.tailscale === true ? PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION : PLANNOTATOR_TOOL_DESCRIPTION
 }
 
 /**
@@ -288,7 +332,11 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
   const fail = (error: string): PlannotatorToolParse => ({ ok: false, error: `Invalid plannotator call: ${error}.` })
   if (!isRecord(value)) return fail('the input must be an object')
   for (const key of Object.keys(value)) {
-    if (!TOOL_KEYS.includes(key) && !((key === 'tailscale' || key === 'cloudflareAccess') && parseOptions.tailscale === true)) return fail(`unknown field "${key}"`)
+    if (
+      !TOOL_KEYS.includes(key) &&
+      !((key === 'tailscale' || key === 'cloudflareAccess') && parseOptions.tailscale === true) &&
+      !(key === 'title' && parseOptions.title === true)
+    ) return fail(`unknown field "${key}"`)
   }
   const action = value.action
   if (typeof action !== 'string' || !ACTIONS.includes(action as PlannotatorToolAction)) {
@@ -344,6 +392,21 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
     if (fields.cloudflareAccess && !opens) return fail('cloudflareAccess is for actions "annotate", "review" and "last" only')
     if (fields.cloudflareAccess && input.tailscale) return fail('use tailscale or cloudflareAccess, not both')
     if (fields.cloudflareAccess) input.cloudflareAccess = true
+  }
+
+  if (fields.title !== undefined) {
+    // The CLI's `--title` rules: whitespace runs collapse, the ends are
+    // trimmed, nothing is cut, and blank is no title (on any action).
+    if (typeof fields.title !== 'string') return fail('title must be a string')
+    const title = fields.title.replace(/\s+/g, ' ').trim()
+    if (title !== '') {
+      if (!opens) return fail('title is for actions "annotate", "review" and "last" only')
+      // The CLI reads a value starting with `--` as a forgotten value.
+      if (title.startsWith('--')) return fail('title must not start with "--"')
+      if (/[\u0000-\u001f\u007f]/.test(title)) return fail('title must not contain control characters')
+      if (title.length > PLANNOTATOR_TOOL_MAX_TEXT) return fail(`title is longer than ${PLANNOTATOR_TOOL_MAX_TEXT} characters`)
+      input.title = title
+    }
   }
 
   if (fields.options !== undefined) {
@@ -418,8 +481,9 @@ export function plannotatorToolTargets(input: PlannotatorToolInput): string[] {
  * The arguments the matching slash command would carry (`/plannotator-annotate
  * <these>`), one argument per element, never re-split. A list of annotate
  * targets passes a bare word as `./word`, so the CLI reads every entry as a
- * path. `last` has none but `--tailscale`, and the actions that open nothing
- * (list, close) have none. `tailscale` becomes `--tailscale`.
+ * path. `last` has none but `--title` and `--tailscale`, and the actions that
+ * open nothing (list, close) have none. `tailscale` becomes `--tailscale`, and
+ * `title` becomes `--title <title>` (one word, as the CLI takes it).
  */
 export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
   switch (input.action) {
@@ -433,6 +497,7 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
           : plannotatorToolTargets(input)),
         ...(input.gate ? ['--gate'] : []),
         ...(input.options?.markdown ? ['--markdown'] : []),
+        ...(input.title ? ['--title', input.title] : []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
       ]
@@ -446,10 +511,14 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
         ...(input.options?.patchFile ? ['--patch-file', input.options.patchFile] : []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
+        ...(input.title ? ['--title', input.title] : []),
         ...plannotatorToolTargets(input),
       ]
     case 'last':
-      return input.tailscale ? ['--tailscale'] : input.cloudflareAccess ? ['--cloudflare-access'] : []
+      return [
+        ...(input.title ? ['--title', input.title] : []),
+        ...(input.tailscale ? ['--tailscale'] : input.cloudflareAccess ? ['--cloudflare-access'] : []),
+      ]
     case 'list':
     case 'close':
       return []
@@ -939,12 +1008,14 @@ const COMMAND_ACTIONS: Record<string, PlannotatorToolAction> = {
  * `--base <ref>`, `--guide <id>` and `--gate`; last with no arguments. `--json` is accepted
  * and dropped (the decision arrives as a message, not on stdout). With
  * `{ tailscale: true }` (a host that publishes over the tailnet) `--tailscale`
- * on annotate, review and last becomes `tailscale: true`. The result passes
- * `parsePlannotatorToolInput` with the same options.
+ * on annotate, review and last becomes `tailscale: true`, and with
+ * `{ title: true }` `--title <text>` becomes `title` (a missing value, or one
+ * starting with `--`, runs as written for the CLI to refuse). The result
+ * passes `parsePlannotatorToolInput` with the same options.
  *
  * Everything else is null and runs as written: other subcommands, any other
- * flag (`--require-approval`, `--result-file`, `--hook`, `--tailscale` for a
- * host without that option, `--static`, `--app`, `--no-jina`, `--help`, ...),
+ * flag (`--require-approval`, `--result-file`, `--hook`, `--tailscale` or
+ * `--title` for a host without that option, `--static`, `--app`, `--no-jina`, `--help`, ...),
  * a repeated flag, several
  * targets that are not all file paths (or for review), an environment prefix,
  * and any shell syntax (`cd x && ...`,
@@ -980,6 +1051,13 @@ export function plannotatorCommandToToolInput(
     else if (word === '--markdown' && action === 'annotate') options.markdown = true
     else if (word === '--tailscale' && parseOptions.tailscale === true) call.tailscale = true
     else if (word === '--cloudflare-access' && parseOptions.tailscale === true) call.cloudflareAccess = true
+    else if (word === '--title' && parseOptions.title === true) {
+      // As the CLI reads it: a following flag is a forgotten value.
+      const value = rest[index + 1]
+      if (value === undefined || value.startsWith('--')) return null
+      call.title = value
+      index += 1
+    }
     else if (word === '--base' && action === 'review') {
       const value = rest[index + 1]
       if (value === undefined || value.startsWith('-')) return null
