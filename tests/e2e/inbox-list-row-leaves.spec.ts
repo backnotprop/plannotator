@@ -124,8 +124,11 @@ for (const slow of [0, 400]) test(`Done clicked again and again in one spot of P
   const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
   const taken = before.slice(5, 8).map((r) => r.id);
   if (slow) await page.route('**/done', async (route) => (await new Promise((done) => setTimeout(done, slow)), await route.continue()));
+  await page.mouse.move(x, y);
+  // No move between the presses, as from a hand at rest.
   for (let n = 0; n < 3; n++) {
-    await page.mouse.click(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
     await page.waitForTimeout(250);
   }
   await expect.poll(async () => (await moved(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
@@ -137,6 +140,27 @@ for (const slow of [0, 400]) test(`Done clicked again and again in one spot of P
   const now = await seen();
   expect(now.slice(0, 6).map((r) => r.id)).toEqual([...before.slice(0, 5).map((r) => r.id), taken[2]]);
   expect(Math.abs(now[5]!.top - before[5]!.top)).toBeLessThanOrEqual(1);
+});
+
+test('a press on Done whose button shows only as the press goes down, as WebKit can under a pointer at rest, still takes the thread', async () => {
+  await inPriority();
+  const { id } = (await seen())[5]!;
+  const row = body().locator(`.ib-group [data-row="${id}"]`);
+  await row.hover();
+  const done = row.locator('[data-row-done]');
+  const spot = (await done.boundingBox())!;
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await page.evaluate(() => {
+    const late = document.head.appendChild(document.createElement('style'));
+    late.textContent = '.ib-racts { display: none !important; }';
+    document.addEventListener('pointerdown', () => setTimeout(() => late.remove()), { capture: true, once: true });
+  });
+  await expect(done).toBeHidden();
+  await page.mouse.down();
+  await expect(done).toBeVisible();
+  await page.mouse.up();
+  await expect(row).toHaveCount(0);
+  expect(await moved([id])).toEqual([id]);
 });
 
 const rowOf = (id: string) => body().locator(`.ib-group [data-row="${id}"] [data-thread-id]`);
