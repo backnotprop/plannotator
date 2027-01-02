@@ -1164,8 +1164,10 @@ export class PlannotatorMod {
   async runTool(input: unknown): Promise<{ text: string } | { deny: string }> {
     await this.adoptNewStoredLaunches()
     await this.touchLaunches()
-    // The mod's launch can publish over the tailnet, so `tailscale` is accepted (#2166).
-    const parsed = parsePlannotatorToolInput(input, { tailscale: true })
+    // The mod's launch can publish over the tailnet, so `tailscale` is accepted
+    // (#2166), and its CLI names the page, so `title` is too. register.ts
+    // registers the schema for the same options.
+    const parsed = parsePlannotatorToolInput(input, { tailscale: true, title: true })
     if (!parsed.ok) return { deny: parsed.error }
     const call = parsed.input
     if (call.options?.patchFile) {

@@ -179,7 +179,7 @@ import { answerRememberedPrompt } from './remembered-permission'
 import { answerRemovalPrompt, askInboxForLaunch, isEnvOn, launchOfFlagSettings, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
-import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
+import { PLANNOTATOR_TOOL_NAME, plannotatorToolDescription, plannotatorToolInputSchema } from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
 // and not vendored here.
@@ -1296,10 +1296,12 @@ let toolName: string | null = null
 async function registerTool($: Engine): Promise<void> {
   try {
     const registered = await $.tool.register({
-      // The tailscale variant: the mod's CLI launch can publish over the tailnet (#2166).
+      // The mod's opt-ins, the options runTool and the shell take-over parse
+      // with: its CLI launch can publish over the tailnet (#2166) and names the
+      // page (`--title`).
       name: PLANNOTATOR_TOOL_NAME,
-      description: PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION,
-      inputSchema: PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA,
+      description: plannotatorToolDescription({ tailscale: true, title: true }),
+      inputSchema: plannotatorToolInputSchema({ tailscale: true, title: true }),
     })
     toolName = registered && typeof registered.tool === 'string' ? registered.tool : null
   } catch (error) {

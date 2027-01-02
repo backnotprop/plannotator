@@ -296,8 +296,8 @@ export function modTargetFor(
   const words: string[] = []
   for (let index = 0; index < all.length; index += 1) {
     const word = all[index] as string
-    // `--base <ref>` / `--diff-type <id>` take a value that is not a target.
-    if (word === '--base' || word === '--diff-type') {
+    // `--base <ref>` / `--diff-type <id>` / `--title <text>` take a value that is not a target.
+    if (word === '--base' || word === '--diff-type' || word === '--title') {
       index += 1
       continue
     }
@@ -688,10 +688,14 @@ export function cliArgvFor(kind: Exclude<SessionKind, 'plan'>, args: string | re
       return ['plannotator', 'review', ...words]
     case 'annotate':
       return ['plannotator', 'annotate', ...words]
-    case 'last':
-      // `last` takes no words but `--tailscale` (the tool's `tailscale`, or a
-      // person who typed it after /plannotator-last).
-      return ['plannotator', 'annotate-last', '--stdin', ...(words.includes('--tailscale') ? ['--tailscale'] : words.includes('--cloudflare-access') ? ['--cloudflare-access'] : [])]
+    case 'last': {
+      // `last` takes no words but `--title <text>` and `--tailscale` (the
+      // tool's `title` and `tailscale`, or a person who typed them after
+      // /plannotator-last). A `--title` with no value is kept for the CLI to refuse.
+      const at = words.indexOf('--title')
+      const title = at < 0 ? [] : words.slice(at, at + 2)
+      return ['plannotator', 'annotate-last', '--stdin', ...title, ...(words.includes('--tailscale') ? ['--tailscale'] : words.includes('--cloudflare-access') ? ['--cloudflare-access'] : [])]
+    }
   }
 }
 

@@ -1069,7 +1069,7 @@ it through a loopback MCP server; the mod's `tool.call` hook answers every call
 itself (`{ result }` / `{ deny }`), so no other hook or permission prompt runs
 for it. Input: `{ action: "annotate" | "review" | "last", target?, gate?
 (annotate and review), options?: { base? (review --base), markdown? (annotate
---markdown) } }`, validated strictly (unknown keys, a target or base that would
+--markdown) }, title? (annotate, review, last: --title) }`, validated strictly (unknown keys, a target or base that would
 read as a flag, control characters, a field the action does not take; a `false`
 default is tolerated). The call becomes the words the slash command would carry
 (`plannotatorToolArgs`, one argument per element, never re-split) and goes
@@ -1099,7 +1099,8 @@ the reviewer reads it on their phone or another device of their tailnet while
 "Ask this session" keeps answering for the Tailscale login that owns this
 machine (see "Tailnet sessions"). The option is an opt-in of the shared
 contract: the mod registers `PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA` /
-`_DESCRIPTION` and parses with `{ tailscale: true }`; Pi, OpenCode 2 and T3
+`_DESCRIPTION` (what `plannotatorToolInputSchema` / `plannotatorToolDescription`
+compose for `{ tailscale: true }`) and parses with `{ tailscale: true }`; Pi, OpenCode 2 and T3
 keep the plain schema and description byte for byte (pinned by a sha256 in
 `packages/shared/plannotator-tool-tailscale.test.ts`) and refuse the field as
 unknown, as before. The opened text adds one line saying it is served over the
@@ -1114,7 +1115,22 @@ failure (it starts with `--tailscale:`: Tailscale not running, signed out, the
 port routed) is shown as it is. A launch that answered "starting" and came up
 later without the field is reported to the session with a log line and toast
 (`TAILSCALE_LATE_OLDER_CLI_TEXT`; the review stays open). The slash commands pass `--tailscale` through as before (now for
-`/plannotator-last` too) and check nothing. A subagent may call the tool (its
+`/plannotator-last` too), and `--title <text>` too, `/plannotator-last`
+included (a multi-word title must be quoted, as on a shell line); they check
+nothing. **`title`** (annotate, review, last)
+names the page with the CLI's `--title`: its browser tab and, for annotate and
+last, its header (`plannotatorToolArgs`; `last` runs `annotate-last --stdin
+--title <text>`, with `--tailscale` after it when asked). It is an opt-in of its
+own, not part of the tailscale one: only the mod registers it
+(`plannotatorToolInputSchema({ tailscale: true, title: true })`, the same
+options `runTool` and the Bash take-over parse with) and Pi, OpenCode 2, T3 and
+DSH refuse it as unknown. The tool description has no title line (it is near
+Claude Code's 2,048-character cap); the property's own description carries it.
+It follows the CLI's rules: whitespace collapses, nothing is cut, and a blank
+title is no title on any action. A title on list or close is refused, as is one
+starting with `--` (the CLI would read a forgotten value), one with a control
+character, or one longer than 4,096 characters. `modTargetFor` skips the
+title's value, so a titled annotate still names its target. A subagent may call the tool (its
 decision lands in the main session as a plugin turn), except `action: "last"`,
 which is refused there because it reads the main session's transcript. The contract (name, schema,
 description, validation, argument mapping, result text) lives once in
@@ -1199,7 +1215,7 @@ quote; quoting follows `splitShellWords`, nothing is expanded) whose program is
 exactly `plannotator` (the binary on PATH; a path such as `./plannotator` or
 `/tmp/dev/plannotator` is a dev build and runs for real), subcommand
 `annotate` (one target, or several that all read as file paths, `looksLikeFilePath`: a separator, a leading `~` `.` `@`, or a file extension; they become `target: [...]`, a review of several files; plus `--gate`, `--markdown`), `review` (at most one target, `--base <ref>`, `--gate`),
-or `annotate-last` / `last` (no arguments); on any of the three `--tailscale` too (`tailscale: true`, the mod passes `{ tailscale: true }` to `plannotatorCommandToToolInput`; #2166); `--json` is accepted and dropped
+or `annotate-last` / `last` (no arguments); on any of the three `--tailscale` too (`tailscale: true`, the mod passes `{ tailscale: true, title: true }` to `plannotatorCommandToToolInput`; #2166) and `--title <text>` (`title`; a missing value, one starting with `--` or a repeated `--title` runs as written for the CLI to refuse); `--json` is accepted and dropped
 (the decision arrives as a message), and the result must pass
 `parsePlannotatorToolInput`. Everything else runs as written: other
 subcommands, every other flag (`--require-approval`, `--result-file`, `--hook`,
