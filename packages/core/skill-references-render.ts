@@ -10,7 +10,7 @@ import {
  * host serves itself (the Inbox's review skills, while Code review is on):
  * human-only, with no folder on disk; its instructions are the host's text.
  */
-export type SkillRootId = 'claude' | 'codex' | 'opencode' | 'gemini' | 'qwen' | 'universal' | 'plannotator';
+export type SkillRootId = 'claude' | 'codex' | 'opencode' | 'gemini' | 'qwen' | 'pi' | 'universal' | 'plannotator';
 
 export interface SkillCatalogEntry {
   name: string;
@@ -20,6 +20,8 @@ export interface SkillCatalogEntry {
   humanOnly: boolean;
   /** Absolute path to the skill directory, when the server provides it. */
   dir?: string;
+  /** Every root the skill was found under, when more than one (`root` first); an older server sends none. */
+  roots?: SkillRootId[];
 }
 
 /**

@@ -37,19 +37,21 @@ const CATALOG_TTL_MS = 30_000;
  */
 export type SkillCatalogTransport = () => Promise<SkillCatalogEntry[]>;
 
-export const SKILL_ROOT_IDS: readonly SkillRootId[] = ['claude', 'codex', 'opencode', 'gemini', 'qwen', 'universal', 'plannotator'];
+export const SKILL_ROOT_IDS: readonly SkillRootId[] = ['claude', 'codex', 'opencode', 'gemini', 'qwen', 'pi', 'universal', 'plannotator'];
 
 function normalizeEntry(raw: unknown): SkillCatalogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { name, root, description, humanOnly, dir } = raw as Record<string, unknown>;
+  const { name, root, description, humanOnly, dir, roots } = raw as Record<string, unknown>;
   if (typeof name !== 'string' || !name) return null;
   const rootId = SKILL_ROOT_IDS.find((id) => id === root) ?? 'universal';
+  const rootIds = Array.isArray(roots) ? SKILL_ROOT_IDS.filter((id) => roots.includes(id)) : [];
   return {
     name,
     root: rootId,
     ...(typeof description === 'string' && description ? { description } : {}),
     humanOnly: humanOnly === true,
     ...(typeof dir === 'string' && dir ? { dir } : {}),
+    ...(rootIds.length > 0 ? { roots: rootIds } : {}),
   };
 }
 

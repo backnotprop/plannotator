@@ -1048,7 +1048,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const personMessageIds = useMemo(() => new Set(personIdsKey ? personIdsKey.split(' ') : []), [personIdsKey]);
   // Code review: `/review-recheck` is offered (and matched at Send) only once a review happened in this thread; `/canvas` only where + → Canvas is.
   const reviewHappened = useMemo(() => inboxThreadHadReview(thread.messages), [thread.messages]), canvasHere = onOpenCanvas !== null;
-  const shipOffered = thread.resolved_at === null, skillFilter = useMemo(() => withoutShipSkill(inboxSkillFilter(reviewHappened, canvasHere), shipOffered), [reviewHappened, canvasHere, shipOffered]);
+  // The hosts of the thread's agent sessions (and the agent a thread was started to): `/` offers only skills one of them loads (#6770).
+  const agentHostsKey = [...new Set([...(startedTo ? [startedTo.host] : []), ...thread.messages.flatMap((m) => (isAgentAuthor(m.author) && m.author.session ? [m.author.host ?? ''] : []))])].join(' ');
+  const shipOffered = thread.resolved_at === null, skillFilter = useMemo(() => withoutShipSkill(inboxSkillFilter(reviewHappened, canvasHere, agentHostsKey ? agentHostsKey.split(' ').map((host) => host || null) : []), shipOffered), [reviewHappened, canvasHere, agentHostsKey, shipOffered]);
   const sideCommand = useShipCommand(useSideCommand({ threadId: thread.thread_id, ask: onSideWords, filter: skillFilter, current: () => boxWords(), change: (words) => changeReplyLive.current(words), clear: () => (boxRef.current.open || openBox(), changeReplyLive.current('')), focusEnd: () => focusReplyEnd(), setError }), { archived: !shipOffered, change: (words) => changeReplyLive.current(words), focusEnd: () => focusReplyEnd() }); // `/ship` (thread/shipCommand.ts, not archived) rides the Send, a skill named ship behind it; `/side` and `/btw` (ask/sideCommand.tsx), listed where Side shows, ask in the side chat.
   // Each review's outcome: the person's latest verdict reply on it.
   const reviewOutcomes = useMemo(() => reviewOutcomesOf(thread.messages), [thread.messages]);

@@ -15,6 +15,7 @@ import {
   enableReviewSkill,
   listAllSkills,
   listReferenceSkills,
+  listReferenceSkillsAsync,
   loadReviewProfiles,
   MAX_INJECTED_SKILL_CONTENT_LEN,
   MAX_REFERENCE_SKILLS,
@@ -112,6 +113,7 @@ beforeEach(() => {
   // no env override (Bun's homedir() honors HOME).
   setEnv("HOME", home);
   setEnv("CLAUDE_CONFIG_DIR", join(home, ".claude"));
+  setEnv("PI_CODING_AGENT_DIR", undefined);
   setEnv("CODEX_HOME", join(home, ".codex"));
   setEnv("XDG_CONFIG_HOME", join(home, ".config"));
 });
@@ -157,6 +159,19 @@ describe("discoverSkills — root resolution", () => {
     expect(dups[0].root).toBe("claude");
   });
 
+  // The installer copies its skills into both ~/.claude/skills and ~/.agents/skills. The Inbox offers a skill only to
+  // agents that load one of its roots (#6770): if the catalog kept only the winner's root, a Pi thread would lose them.
+  test("a skill in two harness folders lists every root it was found under, in both listings", async () => {
+    writeSkill(join(home, ".claude", "skills"), "both");
+    writeSkill(join(home, ".agents", "skills"), "both");
+    writeSkill(join(home, ".agents", "skills"), "agents-only");
+
+    for (const skills of [listReferenceSkills(), await listReferenceSkillsAsync()]) {
+      expect(skills.find((s) => s.name === "both")).toMatchObject({ root: "claude", roots: ["claude", "universal"] });
+      expect(skills.find((s) => s.name === "agents-only")?.roots).toBeUndefined();
+    }
+  });
+
   test("two roots resolving to the same path dedupe (no double discovery)", () => {
     // Aim the Claude and Codex roots at one on-disk dir: CODEX_HOME is a symlink
     // to the real CLAUDE_CONFIG_DIR, so .claude/skills and .codex/skills realpath
@@ -184,6 +199,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     writeSkill(join(at, ".config", "opencode", "skill"), "in-opencode-singular");
     writeSkill(join(at, ".agents", "skills"), "in-agents");
     writeSkill(join(at, ".config", "agents", "skills"), "in-config");
+    writeSkill(join(at, ".pi", "agent", "skills"), "in-pi");
     writeSkill(join(at, ".claude", "skills", "synced", "account-1"), "in-synced");
     const installPath = join(at, ".claude", "plugins", "cache", "market", "seed", "v1");
     writeSkill(join(installPath, "skills"), "in-plugin");
@@ -200,6 +216,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     { dir: join(at, ".config", "opencode", "skill"), root: "opencode" },
     { dir: join(at, ".agents", "skills"), root: "universal" },
     { dir: join(at, ".config", "agents", "skills"), root: "universal" },
+    { dir: join(at, ".pi", "agent", "skills"), root: "pi" },
     { dir: join(at, ".claude", "skills", "synced", "account-1"), root: "claude" },
   ];
   const useDefaultRootsOf = (at: string) => {
@@ -209,6 +226,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
     setEnv("QWEN_HOME", undefined);
+    setEnv("PI_CODING_AGENT_DIR", undefined);
   };
 
   beforeEach(() => {
@@ -226,13 +244,14 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(outside));
-      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-pi", "in-synced", "seed:in-plugin"]);
 
       // The env overrides, too. Folders that do not exist yet are still listed.
       setEnv("CLAUDE_CONFIG_DIR", join(outside, "c"));
       setEnv("CODEX_HOME", join(outside, "x"));
       setEnv("XDG_CONFIG_HOME", join(outside, "g"));
       setEnv("OPENCODE_CONFIG_DIR", join(outside, "o"));
+      setEnv("PI_CODING_AGENT_DIR", join(outside, "p"));
       expect(resolveGlobalSkillRoots()).toEqual([
         { dir: join(outside, "c", "skills"), root: "claude" },
         { dir: join(outside, "x", "skills"), root: "codex" },
@@ -240,6 +259,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
         { dir: join(outside, "o", "skill"), root: "opencode" },
         { dir: join(outside, ".agents", "skills"), root: "universal" },
         { dir: join(outside, "g", "agents", "skills"), root: "universal" },
+        { dir: join(outside, "p", "skills"), root: "pi" },
       ]);
     });
   }
@@ -262,7 +282,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(home);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(home));
-      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-pi", "in-synced", "seed:in-plugin"]);
     });
 
     test(`sandbox ${value}: judged folder by folder, as for a runner's HOME with scratch overrides`, () => {

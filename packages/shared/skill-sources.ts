@@ -18,7 +18,7 @@
  */
 
 /** The harness a skill belongs to. An unknown root reads as "universal" in the UI. */
-export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen";
+export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen" | "pi";
 
 declare const repoKeyBrand: unique symbol;
 

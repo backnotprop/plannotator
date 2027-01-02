@@ -24,6 +24,7 @@ import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbox-cloud-accounts";
 import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
+import type { SkillRootId } from "./skill-references-render";
 import type { InboxCloudWake } from "./inbox-cloud";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
@@ -609,6 +610,28 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   devin: "Devin CLI",
   droid: "Droid",
 };
+
+/**
+ * The skill folders each agent host loads, by catalog root (#6770): a thread's `/` menu offers only skills its
+ * agents can load. Only hosts whose folders are known are listed; any other host loads every root, as before.
+ * Plannotator's built-ins and the project's skills are offered to every host (inboxSkillFilter).
+ */
+export const INBOX_HOST_SKILL_ROOTS: Readonly<Record<string, readonly SkillRootId[]>> = {
+  // Oh My Pi is host `pi` too.
+  pi: ["pi", "universal"],
+  "claude-code": ["claude"],
+  claude: ["claude"],
+  codex: ["codex", "universal"],
+  opencode: ["opencode", "claude", "universal"],
+};
+
+/** Whether a thread whose agents run in `hosts` can load a skill from `root`: true when no host is known or any one is not listed. */
+export function inboxHostsLoadRoot(hosts: readonly (string | null)[], root: SkillRootId): boolean {
+  return hosts.length === 0 || hosts.some((host) => {
+    const roots = host ? INBOX_HOST_SKILL_ROOTS[host] : undefined;
+    return roots === undefined || roots.includes(root);
+  });
+}
 
 /**
  * The app a session runs in when it is not its host's own (`runtime` on a compose session, an agent and a thread's
