@@ -280,7 +280,7 @@ export function bulkWrites(host: BulkHost) {
     if (refused.length > 0) doneShown.back(before, refused);
     if (done) doneShown.close(outcomes.flatMap((o) => (o.ok ? [o.row] : [])), at);
     const landed = outcomes.filter((o) => !o.ok || o.held === null).map((o) => o.row.thread_id);
-    void afterWrite([...drawings.keys()]).then(() => doneShown.settle(landed)).finally(() => drawings.forEach((drawing) => drawing.done()));
+    void afterWrite([...drawings.keys()]).then(() => doneShown.settle(landed)).finally(() => (doneShown.release([...drawings.keys()]), drawings.forEach((drawing) => drawing.done())));
     const made = outcomes.flatMap((o) => (o.ok ? [o.row] : []));
     finish(
       done ? 'done' : 'not-done',

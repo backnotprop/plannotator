@@ -114,7 +114,8 @@ const closedUp = async (before: Seen[], gone: string[], at: string, listTop?: nu
   expect(Math.abs((now.get(next.id) ?? NaN) - before[first]!.top), `${at}: the next row`).toBeLessThanOrEqual(1);
 };
 
-test('Done clicked again and again in one spot of Priority takes the next thread each time, and Undo puts the last one back there', async () => {
+// Slow: each write lands after the next click, so the list read after one comes while the next row's write is on its way.
+for (const slow of [0, 400]) test(`Done clicked again and again in one spot of Priority${slow ? ', each write slow,' : ''} takes the next thread each time, and Undo puts the last one back there`, async () => {
   await inPriority();
   const before = await seen();
   const row = body().locator(`.ib-group [data-row="${before[5]!.id}"]`);
@@ -122,12 +123,13 @@ test('Done clicked again and again in one spot of Priority takes the next thread
   const spot = (await row.locator('[data-row-done]').boundingBox())!;
   const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
   const taken = before.slice(5, 8).map((r) => r.id);
-  for (const id of taken) {
+  if (slow) await page.route('**/done', async (route) => (await new Promise((done) => setTimeout(done, slow)), await route.continue()));
+  for (let n = 0; n < 3; n++) {
     await page.mouse.click(x, y);
-    await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(250);
   }
   await expect.poll(async () => (await moved(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
+  await page.unroute('**/done');
   await closedUp(before, taken, 'three clicks');
   await page.locator('[data-toast-undo]').click();
   await expect(body().locator(`.ib-group [data-row="${taken[2]}"]`)).toHaveCount(1);

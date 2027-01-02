@@ -31,7 +31,7 @@ export interface DoneHost {
   setShown: Dispatch<SetStateAction<InboxListSection[] | null>>;
   armSlide: () => void;
   rowWrites: RowWrites;
-  leave: Pick<ArchiveLeave, 'back' | 'closeOpen'>;
+  leave: Pick<ArchiveLeave, 'back' | 'closeOpen' | 'moved'>;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   showError: (cause: unknown) => ToastShown;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
@@ -62,11 +62,16 @@ export function setAsideWords(rows: readonly InboxListRow[]): string | null {
 
 /** The rows drawn moved now; the list as it was, for Undo and a refused write. `settle`: as the latest read has them. */
 export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'putLatest' | 'setShown' | 'armSlide' | 'leave'>) {
+  const release = (threadIds: readonly string[]) => threadIds.forEach((id) => host.leave.moved.delete(id));
   return {
+    /** The list read after the write has landed: the rows are drawn as the list has them. */
+    release,
     move: (rows: readonly InboxListRow[], done: boolean, at: string): InboxListSection[] | null => {
       const before = host.shownRef.current;
       host.armSlide();
-      host.setShown((current) => (current ? rows.reduce((sections, row) => settleRow(sections, done ? inboxRowMovedToDone(row, at) : inboxRowOutOfDone(row)), current) : current));
+      const next = rows.map((row) => (done ? inboxRowMovedToDone(row, at) : inboxRowOutOfDone(row)));
+      for (const row of next) host.leave.moved.set(row.thread_id, row);
+      host.setShown((current) => (current ? next.reduce(settleRow, current) : current));
       return before;
     },
     /** Done, its thread closing: the list settles by the row as moved (App's settleList), not by the read from before it. */
@@ -76,6 +81,7 @@ export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'putLat
       host.leave.closeOpen(rows.map((row) => row.thread_id));
     },
     settle: (threadIds: readonly string[]) => {
+      release(threadIds);
       const latest = host.latestRef.current;
       if (!latest) return;
       const groups = listGroups(latest);
@@ -83,6 +89,7 @@ export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'putLat
       host.setShown((current) => (current ? threadIds.reduce((sections, id) => settleThread(sections, groups, id), current) : current));
     },
     back: (before: InboxListSection[] | null, threadIds: readonly string[]) => {
+      release(threadIds);
       host.setShown((current) => (current ? withoutRows(current, new Set(threadIds)) : current));
       host.leave.back(before, threadIds);
     },
@@ -120,7 +127,7 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
       return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
     }
     if (done) row ? rows.close([row], at) : leave.closeOpen([threadId]);
-    void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
+    void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => (rows.release([threadId]), drawing?.done()));
     const closed = done && row ? setAsideWords([row]) : null;
     showToast({
       ...heldCopy({ icon: 'check' as const, lead: done ? 'Moved to Done' : 'Moved out of Done', phoneLead: done ? 'Done' : 'Not done', name: row ? titleOf(row) : undefined, ...(closed ? { detail: closed } : {}) }, held),
