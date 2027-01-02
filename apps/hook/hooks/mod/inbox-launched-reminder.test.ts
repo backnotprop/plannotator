@@ -1,6 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { inboxRegistryPathOf, readReminderSessions, STORE_INBOX_REMINDER_SESSIONS } from './inbox'
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, INBOX_REMINDER_MAX_CHARS, INBOX_RULES_LEAD, INBOX_WAKE_INSTRUCTION, inboxReminderFor, inboxReminderText, inboxWakeText, type InboxReplyCommand } from './inbox-contract'
+import {
+  INBOX_BACKGROUND_PROMPT_DEFAULT,
+  INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_POLL_PATH,
+  INBOX_LAUNCHED_LINE,
+  INBOX_MOVED_WAKE_INSTRUCTION,
+  INBOX_REMINDER_MAX_CHARS,
+  INBOX_RULES_LEAD,
+  INBOX_WAKE_INSTRUCTION,
+  inboxReminderFor,
+  inboxReminderText,
+  inboxWakeText,
+  type InboxReplyCommand,
+} from './inbox-contract'
 import type { register } from './register'
 
 // A session the Inbox launched (`claude --bg`) gets the Inbox reminder on its first turn (approval
@@ -48,7 +61,7 @@ const realSleep = (ms: number, options?: { signal?: AbortSignal }) =>
   })
 
 /** The `$` the module runs on, in memory, with an Inbox whose poll hands out `command` until it is delivered. */
-function engineOver(command: InboxReplyCommand, config?: Record<string, unknown>) {
+function engineOver(command: InboxReplyCommand, config?: Record<string, unknown>, extraEnv: Record<string, string> = {}) {
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
@@ -77,7 +90,11 @@ function engineOver(command: InboxReplyCommand, config?: Record<string, unknown>
       }
     },
     $: {
-      env: { get: async (name: string) => (name === 'HOME' ? '/home/me' : name === 'PLANNOTATOR_DATA_DIR' ? DATA : undefined), set: async () => undefined },
+      env: {
+        get: async (name: string) =>
+          name === 'HOME' ? '/home/me' : name === 'PLANNOTATOR_DATA_DIR' ? DATA : extraEnv[name],
+        set: async () => undefined,
+      },
       fs: {
         exists: async (path: string) => files.has(path),
         read: async (path: string) => {
@@ -139,9 +156,9 @@ async function typedPromptContext(hook: Hook, $: unknown): Promise<unknown[]> {
   return entered.context ?? []
 }
 
-async function start(name: string, command: InboxReplyCommand, config?: Record<string, unknown>) {
+async function start(name: string, command: InboxReplyCommand, config?: Record<string, unknown>, extraEnv: Record<string, string> = {}) {
   const on = await freshHooks(name)
-  const world = engineOver(command, config)
+  const world = engineOver(command, config, extraEnv)
   await on('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
   await world.tick(6)
   expect(world.submits).toHaveLength(1)
@@ -189,6 +206,42 @@ describe("a launched session's first turn", () => {
     expect(other.wake).toBe(`${inboxWakeText(LAUNCHED_ROOT)}\n\n${inboxReminderText(TOOL)}`)
     const long = await start('rules-long', LAUNCHED_ROOT, { prompts: { inbox: { rules: 'x'.repeat(INBOX_REMINDER_MAX_CHARS) } } })
     expect(long.wake).toBe(`${inboxWakeText(LAUNCHED_ROOT)}\n\n${inboxReminderText(TOOL)}`)
+  })
+
+  test('background launch (PLANNOTATOR_LAUNCH) adds the background prompt, honors custom/off, and interactive sessions omit it', async () => {
+    const bgDefault = await start('bg-default', LAUNCHED_ROOT, undefined, { PLANNOTATOR_LAUNCH: 'lch_1' })
+    expect(bgDefault.wake).toContain(INBOX_BACKGROUND_PROMPT_DEFAULT)
+
+    const custom = 'Send reports to Inbox only and end with "Sent to Inbox".'
+    const bgCustom = await start('bg-custom', LAUNCHED_ROOT, { inboxBackgroundPrompt: custom }, { PLANNOTATOR_LAUNCH: 'lch_2' })
+    expect(bgCustom.wake).toContain(custom)
+    expect(bgCustom.wake).not.toContain(INBOX_BACKGROUND_PROMPT_DEFAULT)
+
+    const bgOff = await start('bg-off', LAUNCHED_ROOT, { inboxBackgroundPrompt: '' }, { PLANNOTATOR_LAUNCH: 'lch_3' })
+    expect(bgOff.wake).not.toContain(INBOX_BACKGROUND_PROMPT_DEFAULT)
+
+    const interactive = await start('interactive-no-bg', ROOT)
+    const typed = await typedPromptContext(interactive.on('prompt.submit'), interactive.world.$)
+    expect(typed.join('\n')).not.toContain(INBOX_BACKGROUND_PROMPT_DEFAULT)
+
+    const longBgPlusRules = await start(
+      'bg-long-rules',
+      LAUNCHED_ROOT,
+      { inboxBackgroundPrompt: 'b'.repeat(2000), prompts: { inbox: { rules: 'r'.repeat(8000) } } },
+      { PLANNOTATOR_LAUNCH: 'lch_4' },
+    )
+    const wakeReminder = longBgPlusRules.wake.slice(inboxWakeText(LAUNCHED_ROOT).length + 2)
+    expect(wakeReminder.length).toBeLessThanOrEqual(INBOX_REMINDER_MAX_CHARS)
+
+    const maxCustom = await start(
+      'bg-max-custom-reminder',
+      LAUNCHED_ROOT,
+      { prompts: { inbox: { reminder: 'c'.repeat(INBOX_REMINDER_MAX_CHARS) } } },
+      { PLANNOTATOR_LAUNCH: 'lch_5' },
+    )
+    const maxCustomReminder = maxCustom.wake.slice(inboxWakeText(LAUNCHED_ROOT).length + 2)
+    expect(maxCustomReminder.length).toBeLessThanOrEqual(INBOX_REMINDER_MAX_CHARS)
+    expect(maxCustomReminder).not.toContain(INBOX_BACKGROUND_PROMPT_DEFAULT)
   })
 })
 

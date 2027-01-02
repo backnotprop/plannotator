@@ -11,6 +11,7 @@ import { tildePath } from '../format';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark } from '../icons';
 import { AgentRulesSection, mcpWho } from './AgentRules';
+import { BackgroundPromptSection } from './BackgroundPromptSettings';
 import { Tip } from './Tip';
 import { WritingStyleSection } from './WritingStyleSettings';
 
@@ -47,7 +48,8 @@ export function promptsSummary(prompts: InboxPromptsSettings): string {
   const rules = prompts.rules;
   const ruled = rules ? rules.shared !== null || INBOX_PROMPT_HOSTS.some((host) => rules.runtimes[host] !== null) : false;
   const styled = prompts.writing_style ? prompts.writing_style.text !== prompts.writing_style.default : false;
-  return reminderCustom(prompts) || ruled || Boolean(prompts.guide?.text) || styled ? 'Custom' : 'Default';
+  const backgrounded = prompts.background_prompt ? prompts.background_prompt.text !== prompts.background_prompt.default : false;
+  return reminderCustom(prompts) || ruled || Boolean(prompts.guide?.text) || styled || backgrounded ? 'Custom' : 'Default';
 }
 
 function reminderCustom(prompts: InboxPromptsSettings): boolean {
@@ -349,6 +351,7 @@ export function PromptsSection({
     <div ref={root} data-prompts-page="">
       {prompts.rules && <AgentRulesSection rules={prompts.rules} onPrompts={onPrompts} />}
       {prompts.writing_style && <WritingStyleSection style={prompts.writing_style} onPrompts={onPrompts} />}
+      {prompts.background_prompt && <BackgroundPromptSection prompt={prompts.background_prompt} onPrompts={onPrompts} />}
       <section className={prompts.rules ? 'ib-sgroup' : 'ib-sgroup ib-sgroup-first'} aria-labelledby={`${id}-rem`}>
         <h2 id={`${id}-rem`}>Inbox reminder</h2>
         <p>Sent once, when a session starts.</p>
