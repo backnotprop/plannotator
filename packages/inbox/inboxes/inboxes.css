@@ -26,6 +26,7 @@
 
 /* Two or more: the character, the name and the arrow are one button, drawn where the wordmark was. */
 .pn-inbox .ib-ibx-at { flex: 1 1 0; min-width: 0; display: flex; container-type: inline-size; }
+.pn-inbox .ib-ibx-compact { flex: none; padding: 4px 6px 12px; }
 .pn-inbox .ib-ibx-head { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% + 4px); padding: 2px 6px 2px 4px; margin: -2px 0 -2px -4px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pn-inbox .ib-ibx-head:is(:hover, [data-popup-open]) { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
 .pn-inbox .ib-ibx-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }

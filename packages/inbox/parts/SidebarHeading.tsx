@@ -13,7 +13,8 @@ export function SidebarHeading({ logo, acts, onSearch, onCompose }: StripActs & 
   // A phone switches from the list's title, so its sheet keeps the wordmark.
   const phone = usePhone();
   const several = useShownInbox() !== null && !phone;
-  if (!logo) return null;
+  // The switcher also opens the New Inbox card from Help and the introduction.
+  if (!logo) return phone ? null : <InboxHeadSwitch compact />;
   return (
     <div className="ib-brand" data-sidebar-item="logo">
       {several ? <InboxHeadSwitch /> : <TaterMark />}

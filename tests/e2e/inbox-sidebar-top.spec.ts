@@ -259,3 +259,25 @@ test('the heading hidden in Customize: Search and New thread are the same icons 
   await expect(page.locator('.ib-lhead [data-open-search][data-sidebar-closed]')).toBeVisible();
   expect(await visibleCount(page, '[data-open-compose]')).toBe(1);
 });
+
+test('hiding the logo keeps New Inbox and the switcher available', async ({ browser }) => {
+  const url = inbox(14, { inboxMultipleInboxes: true, inboxSidebar: inboxSidebarForStore({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['logo'] }) });
+  const page = await computer(browser, url, 200);
+  const side = page.getByRole('complementary', { name: 'Inbox navigation' });
+  const name = page.getByLabel('New Inbox name');
+  await side.getByRole('button', { name: 'New Inbox' }).click();
+  await expect(name).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(name).toHaveCount(0);
+  await side.locator('[data-help-button]').click();
+  await page.locator('[data-help-item="new-inbox"]').click();
+  await expect(name).toBeVisible();
+  await name.fill('Garden');
+  await name.press('Enter');
+  const picker = side.getByRole('button', { name: /switch Inbox/ });
+  await expect(picker).toContainText('Garden');
+  await picker.click();
+  await page.locator('[data-ibx-card] [data-ibx]').first().click();
+  await expect(picker).not.toContainText('Garden');
+  await expect(side.locator('.ib-tater')).toHaveCount(0);
+});
