@@ -1,14 +1,16 @@
 /**
- * Two notices a person would miss or not want. What regresses: a question a linked computer was asked while it was cut
- * off arrives in silence; or a question the person reads in the front tab still raises a notice, from either tab.
+ * Notices a person would miss or not want. What regresses: a question a linked computer was asked while it was cut
+ * off arrives in silence; or a question the person reads in the front tab still raises a notice, from either tab;
+ * or one asked in an Inbox the window is not showing arrives in silence.
  * The bell and the notices are counted, never played or shown.
  */
 import type { Page } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
 import { expect, test } from './inbox-test';
-import { base, binary, cli, computer, link, press, stateOf, stopComputers, type Computer } from './linked-computers';
+import { base, binary, cli, computer, link, press, read, stateOf, stopComputers, type Computer } from './linked-computers';
 
 let laptop: Computer;
 let studio: Computer;
@@ -45,6 +47,7 @@ function count(): void {
     constructor(title: string) {
       super();
       seen.notices.push(title);
+      (window as any).__notice = this;
     }
     close() {}
   };
@@ -70,9 +73,16 @@ async function open(page: Page, hash = ''): Promise<void> {
   await page.mouse.up();
 }
 
+/** More than one Inbox can be made, and nothing introduces them over the list. */
+const several = ({ dataDir }: { dataDir: string }) => {
+  const config = join(dataDir, 'config.json');
+  const saved = JSON.parse(readFileSync(config, 'utf8'));
+  writeFileSync(config, JSON.stringify({ ...saved, inboxMultipleInboxes: true, inboxReveals: { ...saved.inboxReveals, inboxes: { shownAt: '2026-12-01T10:00:00.000Z' } } }));
+};
+
 test.beforeAll(async () => {
-  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
-  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' });
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' }, several);
+  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' }, several);
   await link(studio, laptop);
   far = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
   near = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code' });
@@ -147,4 +157,49 @@ test('a question the person reads in the front tab raises no notice from either 
   await expect(front.locator('section.ib-pane')).toContainText('Read as it comes?', { timeout: 15_000 });
   await front.waitForTimeout(4_000);
   expect([await seenBy(back), await seenBy(front)]).toEqual([{ rings: 0, notices: [] }, { rings: 0, notices: [] }]);
+});
+
+test('a question in an Inbox no tab is showing, here or on a linked computer, notifies once, and its click opens it there', async ({ context }) => {
+  test.setTimeout(180_000);
+  await press(studio, '/api/inbox/settings', { decision_mode: { on: true } });
+  await press(studio, '/api/inbox/inboxes', { name: 'Home', colour: 'green' });
+  const inboxes = async (c: Computer) => (await read<{ inboxes?: { id: string; name: string }[] }>(c, '/api/inbox/threads')).inboxes ?? [];
+  const home = (await inboxes(studio)).find((one) => one.name === 'Home')!.id;
+  await expect.poll(async () => (await inboxes(laptop)).some((one) => one.id === home), { timeout: 30_000 }).toBe(true);
+  const atHome = async (c: Computer, agent: SimAgent, name: string, subject: string) => {
+    const project = scratchProject(join(c.root, 'code'), name);
+    const { thread_id } = (await agent.send({ project_path: project, subject, body: 'Working on it.' })) as unknown as { thread_id: string };
+    await press(c, '/api/inbox/threads/inbox', { items: [{ id: thread_id, after: null }], inbox: home, move: crypto.randomUUID() });
+    return (words: string) => agent.send({ project_path: project, reply_to: thread_id, body: ask(words) });
+  };
+  const nearAsks = await atHome(studio, near, 'quill', 'Near, at home');
+  const farAsks = await atHome(laptop, far, 'harbor', 'Far, at home');
+  type Rows = { sections: { threads: { subject: string; inbox?: string }[] }[] };
+  await expect
+    .poll(async () => (await read<Rows>(studio, '/api/inbox/threads?machines=1')).sections.flatMap((s) => s.threads).filter((row) => row.inbox === home).map((row) => row.subject).sort(), { timeout: 30_000 })
+    .toEqual(['Far, at home', 'Near, at home']);
+  await context.addInitScript(count);
+  const tabs = [await context.newPage(), await context.newPage()];
+  for (const tab of tabs) {
+    await open(tab);
+    await expect(tab.locator('.ib-ibx-head').first()).not.toContainText('Home');
+    await tab.waitForTimeout(2_000);
+    await inFront(tab, false);
+  }
+  const all = async () => (await Promise.all(tabs.map(seenBy))).reduce((sum, one) => ({ rings: sum.rings + one.rings, notices: [...sum.notices, ...one.notices] }));
+  await Promise.all(tabs.map(forget));
+  await nearAsks('Near one?');
+  await expect.poll(async () => (await all()).notices.length, { timeout: 15_000 }).toBe(1);
+  await tabs[0]!.waitForTimeout(3_000);
+  expect(await all()).toMatchObject({ rings: 1, notices: { length: 1 } });
+  await Promise.all(tabs.map(forget));
+  await farAsks('Far one?');
+  await expect.poll(async () => (await all()).notices.length, { timeout: 15_000 }).toBe(1);
+  await tabs[0]!.waitForTimeout(3_000);
+  expect((await all()).notices).toHaveLength(1);
+  const told = (await seenBy(tabs[0]!)).notices.length ? tabs[0]! : tabs[1]!;
+  await inFront(told, true);
+  await told.evaluate(() => (window as any).__notice.onclick());
+  await expect(told.locator('section.ib-pane')).toContainText('Far one?', { timeout: 15_000 });
+  await expect(told.locator('.ib-ibx-head').first()).toContainText('Home');
 });

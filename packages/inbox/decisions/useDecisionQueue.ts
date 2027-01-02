@@ -4,16 +4,19 @@ import { get } from '../api';
 import { inboxUrl, rememberDecisionMachines } from '../inboxUrl';
 import { useCoordinators } from '../coordinator/coordinatorStore';
 import { keepSame } from '../listSame';
-import { useShownInbox } from '../inboxes/useInboxes';
+import { useThreadHere } from '../inboxes/useInboxes';
 import { coordinatorHolds } from '../../shared/inbox/coordinator-holds';
 import { DECISIONS_RETRY_MS, DECISIONS_RETRY_MOST_MS, decideKeyOf } from './model';
 
 type QueueItem = ReturnType<typeof decisionQueueItem>;
+/** A map's rows or a plain list's. */
+type Rows = { values(): Iterable<InboxListRow> };
+/** Every Inbox's (`readHere` adds none to it): a notice is about any of them. The window draws the shown one's. */
 const queuePath = (summary = false) => inboxUrl('/decisions', 'machines=1&queue=1' + (summary ? '&summary=1' : ''));
 
 /** What the queue's answer turns on: each asking row's key (model.ts `decideKeyOf`), never its progress. The list covers
  * both machines and includes held workers. */
-export function decisionRowsKey(rows: ReadonlyMap<string, InboxListRow>): string {
+export function decisionRowsKey(rows: Rows): string {
   const keys: string[] = [];
   for (const row of rows.values()) {
     const key = decideKeyOf(row);
@@ -22,7 +25,7 @@ export function decisionRowsKey(rows: ReadonlyMap<string, InboxListRow>): string
   return keys.sort().join('\n');
 }
 
-export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap<string, InboxListRow>, openQueue: (thread: string, opener?: HTMLElement) => void, /** Moves as a linked computer comes back: what it answered while away was its last. */ back = 0) {
+export function useDecisionQueue(on: boolean, opened: boolean, rows: Rows, openQueue: (thread: string, opener?: HTMLElement) => void, /** Moves as a linked computer comes back: what it answered while away was its last. */ back = 0) {
   const { live } = useCoordinators();
   // A pass-up can change without a new message.
   const membership = useMemo(() => {
@@ -30,8 +33,7 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
     return [...held, '', ...passed].join('\n');
   }, [live]);
   const changes = useMemo(() => on ? decisionRowsKey(rows) : '', [on, rows]);
-  const inbox = useShownInbox()?.id;
-  const readFor = useRef(inbox);
+  const here = useThreadHere();
   // The index also drives notices. Hold the actual card bodies only during a sitting.
   const [items, setItems] = useState<QueueItem[] | null>(null);
   const [behind, setBehind] = useState(false);
@@ -59,8 +61,6 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
   }, [on, opened]);
   useEffect(() => {
     if (!opened) setCards(null);
-    if (readFor.current !== inbox) setItems(null);
-    readFor.current = inbox;
     if (!on) {
       setItems(null);
       return;
@@ -79,14 +79,20 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
       clearTimeout(retry);
       generation.current++;
     };
-  }, [on, opened, changes, membership, back, refresh, inbox]);
-  const decisionQueue = useMemo(() => !on || !items ? undefined : {
-    items,
-    count: items.length,
-    behind,
-    open(opener?: HTMLElement) {
-      if (items.length) openQueue(items[0]!.thread.id, opener);
-    },
-  }, [on, items, behind, openQueue]);
-  return { decisionQueue, cards, refresh, failed };
+  }, [on, opened, changes, membership, back, refresh]);
+  const noticeQueue = useMemo(() => !on || !items ? undefined : { items, count: items.length, behind }, [on, items, behind]);
+  const decisionQueue = useMemo(() => {
+    if (!noticeQueue) return undefined;
+    const shown = noticeQueue.items.filter((item) => here(item.thread.id));
+    return {
+      items: shown,
+      count: shown.length,
+      behind: noticeQueue.behind,
+      open(opener?: HTMLElement) {
+        if (shown.length) openQueue(shown[0]!.thread.id, opener);
+      },
+    };
+  }, [noticeQueue, here, openQueue]);
+  const shownCards = useMemo(() => cards && cards.filter((card) => here(card.thread.id)), [cards, here]);
+  return { decisionQueue, /** Every Inbox's questions, for the notices and their sound. */ noticeQueue, cards: shownCards, refresh, failed };
 }

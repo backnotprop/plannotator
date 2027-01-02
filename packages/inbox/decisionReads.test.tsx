@@ -12,11 +12,15 @@ import type { SettingsModel } from './api';
 import type { DecideSitting } from './app/useDecideSitting';
 import { newDecisionWatch, type DecisionWatch } from './decisions/model';
 import { rememberMachine } from './inboxUrl';
+import { INBOX_FIRST_ID, type InboxDef } from '../shared/inbox/inbox-set';
+import { showInbox, takeInboxes } from './inboxes/current';
+import type { ListModel } from './api';
 
 const hasDom = typeof document !== 'undefined';
 const { useDecideSitting } = (hasDom ? await import('./app/useDecideSitting') : {}) as typeof import('./app/useDecideSitting');
 const { readKeptDecisions, rereadDecisions } = (hasDom ? await import('./decisions/keptRead') : {}) as typeof import('./decisions/keptRead');
 const { useDecisionQueue } = (hasDom ? await import('./decisions/useDecisionQueue') : {}) as typeof import('./decisions/useDecisionQueue');
+const { useInboxHere } = (hasDom ? await import('./inboxes/useInboxes') : {}) as typeof import('./inboxes/useInboxes');
 
 const FAR = 'ibx_01HXXXXXXXXXXXXXXXXXXXXXXX';
 let settings: SettingsModel;
@@ -299,4 +303,41 @@ test.skipIf(!hasDom)('decision mode off and on again asks a linked thread fresh'
   far.lands.splice(0).forEach((land) => land());
   await settle();
   expect(offered).toBe(1);
+});
+
+test.skipIf(!hasDom)("a question in an Inbox the window is not showing reaches the notices' queue, and never the shown one's", async () => {
+  const work = `box_${'0'.repeat(25)}1` as InboxDef['id'];
+  const def = (id: InboxDef['id'], name: string): InboxDef => ({ id, name, colour: 'green', created_at: '' });
+  takeInboxes([def(INBOX_FIRST_ID, 'Inbox'), def(work, 'Work')]);
+  showInbox(INBOX_FIRST_ID);
+  // As the Inbox answers: a read that names an Inbox gets that one's alone.
+  const waiting = [{ inbox: INBOX_FIRST_ID as string, thread: 'msg_here' }];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const asked = new URL(String(input instanceof Request ? input.url : input), 'http://localhost').searchParams.get('inbox');
+    return Response.json({ decisions: waiting.filter((q) => !asked || q.inbox === asked).map((q) => card(q.thread, 'q-1')) });
+  }) as typeof fetch;
+  let queues: ReturnType<typeof useDecisionQueue>;
+  function Window({ list }: { list: ListModel }) {
+    useInboxHere(list, null, null);
+    queues = useDecisionQueue(true, false, list.sections.flatMap((section) => section.threads), openQueue);
+    return null;
+  }
+  const listed = () => ({ sections: [{ id: 'waiting', threads: waiting.map((q) => rowOf(q.thread, { inbox: q.inbox, decide_key: 'k1' })) }] }) as unknown as ListModel;
+  const threads = () => [queues.noticeQueue, queues.decisionQueue].map((queue) => queue?.items.map((item) => item.thread.id));
+  root = createRoot(document.createElement('div'));
+  try {
+    act(() => root.render(<Window list={listed()} />));
+    await settle();
+    expect(threads()).toEqual([['msg_here'], ['msg_here']]);
+    waiting.push({ inbox: work, thread: 'msg_work' });
+    act(() => root.render(<Window list={listed()} />));
+    await settle();
+    expect(threads()).toEqual([['msg_here', 'msg_work'], ['msg_here']]);
+    expect(queues!.decisionQueue!.count).toBe(1);
+    act(() => showInbox(work));
+    await settle();
+    expect(threads()).toEqual([['msg_here', 'msg_work'], ['msg_work']]);
+  } finally {
+    act(() => { showInbox(INBOX_FIRST_ID); takeInboxes(undefined); });
+  }
 });
