@@ -113,7 +113,11 @@ function rewritePatchChunk(chunk: string, label: string): string {
   const headerOldPath = oldPath ?? newPath;
   const headerNewPath = newPath ?? oldPath;
 
-  if (lines[0]?.startsWith("diff --git ") && headerOldPath && headerNewPath) {
+  const combined = lines[0]?.match(/^diff --(?:cc|combined) /);
+  if (combined && fromHeader.newPath) {
+    // Code navigation reads this single path even when ---/+++ lines are present.
+    lines[0] = combined[0] + formatDiffMetadataPathToken(prefixRepoPath(label, fromHeader.newPath));
+  } else if (lines[0]?.startsWith("diff --git ") && headerOldPath && headerNewPath) {
     const prefixedOld = prefixRepoPath(label, headerOldPath);
     const prefixedNew = prefixRepoPath(label, headerNewPath);
     lines[0] = `diff --git ${formatPatchPathToken("a", prefixedOld)} ${formatPatchPathToken("b", prefixedNew)}`;
@@ -123,7 +127,7 @@ function rewritePatchChunk(chunk: string, label: string): string {
 }
 
 /**
- * Files start only at a `diff --git ` that opens the patch or follows a `\n`
+ * Files start only at a Git header that opens the patch or follows a `\n`
  * (`splitPatchFiles`): a changed line holding a lone `\r`, U+2028 or U+2029
  * before `diff --git a/x b/y` is content, not a chunk whose text gets
  * prefixed as if it were a path.

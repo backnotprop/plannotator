@@ -131,7 +131,16 @@ function scanHeaderToken(input: string): { token: string; rest: string } | null 
   return { token: trimmed.slice(0, space), rest: trimmed.slice(space + 1) };
 }
 
+const COMBINED_HEADERS = ["diff --cc ", "diff --combined "];
+
 export function parseDiffGitHeader(header: string): DiffPathPair {
+  // Combined diffs name just the result, without an a/ or b/ prefix.
+  const combined = COMBINED_HEADERS.find((prefix) => header.startsWith(prefix));
+  if (combined) {
+    const path = parseDiffMetadataPathToken(header.slice(combined.length));
+    return path ? { oldPath: path, newPath: path } : {};
+  }
+
   const prefix = "diff --git ";
   if (!header.startsWith(prefix)) return {};
 
@@ -210,7 +219,7 @@ export function parseDiffFilePathLines(lines: string[]): DiffPathPair {
   let newPath: string | undefined;
 
   for (const line of lines) {
-    if (line.startsWith("@@ ") || isGitBinaryPatchHeader(line)) break;
+    if (line.startsWith("@@") || isGitBinaryPatchHeader(line)) break;
     if (line.startsWith("--- ")) {
       const parsed = parsePatchPathToken(line.slice(4), "a");
       if (parsed && parsed !== "/dev/null") oldPath = parsed;
@@ -381,20 +390,21 @@ export function parseLfsPointerDiff(patch: string): { old?: LfsPointer; new?: Lf
 // lines only, and give exactly what the multiline patterns gave for any
 // patch without such a character, CRLF patches included.
 
-const FILE_HEADER = "diff --git ";
-
-/** The offsets where a file starts: a `diff --git ` at offset 0 or right after a `\n`. */
+/** The offsets of ordinary and combined Git headers at the start of a `\n` line. */
 export function patchFileStarts(patch: string): number[] {
-  const starts: number[] = patch.startsWith(FILE_HEADER) ? [0] : [];
-  for (let at = patch.indexOf(`\n${FILE_HEADER}`); at !== -1; at = patch.indexOf(`\n${FILE_HEADER}`, at + 1)) {
-    starts.push(at + 1);
+  const starts: number[] = [];
+  for (let at = patch.indexOf("diff --"); at !== -1; at = patch.indexOf("diff --", at + 1)) {
+    if (at !== 0 && patch[at - 1] !== "\n") continue;
+    if (patch.startsWith("diff --git ", at) || COMBINED_HEADERS.some((prefix) => patch.startsWith(prefix, at))) {
+      starts.push(at);
+    }
   }
   return starts;
 }
 
 /**
  * The patch cut at its files: `prefix` is any text before the first file, and
- * each of `files` starts with `diff --git ` and runs to the next file.
+ * each of `files` starts with its Git header and runs to the next file.
  * `prefix + files.join("")` is the patch again, byte for byte.
  */
 export function splitPatchFiles(patch: string): { prefix: string; files: string[] } {

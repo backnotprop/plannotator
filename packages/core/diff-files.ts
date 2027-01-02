@@ -7,7 +7,7 @@
  * Browser-safe and dependency-free.
  */
 
-import { hasPatchLine, parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
+import { parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchFileStarts, patchHeaderLines, splitPatchFiles } from "./diff-paths";
 
 /**
  * Change type derived from the diff's metadata lines. 'modified' is the
@@ -29,17 +29,17 @@ export interface DiffFile {
 /** ANSI CSI sequences (SGR color/bold `\x1b[1;31m`, the bare reset `\x1b[m`, …). */
 const ANSI_CSI = /\x1b\[[0-9;:?]*[A-Za-z]/g;
 /** A file header line that a terminal color code was wrapped around. */
-const COLORED_DIFF_HEADER = /(?:^|\n)(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /;
+const COLORED_DIFF_HEADER = /(?:^|\n)(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --(?:git|cc|combined) /;
 
 /**
  * True when the patch's own headers carry ANSI color codes, the shape a VCS
  * produces when the user's config forces color into a pipe (`color.diff =
  * always`, jj `ui.color = "always"`; #1661). A normal patch never matches:
- * its `diff --git` headers are plain, and escape bytes inside a changed file's
+ * its file headers are plain, and escape bytes inside a changed file's
  * content sit after a `+`/`-`/space prefix, never at the start of a header.
  */
 export function isColorizedPatch(rawPatch: string): boolean {
-  return rawPatch.includes("\x1b[") && !hasPatchLine(rawPatch, "diff --git ") && COLORED_DIFF_HEADER.test(rawPatch);
+  return rawPatch.includes("\x1b[") && COLORED_DIFF_HEADER.test(rawPatch) && patchFileStarts(rawPatch).length === 0;
 }
 
 /**
@@ -52,7 +52,7 @@ export function stripPatchColor(rawPatch: string): string {
 }
 
 /**
- * One chunk per file: a file starts at a `diff --git ` that opens the patch or
+ * One chunk per file: a file starts at a Git header that opens the patch or
  * follows a `\n` (`splitPatchFiles`). Not a multiline `^`, which also matches
  * after a lone `\r`, U+2028 or U+2029: content holding one of those before
  * `diff --git a/x b/y` would split off a phantom file and cut the real one

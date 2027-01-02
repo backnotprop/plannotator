@@ -1,5 +1,5 @@
 /**
- * A file in a patch starts at a `diff --git ` line, and lines are `\n` lines.
+ * A file in a patch starts at a Git header line, and lines are `\n` lines.
  * A multiline `^` also matches after a lone `\r`, U+2028 or U+2029, so a
  * changed line holding one of those before the text `diff --git a/p b/q` used
  * to split off a phantom file `q` and cut the real file's patch short (code
@@ -93,6 +93,26 @@ describe("a workspace prefix keeps a diff --git inside a changed line as content
       expect(result.split("\n")).toContain(`+${line}`);
     });
   }
+});
+
+test("review and navigation see the same workspace paths for combined diffs", () => {
+  const patch = [
+    "diff --cc f.md",
+    "--- a/f.md",
+    "+++ b/f.md",
+    "@@@ -1 -1 +1 @@@",
+    "- left",
+    " -right",
+    "+++ b/content",
+    "diff --combined a/binary file",
+    "Binary files differ",
+    "",
+  ].join("\n");
+  const prefixed = prefixWorkspacePatchPaths(patch, "repo-a");
+  const paths = ["repo-a/f.md", "repo-a/a/binary file"];
+  expect(extractChangedFiles(prefixed)).toEqual(paths);
+  expect(parseDiffToFiles(prefixed).map((file) => file.path)).toEqual(paths);
+  expect(prefixed).toContain("\n+++ b/content\n");
 });
 
 describe("ordinary patches parse exactly as before", () => {
