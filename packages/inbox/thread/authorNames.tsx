@@ -15,6 +15,7 @@ import { inboxAuthorShownName, inboxNoteAuthor, type InboxAgent, type InboxMessa
 import { renameOffers, type RecipientRename, type RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import type { MachineView, TaggableModel } from '../api';
 import type { ThreadSession } from '../agents/model';
+import { useCoordinatorChatName, useCoordinatorChatSession } from '../coordinator/coordinatorStore';
 import { agentTakesNewMessage } from '../agents/agentNewMessage';
 import type { RecipientPerson } from '../replyRecipients';
 import { sessionFolder } from '../replyRecipients';
@@ -161,9 +162,16 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     [participants, thread, live, taggable, shown, sessions],
   );
   const { names, several } = read;
+  // A coordinator's chat: its agent goes by the coordinator's name, as in the header and the reply box.
+  const leadSession = useCoordinatorChatSession(thread.thread_id);
+  const leadName = useCoordinatorChatName(thread);
+  const sessionName = useCallback(
+    (session: string): string | null => (leadName !== null && session === leadSession ? leadName : (names?.get(session)?.name ?? null)),
+    [names, leadSession, leadName],
+  );
   const sharedName = useCallback(
-    (message: InboxMessageWire | undefined): string | null => (message?.author.kind === 'agent' && !isScriptPost(message) ? (names?.get(message.author.session ?? '')?.name ?? null) : null),
-    [names],
+    (message: InboxMessageWire | undefined): string | null => (message?.author.kind === 'agent' && !isScriptPost(message) ? sessionName(message.author.session ?? '') : null),
+    [sessionName],
   );
   // Parts drawn outside the pane (the review screen, the swarm's ghost thread) read the same names (authorNameContext.ts).
   useEffect(() => publishAuthorNames(thread.thread_id, sharedName), [thread.thread_id, sharedName]);
@@ -198,7 +206,7 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     nameOf,
     modelOf,
     /** The session's name (thread moves), or null. */
-    sessionName: (session: string) => names?.get(session)?.name ?? null,
+    sessionName,
     /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. Alone in its thread, a title its host made up is no name. */
     speakerOf: (message: InboxMessageWire, coordinator: ReadonlyMap<string, string> | null, label: string | null) => {
       const session = message.author.kind === 'agent' ? (message.author.session ?? '') : '';
