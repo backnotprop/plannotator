@@ -4,7 +4,7 @@
  * session by the same paths that setting uses, with the message's choice in place of the setting. No choice: the
  * setting, exactly as before.
  */
-import { INBOX_ORCA_AGENTS, INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
+import { INBOX_ORCA_AGENTS, INBOX_ORCA_TOOL_AGENTS, INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_BOAT_AGENTS, INBOX_START_IN_PLACES, isInboxStartIn, isInboxStartInOwn, type InboxComposeStartIn, type InboxLaunchAgent, type InboxStartIn, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
@@ -18,14 +18,21 @@ export type InboxStartInChoice = "inbox" | InboxStartInPlace | "boat";
 type StartInHost = { agent: string; name: string; rexCommand?: unknown };
 
 /**
- * Whether `place` can start this agent at all: Rex an agent with an interactive command for its tab (Claude Code, Pi,
- * OpenCode; Codex always starts in the background), T3 Code an agent it runs, Orca Claude Code only.
+ * Whether Orca runs `agent` for the Inbox now, when the caller can't read the person's Inbox tool switch: Claude Code
+ * and Codex. OpenCode, Pi and Oh My Pi need their Inbox tool on (INBOX_ORCA_TOOL_AGENTS), which the launch engine
+ * reads (`orcaRuns` in inbox-launch.ts) and passes in its place.
  */
-export function startInTakes(place: InboxStartInPlace | "boat", host: Pick<StartInHost, "agent" | "rexCommand">): boolean {
+export const orcaTakesWithoutSwitch = (agent: string): boolean => Object.hasOwn(INBOX_ORCA_AGENTS, agent) && !INBOX_ORCA_TOOL_AGENTS.includes(agent);
+
+/**
+ * Whether the place can start this agent. Boat and T3 Code take the agents they run. Rex takes an agent with an
+ * interactive command for its tab (Claude Code, Pi, OpenCode). Orca takes the agents `orcaTakes` reports as available.
+ */
+export function startInTakes(place: InboxStartInPlace | "boat", host: Pick<StartInHost, "agent" | "rexCommand">, orcaTakes: (agent: string) => boolean = orcaTakesWithoutSwitch): boolean {
   if (place === "boat") return (INBOX_BOAT_AGENTS as readonly string[]).includes(host.agent);
   if (place === "rex") return !!host.rexCommand;
   if (place === "t3") return Object.hasOwn(INBOX_T3_DRIVERS, host.agent);
-  return Object.hasOwn(INBOX_ORCA_AGENTS, host.agent);
+  return orcaTakes(host.agent);
 }
 
 /** `to.launch.start_in`, checked: absent, or `inbox` (in the background), one of the places, or `boat`. */
@@ -39,8 +46,8 @@ export function startInOfTarget(value: Record<string, unknown>): { start_in?: In
 }
 
 /** A message's choice that can't start this agent is refused before anything is written: never started elsewhere. */
-export function checkStartInPair(startIn: InboxStartInChoice | undefined, host: StartInHost): void {
-  if (startIn === undefined || startIn === "inbox" || startInTakes(startIn, host)) return;
+export function checkStartInPair(startIn: InboxStartInChoice | undefined, host: StartInHost, orcaTakes?: (agent: string) => boolean): void {
+  if (startIn === undefined || startIn === "inbox" || startInTakes(startIn, host, orcaTakes)) return;
   const where = startIn === "boat" ? "on boat" : `in ${INBOX_START_IN_NAMES[startIn]}`;
   throw new InboxError("agent_unavailable", `${host.name} can't be started ${where}. Nothing was sent.`, { field: "to.launch.start_in" });
 }
@@ -73,12 +80,13 @@ export function composeStartIn(
   here: Readonly<Record<InboxStartInPlace, boolean | null>>,
   /** boat linked on this computer: the agents it runs, and those of them that can't start here (`only`). Null: not linked. */
   boat: { only: readonly string[] } | null = null,
+  orcaTakes?: (agent: string) => boolean,
 ): InboxComposeStartIn {
   const onBoat = boat ? hosts.filter((host) => startInTakes("boat", host)).map((host) => host.agent as InboxLaunchAgent) : [];
   const only = onBoat.filter((agent) => boat!.only.includes(agent));
   return {
     default: setting,
-    places: INBOX_START_IN_PLACES.map((id) => ({ id, agents: hosts.filter((host) => startInTakes(id, host)).map((host) => host.agent as InboxLaunchAgent), here: here[id] })),
+    places: INBOX_START_IN_PLACES.map((id) => ({ id, agents: hosts.filter((host) => startInTakes(id, host, orcaTakes)).map((host) => host.agent as InboxLaunchAgent), here: here[id] })),
     lists: true,
     ...(onBoat.length > 0 ? { boat: { agents: onBoat, ...(only.length > 0 ? { only } : {}) } } : {}),
   };

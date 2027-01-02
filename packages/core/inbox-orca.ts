@@ -13,10 +13,22 @@ export const INBOX_ORCA_NAME = "Orca";
  * src/shared/agent-launch/catalog/tui-agent-config.ts). A Claude in an Orca chat reaches the Inbox through
  * Plannotator's Claude Code mod (CLAUDE_CODE_ENTRYPOINT=orca, #3325). A Codex there reaches it through the Inbox
  * tools in the person's own Codex config, the way a Codex started in the background does: its first prompt names
- * the message to read. OpenCode 2 and Pi start in the background: their Inbox tool is off unless the person turned
- * it on, and the background start turns it on for its own process, which Orca's CLI can't do for a chat.
+ * the message to read. OpenCode 2, Pi and Oh My Pi reach it the Codex way through Plannotator's own plugin or
+ * extension (`plannotator_inbox`), whose Inbox tool and reply wake are on only where the person's switch says so
+ * (INBOX_ORCA_TOOL_AGENTS): Orca's CLI can't turn it on for a chat as the background start does for its own process.
+ * OpenCode's id here is OpenCode 2's alias (`opencode2`); a start takes `opencode` when that alias isn't installed
+ * (Orca: "opencode2 is the installer's 2.x alias; both names share accounts and history"). Not here: Antigravity
+ * (Orca runs its `agy acp`, and the Antigravity wake reaches a conversation only through agy's own agent API) and
+ * Mistral Vibe (Orca runs it in a terminal only).
  */
-export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-code": "claude", codex: "codex" };
+export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-code": "claude", codex: "codex", opencode: "opencode2", pi: "pi", "oh-my-pi": "omp" };
+
+/**
+ * Of INBOX_ORCA_AGENTS, the ones whose Orca chat reaches the Inbox only while their Plannotator Inbox tool is on
+ * (`inboxTool`, PLANNOTATOR_INBOX_TOOL): OpenCode 2 and Pi off by default, Oh My Pi on. With it off they start in the
+ * background, as before.
+ */
+export const INBOX_ORCA_TOOL_AGENTS: readonly string[] = ["opencode", "pi", "oh-my-pi"];
 
 /** Settings → Agents, with Orca chosen while it is closed (T3 Code's sentence with Orca's name). */
 export const INBOX_ORCA_NOT_HERE_SETTINGS = "Orca isn't open on this computer now, so new agents start in the background until it is.";
