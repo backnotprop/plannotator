@@ -349,6 +349,22 @@ describe.skipIf(!hasDom)('The Changes tree on Pierre trees', () => {
     expect(shadow(el).activeElement?.getAttribute('data-item-path')).toEndWith('beta.ts');
   });
 
+  test('group by git status: a partially staged file appears once and moves to Unstaged on undo', async () => {
+    const mixed: SinceBaseSections = {
+      ...sections,
+      files: { ...sections.files, 'src/edited.ts': { group: 'changes', staged: true, partiallyStaged: true } },
+    };
+    const tree = (staged: string[]) => (
+      <Tree files={working} sinceBaseSections={mixed} stagedFiles={new Set(staged)} groupBy="status" onSelectGroupBy={() => {}} statusGroupingAvailable />
+    );
+    const el = await mount(tree(['src/staged.ts', 'src/edited.ts']));
+    expect(rows(el).filter(path => path?.endsWith('edited.ts'))).toEqual(['Partially staged/edited.ts']);
+    expect(rows(el)).toContain('Staged/staged.ts');
+    await rerender(tree(['src/staged.ts']));
+    expect(rows(el)).toContain('Unstaged/edited.ts');
+    expect(rows(el)).not.toContain('Partially staged/');
+  });
+
   test('group by git status: a file staged from its header moves to Staged', async () => {
     const tree = (staged: string[]) => (
       <Tree files={working} activeFileIndex={0} sinceBaseSections={sections} stagedFiles={new Set(staged)} groupBy="status" onSelectGroupBy={() => {}} statusGroupingAvailable />

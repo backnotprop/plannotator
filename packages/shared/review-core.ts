@@ -2908,6 +2908,8 @@ export interface SinceBaseSectionEntry {
    *  this in with session overrides) — never OR this flag back in, or files
    *  unstaged mid-session keep a stale staged indicator. */
   staged: boolean;
+  /** The index and the working tree both have changes to this path. */
+  partiallyStaged?: boolean;
 }
 
 export interface SinceBaseSections {
@@ -3017,9 +3019,15 @@ export async function getSinceBaseSections(
       // chunks — recording only dest would leave the deleted `orig` half with
       // no sidecar entry, defaulting it to Committed. Both-sides prevents that.
       const staged = x !== " " && x !== "?";
-      for (const token of splitPorcelainRename(rest)) {
+      // Both columns can also be filled for conflicts (UU, AA, DD, ...).
+      // Only the destination of a staged rename can have a further edit.
+      const partial = "MTARC".includes(x) && "MTD".includes(y);
+      const tokens = splitPorcelainRename(rest);
+      for (const token of tokens) {
         const path = unquoteGitPath(token);
-        if (path) files[path] = { group: "changes", staged };
+        if (!path) continue;
+        files[path] = { group: "changes", staged };
+        if (partial && token === tokens.at(-1)) files[path].partiallyStaged = true;
       }
     }
 
