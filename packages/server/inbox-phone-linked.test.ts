@@ -159,7 +159,8 @@ afterAll(async () => {
   }
   await relay.stop(true);
   for (const [name, was] of Object.entries(envWas)) if (was === undefined) delete process.env[name]; else process.env[name] = was;
-  rmSync(root, { recursive: true, force: true });
+  // A send cut off by the stops above still writes what became of it.
+  process.once("exit", () => rmSync(root, { recursive: true, force: true }));
 });
 
 test("an app that never asks for the linked computers sees none of them", async () => {
