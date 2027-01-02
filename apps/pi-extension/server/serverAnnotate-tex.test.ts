@@ -2,8 +2,9 @@
  * Annotate server (Pi/Node): LaTeX sources (.tex/.sty/.bib).
  *
  * Node mirror of packages/server/annotate.tex.test.ts. Both runtimes must name
- * a LaTeX file `renderAs: "code"` and serve its raw text, or the same .tex
- * opens as highlighted source under Claude Code and as broken markdown under Pi.
+ * a .tex file `renderAs: "latex"` (and a .bib `renderAs: "code"`) and serve its
+ * raw text, or the same .tex opens typeset under Claude Code and as broken
+ * markdown under Pi.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -44,13 +45,13 @@ describe("pi annotate server: LaTeX sources", () => {
 		expect(isAnnotatableTextPath(join(dir, "paper", "main.tex"))).toBe(true);
 	});
 
-	test("/api/plan names a .tex file code and keeps the raw text", async () => {
+	test("/api/plan names a .tex file latex and keeps the raw text", async () => {
 		const file = join(dir, "main.tex");
 		writeFileSync(file, TEX, "utf-8");
 		const server = await startAnnotateServer({ markdown: TEX, filePath: file, htmlContent: MINIMAL_HTML });
 		try {
 			const json = (await (await fetch(`${server.url}/api/plan`)).json()) as { plan: string; renderAs?: string };
-			expect(json.renderAs).toBe("code");
+			expect(json.renderAs).toBe("latex");
 			expect(json.plan).toBe(TEX);
 		} finally {
 			server.stop();

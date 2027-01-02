@@ -7,7 +7,7 @@
  */
 
 import React, { lazy, Suspense, useState } from "react";
-import type { PlanDiffBlock, PlanDiffStats } from "../../utils/planDiffEngine";
+import type { PlanDiffBlock, PlanDiffBlockParser, PlanDiffStats } from "../../utils/planDiffEngine";
 import type { Annotation, Block, EditorMode } from "../../types";
 import {
   PlanDiffModeSwitcher,
@@ -59,6 +59,10 @@ interface PlanDiffViewerProps {
    * parsing them as markdown. Absent, the diff renders as markdown.
    */
   codeDocument?: PlanDiffCodeDocument;
+  /**
+   * Optional block parser for chunks and folding (LaTeX / AsciiDoc diffs).
+   */
+  parseBlocks?: PlanDiffBlockParser;
   /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
   imageBaseDir?: string;
   /** Opt-in: leave the "exp" badge off the Rendered tab. Absent → unchanged. */
@@ -121,6 +125,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   vscodeDiffPath,
   fillHeight = false,
   codeDocument,
+  parseBlocks,
   imageBaseDir,
   hideExperimentalBadge,
   hideExit,
@@ -268,6 +273,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
               wordLevel={diffMode === "clean"}
               codeDocument={codeDocument}
               imageBaseDir={imageBaseDir}
+              parseBlocks={parseBlocks}
             />
           </PlanDiffDiagramContext.Provider>
         )}

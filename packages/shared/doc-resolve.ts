@@ -149,10 +149,10 @@ export function isDocPathAllowed(candidate: string, roots: string[], anyPath = f
 }
 
 // What a reader on this machine may open outside the roots: the documents the
-// viewer renders (Markdown, MDX, HTML, AsciiDoc, diagram sources) and the
+// viewer renders (Markdown, MDX, HTML, AsciiDoc, LaTeX, diagram sources) and the
 // user's own markdown extensions. Never plain text, data or config formats,
 // and never a code file: those keep the roots for every reader.
-const ANY_PATH_DOCUMENT_RE = /\.(?:mdx?|html?|adoc|asciidoc|mmd|mermaid|dot|gv|diagram\.json)$/i;
+const ANY_PATH_DOCUMENT_RE = /\.(?:mdx?|html?|adoc|asciidoc|tex|ltx|mmd|mermaid|dot|gv|diagram\.json)$/i;
 
 /** Whether `path` is a document type a reader on this machine may open anywhere (#2291). */
 export function isAnyPathDocument(path: string): boolean {
