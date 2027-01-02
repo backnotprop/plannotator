@@ -6471,8 +6471,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * `sendNow`: the polling connection said it can deliver into a running turn;
    * only then does a Send now reply carry `now`. `session`: the polling
    * session, when the reply may tag it (approval "inbox-tag-agents"): a
-   * session the reply tags gets the tagged wake, and the owner of a reply
-   * that tags others is told who else it went to.
+   * session the reply tags gets the tagged wake, and each recipient (the owner
+   * and any other active tagged or added session) is told who else it went to.
    */
   const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => asHandedNow(reply, replyCommandWorded(reply, sendNow, session), session);
   /** The command as it goes now, on the computer its session runs on: what changed since it was written, and how long ago that was. */
@@ -6606,6 +6606,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
     }
     if (tag) {
+      const alsoTagged = (reply.tags ?? []).filter((t) => !t.handed_away && t.session !== tag.session).map((t) => hostAgentName(t.host));
       return {
         type: reply.to && !reply.reply_to ? "message" : "reply",
         id: reply.id,
@@ -6616,6 +6617,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         url: threadPageUrl(reply.thread_id),
         // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
         tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
+        ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}),
         // Added to the thread ("Add instead"): it works alongside the owner.
         ...(tag.joined ? { added: true } : {}),
         ...(tag.deliver_now_at && sendNow ? { now: true, ...ownWords(reply) } : {}),
