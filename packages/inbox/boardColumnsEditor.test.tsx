@@ -199,20 +199,38 @@ test.if(hasDom)('a change queued behind one refused as stale is not sent: the ot
   expect($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')).toBeNull();
 });
 
-test.if(hasDom)('a problem over the Undo stays when a stale save takes the Undo back, and the Undo never returns from under it', async () => {
+test.if(hasDom)('a stale save takes every Undo back, and leaves a problem that is up', async () => {
   await openEditor();
-  click($('[data-column-new]')!);
-  await wait(20);
-  const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
-  click($(`[data-column-row="${id}"] [data-column-delete]`)!);
-  await wait(20);
+  for (let i = 0; i < 2; i++) {
+    click($('[data-column-new]')!);
+    await wait(20);
+    const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
+    click($(`[data-column-row="${id}"] [data-column-delete]`)!);
+    await wait(20);
+  }
+  expect(windowToasts().get().undo).toHaveLength(2);
   act(() => void windowToasts().show({ icon: 'warn', lead: 'The thread did not change.' }));
   net.board = { rev: 9, columns: defaultInboxBoardColumns(), placed: {} };
   click($('[data-column-row="backlog"] [data-column-move="down"]')!);
   await wait(40);
-  expect(windowToasts().get()?.toast.lead).toBe('The thread did not change.');
-  act(() => windowToasts().dismiss());
-  expect(windowToasts().get()).toBeNull();
+  expect($$('[data-inbox-toast]').map((toast) => toast.textContent?.trim())).toEqual(['The thread did not change.']);
+});
+
+test.if(hasDom)('of two deletes the older undone first brings both back, and no Undo is left that would delete one again', async () => {
+  await openEditor();
+  for (let i = 0; i < 2; i++) {
+    click($('[data-column-new]')!);
+    await wait(20);
+  }
+  const before = saved().at(-1)!.columns as { id: string }[];
+  for (const { id } of before.slice(-2)) {
+    click($(`[data-column-row="${id}"] [data-column-delete]`)!);
+    await wait(20);
+  }
+  expect(saved().at(-1)!.columns).toHaveLength(before.length - 2);
+  act(() => windowToasts().undo(windowToasts().get().undo[1]!.toast.id));
+  await wait(20);
+  expect([saved().at(-1)!.columns, windowToasts().get().undo]).toEqual([before, []]);
 });
 
 test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {

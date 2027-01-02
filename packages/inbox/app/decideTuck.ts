@@ -88,5 +88,5 @@ export const decideSent =
         showToast({ icon: 'warn', lead: error instanceof InboxHeldError ? error.message : takeBackRefusal(error, agent), wrap: true });
       }
     };
-    showToast({ icon: 'check', lead: `Sent to ${agent}`, action: { label: TAKE_BACK_LABEL, onPress: () => void takeBack() } });
+    showToast({ icon: 'check', lead: `Sent to ${agent}`, action: { label: TAKE_BACK_LABEL, back: true, onPress: takeBack } });
   };

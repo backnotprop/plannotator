@@ -75,6 +75,7 @@ export function InitiativesDialog({
     setGone(gone);
     onToast?.({
       ...(why ? { icon: 'warn' as const, lead: why, wrap: true } : { icon: 'check' as const, ...initiativeDeletedToast(gone) }),
+      about: 'deleted tags',
       onUndo: () => undo(gone),
       onGone: () => deletedNow.current === gone && setGone([]),
     });

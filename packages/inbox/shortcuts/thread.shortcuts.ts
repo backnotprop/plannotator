@@ -23,7 +23,7 @@ export const inboxThreadShortcuts = defineShortcutScope({
       description: 'Undo',
       bindings: ['Z'],
       section: 'List',
-      hint: 'While the toast shows Undo.',
+      hint: 'While the toast shows Undo, Take back or Cancel.',
       preventDefault: true,
       displayOrder: 6,
     },

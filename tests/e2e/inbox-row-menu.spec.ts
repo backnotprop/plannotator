@@ -191,7 +191,7 @@ test('Mark read from the menu reads the row in place with its toast', async () =
   const { page, threads } = world;
   await rowButton(page, threads.news).click({ button: 'right' });
   await page.locator('[data-row-action="read"]').click();
-  const toast = page.locator('[data-inbox-toast]');
+  const toast = page.locator('[data-toast-place="undo"] [data-inbox-toast]');
   await expect(toast).toContainText('Marked read');
   await expect(toast).toContainText('Nightly is green');
   // The list holds still (approval "inbox-list-view", R7): the row stays where it was, not bold.
@@ -210,7 +210,7 @@ test('Archive from the menu takes the row out of the list at once with the Archi
   await expect(menu(page)).toBeVisible();
   await shot(page, '04-menu-dark.png');
   await page.locator('[data-row-action="archive"]').click();
-  const toast = page.locator('[data-inbox-toast]');
+  const toast = page.locator('[data-toast-place="undo"] [data-inbox-toast]');
   await expect(toast).toContainText('Archived');
   await expect(toast).toContainText('Release notes drafted');
   // The row leaves at once (the owner, 2026-11-29): no faded row, no tidy needed; the others keep their order.

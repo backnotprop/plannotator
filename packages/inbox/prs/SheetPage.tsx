@@ -84,7 +84,7 @@ export interface SheetPageProps {
   onOpenStack: (stack: InboxPullStack) => void;
   /** A merge, a close or a reopen went: read the list again. */
   onMerged: () => void;
-  /** The window's one toast (Close's count with Undo); null takes it down. Absent: no toast, the report alone. */
+  /** A toast of the window (Close's count with Undo); null takes it down. Absent: no toast, the report alone. */
   onToast?: (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
   /** For tests and shots: the clock. */
   now?: number;
@@ -523,7 +523,7 @@ export function SheetPage(props: SheetPageProps) {
       if (closed.length === 0) return;
       const repos = Object.fromEntries(closed.map((p) => inboxPullRepoKey(p.host, p.repo)).map((key) => [key, labelOf(key)]));
       const batch = keepClosed(closed, firstAt, repos, marks);
-      props.onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => undoClose(batch.id), noKey: true }, CLOSE_UNDO_MS);
+      props.onToast?.({ icon: 'check', about: `close ${batch.id}`, ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => undoClose(batch.id), noKey: true }, CLOSE_UNDO_MS);
       // Close went from under the focus: it goes to this Close's Undo on its line.
       setTimeout(() => document.querySelector<HTMLElement>(`[data-pr-closed-undo="${batch.id}"]`)?.focus());
     });
@@ -548,7 +548,7 @@ export function SheetPage(props: SheetPageProps) {
       if (reopened.length > 0) await restoreClosedMarks(batch.marks, new Set(reopened));
       const pickedNow = now$.current.chosen;
       report('reopen', outcomes, [], pickedNow.size > 0 ? pickedNow : new Set(reopened));
-      if (reopened.length > 0) props.onToast?.({ icon: 'check', lead: toastLead('reopen', reopened.length) }, CLOSE_UNDO_MS);
+      if (reopened.length > 0) props.onToast?.({ icon: 'check', about: `close ${batch.id}`, lead: toastLead('reopen', reopened.length) }, CLOSE_UNDO_MS);
       setTimeout(() => {
         const to = barRef.current?.querySelector<HTMLElement>('[data-pr-select="done"]') ?? (reopened[0] ? document.querySelector<HTMLElement>(`[data-pr-tile="${CSS.escape(reopened[0])}"]`) : null);
         to?.focus();
@@ -584,7 +584,7 @@ export function SheetPage(props: SheetPageProps) {
             const stopped = ends.filter((end) => end.status === 'fulfilled').length;
             if (stopped > 0) props.onToast?.({ icon: 'check', lead: stoppedToast(stopped) }, CLOSE_UNDO_MS);
           });
-        props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
+        props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', back: true, onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
       }
     });
   // The confirming press must be its own (bulkActions.ts): a double-click or a held key arms and nothing more.

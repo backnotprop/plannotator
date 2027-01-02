@@ -162,7 +162,7 @@ describe('"N new · Show" while the rows leave (app/useListView.ts reads the lat
       armSlide: () => {},
       afterWrite: async () => {},
       showToast: () => {},
-      dismissToast: () => {},
+      dismissAbout: () => {},
       say: () => {},
       warnSetAside: async () => true,
       restoreSnooze: async () => {},
@@ -199,7 +199,9 @@ async function withResolve<T>(answer: (id: string, on: boolean) => Promise<unkno
 
 function single(route: { thread?: string | null }) {
   const s = screen(list(), route);
-  const toasts: { lead: string; name?: string; detail?: string; onUndo?: () => void }[] = [];
+  const toasts: { lead: string; name?: string; detail?: string; about?: string; onUndo?: () => void }[] = [];
+  /** What each Unarchive closed the toasts about. */
+  const dismissed: (string | undefined)[] = [];
   const errors: unknown[] = [];
   const written: string[][] = [];
   /** The list on screen as each list read after a write starts (`afterWrite`). */
@@ -217,11 +219,11 @@ function single(route: { thread?: string | null }) {
     },
     showError: (cause) => void errors.push(cause),
     showToast: (toast) => void toasts.push(toast),
-    dismissToast: () => {},
+    dismissAbout: (about) => void dismissed.push(about),
     say: (text) => void said.push(text),
     restoreSnooze: async () => {},
   });
-  return { s, archive, toasts, errors, written, atRead, said };
+  return { s, archive, toasts, dismissed, errors, written, atRead, said };
 }
 
 describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and swipe, Shift+E)', () => {
@@ -284,6 +286,7 @@ describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and s
         // Nothing reopened: the route still names no thread.
         expect(w.s.routeRef.current.thread).toBeNull();
         expect(w.said).toEqual(['Unarchived.']);
+        expect(w.dismissed).toEqual([w.toasts[0]!.about]);
       },
     );
   });
@@ -326,7 +329,7 @@ describe('Archive on the picks (and a band’s Archive all, a drop on the Archiv
       armSlide: () => {},
       afterWrite: async () => void atRead.push(order(s.ref.current)),
       showToast: (toast: { onUndo?: () => void }) => void toasts.push(toast),
-      dismissToast: () => {},
+      dismissAbout: () => {},
       say: () => {},
       warnSetAside: async () => true,
       restoreSnooze: async () => {},

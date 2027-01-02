@@ -31,6 +31,7 @@ export function priorityWrites({ showError, showToast, afterWrite, say, sortPrio
     const lead = on ? 'Added to Priority' : 'Removed from Priority';
     showToast({
       icon: 'check',
+      about: `priority ${threadId}`,
       lead,
       name: subject,
       speech: `${lead}: “${subject}”.`,

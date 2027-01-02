@@ -85,6 +85,25 @@ describe("Done", () => {
     expect(store.doneMark(id)).toMatchObject({ done: false, press: "press-0002" });
   });
 
+  test("Undos pressed newest first give all of it back, also after a restart", () => {
+    const { dir, store, id, row } = world();
+    store.setPriority(id, true);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    store.setSnooze(id, until);
+    pressDone(store, id, PRESS);
+    pressNotDone(store, id, "press-0002");
+    expect(undoDonePress(store, id, "press-0002")).toBe(true);
+    expect(row().questions.open).toBe(0);
+    store.flushDoneMarks();
+
+    const again = InboxStore.open(dir);
+    expect(undoDonePress(again, id, PRESS)).toBe(true);
+    expect(again.listRow(id)!.questions.open).toBe(1);
+    expect(again.ranked(id)).toBe(true);
+    expect(again.snoozes()).toMatchObject([{ thread_id: id, until }]);
+    expect(again.doneMark(id)).toBeNull();
+  });
+
   test("is kept over a restart", () => {
     const { dir, store, id } = world();
     pressDone(store, id, PRESS);

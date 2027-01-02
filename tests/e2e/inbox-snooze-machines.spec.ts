@@ -297,8 +297,8 @@ test('5. The home machine away: a Snooze and an Unsnooze wait, say so, and apply
   await snoozeTomorrow(waits);
   await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'snooze-held-home-machine-asleep.png') });
-  // The Snooze's toast goes first, so what follows can only be the Unsnooze's own.
-  await page.locator('[data-inbox-toast] [data-toast-dismiss]').click();
+  // The Snooze's toasts go first, so what follows can only be the Unsnooze's own.
+  for (const place of ['news', 'undo']) await page.locator(`[data-toast-place="${place}"] [data-inbox-toast] [data-toast-dismiss]`).click();
   await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
   await openBand();
   await inBand(undone).click({ button: 'right' });

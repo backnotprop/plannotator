@@ -63,7 +63,7 @@ export function steppedAsideToast(threads: readonly string[], rowOf: BesideNotic
   const names = threads.map((thread) => rowOf(thread)?.subject || 'A thread');
   const lead = names.length === 1 ? 'No room for another pane' : 'No room for more panes';
   const words = names.length === 1 ? { name: names[0], detail: 'stepped aside' } : { detail: `${names.length} panes stepped aside` };
-  return { icon: 'check', lead, ...words, speech: `${lead}: ${words.name ? `“${words.name}” ` : ''}${words.detail}.`, onUndo: undo };
+  return { icon: 'check', lead, ...words, speech: `${lead}: ${words.name ? `“${words.name}” ` : ''}${words.detail}.`, about: 'panes aside', onUndo: undo };
 }
 
 /**

@@ -1,11 +1,20 @@
-/* The window's one toast (components/Toast.tsx): one line, or a card for more words than a line holds.
-   The layer holds it (components/ToastHost.tsx) in the window, or in the dialog over it, 16 px from the bottom or just
-   above what it would cover (`--tell-up`). Colours and sizes are look.css's. */
+/* The window's toasts (components/Toast.tsx): one line, or a card for more words than a line holds.
+   The layer holds them (components/ToastHost.tsx) in the window, or in the dialog over it, 16 px from the bottom or just
+   above what they would cover (`--tell-up`), a place for each kind above the other. Colours and sizes are look.css's. */
 .ib-tell-layer {
   position: fixed; inset: auto 0 max(var(--tell-up, var(--tell-rest)), calc(var(--ib-prs-sheet-h, 0px) + 8px)); --tell-rest: 16px; z-index: 41;
   box-sizing: border-box; width: auto; height: auto; margin: 0; padding: 0 16px; border: 0; overflow: visible; background: none; color: inherit;
-  display: grid; justify-items: center; align-items: end; contain: layout style; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: flex-end; contain: layout style; pointer-events: none;
 }
+/* As high as its toast and the gap over it: with none, or only one on its way out, it takes no room. */
+.ib-tell-place { --tell-step: 0; position: relative; isolation: isolate; display: grid; justify-items: center; align-items: end; margin-left: calc(1px * var(--tell-step)); }
+.ib-tell-place > .ib-tell { min-width: min(var(--tell-wide, 0px), 100%); z-index: calc(3 - var(--tell-depth, 0)); margin-top: var(--tell-over, calc(8px + 1px * var(--tell-step))); transform: translateY(var(--tell-y, 0)); }
+.ib-tell-place > .ib-tell:is([data-behind], [data-listed], [data-leaving]) { position: absolute; bottom: 0; }
+/* The cards under the top one, two at most, go off to a point far up and to the left (700 px): with each step (px) a card is
+   further up, further left and smaller, and the last is nearer to the page's colour. The place leans by the last one's step, so the
+   stack is centred as a whole. */
+:is(.ib-tell-place[data-under="1"], .ib-tell[data-behind="1"]) { --tell-step: 9; }
+:is(.ib-tell-place[data-under="2"], .ib-tell:is([data-behind="2"], [data-behind="3"])) { --tell-step: 16; }
 .ib-tell {
   --tell-row: 32px;
   grid-area: 1 / 1; box-sizing: border-box; width: max-content; max-width: min(600px, 100%); padding: 6px;
@@ -13,8 +22,8 @@
   border-radius: 10px; background: var(--look-raised); color: var(--look-ink);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent), 0 8px 28px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.12);
   font-size: var(--ib-fs-13, 13px); line-height: 20px; text-align: left;
-  pointer-events: auto; touch-action: pan-y;
-  transition: opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), translate 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: auto; touch-action: pan-y; transform-origin: 0 0;
+  transition: opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), translate 220ms cubic-bezier(0.23, 1, 0.32, 1), scale 220ms cubic-bezier(0.23, 1, 0.32, 1), transform 220ms cubic-bezier(0.23, 1, 0.32, 1), background-color 220ms;
 }
 :root[data-thread-drag] .ib-tell { pointer-events: none; }
 .ib-tell > :is(.ib-ic, .ib-tell-emoji) { grid-area: 1 / 1; margin: 8px 2px 8px 8px; color: var(--look-mute-2); }
@@ -47,7 +56,7 @@
 @media (pointer: coarse) and (hover: none) { .ib-tell-btn kbd { display: none; } }
 
 /* The card: the first row as the line's, the rest whole under it. */
-.ib-tell[data-shape="card"] { min-width: min(400px, 100%); max-width: min(480px, 100%); padding: 10px 10px 14px; border-radius: 12px; }
+.ib-tell[data-shape="card"] { min-width: min(max(400px, var(--tell-wide, 0px)), 100%); max-width: min(480px, 100%); padding: 10px 10px 14px; border-radius: 12px; }
 .ib-tell[data-shape="card"] .ib-tell-say { display: contents; }
 .ib-tell[data-shape="card"] .ib-tell-lead { grid-area: 1 / 2; padding: 6px 16px 6px 10px; overflow-wrap: anywhere; text-wrap: pretty; }
 .ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { grid-column: 2 / 5; padding: 0 20px 0 10px; overflow-wrap: anywhere; text-wrap: pretty; }
@@ -55,8 +64,27 @@
 .ib-tell[data-shape="card"] .ib-tell-rest::first-letter { text-transform: uppercase; }
 .pn-inbox .ib-tell[data-shape="card"] .ib-tell-btn { height: 26px; margin-top: 3px; padding: 0 9px; }
 
+.ib-tell[data-behind] {
+  width: var(--tell-w); max-width: none; height: var(--tell-h); min-width: 0; overflow: clip;
+  translate: calc(-1px * var(--tell-step)) calc(-1px * var(--tell-step)); scale: calc(1 - var(--tell-step) / 700);
+  background: color-mix(in oklab, var(--look-raised), var(--look-face) var(--tell-fade));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.ib-tell[data-behind="1"] { --tell-depth: 1; --tell-fade: 0%; }
+.ib-tell[data-behind="2"] { --tell-depth: 2; --tell-fade: 25%; }
+.ib-tell[data-behind="3"] { --tell-depth: 3; --tell-fade: 25%; opacity: 0; }
+.ib-tell-place > .ib-tell > * { transition: opacity 160ms; }
+.ib-tell[data-behind] > * { opacity: 0; }
+
+/* Open: each whole, above the next (ToastHost.tsx says how far, `--tell-y`). The whole list is the pointer's, gaps too,
+   also while cards move into the room of one that left. */
+.ib-tell-place[data-open]::before { content: ""; position: absolute; inset: 0 auto; justify-self: center; width: var(--tell-wide); pointer-events: auto; }
+
 /* In from below and out the way it came (or the way it was swiped); one that is replaced fades under the next. */
-@starting-style { .ib-tell { opacity: 0; translate: 0 12px; } }
+@starting-style {
+  .ib-tell { opacity: 0; translate: 0 12px; }
+  .ib-tell[data-behind] { translate: calc(-1px * var(--tell-step)) calc(-1px * var(--tell-step)); }
+}
 .ib-tell[data-leaving] { opacity: 0; pointer-events: none; }
 .ib-tell[data-leaving="out"] { translate: var(--tell-out, 0 12px); transition-duration: 160ms; }
 .ib-tell[data-leaving="replaced"] { transition-duration: 120ms; }

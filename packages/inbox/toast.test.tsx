@@ -1,9 +1,9 @@
 /**
- * The window's one toast: its words and what it stands clear of (pure, always run), and under DOM_TESTS=1 (happy-dom,
- * from tests/dom-test-list.txt) its shape, its actions and its swipe. When it comes and goes: app/windowToast.test.ts;
+ * The window's toasts: their words and what they stand clear of (pure, always run), and under DOM_TESTS=1 (happy-dom,
+ * from tests/dom-test-list.txt) their shape, actions, swipe and stack. When one comes and goes: app/windowToast.test.ts;
  * how it looks: tests/e2e/inbox-toast-fit.spec.ts.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
@@ -12,6 +12,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitFirst, toastShape, toastSpeech, type InboxToastModel } from './components/Toast';
 import { floorOver, toastFloor } from './toastFloor';
 import { setKeyHints } from './shortcuts/prefs';
+import { toastWindow } from './toastWindow.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -62,6 +63,9 @@ test('toastSpeech: the live region reads the lead and the detail as sentences, a
   const undo = () => {};
   expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived', onUndo: undo })).toBe('Marked read. Goes back to Archived. Press Z to undo.');
   expect(toastSpeech({ lead: 'Archived', onUndo: undo }, true)).toBe('Archived. Undo is available.');
+  expect(toastSpeech({ lead: 'Closed 2', onUndo: undo, noKey: true })).toBe('Closed 2. Undo is available.');
+  expect(toastSpeech({ lead: 'Sent to Pi', action: { label: 'Take back', back: true, onPress: undo } })).toBe('Sent to Pi. Press Z to take back.');
+  expect(toastSpeech({ lead: 'Draft saved', action: { label: 'Reopen', onPress: undo } })).toBe('Draft saved.');
   // A toast kept short for one line can say more to a screen reader.
   expect(toastSpeech({ lead: 'Sent to Pi', name: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
 });
@@ -320,6 +324,146 @@ describe.skipIf(!hasDom)('what the toast stands clear of', () => {
     off();
     view.remove();
   });
+});
+
+test.skipIf(!hasDom)('the toasts under the top one are drawn, two in sight, and only the top one can be read, focused or pressed', () => {
+  const { toasts, stop } = toastWindow();
+  try {
+    const undone: string[] = [];
+    act(() => {
+      for (const name of ['a', 'b', 'c', 'd', 'e']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => void undone.push(name) });
+    });
+    const cards = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].map((card) => ({ name: card.querySelector('[data-toast-name]')!.textContent, sight: card.dataset.behind !== '3', reach: !card.inert && !card.hasAttribute('aria-hidden') && card.hasAttribute('data-inbox-toast') }));
+    const under = ['a', 'b'].map((name) => ({ name, sight: false, reach: false }));
+    expect(cards()).toEqual([...under, ...['c', 'd'].map((name) => ({ name, sight: true, reach: false })), { name: 'e', sight: true, reach: true }]);
+    act(() => document.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!.click());
+    expect(undone).toEqual(['e']);
+    expect(cards()).toEqual([under[0]!, ...['b', 'c'].map((name) => ({ name, sight: true, reach: false })), { name: 'd', sight: true, reach: true }]);
+  } finally {
+    stop();
+  }
+});
+
+test.skipIf(!hasDom)('a pointer that moves on a stack opens it: each toast can be read and pressed, until the pointer has left', () => {
+  const { toasts, stop } = toastWindow();
+  try {
+    const undone: string[] = [];
+    act(() => {
+      toasts.show({ icon: 'check', lead: 'Link copied', name: 'news' });
+      for (const name of ['a', 'b', 'c']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => void undone.push(name) });
+    });
+    const reach = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].filter((card) => !card.inert).map((card) => card.querySelector('[data-toast-name]')!.textContent);
+    const point = (type: 'pointerover' | 'pointermove' | 'pointerout', pointerType = 'mouse', relatedTarget: Element = document.body) => act(() => void document.querySelector('[data-toast-place="undo"] [data-inbox-toast]')!.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget })));
+    expect(reach()).toEqual(['news', 'c']);
+    // It came up under a pointer that rests there (the click that raised it): nothing opens.
+    point('pointerover');
+    expect(reach()).toEqual(['news', 'c']);
+    point('pointermove');
+    expect(reach()).toEqual(['news', 'a', 'b', 'c']);
+    // `Z` takes the newest, so only that one names it.
+    expect([...document.querySelectorAll('[data-toast-undo]')].map((undo) => undo.getAttribute('aria-keyshortcuts'))).toEqual([null, null, 'Z']);
+    act(() => document.querySelectorAll<HTMLElement>('[data-toast-place="undo"] [data-toast-undo]')[1]!.click());
+    expect([undone, reach()]).toEqual([['b'], ['news', 'a', 'c']]);
+    // On to the toast above: were the list to close, that toast would drop from under the pointer.
+    point('pointerout', 'mouse', document.querySelector('[data-toast-place="news"] [data-inbox-toast]')!);
+    expect(reach()).toEqual(['news', 'a', 'c']);
+    point('pointerout');
+    expect(reach()).toEqual(['news', 'c']);
+    // Gone without a word (the toast under it was closed).
+    point('pointermove');
+    act(() => void document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+    expect(reach()).toEqual(['news', 'c']);
+    // A finger that swipes a toast opens nothing: its tap does.
+    point('pointermove', 'touch');
+    expect(reach()).toEqual(['news', 'c']);
+  } finally {
+    stop();
+  }
+});
+
+test.skipIf(!hasDom)('a tap on a stack, by a finger or a pen, opens it, on a computer with a mouse too, and it stays until a tap outside the toasts', () => {
+  jest.useFakeTimers();
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => {
+      toasts.show({ icon: 'check', lead: 'Link copied', name: 'news' }, 90_000);
+      for (const name of ['a', 'b']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => {} });
+    });
+    const reach = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].filter((card) => !card.inert).map((card) => card.querySelector('[data-toast-name]')!.textContent);
+    const tap = (at: Element, pointerType = 'touch') =>
+      act(() => {
+        for (const type of ['pointerdown', 'pointerup']) at.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, isPrimary: true }));
+        at.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+    const words = (place: string) => document.querySelector(`[data-toast-place="${place}"] [data-inbox-toast] [data-toast-name]`)!;
+    tap(words('undo'), 'mouse');
+    expect(reach()).toEqual(['news', 'b']);
+    tap(words('undo'));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(words('news'));
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(document.body);
+    expect(reach()).toEqual(['news', 'b']);
+    tap(words('undo'), 'pen');
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    // The pen lifts.
+    act(() => document.querySelector('[data-toast-place="undo"]')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'pen' })));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(document.body, 'pen');
+    expect(reach()).toEqual(['news', 'b']);
+    act(() => jest.advanceTimersByTime(8_000));
+    expect(reach()).toEqual(['news']);
+  } finally {
+    stop();
+    jest.useRealTimers();
+  }
+});
+
+test.skipIf(!hasDom)('a finger that starts to swipe a toast as it leaves stops no other toast’s clock', () => {
+  jest.useFakeTimers();
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => void toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} }));
+    const toast = document.querySelector('[data-inbox-toast]')!;
+    act(() => void toast.dispatchEvent(pointer('pointerdown', 100, 10, 5, 0)));
+    act(() => jest.advanceTimersByTime(7_000));
+    act(() => void toast.dispatchEvent(pointer('pointermove', 120, 10, 5, 7_010)));
+    act(() => jest.advanceTimersByTime(300));
+    act(() => void toasts.show({ icon: 'check', lead: 'Link copied' }));
+    act(() => jest.advanceTimersByTime(7_100));
+    expect(toasts.get().news).toEqual([]);
+  } finally {
+    stop();
+    jest.useRealTimers();
+  }
+});
+
+test.skipIf(!hasDom)('focus that went from toast to toast goes back to where it was before the first', () => {
+  const field = document.createElement('input');
+  document.body.appendChild(field);
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => {
+      toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
+      toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} });
+    });
+    const close = (place: string) => document.querySelector<HTMLElement>(`[data-toast-place="${place}"] [data-inbox-toast] [data-toast-dismiss]`)!;
+    act(() => field.focus());
+    act(() => close('error').focus());
+    act(() => close('undo').focus());
+    act(() => close('undo').click());
+    expectFocusOn(field, 'the field the person came from');
+    // The person left the field since: what is typed next is not for it.
+    act(() => field.blur());
+    act(() => void toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} }));
+    act(() => close('undo').focus());
+    act(() => close('undo').click());
+    expect(document.activeElement).not.toBe(field);
+  } finally {
+    stop();
+    field.remove();
+  }
 });
 
 test('splitFirst: what happened, then the rest; a dot in a file name or inside a quoted name ends nothing', () => {

@@ -196,10 +196,10 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       if (next.state === 'done' && next.thread) {
         const opened = next.thread.id;
         if (t.machine) rememberMachine([opened], t.machine);
-        host.showToast({ icon: 'check', lead: `Combined ${n} into`, phoneLead: 'Combined into', name: next.thread.subject, onUndo: () => undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
+        host.showToast({ icon: 'check', lead: `Combined ${n} into`, phoneLead: 'Combined into', name: next.thread.subject, about: `combine ${next.id}`, onUndo: () => undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
         void host.afterWrite(next.threads.map((thread) => thread.id));
       } else if (next.state === 'failed') {
-        host.showToast({ icon: 'warn', lead: `${t.label ?? next.name} did not combine the ${n}`, detail: FAILED[next.reason ?? 'timeout'], wrap: true });
+        host.showToast({ icon: 'warn', lead: `${t.label ?? next.name} did not combine the ${n}`, detail: FAILED[next.reason ?? 'timeout'], about: `combine ${next.id}`, wrap: true });
       }
     },
     [undo, landUndo],
@@ -260,7 +260,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
     watch(watchOf(t));
     setFollowing(true);
     sync();
-    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', onUndo: () => stop(record.id) });
+    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', about: `combine ${record.id}`, onUndo: () => stop(record.id) });
   };
   /** Stop one still waiting (its toast's Undo, or a row's Stop combining). */
   const stop = async (id: string) => {

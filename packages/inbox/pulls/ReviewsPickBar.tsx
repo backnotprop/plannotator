@@ -178,7 +178,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
       if (closed.length === 0) return;
       const repos = Object.fromEntries(closed.map((pull) => inboxPullRepoKey(pull.host, pull.repo)).map((key) => [key, labels.get(key) ?? repoName(key.slice(key.indexOf('/') + 1))]));
       const batch = keepClosed(closed, firstAt, repos, marks);
-      onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => reopenClosed(batch.id, onToast, onRan), noKey: true }, CLOSE_UNDO_MS);
+      onToast?.({ icon: 'check', about: `close ${batch.id}`, ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => reopenClosed(batch.id, onToast, onRan), noKey: true }, CLOSE_UNDO_MS);
       onRan();
     });
   };

@@ -117,13 +117,14 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
       if (!wroteSince(cause)) return host.showError(cause) ?? false;
       await afterWrite([threadId]);
       rows.settle([threadId]);
-      return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
+      return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined, about: `done ${threadId}` }) ?? false;
     }
     if (done) row ? rows.close([row], at) : leave.closeOpen([threadId]);
     void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
     const closed = done && row ? setAsideWords([row]) : null;
     showToast({
       ...heldCopy({ icon: 'check' as const, lead: done ? 'Moved to Done' : 'Moved out of Done', phoneLead: done ? 'Done' : 'Not done', name: row ? titleOf(row) : undefined, ...(closed ? { detail: closed } : {}) }, held),
+      about: `done ${threadId}`,
       onUndo: async () => {
         try {
           await madeOrHeld(undoDone(threadId, press));

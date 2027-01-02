@@ -65,10 +65,10 @@ function inTheWay(el: HTMLElement): Box[] {
 }
 
 /**
- * How far above `ground` a toast of this box sits: at `rest`, or just over whatever it would cover there, one over the
+ * How far above `ground` toasts of this box sit: at `rest`, or just over whatever it would cover there, one over the
  * other, and never past the window's top. `more`: parts asked about besides the ones that said so (a dialog's own buttons).
  */
-export function floorOver(toast: DOMRect, ground: number, rest: number, more: Iterable<HTMLElement> = []): number {
+export function floorOver(toast: Pick<DOMRect, 'left' | 'right' | 'height'>, ground: number, rest: number, more: Iterable<HTMLElement> = []): number {
   const boxes = [...floors, ...more]
     .filter((el) => !el.matches(GATHERED) && !el.closest('[inert]'))
     .flatMap(inTheWay)

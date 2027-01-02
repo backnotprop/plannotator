@@ -137,7 +137,7 @@ export function setTickRailShown(next: boolean, options: { quiet?: boolean } = {
   if ((state.asked ?? state.saved) === next) return;
   emit({ asked: next });
   if (!next && !options.quiet) {
-    toast?.({ icon: 'check', lead: TICK_RAIL_WORDS.hidden, detail: TICK_RAIL_WORDS.where, onUndo: () => setTickRailShown(true, { quiet: true }) });
+    toast?.({ icon: 'check', about: 'tick rail', lead: TICK_RAIL_WORDS.hidden, detail: TICK_RAIL_WORDS.where, onUndo: () => setTickRailShown(true, { quiet: true }) });
   }
   saveThreadTicks(next).then(
     (kept) => {

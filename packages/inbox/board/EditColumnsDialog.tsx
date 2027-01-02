@@ -64,8 +64,8 @@ export function EditColumnsDialog({
   };
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  /** The toast with the last Undo, while it can be pressed. */
-  const offered = useRef<ToastShown>(undefined);
+  /** The toasts with an Undo of this editor, while they can be pressed. */
+  const offered = useRef(new Map<ColumnsUndo, ToastShown>());
   const open = useRef(true);
   const inner = useRef<HTMLDivElement>(null);
   const [focusTo, setFocusTo] = useState<string | null>(null);
@@ -80,7 +80,7 @@ export function EditColumnsDialog({
   }, []);
   const offer = (undo: ColumnsUndo) => {
     const { back: _, ...words } = undo;
-    offered.current = onToast?.({ icon: 'check', ...words, onUndo: () => undoIt(undo), onGone: () => void (offered.current = undefined) });
+    offered.current.set(undo, onToast?.({ icon: 'check', ...words, onUndo: () => undoIt(undo), onGone: () => void offered.current.delete(undo) }));
   };
   // The columns' `rev` this editor last saw (opened, or its last save's answer): a save made before another window's
   // change is refused, and the editor shows the columns as they are now. Saves go one after another, each with it.
@@ -90,11 +90,11 @@ export function EditColumnsDialog({
   const picked = useRef(new Set<string>());
   const locked = !!wire?.newer;
   // Bumped on a stale or failed save: the saves queued behind it were made from the view it threw away, so none is sent,
-  // and the Undo (made from that view too) goes.
+  // and the Undos (made from that view too) go.
   const gen = useRef(0);
   const dropQueued = () => {
     gen.current++;
-    if (offered.current) onToast?.(null, offered.current);
+    for (const id of offered.current.values()) if (id) onToast?.(null, id);
   };
   const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed: InboxBoardColumnsWire['placed'] | undefined, g: number): Promise<boolean> => {
     if (g !== gen.current) return false;
@@ -142,8 +142,14 @@ export function EditColumnsDialog({
     offer({ lead: 'Default columns restored', back: before });
   };
   const undoIt = async (undo: ColumnsUndo) => {
+    // It puts back all columns as they were then, so what was done after it is undone too: those Undos go.
+    const all = [...offered.current];
+    for (const [later, id] of all.slice(all.findIndex(([one]) => one === undo) + 1)) {
+      offered.current.delete(later);
+      if (id) onToast?.(null, id);
+    }
     if (!open.current) return undoClosed(undo);
-    offered.current = undefined;
+    offered.current.delete(undo);
     if (await save(undo.back.columns, undo.back.placed)) setFocusTo('[data-column-new]');
   };
   const isDefault = inboxBoardColumnsAreDefault(columns);

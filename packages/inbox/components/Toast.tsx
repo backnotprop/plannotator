@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Icon, type IconName } from '../icons';
 import { hintText, ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { shortcutPrefs } from '../shortcuts/prefs';
@@ -31,6 +31,8 @@ export interface InboxToastModel {
   wrap?: boolean;
   /** Undoes it. A promise keeps the toast up until it ends; one that did not go ends with the id of the problem it raised (app/useWindowToast.ts). */
   onUndo?: () => unknown;
+  /** What it is about, where its Undo can stop working while it is up (`card <id>`): a newer toast about the same takes its place. */
+  about?: string;
   /** Undo by its button only, no `Z`. */
   noKey?: boolean;
   /** When its Undo stops working, by the server (epoch ms): the toast is gone by then, held or not. */
@@ -42,7 +44,8 @@ export interface InboxToastModel {
   /** Not on a touch phone (its thread foot has Reply). */
   onReply?: () => void;
   /** One more action (compose: Open the thread just sent, or Drafts). */
-  action?: { label: string; onPress: () => void };
+  /** `back`: it takes back what the toast says (Take back, Cancel), so the toast lies with the Undos, `Z` presses it, and a promise keeps the toast up until it ends. */
+  action?: { label: string; onPress: () => unknown; back?: true };
   /** What the live region says in place of the words on screen, where a listener needs the whole sentence. */
   speech?: string;
 }
@@ -56,12 +59,13 @@ const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'chec
  * What the window's live region says for a toast, as sentences, and how to undo it when it can be undone: "Archived.
  * “Release notes”. Press Z to undo." (`noKeys`: a phone, or a dialog that has the keys: "Undo is available.").
  */
-export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
+export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'action' | 'noKey' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
   const sentence = (text: string) => (/[.!?…”"]$/.test(text) ? text : `${text}.`);
   const said = toast.speech ? sentence(toast.speech) : [toast.lead, toast.name && `“${toast.name}”`, toast.detail].flatMap((part) => (part ? sentence(part) : [])).join(' ');
-  if (!toast.onUndo) return said;
-  // With single keys off Z does nothing, so it is not offered; nor while a review on screen has Z (re-expand).
-  return `${said} ${noKeys || !singleKeys || liveReviewKeys() ? 'Undo is available.' : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to undo.`}`;
+  const back = toast.onUndo ? 'Undo' : toast.action?.back && toast.action.label;
+  if (!back) return said;
+  // With single keys off Z does nothing, so it is not offered; nor for an Undo by its button only, nor while a review on screen has Z (re-expand).
+  return `${said} ${noKeys || toast.noKey || !singleKeys || liveReviewKeys() ? `${back} is available.` : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to ${back.toLowerCase()}.`}`;
 }
 
 /** An error's message at its first sentence: what happened, then the rest. A quoted name is never cut in two. */
@@ -100,32 +104,45 @@ export interface ToastProps {
   busy?: boolean;
   /** Inside a dialog, which has the keys: no `Z`. */
   noKeys?: boolean;
-  /** On its way out: by itself or closed, or under the one that took its place. */
-  leaving?: 'out' | 'replaced';
-  onDismiss?: () => void;
+  /** How many toasts of its place lie on it: any, and only its card is drawn, with nothing to read or press, unless `open`. */
+  behind?: number;
+  /** Its place is open: they are listed above each other, each whole. */
+  open?: boolean;
+  /** On its way out: by itself or closed, under the one that took its place, or from under others. */
+  leaving?: 'out' | 'replaced' | 'behind';
+  /** `swiped`: by a swipe, not its ×. */
+  onDismiss?: (swiped?: boolean) => void;
   onUndo?: () => void;
+  onAction?: () => unknown;
   onHold?: (why: 'pointer' | 'focus' | 'swipe', held: boolean) => void;
+  /** Where focus was before it came to the toasts, kept for all of the window's together. */
+  origin?: RefObject<HTMLElement | null>;
 }
 
 const nothing = () => {};
 
-/** The window's one toast (toast.css has its look). It never takes focus; the live region says it, whole. */
-export function InboxToast({ toast, phone = false, busy = false, noKeys = false, leaving, onDismiss = nothing, onUndo = toast.onUndo, onHold = nothing }: ToastProps) {
+/** A toast of the window (toast.css has its look). It never takes focus; the live region says it, whole. */
+export function InboxToast({ toast, phone = false, busy = false, noKeys = false, behind = 0, open = false, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing, origin }: ToastProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const cameFrom = useRef<HTMLElement | null>(null);
-  const swipe = useSwipeAway(ref, onDismiss, (held) => onHold('swipe', held));
-  // Gone, or on its way: what it held is let go, and focus inside it goes back where it came from, never to the page.
+  const own = useRef<HTMLElement | null>(null);
+  const cameFrom = origin ?? own;
+  const away = !!leaving || (behind > 0 && !open);
+  const swipe = useSwipeAway(ref, () => onDismiss(true), (held) => !away && onHold('swipe', held));
+  // Gone, on its way, or under another: what it held is let go, and focus inside it goes back where it came from, never to the page.
   const letGo = useRef(nothing);
   letGo.current = () => {
     for (const why of ['pointer', 'focus', 'swipe'] as const) onHold(why, false);
-    if (ref.current?.contains(document.activeElement)) returnFocus(cameFrom.current);
+    if (!ref.current?.contains(document.activeElement)) return;
+    const from = cameFrom.current;
+    cameFrom.current = null;
+    returnFocus(from);
   };
   useLayoutEffect(() => {
-    if (leaving) letGo.current();
-    if (ref.current) ref.current.inert = !!leaving;
-  }, [leaving]);
-  const left = useRef(leaving);
-  left.current = leaving;
+    if (away) letGo.current();
+    if (ref.current) ref.current.inert = away;
+  }, [away]);
+  const left = useRef(away);
+  left.current = away;
   useLayoutEffect(() => () => void (left.current || letGo.current()), []);
 
   const touchPhone = useTouchPhone() && phone;
@@ -141,19 +158,21 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
     <div
       ref={ref}
       className="ib-tell"
-      data-inbox-toast={leaving ? undefined : ''}
+      data-inbox-toast={away ? undefined : ''}
+      data-behind={open ? undefined : behind || undefined}
+      data-listed={open && behind > 0 ? '' : undefined}
       data-shape={shape}
       data-tone={toast.icon === 'warn' ? 'warn' : undefined}
       data-leaving={leaving}
-      aria-hidden={leaving ? true : undefined}
-      onPointerEnter={(event) => event.pointerType !== 'touch' && !leaving && onHold('pointer', true)}
-      onPointerLeave={() => !leaving && onHold('pointer', false)}
+      aria-hidden={away ? true : undefined}
+      onPointerEnter={(event) => event.pointerType !== 'touch' && !away && onHold('pointer', true)}
+      onPointerLeave={() => !away && onHold('pointer', false)}
       onFocus={(event) => {
         const from = event.relatedTarget;
-        if (from instanceof HTMLElement && !event.currentTarget.contains(from)) cameFrom.current = from;
-        if (!leaving) onHold('focus', true);
+        if (from instanceof HTMLElement && !from.closest('.ib-tell')) cameFrom.current = from;
+        if (!away) onHold('focus', true);
       }}
-      onBlur={(event) => !leaving && !event.currentTarget.contains(event.relatedTarget) && onHold('focus', false)}
+      onBlur={(event) => !away && !event.currentTarget.contains(event.relatedTarget) && onHold('focus', false)}
       {...swipe}
     >
       <ToastIcon icon={toast.icon} />
@@ -181,8 +200,9 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       </Tip>
       <span className="ib-tell-acts">
         {toast.action && (
-          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : toast.action.onPress} aria-disabled={busy || undefined} data-toast-action="">
+          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : () => void onAction?.()} aria-disabled={busy || undefined} data-toast-action="" aria-keyshortcuts={keys && toast.action.back ? undoKeys : undefined}>
             <span>{toast.action.label}</span>
+            {keys && toast.action.back && <ShortcutHint scope={inboxThreadShortcuts} action="undo" className="" touchOnly />}
           </button>
         )}
         {toast.onReply && !touchPhone && (
@@ -199,7 +219,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       </span>
       {/* A touch phone swipes a line away; a card, which may stay, has its × there too. */}
       {!(touchPhone && shape !== 'card') && (
-        <button type="button" className="ib-tell-x" onClick={onDismiss} aria-label="Dismiss" data-toast-dismiss="">
+        <button type="button" className="ib-tell-x" onClick={() => onDismiss()} aria-label="Dismiss" data-toast-dismiss="">
           <Icon name="x" size={14} />
         </button>
       )}

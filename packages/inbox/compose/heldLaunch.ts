@@ -11,7 +11,7 @@ type Toast = Omit<InboxToastModel, 'id'>;
  * starts there when that machine is back; otherwise it is on its way ("Sending to Mac mini…"). While the write has not
  * left, Cancel takes it back (`POST /api/inbox/outbox/:key/cancel`) and the next toast says nothing was sent, or why
  * not (it already went). Cancelled, its words and files go back in Drafts (the draft it was sent from is gone here), and `kept`
- * runs. `show` replaces the window's one toast; `dismiss` closes it.
+ * runs. `show` shows the window's next toast; `dismiss` closes this one.
  */
 export function heldLaunchToast(held: ComposeHeld, show: (toast: Toast, ms: number) => void, dismiss: () => void, kept?: () => void): { toast: Toast; ms: number } {
   const lead = !held.asleep
@@ -26,6 +26,7 @@ export function heldLaunchToast(held: ComposeHeld, show: (toast: Toast, ms: numb
       lead,
       action: {
         label: 'Cancel',
+        back: true,
         onPress: () => {
           dismiss();
           void inboxApi

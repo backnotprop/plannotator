@@ -24,12 +24,17 @@ export interface InboxDoneRecord extends InboxDoneMark {
 }
 
 interface InboxDoneUndo {
-  mark: Omit<InboxDoneRecord, "undo"> | null;
+  /** The mark before the press, with its own `undo`: a window offers the Undo of several presses at once. */
+  mark: (Omit<InboxDoneRecord, "undo"> & { undo?: InboxDoneUndo }) | null;
   /** What Done did to the read mark: made one, only looked, or nothing. Not done: `reopened` when it opened questions. */
   read: "read" | "looked" | "reopened" | null;
   priority: InboxPriorityBefore | null;
   snooze: { until: string; at: string } | null;
 }
+
+const NOTHING: InboxDoneUndo = { mark: null, read: null, priority: null, snooze: null };
+/** How many presses back a mark can be undone. */
+const UNDO_DEPTH = 10;
 
 const isRecord = (value: unknown): value is InboxDoneRecord & { thread_id: string } => {
   const mark = value as Partial<InboxDoneRecord> & { thread_id?: unknown };
@@ -78,7 +83,7 @@ export function pressDone(store: InboxStore, threadId: string, press: string): v
     done: true,
     press,
     read_seq: after.person_read_seq ?? null,
-    undo: { mark: withoutUndo(kept), read, priority, snooze: snooze ? { until: snooze.until, at: snooze.at } : null },
+    undo: { mark: undoable(kept), read, priority, snooze: snooze ? { until: snooze.until, at: snooze.at } : null },
   });
 }
 
@@ -90,7 +95,7 @@ export function pressNotDone(store: InboxStore, threadId: string, press: string)
   const reopens = kept?.done === true && kept.read_seq !== null && root.person_read_seq === kept.read_seq && store.readClosedQuestions(threadId);
   // Held like Mark unread's, so an Undo in time tells the agent nothing.
   if (reopens) store.markRead(threadId, false, true);
-  store.setDoneMark(threadId, { done: false, press, read_seq: null, undo: { mark: withoutUndo(kept), read: reopens ? "reopened" : null, priority: null, snooze: null } });
+  store.setDoneMark(threadId, { done: false, press, read_seq: null, undo: { mark: undoable(kept), read: reopens ? "reopened" : null, priority: null, snooze: null } });
 }
 
 /** Undo of one press: everything it changed as it was. False when another press came since, or it never landed. */
@@ -104,12 +109,12 @@ export function undoDonePress(store: InboxStore, threadId: string, press: string
   if (priority) store.restorePriority(threadId, priority);
   if (snooze) store.setHeldSnooze(threadId, snooze.until, snooze.at);
   const readSeq = read === "reopened" ? (rootOf(store, threadId).person_read_seq ?? null) : (mark?.read_seq ?? null);
-  store.setDoneMark(threadId, mark && { ...mark, read_seq: readSeq, undo: { mark: null, read: null, priority: null, snooze: null } }, mark?.at);
+  store.setDoneMark(threadId, mark && { ...mark, read_seq: readSeq, undo: mark.undo ?? NOTHING }, mark?.at);
   return true;
 }
 
-function withoutUndo(mark: InboxDoneRecord | null): Omit<InboxDoneRecord, "undo"> | null {
+function undoable(mark: InboxDoneUndo["mark"], depth = UNDO_DEPTH): InboxDoneUndo["mark"] {
   if (!mark) return null;
-  const { undo: _undo, ...rest } = mark;
-  return rest;
+  const { undo = NOTHING, ...rest } = mark;
+  return depth > 1 ? { ...rest, undo: { ...undo, mark: undoable(undo.mark, depth - 1) } } : rest;
 }
