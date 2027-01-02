@@ -64,7 +64,7 @@ export function inboxSkillReferences(texts: readonly string[], catalog: readonly
 /** What `inboxSkillsBlock` reads; the window's own routes by default, a test's stand-ins otherwise. */
 export interface InboxSkillSources {
   catalog: () => Promise<SkillCatalogEntry[]>;
-  content: (name: string) => Promise<SkillExportContent | undefined>;
+  content: (name: string, entry: SkillCatalogEntry) => Promise<SkillExportContent | undefined>;
 }
 
 /**
@@ -144,7 +144,7 @@ export async function inboxSkillsBlock(
     refs
       .filter((ref) => ref.humanOnly)
       .map(async (ref) => {
-        const content = builtinSkillContent(ref, undefined, threadId) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name).catch(() => undefined));
+        const content = builtinSkillContent(ref, undefined, threadId) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name, ref).catch(() => undefined));
         if (content) contents.set(ref.name, content);
       }),
   );

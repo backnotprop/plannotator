@@ -87,8 +87,13 @@ test("two sessions in two linked worktrees of one repository carry each worktree
   expect(body.projects.map((group) => group.project.root)).toEqual([harbor]);
   const worktrees = Object.fromEntries(body.projects[0]!.sessions.map((s) => [s.session, s.worktree ?? null]));
   expect(worktrees).toEqual({ ses_a: "fix-a", ses_b: "fix-b", ses_main: null, ses_sub: null });
+  // Skill discovery is allowed to use the actual checkout, even when the poll was from a subfolder.
+  expect(compose.rootForRecipient("ses_a", "claude-code")).toBe(fixA);
+  expect(compose.rootForRecipient("ses_b", "claude-code")).toBe(fixB);
+  expect(compose.rootForRecipient("ses_sub", "claude-code")).toBe(harbor);
 
   // A session that moves from its worktree to the main checkout says none from its next poll.
   await poll("ses_a", harbor);
   expect(live.allLive().find((s) => s.session === "ses_a")?.worktree).toBeUndefined();
+  expect(compose.rootForRecipient("ses_a", "claude-code")).toBe(harbor);
 });

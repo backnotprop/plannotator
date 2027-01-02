@@ -4,30 +4,16 @@
  * only on the machine whose thread it is pressed in: its block is composed from that machine's skill, and the text
  * travels in the reply's feedback as a typed `/skill` reply's does.
  */
-import { normalizeSkillContent, SKILL_ROOT_IDS } from '@plannotator/ui/utils/skillCatalog';
-import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
+import { normalizeSkillCatalog, normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import type { InboxSkillSources } from '../skills';
-
-function entryOf(raw: unknown): SkillCatalogEntry | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const { name, root, description, humanOnly, dir } = raw as Record<string, unknown>;
-  if (typeof name !== 'string' || !name) return null;
-  return {
-    name,
-    root: SKILL_ROOT_IDS.find((id) => id === root) ?? 'universal',
-    ...(typeof description === 'string' && description ? { description } : {}),
-    humanOnly: humanOnly === true,
-    ...(typeof dir === 'string' && dir ? { dir } : {}),
-  };
-}
 
 export function machineSkillSources(machine: string): InboxSkillSources {
   return {
     catalog: async () => {
       const answer = await get<{ skills?: unknown }>(inboxUrl('/skills', undefined, machine));
-      return Array.isArray(answer.skills) ? answer.skills.map(entryOf).filter((entry): entry is SkillCatalogEntry => entry !== null) : [];
+      return normalizeSkillCatalog(answer.skills);
     },
     content: async (name) => {
       try {

@@ -666,14 +666,18 @@ export async function listReferenceSkillsAsync(): Promise<ReferenceSkill[]> {
   return referenceSkillsOfAsync(await discoverSkillsAsync(NO_REVIEW_SUBJECT));
 }
 
-/** Non-blocking async counterpart of `listRepoReferenceSkills`: scans only `repo`'s worktree skill folders. */
-export async function listRepoReferenceSkillsAsync(repo: string): Promise<ReferenceSkill[]> {
+async function discoverRepoReferenceSkills(repo: string): Promise<SkillWithOrigin[]> {
   const worktrees = sourcesFor({ kind: "local", repo, key: repoKey(repo) }, []).filter((source) => source.kind === "worktree");
   const found: SkillWithOrigin[] = [];
   for (const source of worktrees) {
     found.push(...(await skillsFromAsync(source)));
   }
-  return referenceSkillsOfAsync(firstById(found));
+  return firstById(found);
+}
+
+/** Non-blocking async counterpart of `listRepoReferenceSkills`: scans only `repo`'s worktree skill folders. */
+export async function listRepoReferenceSkillsAsync(repo: string): Promise<ReferenceSkill[]> {
+  return referenceSkillsOfAsync(await discoverRepoReferenceSkills(repo));
 }
 
 // ---------------------------------------------------------------------------
@@ -787,10 +791,11 @@ export function readReferenceSkillContent(name: string): ReferenceSkillContent |
   return buildReferenceSkillContent(skill, head);
 }
 
-/** Non-blocking async counterpart of `readReferenceSkillContent` for the Inbox server. */
-export async function readReferenceSkillContentAsync(name: string): Promise<ReferenceSkillContent | null> {
+/** With an Inbox-resolved repo, match that repo's skills only; never fall back to a namesake elsewhere. */
+export async function readReferenceSkillContentAsync(name: string, repo?: string): Promise<ReferenceSkillContent | null> {
   if (!name || name === "." || name === "..") return null;
-  const skill = (await discoverSkillsAsync(NO_REVIEW_SUBJECT)).find((s) => s.name === name);
+  const discovered = repo ? await discoverRepoReferenceSkills(repo) : await discoverSkillsAsync(NO_REVIEW_SUBJECT);
+  const skill = discovered.find((s) => s.name === name);
   if (!skill) return null;
 
   const head = await readFileHeadAsync(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);

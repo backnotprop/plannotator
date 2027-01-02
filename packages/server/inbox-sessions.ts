@@ -270,7 +270,7 @@ interface SeenSession {
   ask?: boolean;
   /** The working folder its poll named (`project_path`), as sent; null when it sent none. */
   cwd: string | null;
-  /** The linked git worktree of its project's repository it works in, by its folder's name; absent or null: the main checkout, or none. */
+  /** The resolved linked worktree path, kept on the owner; absent or null for the main checkout or no repository. */
   worktree?: string | null;
   /**
    * Where the session started (`session_folder`, the Claude Code mod's
@@ -617,8 +617,8 @@ export function createInboxLiveSessions(options: {
     if (typeof path !== "string" || !path) return null;
     const found = await options.resolveRoot(path).catch(() => null);
     if (found === null || typeof found === "string") return found === null ? null : { root: found, worktree: null };
-    // A linked worktree (not its repository's main checkout) by its folder's name only: nothing outside the project is kept.
-    return { root: found.root, worktree: found.linked && found.worktree && found.worktree !== found.root ? basename(found.worktree) || null : null };
+    // Keep the checkout for local skill reads without changing the main project's identity.
+    return { root: found.root, worktree: found.linked && found.worktree && found.worktree !== found.root ? found.worktree : null };
   };
 
   /**
@@ -1375,7 +1375,7 @@ export function createInboxLiveSessions(options: {
         // Its name where it has one: the name given in its host, else the title its host generated.
         label: entry.label ?? entry.title ?? null,
         ...runtimeField(entry),
-        ...(entry.worktree ? { worktree: entry.worktree } : {}),
+        ...(entry.worktree ? { worktree: basename(entry.worktree) } : {}),
         ...(entry.unlisted ? { unlisted: true as const } : {}),
       });
     }
@@ -2124,6 +2124,8 @@ export function createInboxLiveSessions(options: {
     steerHanded,
     steerDone,
     hostOf: (session: string): string | null => sessions.get(session)?.host ?? mcpSeen.get(session)?.host ?? null,
+    /** Owner-side lookup only; the sessions list exposes just the checkout's name. */
+    linkedWorktreeOf: (session: string): string | null => sessions.get(session)?.worktree ?? null,
     /** The folder a session started in (its conversation's), else where it works now; null when it never said. */
     workFolderOf: (session: string): string | null => {
       const entry = sessions.get(session);

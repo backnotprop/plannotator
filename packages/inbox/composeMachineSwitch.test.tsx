@@ -331,6 +331,29 @@ test.skipIf(!hasDom)('five machines with long names: this computer and the chose
   expect(inDialog(`[data-compose-switch="${FERN}"]`)!.getAttribute('aria-pressed')).toBe('true');
 });
 
+test.skipIf(!hasDom)('phone Skills opens at once instead of waiting for the shared catalog', async () => {
+  const { resetSkillCatalogCache } = await import('@plannotator/ui/utils/skillCatalog');
+  resetSkillCatalogCache();
+  const before = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  const typed: string[] = [];
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: (command: string, _ui: boolean, text: string) => {
+    if (command === 'insertText') typed.push(text);
+    return true;
+  } });
+  restore.push(() => {
+    if (before) Object.defineProperty(document, 'execCommand', before);
+    else Reflect.deleteProperty(document, 'execCommand');
+    resetSkillCatalogCache();
+  });
+  await open(true);
+  resetSkillCatalogCache();
+  const reads = () => requests.filter(({ path }) => path === '/api/inbox/skills').length;
+  const beforeTap = reads();
+  click(inDialog('[data-compose-skills]'));
+  expect(typed).toEqual(['/']);
+  expect(reads()).toBe(beforeTap);
+});
+
 test.skipIf(!hasDom)('a phone: the machines are chips over the list, a tap shows that machine; one machine has none', async () => {
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open(true);

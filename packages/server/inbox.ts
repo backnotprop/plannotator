@@ -12697,6 +12697,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         diagrams: chapterDiagramsOn(),
         cache: skillsCache,
         threadRoot: (threadId) => store.project(store.message(threadId)?.project_id ?? "")?.root ?? null,
+        composeRoot: async (query) => {
+          const [project, session, folder] = [query.get("project"), query.get("session"), query.get("folder")];
+          if ([project, session, folder].filter((value) => value !== null).length !== 1) return null;
+          if (isInboxId("prj", project)) return store.project(project)?.root ?? null;
+          if (session) return compose.rootForRecipient(session, query.get("host") ?? "");
+          // An unregistered path is accepted only as a folder the window's picker could use.
+          const caller = fromDeviceDoor.get(req);
+          const window = caller ? caller.window : req.headers.get("sec-fetch-site") === "same-origin";
+          return folder && window ? launch.pickedFolder(folder) : null;
+        },
       });
       if (skills) return skills;
 

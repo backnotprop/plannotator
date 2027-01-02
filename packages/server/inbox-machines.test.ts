@@ -776,6 +776,55 @@ describe("the tailnet door with Phones off, in process", () => {
   };
   const inboxJson = (dataDir: string) => JSON.parse(readFileSync(join(dataDir, "inbox", "inbox.json"), "utf8")) as Json;
 
+  test("New thread reads project skills and their instructions on the owner Inbox in both directions", async () => {
+    const tsA = scriptedTailscale();
+    const start = async (name: string, tailscale: TailscaleRunner) => {
+      const dataDir = scratch(`plannotator-machines-skills-${name}-`);
+      const folder = join(dataDir, "agents-home", name);
+      for (const skill of [`${name}-project`, "shared-project-skill"]) {
+        const dir = join(folder, ".agents", "skills", skill);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "SKILL.md"), `---\nname: ${skill}\ndisable-model-invocation: true\n---\n\n# ${name}: ${skill}\n`);
+      }
+      const inbox = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale });
+      const url = `http://127.0.0.1:${inbox.port}`;
+      const read = async (path: string) => {
+        const response = await fetch(`${url}${path}`, { headers: { "Sec-Fetch-Site": "same-origin", Origin: url } });
+        expect(response.status).toBe(200);
+        return (await response.json()) as Json;
+      };
+      const { inbox_id: id, serverSession } = await read("/api/inbox/health");
+      const post = (path: string, body: Json) => fetch(`${url}${path}`, { method: "POST", body: JSON.stringify({ serverSession, ...body }) });
+      const project = inbox.store.ensureProject({ name, root: folder }).id;
+      return { inbox, name, folder, project, url, id, read, post };
+    };
+    const a = await start("cedar", tsA.run);
+    try {
+      const b = await start("maple", scriptedTailscale().run);
+      try {
+        const offer = (await (await a.post("/api/inbox/machines/offer", { tailscale: true })).json()) as Json;
+        const linked = await b.post("/api/inbox/machines/link", { link: offer.link, address: tsA.serve.get(8443)!, back: b.url });
+        expect(linked.status).toBe(201);
+        for (const [viewer, owner] of [[a, b], [b, a]] as const) {
+          const forward = `/api/inbox/m/${owner.id}`;
+          const query = `project=${owner.project}`;
+          const names = [`${owner.name}-project`, "shared-project-skill"];
+          const catalog = await viewer.read(`${forward}/skills?${query}&project_only=1`);
+          expect(catalog.skills).toBeUndefined();
+          expect(catalog.project_skills.map((s: Json) => s.name)).toEqual(names);
+          const content = await viewer.read(`${forward}/skills/content?${query}&name=shared-project-skill`);
+          expect(content.skill.content).toBe(`# ${owner.name}: shared-project-skill`);
+          const folder = await viewer.read(`${forward}/skills?folder=${encodeURIComponent(owner.folder)}&project_only=1`);
+          expect(folder.project_skills.map((s: Json) => s.name)).toEqual(names);
+        }
+      } finally {
+        b.inbox.stop();
+      }
+    } finally {
+      a.inbox.stop();
+    }
+  }, 60_000);
+
   test("published only while a machine is linked: never for a saved switch alone, at start with a link, down after the last unlink", async () => {
     const dataDir = scratch("plannotator-machines-door-");
     const tailscale = scriptedTailscale();

@@ -779,5 +779,12 @@ export function createInboxCompose(options: {
     return entry ? placeOf(entry.root, entry.session, store.lastThreadsBySession()) : null;
   };
 
-  return { route, sweep, stopSweep, sessionsModel, rootOf, startForCoordinator, startRouted, startCoordinator };
+  /** The same destination as a New thread Send, including an Inbox-started agent that can be woken. */
+  const rootForRecipient = (session: string, host: string): string | null => {
+    const to = { session, host };
+    const target = live.composeTarget(to) ?? startedTarget(to);
+    return target ? live.linkedWorktreeOf(target.session) ?? placeOf(target.root, target.session, store.lastThreadsBySession()) : null;
+  };
+
+  return { route, sweep, stopSweep, sessionsModel, rootOf, rootForRecipient, startForCoordinator, startRouted, startCoordinator };
 }

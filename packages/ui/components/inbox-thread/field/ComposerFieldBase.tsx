@@ -101,6 +101,8 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
   skills?: boolean;
   /** Which skills this field offers and paints (skillFilter.ts `inboxSkillFilter`); absent, the thread's (`ThreadSkillFilter`). Keep its identity stable. */
   skillFilter?: (entry: SkillCatalogEntry) => boolean;
+  /** Catalog for this composer only, when it addresses its own destination. */
+  skillCatalog?: () => Promise<SkillCatalogEntry[]>;
   /** The host's own commands this field lists with the skills after a `/` (`ComposerCommand`). Absent: none. Keep its identity stable. */
   commands?: readonly ComposerCommand[];
   /**
@@ -172,6 +174,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   voiceNoteGlide = false,
   skills: skillsOn = true,
   skillFilter: ownSkillFilter,
+  skillCatalog,
   commands,
   mentionThread,
   mentionScope,
@@ -230,6 +233,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
     enabled: skillsOn,
     bareEscapeDismisses: escapeClosesMenu,
     catalogFilter: skillFilter,
+    catalogSource: skillCatalog,
     commands: commandRows,
     onCommand: runCommand,
     // Plannotator's built-ins are one group at the top of the list (the owner, 2026-11-09), whatever was typed.
