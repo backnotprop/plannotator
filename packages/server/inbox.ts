@@ -8546,7 +8546,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
-  shipIt = createInboxShipIt({ store, agents: shipAgentDeps, live: (session) => agentLive(session) });
+  shipIt = createInboxShipIt({ store, agents: shipAgentDeps, live: (session) => agentLive(session), hasPullShip: (threadId) => ships.ofThread(threadId) !== null });
   shipIt.resume();
   const agentLive = (session: string) => live.isSessionLive(session) || farTags.lists(session);
   const doneRemind = createInboxDoneRemind({ store, file: join(inboxDir(dataDir), "done-reminder.json"), reachable: agentLive, stepsOn: agentStepsOn });
