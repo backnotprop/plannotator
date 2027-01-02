@@ -30,6 +30,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeComman
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { fakeTailscale } from './fake-tailscale';
+import { FOLD_PANEL_BELOW } from '../../packages/inbox/components/attachmentPaneSize';
 import { openInFileViewer } from './option-viewer';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
@@ -327,7 +328,16 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
   await openInFileViewer(page);
-  await expect(await viewerReuse(page)).toBeVisible();
+  // The sidebar slides away as a file opens, so the pane can pass its fold width with the menu open: it stays open.
+  const paneWidth = () => page.locator('[data-attachment-pane]').evaluate((el) => el.getBoundingClientRect().width);
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect.poll(paneWidth).toBeLessThan(FOLD_PANEL_BELOW);
+  const item = await viewerReuse(page);
+  await expect(item).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(paneWidth).toBeGreaterThan(FOLD_PANEL_BELOW);
+  await page.waitForTimeout(400);
+  await expect(item).toBeVisible();
   await page.keyboard.press('Escape');
 });
 

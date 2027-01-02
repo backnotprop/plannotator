@@ -492,7 +492,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   /** ⋯ is open (a popover in the toolbar). */
   const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => setMoreOpen(false), [full, narrowPane]);
+  useEffect(() => setMoreOpen(false), [full]);
   /** Beside the thread in a narrow pane: the header's button opens the panel as a sheet over the file (inbox.css). */
   const folded = !full && (phone || narrowPane);
   /** Full screen on a desktop: the comments float over the page at its right (the page keeps its width). */
