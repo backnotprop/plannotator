@@ -108,7 +108,7 @@ async function world() {
     const list = (await (await fetch(`${base}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: InboxListRow[] }[] };
     return list.sections.flatMap((section) => section.threads).find((r) => r.thread_id === asked.thread_id)!;
   };
-  return { store: server.store, asked, bridge, poll, personReplies, postStart, personStarts, saveDraft, thread, row, pass: (ms: number) => void (now += ms) };
+  return { store: server.store, asked, base, bridge, poll, personReplies, postStart, personStarts, saveDraft, thread, row, pass: (ms: number) => void (now += ms) };
 }
 
 const GONE_MS = INBOX_ASKER_RESTART_GRACE_MS + INBOX_SESSION_LIVE_MS + 1;
@@ -221,6 +221,32 @@ describe("a reply after the conversation moved to a new session id", () => {
     expect((await poll("ses-old")).map((command) => command.id)).toEqual([reply.id]);
 
     pass(INBOX_SESSION_LIVE_MS + 1);
+    expect((await poll("ses-new", ["ses-old"])).map((command) => command.id)).toEqual([reply.id]);
+  });
+
+  test("the old session's checklist reads as ended, and Tidy asks nobody about it, while its replies go to the continuing session (#4271)", async () => {
+    const { store, asked, base, poll, personReplies, pass } = await world();
+    const plan = (session: string) =>
+      store.setThreadSteps({ thread_id: asked.thread_id, agent: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, steps: [{ step: "Move the nightly", status: "doing" }] });
+    const presence = async () => {
+      const read = (await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}/steps`)).json()) as { steps: { agent: { session: string }; presence: string }[] };
+      return Object.fromEntries(read.steps.map((list) => [list.agent.session, list.presence]));
+    };
+    await poll("ses-old");
+    plan("ses-old");
+    // Both still poll (a fork): each list is its own session's.
+    await poll("ses-new", ["ses-old"]);
+    plan("ses-new");
+    expect(await presence()).toEqual({ "ses-old": "working", "ses-new": "working" });
+
+    pass(GONE_MS);
+    await poll("ses-new", ["ses-old"]);
+    expect(await presence()).toEqual({ "ses-old": "ended", "ses-new": "working" });
+    // The continuing session cannot change that list, so an ask about it would only be noise there.
+    const tidy = (await (await fetch(`${base}/api/inbox/tidy`)).json()) as { agents: unknown[] };
+    expect(tidy.agents).toEqual([]);
+
+    const reply = await personReplies("Use the ARM runner.");
     expect((await poll("ses-new", ["ses-old"])).map((command) => command.id)).toEqual([reply.id]);
   });
 });
