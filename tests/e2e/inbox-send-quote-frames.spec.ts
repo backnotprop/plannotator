@@ -119,7 +119,7 @@ async function seed(owner: Machine, scenario: Scenario, prefix = '') {
   });
   // The last bubble in each run has its own visible Reply button on a phone.
   if (scenario.startsWith('phone')) {
-    await owner.post('/api/inbox/coordinators', { thread_id: id, name: 'Release desk ' + name });
+    await owner.post('/api/inbox/coordinators', { thread_id: id, name: 'Release desk' }); // a longer one wraps a phone's receipt to a third row
     await owner.post(`/api/inbox/messages/${target}/reply`, { words: 'Check the footer too.', idempotency_key: 'check-' + name });
   }
   if (multi) {

@@ -482,6 +482,15 @@ function commandCut(trigger: Element): boolean {
 
 /** The row the pointer is on now (`RowWithAction`), known by its state's setter: at most one row holds actions for the pointer. */
 let pointedRow: Dispatch<SetStateAction<number>> | null = null;
+/** Where the last press on a row went down. */
+let pressedAt = { x: -1, y: -1 };
+/** The action both ends of a press were on. WebKit can show a row that came under a resting pointer its actions only as the press goes down: down on the row, up on the action, and the click on neither. */
+function pressedAction(wrapper: HTMLElement, x: number, y: number): HTMLElement | null {
+  const action = wrapper.ownerDocument.elementFromPoint(x, y)?.closest<HTMLElement>('.ib-racti');
+  if (!action || !wrapper.contains(action)) return null;
+  const box = action.getBoundingClientRect();
+  return pressedAt.x >= box.left && pressedAt.x <= box.right && pressedAt.y >= box.top && pressedAt.y <= box.bottom ? action : null;
+}
 /** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */
 const HOVER = 1;
 /** A pointer that hovers has been on the row; never cleared. */
@@ -578,6 +587,10 @@ export function RowWithAction({
       onMouseLeave={unpoint}
       onPointerDown={(event) => {
         event.currentTarget.toggleAttribute(TOUCH, event.pointerType === 'touch');
+        pressedAt = { x: event.clientX, y: event.clientY };
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) pressedAction(event.currentTarget, event.clientX, event.clientY)?.click();
       }}
       onFocus={(event) => {
         if (!event.currentTarget.hasAttribute(TOUCH)) setOn((f) => f | FOCUS);

@@ -43,6 +43,7 @@ function screen(initial: InboxListSection[], route: { thread?: string | null } =
     setShown,
     armSlide: () => void (slides += 1),
     leaving,
+    moved: new Map(),
     routeRef,
     closeThread: () => {
       closes += 1;

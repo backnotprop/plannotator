@@ -91,7 +91,7 @@ describe('one Undo', () => {
         if (id === 'b') throw held('Mac mini');
       },
       sortPriority: () => void restored.push('sorted'),
-      leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
+      leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {}, moved: new Map() },
       closeThread: () => {},
       openThread: () => {},
     } as unknown as BulkHost;
@@ -286,7 +286,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       warnSetAside: async (count: unknown) => (state.asked.push(count), true),
       restoreSnooze: async () => {},
       sortPriority: () => {},
-      leave: archiveLeave({ shownRef, setShown, armSlide: () => {}, leaving: new Set(), routeRef: { current: {} }, closeThread: () => {}, panesBeside: () => false }),
+      leave: archiveLeave({ shownRef, setShown, armSlide: () => {}, leaving: new Set(), moved: new Map(), routeRef: { current: {} }, closeThread: () => {}, panesBeside: () => false }),
       closeThread: () => {},
       openThread: () => {},
       ...over,
