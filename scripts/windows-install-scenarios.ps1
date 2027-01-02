@@ -48,7 +48,7 @@ $baseDirs = @(
 # install.cmd 1146-1299). None may be on the sandbox PATH unless a scenario
 # puts a stub there.
 $appCommands = @("claude", "codex", "kiro-cli", "qwen", "zcode", "opencode", "opencode2", "pi", "omp",
-    "gemini", "vibe", "dsh", "copilot", "amp", "cline", "cursor-agent")
+    "gemini", "vibe", "dsh", "copilot", "amp", "cline", "cursor-agent", "atomcode")
 # Files PowerShell itself writes under LOCALAPPDATA / APPDATA when it starts
 # (module analysis cache, startup profile data): not the installer's.
 $hostNoise = @("AppData\Local\Microsoft\", "AppData\Roaming\Microsoft\")
@@ -387,7 +387,7 @@ try {
 
     # 6. Apps found by their command alone: a stub <name>.cmd on PATH (install.ps1
     # 1516-1518, install.cmd 1294-1299), each name on its own.
-    foreach ($app in @(@("dsh", "DSH"), @("copilot", "Copilot CLI"), @("amp", "Amp"), @("cline", "Cline"), @("cursor-agent", "Cursor"))) {
+    foreach ($app in @(@("dsh", "DSH"), @("copilot", "Copilot CLI"), @("amp", "Amp"), @("cline", "Cline"), @("cursor-agent", "Cursor"), @("atomcode", "AtomCode"))) {
         $name = $app[0]
         $label = $app[1]
         Invoke-Scenario "6 only $name.cmd on PATH" {
