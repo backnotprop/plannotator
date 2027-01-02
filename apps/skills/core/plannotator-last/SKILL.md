@@ -18,6 +18,8 @@ Run:
 plannotator last
 ```
 
+To name the page, run `plannotator last --title "<text>"`: the browser tab and the page header show that text instead of "Last message". You choose the words, such as what the message is about.
+
 Behavior:
 
 1. Launch the command with Bash.

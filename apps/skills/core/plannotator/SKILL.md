@@ -15,7 +15,7 @@ Check your tools before you run any command below. If you have a tool named `pla
 
 The tool returns at once. End your turn after you call it and wait: the reviewer's decision arrives later as a message. Do not also run the CLI, poll, or reopen the session.
 
-Use the CLI only when you have no such tool, or for what the tool does not do: `archive`, `guide`, `sessions`, review flags other than `--base` and `--gate`, annotate flags other than `--gate` and `--markdown`, and strict gates that a script checks by exit code (`--require-approval`, `--result-file`). If your tool offers `tailscale`, pass `tailscale: true` instead of `--tailscale`.
+Use the CLI only when you have no such tool, or for what the tool does not do: `archive`, `guide`, `sessions`, review flags other than `--base` and `--gate`, annotate flags other than `--gate` and `--markdown`, and strict gates that a script checks by exit code (`--require-approval`, `--result-file`). If your tool offers `tailscale`, pass `tailscale: true` instead of `--tailscale`; if it offers `title`, pass `title` instead of `--title`.
 
 ## Choose the command
 
@@ -52,7 +52,7 @@ Stdout is the interface, but its contract is command-specific. For `annotate` an
 ## plannotator review
 
 ```bash
-plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--agent-only] [--patch-file <path | ->] [--no-git-remote-check] [--tailscale] [--gate] [--json] [DIRECTORY | PR_URL]
+plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--agent-only] [--patch-file <path | ->] [--no-git-remote-check] [--title <text>] [--tailscale] [--gate] [--json] [DIRECTORY | PR_URL]
 ```
 
 Reviews local VCS changes, or a pull request when a URL is given. Default stdout stays plaintext: the existing close message, approval prompt, or feedback.
@@ -71,12 +71,13 @@ Classify the outcome only by `decision`, never by `message` text. Notes on an `a
 - `--agent-only` keeps a PR review between the reviewer and you: the page offers no way to post it to the pull request and the server refuses to, so comments and Approve come back to you. Use it when the person wants the review kept off the pull request, and leave it out when they may post there. The `plannotator` tool has no such option, so run the command.
 - `--no-git-remote-check` stops the session contacting the git remote at all: no `git ls-remote` for the default branch or the "behind GitHub" baseline check. The compare target then comes from local refs only and the staleness banner never shows, which also takes away its one-click Fetch button (the `/api/fetch-base` endpoint stays available); fetching from a terminal is unaffected. Use it when a remote probe is expensive or intrusive — most sharply when SSH authentication is backed by a hardware token, where each probe is a physical touch prompt. The same opt-out is available session-wide as `PLANNOTATOR_GIT_REMOTE_CHECK=0` or `{ "gitRemoteCheck": false }` in `config.json` in the data directory (`plannotator data-dir` prints it) (the flag beats the env var, which beats the config key). Without it the remote is queried when the review opens, on diff load, on a diff-type/base switch, and on Fetch — never on a timer.
 - `--tailscale` publishes the loopback session over the user's tailnet via `tailscale serve` (HTTPS, never public) and prints the URL with a QR code. A publish failure exits nonzero instead of leaving the server hanging. Use it only when the user asks to open the review on another device (a phone, a tablet) or over Tailscale. With a `plannotator` tool that offers it, pass `tailscale: true` (annotate, review, last) instead: "Ask this session" then keeps working on the tailnet for the Tailscale login that owns this computer.
+- `--title <text>` names the browser tab, in place of "<repo> · Code Review"; the page header stays as it is. You choose the words, such as what the review is for.
 - `--gate` says you are waiting for the reviewer's sign-off before going on (committing, opening the PR): a bare Approve then reaches you too. With a `plannotator` tool, pass `gate: true` on the `review` action instead.
 
 ## plannotator annotate
 
 ```bash
-plannotator annotate <target> [--markdown] [--no-jina] [--app | --static] [--render-html] [--tailscale] [--gate] [--json] [--hook]
+plannotator annotate <target> [--markdown] [--no-jina] [--app | --static] [--render-html] [--title <text>] [--tailscale] [--gate] [--json] [--hook]
 ```
 
 Opens one document, page, or app in the annotation UI and returns the human's annotations on stdout.
@@ -99,6 +100,8 @@ Targets:
 Single files are capped at 2MB. Files are read from disk at stable project paths; keep the reviewed source where it lives.
 
 Argument tolerance: extra words are fine (`plannotator annotate look at notes.md please` opens `notes.md`), but two resolvable targets mixed with prose, a URL or a folder is an error naming them, and an unrecognized dashed token disables the tolerance so flag typos fail loudly. When nothing resolves in a plain multi-word invocation, the CLI prints an agent-addressed handoff on stdout and exits 0: read it, work out the concrete target, and re-run with that exact path or URL.
+
+`--title <text>` names the page: the browser tab and the page header show the text in place of the file or folder name. You choose the words, such as what the review is for.
 
 ### Strict gates and exit codes
 
@@ -125,11 +128,11 @@ Without strict flags, startup failures exit 1 and the exit code carries no decis
 ## plannotator annotate-last
 
 ```bash
-plannotator annotate-last [--stdin] [--tailscale] [--gate] [--json] [--hook]
+plannotator annotate-last [--stdin] [--title <text>] [--tailscale] [--gate] [--json] [--hook]
 plannotator last
 ```
 
-Opens the latest rendered assistant message from the current agent session in the annotation UI (`last` is an alias). The session log is discovered per host automatically; `--stdin` reads the content from stdin instead.
+Opens the latest rendered assistant message from the current agent session in the annotation UI (`last` is an alias). The session log is discovered per host automatically; `--stdin` reads the content from stdin instead. `--title <text>` names the browser tab and the page header, in place of "Last message".
 
 Do not print a commentary or status message immediately before running it: the command targets the latest rendered assistant message, so a preamble becomes the thing being annotated.
 

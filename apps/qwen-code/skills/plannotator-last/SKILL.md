@@ -18,6 +18,8 @@ Run:
 plannotator last
 ```
 
+To name the page, run `plannotator last --title "<text>"`: the browser tab and the page header show that text instead of "Last message". You choose the words, such as what the message is about.
+
 Run it with the shell tool's `is_background: true`, and no trailing `&`. The command waits until the person finishes in the browser, which often takes longer than the shell tool's foreground limit (2 minutes by default, 10 at most); a foreground run would be stopped and the annotations lost. Then end your turn without stopping the task. When the task finishes, read its output (the tool result names the output file) and act on it.
 
 Behavior:

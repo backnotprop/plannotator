@@ -22,6 +22,8 @@ plannotator annotate <path-or-url> --gate --json
 
 Plain `annotate` has no **Approve** button; it only supports feedback or closing the session. Never promise an approval action unless `--gate` is present. `--json` only changes the output format and does not enable approval by itself.
 
+To name the page, add `--title "<text>"` to either command: the browser tab and the page header show that text instead of the file or folder name. You choose the words, such as what the review is for.
+
 Behavior:
 
 1. Launch the command with Bash.

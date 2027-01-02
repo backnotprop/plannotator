@@ -18,6 +18,8 @@ Reviewing one layer of a stacked branch? Pass `--base <the branch immediately be
 
 To review another repository or worktree, pass its directory (relative to the current session or absolute), e.g. `plannotator review ../feature-worktree`. Quote paths containing spaces. Feedback names the selected directory; apply changes there.
 
+To name the page, add `--title "<text>"`: the browser tab shows that text instead of "<repo> · Code Review" (the page header stays as it is). You choose the words, such as what the review is for.
+
 Behavior:
 
 1. Launch the command with Bash.
